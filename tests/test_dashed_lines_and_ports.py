@@ -27,7 +27,7 @@ from backend.vector_decomp.graph_tracer import PinTouch, TraceSegment, trace_pin
 from backend.vector_decomp.ocr_annotator import extract_ocr_tokens
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
 from backend.vector_decomp.wire_repair import DottedDashedResult
-from training.outline_teacher import (
+from training.datagen.synth.outline_teacher import (
     build_dotted_dashed_outline_mask,
     detect_dotted_dashed_outlines,
 )
@@ -37,7 +37,7 @@ REAL_DIR = ROOT / "schematics"
 PIONEER_HIRES_DIR = ROOT / "tests" / "tile_benchmark" / "tiles_sx550_hires"
 PIONEER_ICS_DIR = ROOT / "tests" / "tile_benchmark" / "tiles_sx550_ics"
 MULTI_BRAND_DIR = ROOT / "training" / "multi_brand_tiles" / "images"
-EXT_PORT_DIR = ROOT / "training" / "external_port_examples"
+EXT_PORT_DIR = ROOT / "training" / "benchmarks" / "external_ports"
 
 
 # ---------------------------------------------------------------------------

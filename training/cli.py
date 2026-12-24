@@ -10,11 +10,11 @@ One clean entry point for every dataset, prompt, training, and evaluation workfl
   python training/cli.py prompts --show tiles1000_components
   python training/cli.py tiles [--dry-run] [-- ...]
   python training/cli.py label --target tiles [-- ...]
-  python training/cli.py build-dataset --model pose|text|ocr|all [-- ...]
-  python training/cli.py train --model pose|text|ocr|all [--eval-only] [-- ...]
-  python training/cli.py eval --suite golden|eval20|val80|ports|transistors|coils|all
-  python training/cli.py promote --model pose|text|ocr --candidate PATH [--version TAG] [--dry-run]
-  python training/cli.py rollback --model pose|text|ocr [--version TAG] [--dry-run]
+  python training/cli.py build-dataset --model pose|text|ocr|wire_field|all [-- ...]
+  python training/cli.py train --model pose|text|ocr|wire_field|all [--eval-only] [-- ...]
+  python training/cli.py eval --suite golden|eval20|val80|ports|transistors|coils|wires|all
+  python training/cli.py promote --model pose|text|ocr|wire_field --candidate PATH [--version TAG] [--dry-run]
+  python training/cli.py rollback --model pose|text|ocr|wire_field [--version TAG] [--dry-run]
 """
 
 from __future__ import annotations
@@ -268,14 +268,14 @@ def build_parser() -> argparse.ArgumentParser:
     s_lb.set_defaults(func=lambda a: run_labeling(a.target, _strip_dd(a.extra), dry_run=a.dry_run))
 
     # build-dataset
-    s_bd = sub.add_parser("build-dataset", help="Build leak-free training dataset(s) for pose, text, or ocr.")
+    s_bd = sub.add_parser("build-dataset", help="Build leak-free training dataset(s) for pose, text, ocr, wire_field, or all.")
     s_bd.add_argument("--model", choices=[*sorted(DATASET_BUILDERS), "all"], required=True)
     s_bd.add_argument("--dry-run", action="store_true")
     s_bd.add_argument("extra", nargs=argparse.REMAINDER, help="Pass-through args after `--`.")
     s_bd.set_defaults(func=lambda a: build_dataset(a.model, _strip_dd(a.extra), dry_run=a.dry_run))
 
     # train
-    s_tr = sub.add_parser("train", help="Train (and export ONNX for) pose, text, ocr, or all models.")
+    s_tr = sub.add_parser("train", help="Train (and export ONNX for) pose, text, ocr, wire_field, or all models.")
     s_tr.add_argument("--model", choices=[*sorted(MODEL_TRAINERS), "all"], required=True)
     s_tr.add_argument("--eval-only", action="store_true", help="Benchmark candidate/active ONNX without retraining.")
     s_tr.add_argument("--dry-run", action="store_true")
@@ -292,7 +292,7 @@ def build_parser() -> argparse.ArgumentParser:
     # promote
     model_choices = sorted(_MODEL_KIND_ALIASES)
     s_pm = sub.add_parser("promote", help="Evaluate a candidate ONNX against Golden Eval gates and atomically promote.")
-    s_pm.add_argument("--model", choices=model_choices, required=True, help="Model kind (pose/text/ocr or registry key).")
+    s_pm.add_argument("--model", choices=model_choices, required=True, help="Model kind (pose/text/ocr/wire_field or registry key).")
     s_pm.add_argument("--candidate", required=True, help="Path to candidate ONNX weights file.")
     s_pm.add_argument("--version", default=None, help="Optional explicit version tag (defaults to v8_*/v2_*/v1_*).")
     s_pm.add_argument("--notes", default=None, help="Optional promotion notes stored in registry metadata.")
@@ -304,7 +304,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # rollback
     s_rb = sub.add_parser("rollback", help="Atomically roll back an active ONNX model to a previous snapshot.")
-    s_rb.add_argument("--model", choices=model_choices, required=True, help="Model kind (pose/text/ocr or registry key).")
+    s_rb.add_argument("--model", choices=model_choices, required=True, help="Model kind (pose/text/ocr/wire_field or registry key).")
     s_rb.add_argument("--version", "--target-version", dest="version", default=None, help="Target snapshot version (default: previous).")
     s_rb.add_argument("--weights-dir", default=None, help="Optional override for weights/registry directory.")
     s_rb.add_argument("--dry-run", action="store_true", help="Inspect rollback target without modifying active weights.")

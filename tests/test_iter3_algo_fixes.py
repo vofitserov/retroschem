@@ -28,7 +28,7 @@ from backend.vector_decomp.ocr_annotator import (
 )
 from backend.vector_decomp.schema import DetectedElement
 from backend.vector_decomp.vectorizer import VectorGraph
-from training.outline_teacher import build_dotted_dashed_outline_mask
+from training.datagen.synth.outline_teacher import build_dotted_dashed_outline_mask
 from backend.vintage_library import normalize_vintage_value
 from backend.vision_model.schema import CLASS_TO_ID, VisionDetection, VisionKeypoint
 
@@ -373,7 +373,7 @@ def test_target3_ocr_toshiba_refdes_ic_coils_jis_ranks_and_shared_bjt():
 
 
 def _find_eval_tile(tile_id: str) -> Path | None:
-    for pat in (f"training/layout_eval_tiles/**/{tile_id}.*", f"training/tiles_1000/**/{tile_id}.*"):
+    for pat in (f"training/layout_eval_tiles/**/{tile_id}.*", f"training/sources/tiles/**/{tile_id}.*"):
         for m in glob.glob(pat, recursive=True):
             if m.endswith((".png", ".jpg")):
                 return Path(m)

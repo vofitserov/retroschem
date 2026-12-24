@@ -1,7 +1,7 @@
 """Comprehensive unit tests for Phase 2A Exact 6-Channel Wire-Field Masks
 (`wire_H, wire_V, wire_diag, junction, crossing, non_wire_outline`),
 `comp_body_mask`, Geometric Alignment, Non-Wire Outline Supervision, Hard Negatives,
-and Hard-Wire Specialist Generator (`training/synth_dataset.py`).
+and Hard-Wire Specialist Generator (`training/datagen/synth/synth_circuits.py`).
 
 Verifies:
   - 100% backwards compatibility and bit-for-bit RNG determinism when
@@ -56,7 +56,7 @@ from backend.vision_model.schema import (
     JUNCTION_CLASS_ID,
     KPT_VIS_VISIBLE,
 )
-import training.synth_dataset as sd
+import training.datagen.synth.synth_circuits as sd
 
 
 GND_CID = CLASS_TO_ID["gnd"]

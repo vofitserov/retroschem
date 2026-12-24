@@ -15,23 +15,23 @@ Examples:
   # Run Iteration 0 baseline on the 20-tile curated eval subset:
   ./.venv/bin/python training/run_self_improve_layout_loop.py \\
       --iteration iter0_baseline \\
-      --manifest training/tiles_1000/manifest.json \\
+      --manifest training/sources/tiles/manifest.json \\
       --subset gemini_eval_subset \\
-      --out training/layout_eval_runs/iter0_baseline/
+      --out training/runs/layout_eval/iter0_baseline/
 
   # Run Iteration 1 and compare directly against Iteration 0:
   ./.venv/bin/python training/run_self_improve_layout_loop.py \\
       --iteration iter1_crystal_icpin \\
-      --manifest training/tiles_1000/manifest.json \\
+      --manifest training/sources/tiles/manifest.json \\
       --subset gemini_eval_subset \\
-      --compare training/layout_eval_runs/iter0_baseline/summary.json \\
-      --out training/layout_eval_runs/iter1_crystal_icpin/
+      --compare training/runs/layout_eval/iter0_baseline/summary.json \\
+      --out training/runs/layout_eval/iter1_crystal_icpin/
 
   # Quick 3-tile live smoke test on explicit PNG files:
   ./.venv/bin/python training/run_self_improve_layout_loop.py \\
       --iteration smoke_3tiles \\
       --tiles path/to/tile1.png path/to/tile2.png path/to/tile3.png \\
-      --out training/layout_eval_runs/smoke_3tiles/
+      --out training/runs/layout_eval/smoke_3tiles/
 """
 
 from __future__ import annotations
@@ -143,8 +143,8 @@ def load_tiles_from_manifest(
     image_root: Optional[Union[Path, str]] = None,
 ) -> List[TileSpec]:
     """
-    Load evaluation tiles from a JSON manifest (supporting `training/tiles_1000/manifest.json`,
-    `multi_brand_tiles/manifest.json`, `yamaha_tiles/manifest.json`, and `new_brand_tiles/manifest.json`).
+    Load evaluation tiles from a JSON manifest (supporting `training/sources/tiles/manifest.json`
+    and `multi_brand_tiles/manifest.json`).
 
     Supports subset selection via:
       - top-level list `manifest[subset]` (list of tile_ids or tile dicts),
@@ -459,7 +459,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         description="Run a Gemini API schematic layout evaluation iteration and compute deltas vs baseline."
     )
     parser.add_argument("--iteration", required=True, help="Iteration name (e.g. iter0_baseline, iter1_crystal).")
-    parser.add_argument("--manifest", default=None, help="Path to tile manifest JSON (e.g. training/tiles_1000/manifest.json).")
+    parser.add_argument("--manifest", default=None, help="Path to tile manifest JSON (e.g. training/sources/tiles/manifest.json).")
     parser.add_argument(
         "--subset",
         default="gemini_eval_subset",
@@ -476,7 +476,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument(
         "--out",
         default=None,
-        help="Output directory (defaults to training/layout_eval_runs/<iteration>/).",
+        help="Output directory (defaults to training/runs/layout_eval/<iteration>/).",
     )
     parser.add_argument(
         "--compare",
@@ -497,7 +497,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--render-only", action="store_true", help="Extract & render comparison PNGs only (skip Gemini calls).")
     args = parser.parse_args(argv)
 
-    out_dir = Path(args.out) if args.out else (_REPO_ROOT / "training" / "layout_eval_runs" / args.iteration)
+    out_dir = Path(args.out) if args.out else (_REPO_ROOT / "training" / "runs" / "layout_eval" / args.iteration)
 
     if args.manifest:
         # Allow comma-separated or space-separated tile_id filters when --manifest is provided

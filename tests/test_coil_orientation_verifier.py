@@ -1,5 +1,5 @@
 """
-Unit tests for automated pixel bulge-side orientation verification (`tools/verify_coil_orientation.py`)
+Unit tests for automated pixel bulge-side orientation verification (`training/datagen/labeling/verify_coil_orientation.py`)
 and updated coil labeling prompts (`training/pipeline/prompts/labeling.py`).
 
 Tests cover:
@@ -23,8 +23,8 @@ import cv2
 import numpy as np
 import pytest
 
-from tools.label_tiles import yolo_lines
-from tools.verify_coil_orientation import (
+from training.datagen.labeling.label_tiles import yolo_lines
+from training.datagen.labeling.verify_coil_orientation import (
     bulge_side_from_p0_p1,
     canonical_bulge_normal,
     canonicalize_from_bulge_side,

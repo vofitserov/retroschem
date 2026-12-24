@@ -1,0 +1,973 @@
+{
+  "tile_id": "yamaha_tr_hn_01_legend_semi_top",
+  "brand": "yamaha",
+  "split": "train",
+  "stage": "hard_neg_legend",
+  "is_non_circuit": true,
+  "notes": "TRANSISTOR/DIODE CONNECTION 3D packages: 2SC1815, HZ6B, 1S1555",
+  "image_path": "training/multi_brand_tiles/images/yamaha_tr_hn_01_legend_semi_top.png",
+  "img_w": 1280,
+  "img_h": 1200,
+  "model": "gemini-4-neon",
+  "tile_summary": "Transistor and diode connection legend tile containing a title banner, component reference lists, part numbers, and 3D package diagrams with anode/cathode labels.",
+  "audit_summary": "Corrected Pass-1 misread on #32 from 'ISI 555' to '1S1 555' (1S1555 diode part number). All other 33 Pass-1 detections are accurate with tight boxes and no missed text tokens.",
+  "pass1_count": 34,
+  "pass2_added": 0,
+  "pass2_updated": 1,
+  "pass2_removed": 0,
+  "final_count": 34,
+  "boxes": [
+    {
+      "idx": 0,
+      "text": "TRANSISTOR,",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        124,
+        8,
+        423,
+        57
+      ],
+      "bbox_xyxy": [
+        124,
+        8,
+        547,
+        65
+      ],
+      "raw_norm_box": [
+        9,
+        98,
+        53,
+        426
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_000.png",
+      "crop_w": 423,
+      "crop_h": 57
+    },
+    {
+      "idx": 1,
+      "text": "DIODE",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        569,
+        13,
+        200,
+        48
+      ],
+      "bbox_xyxy": [
+        569,
+        13,
+        769,
+        61
+      ],
+      "raw_norm_box": [
+        12,
+        445,
+        49,
+        601
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_001.png",
+      "crop_w": 200,
+      "crop_h": 48
+    },
+    {
+      "idx": 2,
+      "text": "CONNECTION",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        789,
+        15,
+        418,
+        52
+      ],
+      "bbox_xyxy": [
+        789,
+        15,
+        1207,
+        67
+      ],
+      "raw_norm_box": [
+        14,
+        617,
+        53,
+        942
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_002.png",
+      "crop_w": 418,
+      "crop_h": 52
+    },
+    {
+      "idx": 3,
+      "text": "TR105",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        38,
+        204,
+        192,
+        48
+      ],
+      "bbox_xyxy": [
+        38,
+        204,
+        230,
+        252
+      ],
+      "raw_norm_box": [
+        171,
+        30,
+        208,
+        179
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_003.png",
+      "crop_w": 192,
+      "crop_h": 48
+    },
+    {
+      "idx": 4,
+      "text": "110",
+      "orientation": "H",
+      "category": "number",
+      "has_subscript": false,
+      "bbox": [
+        318,
+        204,
+        98,
+        47
+      ],
+      "bbox_xyxy": [
+        318,
+        204,
+        416,
+        251
+      ],
+      "raw_norm_box": [
+        171,
+        249,
+        209,
+        325
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_004.png",
+      "crop_w": 98,
+      "crop_h": 47
+    },
+    {
+      "idx": 5,
+      "text": "113",
+      "orientation": "H",
+      "category": "number",
+      "has_subscript": false,
+      "bbox": [
+        448,
+        204,
+        97,
+        48
+      ],
+      "bbox_xyxy": [
+        448,
+        204,
+        545,
+        252
+      ],
+      "raw_norm_box": [
+        171,
+        350,
+        209,
+        426
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_005.png",
+      "crop_w": 97,
+      "crop_h": 48
+    },
+    {
+      "idx": 6,
+      "text": "D103",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        736,
+        192,
+        144,
+        49
+      ],
+      "bbox_xyxy": [
+        736,
+        192,
+        880,
+        241
+      ],
+      "raw_norm_box": [
+        161,
+        576,
+        199,
+        687
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_006.png",
+      "crop_w": 144,
+      "crop_h": 49
+    },
+    {
+      "idx": 7,
+      "text": "HZ6B",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        1105,
+        197,
+        158,
+        48
+      ],
+      "bbox_xyxy": [
+        1105,
+        197,
+        1263,
+        245
+      ],
+      "raw_norm_box": [
+        165,
+        864,
+        203,
+        986
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_007.png",
+      "crop_w": 158,
+      "crop_h": 48
+    },
+    {
+      "idx": 8,
+      "text": "114",
+      "orientation": "H",
+      "category": "number",
+      "has_subscript": false,
+      "bbox": [
+        54,
+        289,
+        97,
+        46
+      ],
+      "bbox_xyxy": [
+        54,
+        289,
+        151,
+        335
+      ],
+      "raw_norm_box": [
+        241,
+        43,
+        278,
+        118
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_008.png",
+      "crop_w": 97,
+      "crop_h": 46
+    },
+    {
+      "idx": 9,
+      "text": "117",
+      "orientation": "H",
+      "category": "number",
+      "has_subscript": false,
+      "bbox": [
+        192,
+        288,
+        98,
+        46
+      ],
+      "bbox_xyxy": [
+        192,
+        288,
+        290,
+        334
+      ],
+      "raw_norm_box": [
+        241,
+        151,
+        277,
+        226
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_009.png",
+      "crop_w": 98,
+      "crop_h": 46
+    },
+    {
+      "idx": 10,
+      "text": "TR102",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        36,
+        372,
+        190,
+        46
+      ],
+      "bbox_xyxy": [
+        36,
+        372,
+        226,
+        418
+      ],
+      "raw_norm_box": [
+        311,
+        29,
+        348,
+        177
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_010.png",
+      "crop_w": 190,
+      "crop_h": 46
+    },
+    {
+      "idx": 11,
+      "text": "TR103",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        264,
+        373,
+        189,
+        48
+      ],
+      "bbox_xyxy": [
+        264,
+        373,
+        453,
+        421
+      ],
+      "raw_norm_box": [
+        312,
+        206,
+        349,
+        354
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_011.png",
+      "crop_w": 189,
+      "crop_h": 48
+    },
+    {
+      "idx": 12,
+      "text": "TR104",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        469,
+        371,
+        192,
+        46
+      ],
+      "bbox_xyxy": [
+        469,
+        371,
+        661,
+        417
+      ],
+      "raw_norm_box": [
+        311,
+        368,
+        348,
+        516
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_012.png",
+      "crop_w": 192,
+      "crop_h": 46
+    },
+    {
+      "idx": 13,
+      "text": "Anode",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        862,
+        407,
+        115,
+        37
+      ],
+      "bbox_xyxy": [
+        862,
+        407,
+        977,
+        444
+      ],
+      "raw_norm_box": [
+        340,
+        673,
+        369,
+        763
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_013.png",
+      "crop_w": 115,
+      "crop_h": 37
+    },
+    {
+      "idx": 14,
+      "text": "TR201",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        37,
+        462,
+        182,
+        46
+      ],
+      "bbox_xyxy": [
+        37,
+        462,
+        219,
+        508
+      ],
+      "raw_norm_box": [
+        386,
+        30,
+        423,
+        171
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_014.png",
+      "crop_w": 182,
+      "crop_h": 46
+    },
+    {
+      "idx": 15,
+      "text": "TR204",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        249,
+        463,
+        192,
+        47
+      ],
+      "bbox_xyxy": [
+        249,
+        463,
+        441,
+        510
+      ],
+      "raw_norm_box": [
+        387,
+        195,
+        424,
+        344
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_015.png",
+      "crop_w": 192,
+      "crop_h": 47
+    },
+    {
+      "idx": 16,
+      "text": "TR403",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        38,
+        550,
+        188,
+        48
+      ],
+      "bbox_xyxy": [
+        38,
+        550,
+        226,
+        598
+      ],
+      "raw_norm_box": [
+        460,
+        30,
+        497,
+        177
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_016.png",
+      "crop_w": 188,
+      "crop_h": 48
+    },
+    {
+      "idx": 17,
+      "text": "6",
+      "orientation": "H",
+      "category": "number",
+      "has_subscript": false,
+      "bbox": [
+        311,
+        553,
+        34,
+        46
+      ],
+      "bbox_xyxy": [
+        311,
+        553,
+        345,
+        599
+      ],
+      "raw_norm_box": [
+        461,
+        244,
+        498,
+        270
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_017.png",
+      "crop_w": 34,
+      "crop_h": 46
+    },
+    {
+      "idx": 18,
+      "text": "TR501",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        370,
+        554,
+        183,
+        46
+      ],
+      "bbox_xyxy": [
+        370,
+        554,
+        553,
+        600
+      ],
+      "raw_norm_box": [
+        462,
+        290,
+        499,
+        432
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_018.png",
+      "crop_w": 183,
+      "crop_h": 46
+    },
+    {
+      "idx": 19,
+      "text": "6",
+      "orientation": "H",
+      "category": "number",
+      "has_subscript": false,
+      "bbox": [
+        645,
+        554,
+        34,
+        47
+      ],
+      "bbox_xyxy": [
+        645,
+        554,
+        679,
+        601
+      ],
+      "raw_norm_box": [
+        463,
+        504,
+        499,
+        530
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_019.png",
+      "crop_w": 34,
+      "crop_h": 47
+    },
+    {
+      "idx": 20,
+      "text": "TR901",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        36,
+        627,
+        183,
+        48
+      ],
+      "bbox_xyxy": [
+        36,
+        627,
+        219,
+        675
+      ],
+      "raw_norm_box": [
+        524,
+        29,
+        561,
+        171
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_020.png",
+      "crop_w": 183,
+      "crop_h": 48
+    },
+    {
+      "idx": 21,
+      "text": "TR903",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        264,
+        630,
+        191,
+        47
+      ],
+      "bbox_xyxy": [
+        264,
+        630,
+        455,
+        677
+      ],
+      "raw_norm_box": [
+        526,
+        206,
+        563,
+        354
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_021.png",
+      "crop_w": 191,
+      "crop_h": 47
+    },
+    {
+      "idx": 22,
+      "text": "TR803",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        479,
+        631,
+        189,
+        47
+      ],
+      "bbox_xyxy": [
+        479,
+        631,
+        668,
+        678
+      ],
+      "raw_norm_box": [
+        527,
+        374,
+        564,
+        522
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_022.png",
+      "crop_w": 189,
+      "crop_h": 47
+    },
+    {
+      "idx": 23,
+      "text": "Cathode",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        1017,
+        642,
+        150,
+        40
+      ],
+      "bbox_xyxy": [
+        1017,
+        642,
+        1167,
+        682
+      ],
+      "raw_norm_box": [
+        537,
+        795,
+        567,
+        910
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_023.png",
+      "crop_w": 150,
+      "crop_h": 40
+    },
+    {
+      "idx": 24,
+      "text": "2SC1815",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        204,
+        775,
+        248,
+        49
+      ],
+      "bbox_xyxy": [
+        204,
+        775,
+        452,
+        824
+      ],
+      "raw_norm_box": [
+        647,
+        159,
+        686,
+        352
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_024.png",
+      "crop_w": 248,
+      "crop_h": 49
+    },
+    {
+      "idx": 25,
+      "text": "(Y.GR)",
+      "orientation": "H",
+      "category": "other",
+      "has_subscript": false,
+      "bbox": [
+        475,
+        775,
+        193,
+        55
+      ],
+      "bbox_xyxy": [
+        475,
+        775,
+        668,
+        830
+      ],
+      "raw_norm_box": [
+        647,
+        372,
+        690,
+        521
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_025.png",
+      "crop_w": 193,
+      "crop_h": 55
+    },
+    {
+      "idx": 26,
+      "text": "D201",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        720,
+        808,
+        137,
+        46
+      ],
+      "bbox_xyxy": [
+        720,
+        808,
+        857,
+        854
+      ],
+      "raw_norm_box": [
+        674,
+        563,
+        711,
+        670
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_026.png",
+      "crop_w": 137,
+      "crop_h": 46
+    },
+    {
+      "idx": 27,
+      "text": "D101",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        907,
+        808,
+        137,
+        46
+      ],
+      "bbox_xyxy": [
+        907,
+        808,
+        1044,
+        854
+      ],
+      "raw_norm_box": [
+        674,
+        710,
+        711,
+        815
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_027.png",
+      "crop_w": 137,
+      "crop_h": 46
+    },
+    {
+      "idx": 28,
+      "text": "2SC2320",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        202,
+        854,
+        249,
+        48
+      ],
+      "bbox_xyxy": [
+        202,
+        854,
+        451,
+        902
+      ],
+      "raw_norm_box": [
+        712,
+        158,
+        751,
+        352
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_028.png",
+      "crop_w": 249,
+      "crop_h": 48
+    },
+    {
+      "idx": 29,
+      "text": "(E.F.)",
+      "orientation": "H",
+      "category": "other",
+      "has_subscript": false,
+      "bbox": [
+        474,
+        853,
+        153,
+        54
+      ],
+      "bbox_xyxy": [
+        474,
+        853,
+        627,
+        907
+      ],
+      "raw_norm_box": [
+        712,
+        371,
+        755,
+        489
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_029.png",
+      "crop_w": 153,
+      "crop_h": 54
+    },
+    {
+      "idx": 30,
+      "text": "D102",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        720,
+        874,
+        148,
+        47
+      ],
+      "bbox_xyxy": [
+        720,
+        874,
+        868,
+        921
+      ],
+      "raw_norm_box": [
+        730,
+        563,
+        767,
+        677
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_030.png",
+      "crop_w": 148,
+      "crop_h": 47
+    },
+    {
+      "idx": 31,
+      "text": "D901",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        908,
+        874,
+        136,
+        48
+      ],
+      "bbox_xyxy": [
+        908,
+        874,
+        1044,
+        922
+      ],
+      "raw_norm_box": [
+        730,
+        710,
+        767,
+        815
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_031.png",
+      "crop_w": 136,
+      "crop_h": 48
+    },
+    {
+      "idx": 32,
+      "text": "1S1 555",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        1089,
+        989,
+        191,
+        48
+      ],
+      "bbox_xyxy": [
+        1089,
+        989,
+        1280,
+        1037
+      ],
+      "raw_norm_box": [
+        825,
+        851,
+        863,
+        1000
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_032.png",
+      "crop_w": 191,
+      "crop_h": 48
+    },
+    {
+      "idx": 33,
+      "text": "Anode",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        856,
+        1117,
+        115,
+        36
+      ],
+      "bbox_xyxy": [
+        856,
+        1117,
+        971,
+        1153
+      ],
+      "raw_norm_box": [
+        931,
+        669,
+        960,
+        759
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_hn_01_legend_semi_top_033.png",
+      "crop_w": 115,
+      "crop_h": 36
+    }
+  ]
+}

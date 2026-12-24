@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Harvest real OCR (raw_text -> ground-truth text/category) pairs from labeled tiles.
 
-Runs `extract_ocr_tokens` on every tile of training/gemini_ocr_dataset (Gemini-labeled
+Runs `extract_ocr_tokens` on every tile of training/sources/ocr_labels (Gemini-labeled
 boxes with text + category), matches each OCR token to the GT box it overlaps most, and
 writes tests/data/ocr_pn_corpus.json: [{"raw", "gt", "cat", "tile"}].
 
@@ -36,7 +36,7 @@ def main() -> None:
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else REPO / "tests/data/ocr_pn_corpus.json"
     gt_by_tile = collections.defaultdict(list)
     for f in ("crops_train.jsonl", "crops_val.jsonl"):
-        for line in (REPO / "training/gemini_ocr_dataset" / f).read_text().splitlines():
+        for line in (REPO / "training/sources/ocr_labels" / f).read_text().splitlines():
             d = json.loads(line)
             gt_by_tile[d["tile_image_path"]].append(d)
     rows = []

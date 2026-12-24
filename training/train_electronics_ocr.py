@@ -15,7 +15,7 @@ v2 Architecture (~3.33 MB FP32 ONNX, ~0.81 ms/crop CPU, zero Chinese / zero lowe
 Usage:
   .venv-train/bin/python training/train_electronics_ocr.py \
       --arch v2 --epochs 26 --batch-size 96 \
-      --out-onnx training/self_improve_staging/candidates/electronics_ocr_v2_candidate.onnx
+      --out-onnx training/staging/candidates/electronics_ocr_v2_candidate.onnx
 """
 
 from __future__ import annotations
@@ -42,7 +42,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-# Must stay 100% aligned with `harvest_ocr_dataset.py` and `backend/vector_decomp/electronics_ocr.py`
+# Must stay 100% aligned with `training/datagen/synth/ocr_synth.py` and `backend/vector_decomp/electronics_ocr.py`
 VOCAB_CHARS: str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ/.+- μΩ(),"
 VOCAB_LIST: List[str] = ["<blank>"] + list(VOCAB_CHARS)
 CHAR_TO_IDX: Dict[str, int] = {ch: idx for idx, ch in enumerate(VOCAB_LIST)}
@@ -604,7 +604,7 @@ def evaluate_dataset(
 
 def _norm_eval_label(text: str) -> str:
     """Normalize Gemini val label identically to training vocabulary."""
-    from training.harvest_ocr_dataset import normalize_electronics_label
+    from training.datagen.synth.ocr_synth import normalize_electronics_label
 
     return normalize_electronics_label(text)
 
@@ -630,7 +630,7 @@ def evaluate_onnx_on_gemini_val(
     """
     Evaluate an exported ONNX model via the exact production runtime
     (`backend.vector_decomp.electronics_ocr.recognize_general_ocr_crops`) on
-    held-out `training/gemini_ocr_dataset/crops_val.jsonl`, reporting exact-match,
+    held-out `training/sources/ocr_labels/crops_val.jsonl`, reporting exact-match,
     char accuracy (1 - CER), CER, and CPU ms/crop across ALL schematic categories.
     """
     import cv2
@@ -955,11 +955,11 @@ def export_and_verify_onnx(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Train compact Vintage Electronics OCR CRNN on MPS and export ONNX.")
-    parser.add_argument("--dataset-dir", type=Path, default=REPO_ROOT / "training" / "ocr_dataset")
+    parser.add_argument("--dataset-dir", type=Path, default=REPO_ROOT / "training" / "scratch" / "ocr_crops")
     parser.add_argument(
         "--out-onnx",
         type=Path,
-        default=REPO_ROOT / "training" / "self_improve_staging" / "candidates" / "electronics_ocr_candidate.onnx",
+        default=REPO_ROOT / "training" / "staging" / "candidates" / "electronics_ocr_candidate.onnx",
     )
     parser.add_argument("--arch", type=str, default="v5", choices=["v1", "v2", "v3", "v4", "v5"])
     parser.add_argument("--real-val-weight", type=float, default=0.45, help="Weight of real_val exact_match in checkpoint selection.")
@@ -974,11 +974,11 @@ def main() -> None:
     parser.add_argument("--warm-start-onnx", type=Path, default=None, help="Losslessly warm-start from a same-architecture ONNX model (continual v2->v3 fine-tuning).")
     parser.add_argument("--wise-ft-alpha", type=float, default=1.0, help="WiSE-FT weight-space blend alpha in (0, 1] with warm-start anchor (1.0 = pure fine-tuned, 0.5 = 50/50 soup + BN recalibration).")
     parser.add_argument("--soup-from-pt", type=Path, default=None, help="Skip training and build exact WiSE-FT soup between --warm-start-onnx and --soup-from-pt using --wise-ft-alpha.")
-    parser.add_argument("--save-pt", type=Path, default=None)
+    parser.add_argument("--save-pt", type=Path, default=None, help="Optional checkpoint path (e.g. training/runs/ocr_crops/best.pt).")
     parser.add_argument(
         "--gemini-val-jsonl",
         type=Path,
-        default=REPO_ROOT / "training" / "gemini_ocr_dataset" / "crops_val.jsonl",
+        default=REPO_ROOT / "training" / "sources" / "ocr_labels" / "crops_val.jsonl",
     )
     parser.add_argument(
         "--compare-v1-onnx",
@@ -1018,7 +1018,7 @@ def main() -> None:
     val_npz = args.dataset_dir / "val_packed.npz"
     real_val_npz = args.dataset_dir / "real_val_packed.npz"
     if not train_npz.exists():
-        raise FileNotFoundError(f"Dataset not found at {train_npz}. Run training/harvest_ocr_dataset.py first.")
+        raise FileNotFoundError(f"Dataset not found at {train_npz}. Run `python training/cli.py build-dataset --model ocr` first.")
 
     t_load = time.time()
     train_ds = PackedOCRDataset(train_npz, augment=True, seed=args.seed)

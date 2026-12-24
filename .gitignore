@@ -12,44 +12,34 @@ build/
 # Runtime SQLite database & user training upload archive
 data/
 
-# Large generated synthetic training datasets, PyTorch checkpoints & base pretrained weights
+# Disposable generated model inputs, checkpoints & consolidated runs
+training/scratch/
+training/runs/
+training/*.pt
+runs/
+
+# Legacy local generated synthetic datasets (safe to delete locally)
 training/dataset/
 training/dataset_v4*/
 training/dataset_v5*/
 training/dataset_v6*/
 training/dataset_text/
-training/runs/
-training/*.pt
-runs/
-
-# Regenerable packed OCR numpy shards & large train manifests
-# (real_val_manifest.jsonl, real_crops/, dataset_stats.json & sample_mosaic.png stay tracked for tests)
-training/ocr_dataset/*.npz
-training/ocr_dataset/train_manifest.jsonl
-training/ocr_dataset/val_manifest.jsonl
 
 # Regenerable self-improvement staging scratch & visual audits
-training/self_improve_staging/
+training/staging/
 training/coil_audit/
 training/text_removal_audit/
 
 # Regenerable large PNG tile crops/overlays sliced deterministically from tracked schematics
 # (Gemini JSON annotations, distilled YOLO-pose labels, manifest & val QC mosaics stay tracked)
-training/yamaha_tiles/images/
-training/yamaha_tiles/pass1_overlays/
-training/yamaha_tiles/pass2_overlays/
-training/yamaha_tiles/mosaic_yamaha_all_train.png
 training/multi_brand_tiles/images/
 training/multi_brand_tiles/pass1_overlays/
 training/multi_brand_tiles/pass2_overlays/
 training/multi_brand_tiles/mosaic_train_heroes.png
-training/new_brand_tiles/images/
-training/new_brand_tiles/overlays/
-training/new_brand_tiles/mosaic_new_train.png
-training/gemini_ocr_dataset/overlays/
-training/gemini_ocr_dataset/crops/train/
-training/gemini_ocr_dataset/cache_pass1/
-training/gemini_ocr_dataset/cache_pass2/
+training/sources/ocr_labels/overlays/
+training/sources/ocr_labels/crops/train/
+training/sources/ocr_labels/cache_pass1/
+training/sources/ocr_labels/cache_pass2/
 
 # Legacy low-res tile scratch folders (hi-res tiles & oracle_cache_hires are tracked)
 tests/tile_benchmark/tiles_sx550/
@@ -66,26 +56,25 @@ tests/tile_benchmark/oracle_cache/
 
 # Large regenerable self-improve datasets & eval renders
 training/dataset_v7/
-training/tiles_1000/images/
-training/tiles_1000/auto_labels/
-training/layout_eval_runs/*/comparisons/
+training/sources/tiles/images/
+training/sources/tiles/auto_labels/
 *.json.bak
 
-training/check_set_v1/overlays/
+training/benchmarks/regression/overlays/
 tools/ablation_results/
 
-# Synthetic resampled check-set copies (regenerate: tools/tune_scale_params.py resample)
-training/check_set_v1/resampled/x*/
+# Synthetic resampled regression-set copies (regenerate: tools/tune_scale_params.py resample)
+training/benchmarks/regression/resampled/x*/
 
 # Transistor bench: regenerable overlays and full-sheet grid tile crops (GT json stays tracked)
-training/transistor_bench/overlays/
-training/transistor_bench/sheet_tiles/
-# tiles_1000_gt: images/overlays/crops/raw Gemini cache are regenerable
-training/tiles_1000_gt/raw/
-training/tiles_1000_gt/overlays/
-training/tiles_1000_gt/ocr/crops/
-training/tiles_1000_gt/yolo/*/images/
-training/tiles_1000_gt/progress.json
-training/tiles_1000_gt/run_log.jsonl
-training/tiles_1000_gt/*.log
+training/benchmarks/transistors/overlays/
+training/benchmarks/transistors/sheet_tiles/
+# tile_labels: images/overlays/crops/raw Gemini cache are regenerable
+training/sources/tile_labels/raw/
+training/sources/tile_labels/overlays/
+training/sources/tile_labels/ocr/crops/
+training/sources/tile_labels/yolo/*/images/
+training/sources/tile_labels/progress.json
+training/sources/tile_labels/run_log.jsonl
+training/sources/tile_labels/*.log
 training/wire_field_dataset/

@@ -128,19 +128,19 @@ def test_load_all_exclusions_has_golden_and_eval20():
 def test_unified_catalog_builder_separates_real_and_synthetic_on_fixture(tmp_path: Path):
     troot = tmp_path / "training"
 
-    # 1. Real yamaha tile
-    ym = troot / "yamaha_tiles"
-    (ym / "images").mkdir(parents=True)
-    (ym / "labels_distilled").mkdir(parents=True)
-    (ym / "images" / "ym_01.png").write_bytes(_make_minimal_png(400, 300))
-    (ym / "labels_distilled" / "ym_01.txt").write_text(
+    # 1. Real Yamaha tile inside multi_brand_tiles
+    mb = troot / "multi_brand_tiles"
+    (mb / "images").mkdir(parents=True)
+    (mb / "labels_distilled").mkdir(parents=True)
+    (mb / "images" / "ym_01.png").write_bytes(_make_minimal_png(400, 300))
+    (mb / "labels_distilled" / "ym_01.txt").write_text(
         "0 0.5 0.5 0.1 0.1 0.45 0.5 2 0.55 0.5 2 0 0 0 0 0 0\n",
         encoding="utf-8",
     )
-    (ym / "manifest.json").write_text(
+    (mb / "manifest.json").write_text(
         json.dumps({
-            "source_schematic": "schematics/yamaha_cr620.jpg",
-            "tiles": [{"tile_id": "ym_01", "split": "train", "image_path": "images/ym_01.png"}],
+            "brands": {"yamaha": {"name": "Yamaha CR-620", "source_schematic": "schematics/yamaha_cr620.jpg"}},
+            "tiles": [{"tile_id": "ym_01", "brand": "yamaha", "split": "train", "image_path": "images/ym_01.png"}],
         }),
         encoding="utf-8",
     )
@@ -181,6 +181,9 @@ def test_unified_cli_status_prompts_and_dry_runs(tmp_path: Path):
     for args in (
         ["status"],
         ["prompts", "--list"],
+        ["tiles", "--dry-run"],
+        ["label", "--target", "relabel_coils", "--dry-run"],
+        ["label", "--target", "verify_coils", "--dry-run"],
         ["build-dataset", "--model", "all", "--dry-run"],
         ["train", "--model", "all", "--dry-run"],
         ["eval", "--suite", "all", "--dry-run"],

@@ -5,7 +5,7 @@ Runs cleanly under BOTH:
   - Runtime `.venv` (`pytest -q tests/test_wire_field_pipeline.py`):
       tests zero-PyTorch `WireFieldPredictor` feathered tiling, `build_neural_wire_cost_field`
       -> `trace_pin_connectivity` end-to-end, bit-packed label round-trip, and strict
-      zero-leakage exclusion enforcement in `build_wire_field_dataset.py`.
+      zero-leakage exclusion enforcement in `training/datagen/build_wire_masks.py`.
   - Training `.venv-train` (`python -m unittest -v tests/test_wire_field_pipeline.py`):
       tests `WireFieldNet` forward pass & stem zero-init, `WireFieldLoss` ignore-mask
       invariance, FP16/FP32 ONNX export + ORT parity + runtime `WireFieldPredictor` execution,
@@ -49,7 +49,7 @@ from backend.vision_model.wire_field import (
     reset_wire_field_cache,
     resolve_wire_field_weights_path,
 )
-from training.build_wire_field_dataset import (
+from training.datagen.build_wire_masks import (
     SHIFT_TILE_FILES,
     assert_zero_leakage,
     load_wire_field_exclusions,

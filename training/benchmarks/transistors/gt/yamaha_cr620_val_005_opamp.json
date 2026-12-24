@@ -1,0 +1,99 @@
+{
+ "tile_id": "yamaha_cr620_val_005_opamp",
+ "brand": "yamaha",
+ "schematic_id": "yamaha_cr620",
+ "image_path": "training/sources/tiles/images/yamaha_cr620_val_005_opamp.png",
+ "image_size": [
+  1024,
+  1024
+ ],
+ "native_xyxy": [
+  2106,
+  1878,
+  3130,
+  2902
+ ],
+ "work_scale": 1.0,
+ "bench_source": "full_sheet",
+ "adjudicated": false,
+ "n_pass1": 1,
+ "n_pass2": 1,
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR1",
+   "part_number": "2SK61 GR2",
+   "cx_norm": 0.114,
+   "cy_norm": 0.264,
+   "half_size_norm": 0.041,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.073,
+     "exit_y_norm": 0.261
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.15,
+     "exit_y_norm": 0.243
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.129,
+     "exit_y_norm": 0.301
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "njf",
+    "terminals": [
+     {
+      "name": "G",
+      "side": "L",
+      "exit_x_norm": 0.073,
+      "exit_y_norm": 0.261
+     },
+     {
+      "name": "D",
+      "side": "R",
+      "exit_x_norm": 0.15,
+      "exit_y_norm": 0.243
+     },
+     {
+      "name": "S",
+      "side": "D",
+      "exit_x_norm": 0.129,
+      "exit_y_norm": 0.301
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "R",
+      "E": "D"
+     },
+     "arrow": "The arrowhead is on the lower-right lead (emitter) and points to the right, away from the base bar (OUT)."
+    },
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "R",
+      "E": "D"
+     },
+     "arrow": "The arrowhead is on the lower-right lead (extending horizontally from the bottom of the vertical base bar before turning downward) and points away from the base bar (OUT)."
+    }
+   ],
+   "verify": "corrected_by_zoom"
+  }
+ ]
+}

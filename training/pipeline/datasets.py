@@ -1,13 +1,12 @@
 """
 Unified dataset-building and tile-labeling dispatchers for all four RetroSchem models:
-  - `pose`       — 26-class YOLOv11n-Pose (`build_dataset_v8_tiles1000.py`)
-  - `text`       — 5-class YOLOv11n-Text (`build_text_det_dataset_v3.py`)
-  - `ocr`        — 47-char ElectronicsCRNN (`build_ocr_dataset_v5.py`)
-  - `wire_field` — 5-ch Wire/Junction/Crossing Field (`build_wire_field_dataset.py`)
+  - `pose`       — 26-class YOLOv11n-Pose (`training/datagen/build_symbol_pose.py`)
+  - `text`       — 5-class YOLOv11n-Text (`training/datagen/build_text_boxes.py`)
+  - `ocr`        — 47-token ElectronicsCRNN (`training/datagen/build_ocr_crops.py`)
+  - `wire_field` — 6-ch Wire/Junction/Crossing/Outline Field (`training/datagen/build_wire_masks.py`)
 
-Also wraps tile extraction (`generate_1000_overlapping_tiles.py`) and Gemini ground-truth
-labeling (`tools/label_tiles.py`, `tools/build_transistor_gt.py`, `tools/build_check_set.py`)
-behind one consistent Python + CLI interface.
+Also wraps tile extraction (`training/datagen/extract_tiles.py`) and Gemini ground-truth
+labeling/QA (`training/datagen/labeling/`) behind one consistent Python + CLI interface.
 """
 
 from __future__ import annotations
@@ -22,47 +21,55 @@ from .config import REPO_ROOT, TRAINING_ROOT
 
 DATASET_BUILDERS: Dict[str, Dict[str, str]] = {
     "pose": {
-        "script": "training/build_dataset_v8_tiles1000.py",
-        "output_dir": "training/self_improve_staging/dataset_v8",
+        "script": "training/datagen/build_symbol_pose.py",
+        "output_dir": "training/scratch/symbol_pose",
         "description": "26-class YOLOv11n-Pose leak-free dataset from tiles_1000_gt + specialist synthetics.",
     },
     "text": {
-        "script": "training/build_text_det_dataset_v3.py",
-        "output_dir": "training/dataset_text_v3",
+        "script": "training/datagen/build_text_boxes.py",
+        "output_dir": "training/scratch/text_boxes",
         "description": "5-class YOLOv11n-Text leak-free dataset (tiles_1000_gt + gemini_ocr + synthetic text).",
     },
     "ocr": {
-        "script": "training/build_ocr_dataset_v5.py",
-        "output_dir": "training/ocr_dataset_v5",
-        "description": "47-char ElectronicsCRNN packed crop dataset (tiles_1000_gt + gemini_ocr + vintage synth).",
+        "script": "training/datagen/build_ocr_crops.py",
+        "output_dir": "training/scratch/ocr_crops",
+        "description": "47-token (46 chars + blank) ElectronicsCRNN packed crop dataset (tiles_1000_gt + gemini_ocr + vintage synth).",
     },
     "wire_field": {
-        "script": "training/build_wire_field_dataset.py",
-        "output_dir": "training/wire_field_dataset",
-        "description": "Zero-leakage 5-ch wire/junction/crossing dataset (hard-wire synth + GT-constrained real distillation).",
+        "script": "training/datagen/build_wire_masks.py",
+        "output_dir": "training/scratch/wire_masks",
+        "description": "Zero-leakage 6-ch wire/junction/crossing/outline dataset (hard-wire synth + GT-constrained real distillation).",
     },
 }
 
 LABELING_TARGETS: Dict[str, Dict[str, str]] = {
     "tiles": {
-        "script": "tools/label_tiles.py",
+        "script": "training/datagen/labeling/label_tiles.py",
         "description": "2-pass Gemini + adjudication + zoom ground-truth labeling for schematic tiles.",
     },
     "transistors": {
-        "script": "tools/build_transistor_gt.py",
+        "script": "training/datagen/labeling/build_transistor_gt.py",
         "description": "Transistor orientation & pin-exit-side GT + native-res zoom verification.",
     },
     "checkset": {
-        "script": "tools/build_check_set.py",
+        "script": "training/datagen/labeling/build_check_set.py",
         "description": "3-way adjudicated component + connectivity GT for held-out check_set_v1.",
     },
     "qa": {
-        "script": "tools/qa_tiles1000.py",
+        "script": "training/datagen/labeling/qa_tiles.py",
         "description": "Audit tiles_1000_gt label quality, pin counts, and zero-leakage invariants.",
+    },
+    "relabel_coils": {
+        "script": "training/datagen/labeling/relabel_coils.py",
+        "description": "Targeted Gemini per-winding coil & transformer relabeling across real datasets.",
+    },
+    "verify_coils": {
+        "script": "training/datagen/labeling/verify_coil_orientation.py",
+        "description": "Automated pixel bulge-side orientation verifier/fixer for real coil windings.",
     },
 }
 
-TILE_EXTRACTOR_SCRIPT = "training/generate_1000_overlapping_tiles.py"
+TILE_EXTRACTOR_SCRIPT = "training/datagen/extract_tiles.py"
 
 
 def resolve_python(prefer_train_venv: bool = False) -> str:
@@ -125,7 +132,7 @@ def run_labeling(
     *,
     dry_run: bool = False,
 ) -> int:
-    """Run Gemini ground-truth labeling or QA (`tiles`, `transistors`, `checkset`, `qa`)."""
+    """Run Gemini ground-truth labeling, relabeling, or QA (`tiles`, `transistors`, `checkset`, `qa`, `relabel_coils`, `verify_coils`)."""
     if target not in LABELING_TARGETS:
         raise ValueError(f"Unknown labeling target {target!r}; expected one of {sorted(LABELING_TARGETS)}")
     return _run_script(LABELING_TARGETS[target]["script"], extra_args=extra_args, dry_run=dry_run)

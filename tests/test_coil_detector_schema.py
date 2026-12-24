@@ -37,7 +37,7 @@ from backend.vision_model.tiler import (
     _fuse_detection_cluster,
 )
 from tools.coil_bench import measure_pixel_bulge_margin, orientation_from_p0_p1
-from training.build_dataset_v8_tiles1000 import (
+from training.datagen.build_symbol_pose import (
     _rotate_image_and_objs,
     convert_gt_label_to_objects,
 )

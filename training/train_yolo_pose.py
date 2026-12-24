@@ -56,9 +56,9 @@ KPT_DIMS = _SCHEMA.KPT_DIMS
 NUM_CLASSES = _SCHEMA.NUM_CLASSES
 NUM_KEYPOINTS = _SCHEMA.NUM_KEYPOINTS
 
-DEFAULT_DATA_YAML = REPO_ROOT / "training" / "dataset" / "data.yaml"
+DEFAULT_DATA_YAML = REPO_ROOT / "training" / "scratch" / "synth_scenes" / "data.yaml"
 DEFAULT_BASE_WEIGHTS = REPO_ROOT / "training" / "yolo11n-pose.pt"
-DEFAULT_PROJECT_DIR = REPO_ROOT / "training" / "runs" / "pose"
+DEFAULT_PROJECT_DIR = REPO_ROOT / "training" / "runs" / "symbol_pose"
 DEFAULT_ONNX_OUT = (
     REPO_ROOT / "backend" / "vision_model" / "weights" / "yolov11n_pose_circuit.onnx"
 )

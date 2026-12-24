@@ -1,0 +1,171 @@
+{
+ "label_version": "1.0",
+ "tile_id": "toshiba_sa725_val_005_ic",
+ "image_path": "training/sources/tiles/images/toshiba_sa725_val_005_ic.png",
+ "image_w": 1344,
+ "image_h": 1344,
+ "brand": "toshiba",
+ "schematic_id": "toshiba_sa725",
+ "model_name": "Toshiba SA-725",
+ "components": [
+  {
+   "id": "E1",
+   "type": "other",
+   "bbox_norm": [
+    0.0,
+    0.0,
+    0.2085,
+    0.134
+   ],
+   "pins": [
+    {
+     "name": "t1",
+     "x_norm": 0.206,
+     "y_norm": 0.052
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": true,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E2",
+   "type": "other",
+   "bbox_norm": [
+    0.1785,
+    0.699,
+    0.3215,
+    0.8885
+   ],
+   "pins": [
+    {
+     "name": "t1",
+     "x_norm": 0.212,
+     "y_norm": 0.701
+    },
+    {
+     "name": "t2",
+     "x_norm": 0.285,
+     "y_norm": 0.701
+    }
+   ],
+   "refdes": null,
+   "value": "AC120V",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  }
+ ],
+ "texts": [
+  {
+   "text": "/2)",
+   "bbox_norm": [
+    0.0,
+    0.5735,
+    0.055,
+    0.619
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T1"
+  },
+  {
+   "text": "/2)",
+   "bbox_norm": [
+    0.0,
+    0.786,
+    0.055,
+    0.832
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T2"
+  },
+  {
+   "text": "AC120V",
+   "bbox_norm": [
+    0.154,
+    0.9165,
+    0.3605,
+    0.971
+   ],
+   "orientation": "H",
+   "category": "voltage",
+   "type": "text",
+   "owner_component_id": "E2",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T3"
+  },
+  {
+   "text": "60H",
+   "bbox_norm": [
+    0.222,
+    0.986,
+    0.323,
+    1.0
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T4"
+  }
+ ],
+ "junctions": [
+  {
+   "x_norm": 0.2815,
+   "y_norm": 0.0525,
+   "agreed_by": "both"
+  }
+ ],
+ "crossings": [],
+ "nets": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1.t1",
+    "E2.t2"
+   ]
+  }
+ ],
+ "audit": {
+  "n_comp_a": 2,
+  "n_comp_b": 2,
+  "n_comp_agreed": 2,
+  "n_comp_disputed": 0,
+  "comp_adjudicated": false,
+  "n_zoom": 0,
+  "zoom_corrected": 0,
+  "zoom_rejected": 0,
+  "n_text_a": 4,
+  "n_text_b": 4,
+  "n_text_agreed": 4,
+  "n_text_disputed": 0,
+  "net_source": "both",
+  "net_pair_jaccard_ab": 1.0,
+  "seconds": 37.7
+ },
+ "split": "val",
+ "held_out_reason": null
+}

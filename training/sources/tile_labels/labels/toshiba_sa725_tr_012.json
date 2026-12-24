@@ -1,0 +1,572 @@
+{
+ "label_version": "1.0",
+ "tile_id": "toshiba_sa725_tr_012",
+ "image_path": "training/sources/tiles/images/toshiba_sa725_tr_012.png",
+ "image_w": 1344,
+ "image_h": 1142,
+ "brand": "toshiba",
+ "schematic_id": "toshiba_sa725",
+ "model_name": "Toshiba SA-725",
+ "components": [
+  {
+   "id": "E1",
+   "type": "diode",
+   "bbox_norm": [
+    0.8666,
+    0.0186,
+    0.918,
+    0.0785
+   ],
+   "pins": [
+    {
+     "name": "anode",
+     "x_norm": 0.8942,
+     "y_norm": 0.019
+    },
+    {
+     "name": "cathode",
+     "x_norm": 0.8942,
+     "y_norm": 0.0785
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "diode",
+      "obs": "Vertical diode symbol with a filled triangle pointing down to a straight horizontal cathode bar."
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  },
+  {
+   "id": "E2",
+   "type": "polcap",
+   "bbox_norm": [
+    0.9543,
+    0.1478,
+    0.991,
+    0.2007
+   ],
+   "pins": [
+    {
+     "name": "pos",
+     "x_norm": 0.9547,
+     "y_norm": 0.1743
+    },
+    {
+     "name": "neg",
+     "x_norm": 0.9907,
+     "y_norm": 0.1733
+    }
+   ],
+   "refdes": "C911",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": {
+    "x_norm": 0.91,
+    "y_norm": 0.198
+   },
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "polcap",
+      "obs": "Two vertical capacitor plates with three diagonal hatching lines between them (1970s Japanese electrolytic capacitor symbol); no '+' mark is visible within this"
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  },
+  {
+   "id": "E3",
+   "type": "polcap",
+   "bbox_norm": [
+    0.57,
+    0.6547,
+    0.6069,
+    0.7052
+   ],
+   "pins": [
+    {
+     "name": "neg",
+     "x_norm": 0.5704,
+     "y_norm": 0.6809
+    },
+    {
+     "name": "pos",
+     "x_norm": 0.6065,
+     "y_norm": 0.6814
+    }
+   ],
+   "refdes": "C511",
+   "value": "100/35",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": {
+    "x_norm": 0.6294,
+    "y_norm": 0.6508
+   },
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "polcap",
+      "obs": "Horizontal polarized capacitor symbol with two vertical plates connected by three diagonal hatching bars and a '+' mark at the upper right."
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  },
+  {
+   "id": "E4",
+   "type": "res",
+   "bbox_norm": [
+    0.687,
+    0.6555,
+    0.7925,
+    0.702
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.687,
+     "y_norm": 0.6815
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.7925,
+     "y_norm": 0.6815
+    }
+   ],
+   "refdes": "R517",
+   "value": "S100(1)",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E5",
+   "type": "gnd",
+   "bbox_norm": [
+    0.48,
+    0.7365,
+    0.5375,
+    0.774
+   ],
+   "pins": [
+    {
+     "name": "gnd",
+     "x_norm": 0.514,
+     "y_norm": 0.741
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E6",
+   "type": "polcap",
+   "bbox_norm": [
+    0.501,
+    0.8858,
+    0.5344,
+    0.9388
+   ],
+   "pins": [
+    {
+     "name": "neg",
+     "x_norm": 0.501,
+     "y_norm": 0.9145
+    },
+    {
+     "name": "pos",
+     "x_norm": 0.534,
+     "y_norm": 0.9126
+    }
+   ],
+   "refdes": "C501",
+   "value": "4.7/35",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": {
+    "x_norm": 0.5518,
+    "y_norm": 0.8893
+   },
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "polcap",
+      "obs": "Horizontal polarized capacitor symbol with two vertical bars linked by diagonal hatching and a '+' mark on the upper right side."
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  }
+ ],
+ "texts": [
+  {
+   "text": "D9",
+   "bbox_norm": [
+    0.939,
+    0.0,
+    0.991,
+    0.0305
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T1"
+  },
+  {
+   "text": "D90",
+   "bbox_norm": [
+    0.9205,
+    0.0555,
+    1.0,
+    0.1075
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T2"
+  },
+  {
+   "text": "C911",
+   "bbox_norm": [
+    0.916,
+    0.2015,
+    1.0,
+    0.253
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E2",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T3"
+  },
+  {
+   "text": "220/2",
+   "bbox_norm": [
+    0.879,
+    0.2575,
+    1.0,
+    0.309
+   ],
+   "orientation": "H",
+   "category": "value",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T4"
+  },
+  {
+   "text": "C511",
+   "bbox_norm": [
+    0.5315,
+    0.583,
+    0.622,
+    0.6345
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E3",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T5"
+  },
+  {
+   "text": "R517",
+   "bbox_norm": [
+    0.6885,
+    0.5845,
+    0.7935,
+    0.636
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E4",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T6"
+  },
+  {
+   "text": "30V",
+   "bbox_norm": [
+    0.8475,
+    0.59,
+    0.9315,
+    0.643
+   ],
+   "orientation": "H",
+   "category": "voltage",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T7"
+  },
+  {
+   "text": "S100(1)",
+   "bbox_norm": [
+    0.679,
+    0.7095,
+    0.8145,
+    0.764
+   ],
+   "orientation": "H",
+   "category": "value",
+   "type": "text",
+   "owner_component_id": "E4",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T8"
+  },
+  {
+   "text": "Q5",
+   "bbox_norm": [
+    0.9325,
+    0.6835,
+    1.0,
+    0.7645
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T9"
+  },
+  {
+   "text": "100/35",
+   "bbox_norm": [
+    0.5425,
+    0.714,
+    0.661,
+    0.813
+   ],
+   "orientation": "H",
+   "category": "value",
+   "type": "text",
+   "owner_component_id": "E3",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T10"
+  },
+  {
+   "text": "C501",
+   "bbox_norm": [
+    0.4665,
+    0.821,
+    0.567,
+    0.873
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E6",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T11"
+  },
+  {
+   "text": "29.5V",
+   "bbox_norm": [
+    0.683,
+    0.8155,
+    0.7935,
+    0.868
+   ],
+   "orientation": "H",
+   "category": "voltage",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T12"
+  },
+  {
+   "text": "STK",
+   "bbox_norm": [
+    0.873,
+    0.788,
+    1.0,
+    0.8685
+   ],
+   "orientation": "H",
+   "category": "part_number",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T13"
+  },
+  {
+   "text": "4.7/35",
+   "bbox_norm": [
+    0.45,
+    0.9425,
+    0.591,
+    0.9955
+   ],
+   "orientation": "H",
+   "category": "value",
+   "type": "text",
+   "owner_component_id": "E6",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T14"
+  },
+  {
+   "text": "0V",
+   "bbox_norm": [
+    0.867,
+    0.948,
+    0.929,
+    0.9995
+   ],
+   "orientation": "H",
+   "category": "voltage",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T15"
+  }
+ ],
+ "junctions": [
+  {
+   "x_norm": 0.893,
+   "y_norm": 0.1745,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.6665,
+   "y_norm": 0.682,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.8195,
+   "y_norm": 0.6815,
+   "agreed_by": "both"
+  }
+ ],
+ "crossings": [
+  {
+   "x_norm": 0.444,
+   "y_norm": 0.073,
+   "agreed_by": "B"
+  },
+  {
+   "x_norm": 0.444,
+   "y_norm": 0.177,
+   "agreed_by": "B"
+  },
+  {
+   "x_norm": 0.445,
+   "y_norm": 0.319,
+   "agreed_by": "B"
+  },
+  {
+   "x_norm": 0.822,
+   "y_norm": 0.175,
+   "agreed_by": "B"
+  },
+  {
+   "x_norm": 0.821,
+   "y_norm": 0.318,
+   "agreed_by": "B"
+  },
+  {
+   "x_norm": 0.666,
+   "y_norm": 0.913,
+   "agreed_by": "B"
+  },
+  {
+   "x_norm": 0.82,
+   "y_norm": 0.913,
+   "agreed_by": "B"
+  }
+ ],
+ "nets": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1.cathode",
+    "E2.pos"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E3.neg",
+    "E5.gnd"
+   ]
+  },
+  {
+   "net_id": "N3",
+   "members": [
+    "E3.pos",
+    "E4.p0"
+   ]
+  }
+ ],
+ "audit": {
+  "n_comp_a": 6,
+  "n_comp_b": 6,
+  "n_comp_agreed": 6,
+  "n_comp_disputed": 0,
+  "comp_adjudicated": false,
+  "n_zoom": 4,
+  "zoom_corrected": 0,
+  "zoom_rejected": 0,
+  "n_text_a": 15,
+  "n_text_b": 15,
+  "n_text_agreed": 15,
+  "n_text_disputed": 0,
+  "net_source": "both",
+  "net_pair_jaccard_ab": 1.0,
+  "seconds": 239.4
+ },
+ "split": "train",
+ "held_out_reason": null
+}

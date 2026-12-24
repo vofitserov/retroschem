@@ -1,0 +1,3867 @@
+{
+ "version": "1.0.0",
+ "model": "gemini-4-neon",
+ "description": "Transistor orientation / pin-side GT (Gemini 2 passes + adjudication on disagreement). Terminal side = direction the lead/wire travels as it leaves the symbol body (image coords, U = up).",
+ "full_sheets": [
+  "toshiba_sa725",
+  "yamaha_cr620",
+  "pioneer_sx550"
+ ],
+ "summary": {
+  "tiles": 175,
+  "transistors": 329,
+  "adjudicated_tiles": 11
+ },
+ "tiles": [
+  {
+   "tile_id": "pioneer_sx550_tr_001",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx550",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/pioneer_sx550_tr_001.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx550_tr_001.json",
+   "image_size": [
+    692,
+    1024
+   ],
+   "native_xyxy": [
+    7192,
+    1372,
+    7884,
+    2396
+   ],
+   "source_schematic": "schematics/pioneer_sx550.png",
+   "n_transistors": 2,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx550_tr_002",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx550",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/pioneer_sx550_tr_002.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx550_tr_002.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    7546,
+    1372,
+    8570,
+    2396
+   ],
+   "source_schematic": "schematics/pioneer_sx550.png",
+   "n_transistors": 1,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx550_tr_003",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx550",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/pioneer_sx550_tr_003.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx550_tr_003.json",
+   "image_size": [
+    1024,
+    870
+   ],
+   "native_xyxy": [
+    7546,
+    2058,
+    8570,
+    2928
+   ],
+   "source_schematic": "schematics/pioneer_sx550.png",
+   "n_transistors": 2,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx550_tr_004",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx550",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/pioneer_sx550_tr_004.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx550_tr_004.json",
+   "image_size": [
+    1024,
+    816
+   ],
+   "native_xyxy": [
+    6860,
+    2112,
+    7884,
+    2928
+   ],
+   "source_schematic": "schematics/pioneer_sx550.png",
+   "n_transistors": 5,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx550_tr_005",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx550",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/pioneer_sx550_tr_005.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx550_tr_005.json",
+   "image_size": [
+    1024,
+    953
+   ],
+   "native_xyxy": [
+    686,
+    2744,
+    1710,
+    3697
+   ],
+   "source_schematic": "schematics/pioneer_sx550.png",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx550_tr_006",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx550",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/pioneer_sx550_tr_006.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx550_tr_006.json",
+   "image_size": [
+    1024,
+    795
+   ],
+   "native_xyxy": [
+    5488,
+    2973,
+    6512,
+    3768
+   ],
+   "source_schematic": "schematics/pioneer_sx550.png",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx550_tr_007",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx550",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/pioneer_sx550_tr_007.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx550_tr_007.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    5488,
+    3430,
+    6512,
+    4454
+   ],
+   "source_schematic": "schematics/pioneer_sx550.png",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx550_tr_008",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx550",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/pioneer_sx550_tr_008.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx550_tr_008.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    3430,
+    4116,
+    4454,
+    5140
+   ],
+   "source_schematic": "schematics/pioneer_sx550.png",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx550_tr_009",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx550",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/pioneer_sx550_tr_009.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx550_tr_009.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    4116,
+    4116,
+    5140,
+    5140
+   ],
+   "source_schematic": "schematics/pioneer_sx550.png",
+   "n_transistors": 4,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx550_tr_010",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx550",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/pioneer_sx550_tr_010.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx550_tr_010.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    4802,
+    4116,
+    5826,
+    5140
+   ],
+   "source_schematic": "schematics/pioneer_sx550.png",
+   "n_transistors": 4,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx550_tr_011",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx550",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/pioneer_sx550_tr_011.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx550_tr_011.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    2744,
+    4802,
+    3768,
+    5826
+   ],
+   "source_schematic": "schematics/pioneer_sx550.png",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx550_tr_012",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx550",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/pioneer_sx550_tr_012.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx550_tr_012.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    3430,
+    4802,
+    4454,
+    5826
+   ],
+   "source_schematic": "schematics/pioneer_sx550.png",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx550_tr_013",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx550",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/pioneer_sx550_tr_013.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx550_tr_013.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    4116,
+    4802,
+    5140,
+    5826
+   ],
+   "source_schematic": "schematics/pioneer_sx550.png",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx550_tr_014",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx550",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/pioneer_sx550_tr_014.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx550_tr_014.json",
+   "image_size": [
+    772,
+    1024
+   ],
+   "native_xyxy": [
+    7112,
+    4802,
+    7884,
+    5826
+   ],
+   "source_schematic": "schematics/pioneer_sx550.png",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx550_val_001_ic",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx550",
+   "bench_source": "full_sheet",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/pioneer_sx550_val_001_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx550_val_001_ic.json",
+   "image_size": [
+    1294,
+    930
+   ],
+   "native_xyxy": [
+    2252,
+    2152,
+    3546,
+    3082
+   ],
+   "source_schematic": "schematics/pioneer_sx550.png",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx550_val_002_ic",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx550",
+   "bench_source": "full_sheet",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/pioneer_sx550_val_002_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx550_val_002_ic.json",
+   "image_size": [
+    1314,
+    930
+   ],
+   "native_xyxy": [
+    2454,
+    2152,
+    3768,
+    3082
+   ],
+   "source_schematic": "schematics/pioneer_sx550.png",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx550_val_003_ic",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx550",
+   "bench_source": "full_sheet",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/pioneer_sx550_val_003_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx550_val_003_ic.json",
+   "image_size": [
+    1024,
+    930
+   ],
+   "native_xyxy": [
+    4065,
+    2152,
+    5089,
+    3082
+   ],
+   "source_schematic": "schematics/pioneer_sx550.png",
+   "n_transistors": 1,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx550_val_004_ic",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx550",
+   "bench_source": "full_sheet",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/pioneer_sx550_val_004_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx550_val_004_ic.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    4065,
+    2594,
+    5089,
+    3618
+   ],
+   "source_schematic": "schematics/pioneer_sx550.png",
+   "n_transistors": 3,
+   "adjudicated": true
+  },
+  {
+   "tile_id": "pioneer_sx626_tr_039",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx626",
+   "bench_source": "train",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/pioneer_sx626_tr_039.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx626_tr_039.json",
+   "image_size": [
+    1088,
+    1088
+   ],
+   "native_xyxy": [
+    26509,
+    9940,
+    28982,
+    12414
+   ],
+   "source_schematic": "schematics/pioneer_sx626.png",
+   "n_transistors": 5,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx626_tr_063",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx626",
+   "bench_source": "train",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/pioneer_sx626_tr_063.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx626_tr_063.json",
+   "image_size": [
+    1088,
+    1088
+   ],
+   "native_xyxy": [
+    26509,
+    13254,
+    28982,
+    15728
+   ],
+   "source_schematic": "schematics/pioneer_sx626.png",
+   "n_transistors": 5,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx626_val_001_opamp_xtal",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx626",
+   "bench_source": "check_set",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/pioneer_sx626_val_001_opamp_xtal.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx626_val_001_opamp_xtal.json",
+   "image_size": [
+    1088,
+    1088
+   ],
+   "native_xyxy": [
+    8854,
+    3313,
+    11328,
+    5787
+   ],
+   "source_schematic": "schematics/pioneer_sx626.png",
+   "n_transistors": 1,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx626_val_002_opamp",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx626",
+   "bench_source": "check_set",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/pioneer_sx626_val_002_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx626_val_002_opamp.json",
+   "image_size": [
+    1088,
+    855
+   ],
+   "native_xyxy": [
+    9940,
+    3313,
+    12414,
+    5257
+   ],
+   "source_schematic": "schematics/pioneer_sx626.png",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx727_tr_013",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx727",
+   "bench_source": "train",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/pioneer_sx727_tr_013.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx727_tr_013.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    6596,
+    3957,
+    8566,
+    5927
+   ],
+   "source_schematic": "schematics/pioneer_sx727.png",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx727_tr_014",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx727",
+   "bench_source": "train",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/pioneer_sx727_tr_014.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx727_tr_014.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    7915,
+    3957,
+    9885,
+    5927
+   ],
+   "source_schematic": "schematics/pioneer_sx727.png",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx727_val_003",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx727",
+   "bench_source": "check_set",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/pioneer_sx727_val_003.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx727_val_003.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    3957,
+    6596,
+    5927,
+    8566
+   ],
+   "source_schematic": "schematics/pioneer_sx727.png",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx727_val_004",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx727",
+   "bench_source": "val",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/pioneer_sx727_val_004.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx727_val_004.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    2638,
+    7915,
+    4608,
+    9885
+   ],
+   "source_schematic": "schematics/pioneer_sx727.png",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx727_val_005",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx727",
+   "bench_source": "check_set",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/pioneer_sx727_val_005.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx727_val_005.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    3957,
+    7915,
+    5927,
+    9885
+   ],
+   "source_schematic": "schematics/pioneer_sx727.png",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx750_tr_027",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx750",
+   "bench_source": "train",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/pioneer_sx750_tr_027.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx750_tr_027.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    11433,
+    5716,
+    13140,
+    7424
+   ],
+   "source_schematic": "schematics/pioneer_sx750.png",
+   "n_transistors": 5,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx750_tr_051",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx750",
+   "bench_source": "train",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/pioneer_sx750_tr_051.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx750_tr_051.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    11433,
+    9146,
+    13140,
+    10854
+   ],
+   "source_schematic": "schematics/pioneer_sx750.png",
+   "n_transistors": 9,
+   "adjudicated": true
+  },
+  {
+   "tile_id": "pioneer_sx780_tr_022",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx780",
+   "bench_source": "train",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/pioneer_sx780_tr_022.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx780_tr_022.json",
+   "image_size": [
+    1088,
+    1088
+   ],
+   "native_xyxy": [
+    23832,
+    2803,
+    25925,
+    4897
+   ],
+   "source_schematic": "schematics/pioneer_sx780.png",
+   "n_transistors": 16,
+   "adjudicated": true
+  },
+  {
+   "tile_id": "pioneer_sx780_tr_023",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx780",
+   "bench_source": "train",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/pioneer_sx780_tr_023.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx780_tr_023.json",
+   "image_size": [
+    1088,
+    1088
+   ],
+   "native_xyxy": [
+    25234,
+    2803,
+    27327,
+    4897
+   ],
+   "source_schematic": "schematics/pioneer_sx780.png",
+   "n_transistors": 16,
+   "adjudicated": true
+  },
+  {
+   "tile_id": "pioneer_sx780_val_006_ic",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx780",
+   "bench_source": "val",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/pioneer_sx780_val_006_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx780_val_006_ic.json",
+   "image_size": [
+    1567,
+    1088
+   ],
+   "native_xyxy": [
+    10294,
+    4205,
+    13308,
+    6299
+   ],
+   "source_schematic": "schematics/pioneer_sx780.png",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx3700_tr_049",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx3700",
+   "bench_source": "train",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/pioneer_sx3700_tr_049.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx3700_tr_049.json",
+   "image_size": [
+    1088,
+    1088
+   ],
+   "native_xyxy": [
+    22430,
+    4205,
+    24524,
+    6299
+   ],
+   "source_schematic": "schematics/pioneer_sx3700.jpg",
+   "n_transistors": 14,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx3700_tr_061",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx3700",
+   "bench_source": "train",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/pioneer_sx3700_tr_061.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx3700_tr_061.json",
+   "image_size": [
+    1088,
+    1088
+   ],
+   "native_xyxy": [
+    22430,
+    5607,
+    24524,
+    7700
+   ],
+   "source_schematic": "schematics/pioneer_sx3700.jpg",
+   "n_transistors": 9,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx3700_val_001_opamp",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx3700",
+   "bench_source": "check_set",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/pioneer_sx3700_val_001_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx3700_val_001_opamp.json",
+   "image_size": [
+    1088,
+    1088
+   ],
+   "native_xyxy": [
+    3301,
+    6776,
+    5395,
+    8870
+   ],
+   "source_schematic": "schematics/pioneer_sx3700.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "pioneer_sx3700_val_004_ic",
+   "brand": "pioneer",
+   "schematic_id": "pioneer_sx3700",
+   "bench_source": "check_set",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/pioneer_sx3700_val_004_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/pioneer_sx3700_val_004_ic.json",
+   "image_size": [
+    1396,
+    2093
+   ],
+   "native_xyxy": [
+    26044,
+    7769,
+    28729,
+    11795
+   ],
+   "source_schematic": "schematics/pioneer_sx3700.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa304_tr_075",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa304",
+   "bench_source": "train",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa304_tr_075.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa304_tr_075.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    11025,
+    7349,
+    12854,
+    9179
+   ],
+   "source_schematic": "schematics/toshiba_sa304.png",
+   "n_transistors": 5,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa304_tr_085",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa304",
+   "bench_source": "train",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa304_tr_085.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa304_tr_085.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    11025,
+    8575,
+    12854,
+    10404
+   ],
+   "source_schematic": "schematics/toshiba_sa304.png",
+   "n_transistors": 4,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa304_val_001",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa304",
+   "bench_source": "val",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/toshiba_sa304_val_001.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa304_val_001.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    14699,
+    7349,
+    16529,
+    9179
+   ],
+   "source_schematic": "schematics/toshiba_sa304.png",
+   "n_transistors": 8,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa304_val_002",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa304",
+   "bench_source": "val",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/toshiba_sa304_val_002.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa304_val_002.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    13474,
+    8575,
+    15304,
+    10404
+   ],
+   "source_schematic": "schematics/toshiba_sa304.png",
+   "n_transistors": 4,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa304_val_003",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa304",
+   "bench_source": "val",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/toshiba_sa304_val_003.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa304_val_003.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    14699,
+    8575,
+    16529,
+    10404
+   ],
+   "source_schematic": "schematics/toshiba_sa304.png",
+   "n_transistors": 5,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa304_val_004",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa304",
+   "bench_source": "val",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/toshiba_sa304_val_004.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa304_val_004.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    13474,
+    9800,
+    15304,
+    11629
+   ],
+   "source_schematic": "schematics/toshiba_sa304.png",
+   "n_transistors": 3,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa304_val_005",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa304",
+   "bench_source": "check_set",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/toshiba_sa304_val_005.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa304_val_005.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    14699,
+    9800,
+    16529,
+    11629
+   ],
+   "source_schematic": "schematics/toshiba_sa304.png",
+   "n_transistors": 7,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa304_val_006",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa304",
+   "bench_source": "val",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/toshiba_sa304_val_006.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa304_val_006.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    13474,
+    11025,
+    15304,
+    12854
+   ],
+   "source_schematic": "schematics/toshiba_sa304.png",
+   "n_transistors": 2,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa304_val_007",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa304",
+   "bench_source": "val",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/toshiba_sa304_val_007.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa304_val_007.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    14699,
+    11025,
+    16529,
+    12854
+   ],
+   "source_schematic": "schematics/toshiba_sa304.png",
+   "n_transistors": 5,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa400_tr_014",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa400",
+   "bench_source": "train",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa400_tr_014.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa400_tr_014.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    2638,
+    5276,
+    4608,
+    7247
+   ],
+   "source_schematic": "schematics/toshiba_sa400.png",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa400_tr_029",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa400",
+   "bench_source": "train",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa400_tr_029.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa400_tr_029.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    9234,
+    6596,
+    11204,
+    8566
+   ],
+   "source_schematic": "schematics/toshiba_sa400.png",
+   "n_transistors": 2,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa400_val_002_opamp",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa400",
+   "bench_source": "val",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/toshiba_sa400_val_002_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa400_val_002_opamp.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    8405,
+    1567,
+    10375,
+    3537
+   ],
+   "source_schematic": "schematics/toshiba_sa400.png",
+   "n_transistors": 1,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa400_val_003_opamp",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa400",
+   "bench_source": "check_set",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/toshiba_sa400_val_003_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa400_val_003_opamp.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    9042,
+    1567,
+    11012,
+    3537
+   ],
+   "source_schematic": "schematics/toshiba_sa400.png",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa400_val_004_ic",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa400",
+   "bench_source": "check_set",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/toshiba_sa400_val_004_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa400_val_004_ic.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    13415,
+    2444,
+    15385,
+    4414
+   ],
+   "source_schematic": "schematics/toshiba_sa400.png",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa400_val_005_opamp",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa400",
+   "bench_source": "val",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/toshiba_sa400_val_005_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa400_val_005_opamp.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    8405,
+    2619,
+    10375,
+    4589
+   ],
+   "source_schematic": "schematics/toshiba_sa400.png",
+   "n_transistors": 3,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa400_val_006_opamp",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa400",
+   "bench_source": "val",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/toshiba_sa400_val_006_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa400_val_006_opamp.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    9042,
+    2619,
+    11012,
+    4589
+   ],
+   "source_schematic": "schematics/toshiba_sa400.png",
+   "n_transistors": 1,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa400_val_007",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa400",
+   "bench_source": "val",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/toshiba_sa400_val_007.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa400_val_007.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    6596,
+    2638,
+    8566,
+    4608
+   ],
+   "source_schematic": "schematics/toshiba_sa400.png",
+   "n_transistors": 2,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa500_tr_013",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa500",
+   "bench_source": "train",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa500_tr_013.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa500_tr_013.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    12472,
+    2494,
+    14335,
+    4357
+   ],
+   "source_schematic": "schematics/toshiba_sa500.png",
+   "n_transistors": 5,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa500_tr_024",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa500",
+   "bench_source": "train",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa500_tr_024.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa500_tr_024.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    14967,
+    3741,
+    16830,
+    5604
+   ],
+   "source_schematic": "schematics/toshiba_sa500.png",
+   "n_transistors": 4,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa500_val_001_opamp",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa500",
+   "bench_source": "check_set",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/toshiba_sa500_val_001_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa500_val_001_opamp.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    7620,
+    1316,
+    9482,
+    3179
+   ],
+   "source_schematic": "schematics/toshiba_sa500.png",
+   "n_transistors": 2,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa500_val_003_opamp",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa500",
+   "bench_source": "val",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/toshiba_sa500_val_003_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa500_val_003_opamp.json",
+   "image_size": [
+    1024,
+    1124
+   ],
+   "native_xyxy": [
+    7620,
+    2485,
+    9482,
+    4530
+   ],
+   "source_schematic": "schematics/toshiba_sa500.png",
+   "n_transistors": 6,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa500_val_004_opamp",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa500",
+   "bench_source": "val",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/toshiba_sa500_val_004_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa500_val_004_opamp.json",
+   "image_size": [
+    1180,
+    1124
+   ],
+   "native_xyxy": [
+    8214,
+    2485,
+    10360,
+    4530
+   ],
+   "source_schematic": "schematics/toshiba_sa500.png",
+   "n_transistors": 3,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa500_val_007_ic",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa500",
+   "bench_source": "check_set",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/toshiba_sa500_val_007_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa500_val_007_ic.json",
+   "image_size": [
+    1073,
+    1024
+   ],
+   "native_xyxy": [
+    16125,
+    6898,
+    18077,
+    8760
+   ],
+   "source_schematic": "schematics/toshiba_sa500.png",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_tr_001",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_tr_001.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_tr_001.json",
+   "image_size": [
+    1072,
+    1344
+   ],
+   "native_xyxy": [
+    2972,
+    900,
+    4044,
+    2244
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 1,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_tr_002",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_tr_002.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_tr_002.json",
+   "image_size": [
+    1072,
+    1344
+   ],
+   "native_xyxy": [
+    2972,
+    1800,
+    4044,
+    3144
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 1,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_tr_003",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_tr_003.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_tr_003.json",
+   "image_size": [
+    1332,
+    1344
+   ],
+   "native_xyxy": [
+    10812,
+    1800,
+    12144,
+    3144
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_tr_004",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_tr_004.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_tr_004.json",
+   "image_size": [
+    1344,
+    1232
+   ],
+   "native_xyxy": [
+    1800,
+    2812,
+    3144,
+    4044
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 1,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_tr_005",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_tr_005.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_tr_005.json",
+   "image_size": [
+    1344,
+    1232
+   ],
+   "native_xyxy": [
+    2700,
+    2812,
+    4044,
+    4044
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 1,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_tr_006",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_tr_006.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_tr_006.json",
+   "image_size": [
+    1344,
+    1344
+   ],
+   "native_xyxy": [
+    1800,
+    3600,
+    3144,
+    4944
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_tr_007",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_tr_007.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_tr_007.json",
+   "image_size": [
+    1344,
+    1344
+   ],
+   "native_xyxy": [
+    2700,
+    3600,
+    4044,
+    4944
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 1,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_tr_008",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_tr_008.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_tr_008.json",
+   "image_size": [
+    1344,
+    1344
+   ],
+   "native_xyxy": [
+    7200,
+    3600,
+    8544,
+    4944
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_tr_009",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_tr_009.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_tr_009.json",
+   "image_size": [
+    1344,
+    1344
+   ],
+   "native_xyxy": [
+    9000,
+    3600,
+    10344,
+    4944
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_tr_010",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_tr_010.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_tr_010.json",
+   "image_size": [
+    1344,
+    968
+   ],
+   "native_xyxy": [
+    2700,
+    4500,
+    4044,
+    5468
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 1,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_tr_011",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_tr_011.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_tr_011.json",
+   "image_size": [
+    1344,
+    1344
+   ],
+   "native_xyxy": [
+    7200,
+    4500,
+    8544,
+    5844
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_tr_012",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_tr_012.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_tr_012.json",
+   "image_size": [
+    1344,
+    1142
+   ],
+   "native_xyxy": [
+    9000,
+    4500,
+    10344,
+    5642
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_tr_013",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_tr_013.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_tr_013.json",
+   "image_size": [
+    1344,
+    1344
+   ],
+   "native_xyxy": [
+    7200,
+    5400,
+    8544,
+    6744
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_tr_014",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_tr_014.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_tr_014.json",
+   "image_size": [
+    1344,
+    1344
+   ],
+   "native_xyxy": [
+    8100,
+    5400,
+    9444,
+    6744
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_tr_015",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_tr_015.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_tr_015.json",
+   "image_size": [
+    1072,
+    1344
+   ],
+   "native_xyxy": [
+    4772,
+    6300,
+    5844,
+    7644
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_tr_016",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_tr_016.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_tr_016.json",
+   "image_size": [
+    1344,
+    1344
+   ],
+   "native_xyxy": [
+    5400,
+    6300,
+    6744,
+    7644
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_tr_017",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_tr_017.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_tr_017.json",
+   "image_size": [
+    1344,
+    1344
+   ],
+   "native_xyxy": [
+    6300,
+    6300,
+    7644,
+    7644
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_tr_018_opamp",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_tr_018_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_tr_018_opamp.json",
+   "image_size": [
+    1344,
+    1344
+   ],
+   "native_xyxy": [
+    7359,
+    6300,
+    8703,
+    7644
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_tr_019_opamp",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_tr_019_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_tr_019_opamp.json",
+   "image_size": [
+    1344,
+    1344
+   ],
+   "native_xyxy": [
+    7722,
+    6300,
+    9066,
+    7644
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_tr_020",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_tr_020.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_tr_020.json",
+   "image_size": [
+    1344,
+    1344
+   ],
+   "native_xyxy": [
+    9000,
+    6300,
+    10344,
+    7644
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_tr_021_opamp",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_tr_021_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_tr_021_opamp.json",
+   "image_size": [
+    1344,
+    1344
+   ],
+   "native_xyxy": [
+    7359,
+    6773,
+    8703,
+    8117
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_tr_022_opamp",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_tr_022_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_tr_022_opamp.json",
+   "image_size": [
+    1344,
+    1344
+   ],
+   "native_xyxy": [
+    7722,
+    6773,
+    9066,
+    8117
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_tr_023",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_tr_023.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_tr_023.json",
+   "image_size": [
+    1344,
+    1344
+   ],
+   "native_xyxy": [
+    5400,
+    7200,
+    6744,
+    8544
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_tr_024",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_tr_024.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_tr_024.json",
+   "image_size": [
+    1344,
+    1344
+   ],
+   "native_xyxy": [
+    6300,
+    7200,
+    7644,
+    8544
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_tr_025",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_tr_025.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_tr_025.json",
+   "image_size": [
+    1344,
+    1344
+   ],
+   "native_xyxy": [
+    9000,
+    7200,
+    10344,
+    8544
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_tr_026",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_tr_026.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_tr_026.json",
+   "image_size": [
+    1344,
+    1344
+   ],
+   "native_xyxy": [
+    5400,
+    8100,
+    6744,
+    9444
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_tr_027",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_tr_027.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_tr_027.json",
+   "image_size": [
+    1344,
+    1344
+   ],
+   "native_xyxy": [
+    6300,
+    8100,
+    7644,
+    9444
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_tr_028",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_tr_028.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_tr_028.json",
+   "image_size": [
+    1344,
+    1344
+   ],
+   "native_xyxy": [
+    7200,
+    8100,
+    8544,
+    9444
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_val_001_xtal",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_val_001_xtal.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_val_001_xtal.json",
+   "image_size": [
+    1344,
+    1344
+   ],
+   "native_xyxy": [
+    4500,
+    900,
+    5844,
+    2244
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 1,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_val_002",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_val_002.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_val_002.json",
+   "image_size": [
+    1344,
+    1292
+   ],
+   "native_xyxy": [
+    4500,
+    1800,
+    5844,
+    3092
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 1,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_val_003",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_val_003.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_val_003.json",
+   "image_size": [
+    1344,
+    1292
+   ],
+   "native_xyxy": [
+    5400,
+    1800,
+    6744,
+    3092
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_val_004_ic",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_val_004_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_val_004_ic.json",
+   "image_size": [
+    1344,
+    1344
+   ],
+   "native_xyxy": [
+    10887,
+    3600,
+    12231,
+    4944
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_val_005_ic",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_val_005_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_val_005_ic.json",
+   "image_size": [
+    1344,
+    1344
+   ],
+   "native_xyxy": [
+    11700,
+    3600,
+    13044,
+    4944
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_val_006_ic",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_val_006_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_val_006_ic.json",
+   "image_size": [
+    1344,
+    1344
+   ],
+   "native_xyxy": [
+    11836,
+    3600,
+    13180,
+    4944
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_val_007_xtal",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_val_007_xtal.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_val_007_xtal.json",
+   "image_size": [
+    1268,
+    1090
+   ],
+   "native_xyxy": [
+    4500,
+    3854,
+    5768,
+    4944
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_val_008_opamp",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_val_008_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_val_008_opamp.json",
+   "image_size": [
+    1344,
+    1344
+   ],
+   "native_xyxy": [
+    2700,
+    7602,
+    4044,
+    8946
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "toshiba_sa725_val_009_opamp",
+   "brand": "toshiba",
+   "schematic_id": "toshiba_sa725",
+   "bench_source": "full_sheet",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_val_009_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/toshiba_sa725_val_009_opamp.json",
+   "image_size": [
+    1344,
+    1344
+   ],
+   "native_xyxy": [
+    2700,
+    7925,
+    4044,
+    9269
+   ],
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr600_tr_040",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr600",
+   "bench_source": "train",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr600_tr_040.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr600_tr_040.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    7416,
+    5562,
+    8800,
+    6946
+   ],
+   "source_schematic": "schematics/yamaha_cr600.png",
+   "n_transistors": 8,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr600_tr_048",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr600",
+   "bench_source": "train",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr600_tr_048.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr600_tr_048.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    7416,
+    6489,
+    8800,
+    7873
+   ],
+   "source_schematic": "schematics/yamaha_cr600.png",
+   "n_transistors": 8,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr600_val_001_ic",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr600",
+   "bench_source": "val",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/yamaha_cr600_val_001_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr600_val_001_ic.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    7416,
+    1094,
+    8800,
+    2479
+   ],
+   "source_schematic": "schematics/yamaha_cr600.png",
+   "n_transistors": 1,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr600_val_002_opamp",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr600",
+   "bench_source": "val",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/yamaha_cr600_val_002_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr600_val_002_opamp.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    5562,
+    1220,
+    6946,
+    2605
+   ],
+   "source_schematic": "schematics/yamaha_cr600.png",
+   "n_transistors": 1,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr600_val_003_opamp",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr600",
+   "bench_source": "val",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/yamaha_cr600_val_003_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr600_val_003_opamp.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    5562,
+    1854,
+    6946,
+    3238
+   ],
+   "source_schematic": "schematics/yamaha_cr600.png",
+   "n_transistors": 5,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr600_val_004",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr600",
+   "bench_source": "check_set",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/yamaha_cr600_val_004.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr600_val_004.json",
+   "image_size": [
+    982,
+    1024
+   ],
+   "native_xyxy": [
+    6489,
+    1854,
+    7817,
+    3238
+   ],
+   "source_schematic": "schematics/yamaha_cr600.png",
+   "n_transistors": 5,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr600_val_005_ic",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr600",
+   "bench_source": "check_set",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/yamaha_cr600_val_005_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr600_val_005_ic.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    7416,
+    1854,
+    8800,
+    3238
+   ],
+   "source_schematic": "schematics/yamaha_cr600.png",
+   "n_transistors": 5,
+   "adjudicated": true
+  },
+  {
+   "tile_id": "yamaha_cr600_val_006",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr600",
+   "bench_source": "check_set",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/yamaha_cr600_val_006.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr600_val_006.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    5562,
+    2781,
+    6946,
+    4165
+   ],
+   "source_schematic": "schematics/yamaha_cr600.png",
+   "n_transistors": 6,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_001",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_001.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_001.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    686,
+    1372,
+    1710,
+    2396
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_002",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_002.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_002.json",
+   "image_size": [
+    684,
+    1024
+   ],
+   "native_xyxy": [
+    8572,
+    1372,
+    9256,
+    2396
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 1,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_003",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_003.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_003.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    8918,
+    1372,
+    9942,
+    2396
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 1,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_004",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_004.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_004.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    0,
+    2058,
+    1024,
+    3082
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_005",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_005.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_005.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    686,
+    2058,
+    1710,
+    3082
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_006",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_006.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_006.json",
+   "image_size": [
+    756,
+    1024
+   ],
+   "native_xyxy": [
+    6442,
+    2058,
+    7198,
+    3082
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 1,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_007",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_007.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_007.json",
+   "image_size": [
+    684,
+    1024
+   ],
+   "native_xyxy": [
+    8572,
+    2058,
+    9256,
+    3082
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 2,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_008",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_008.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_008.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    8918,
+    2058,
+    9942,
+    3082
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 2,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_009_opamp",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_009_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_009_opamp.json",
+   "image_size": [
+    792,
+    1024
+   ],
+   "native_xyxy": [
+    3875,
+    2744,
+    4667,
+    3768
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 3,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_010",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_010.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_010.json",
+   "image_size": [
+    1024,
+    776
+   ],
+   "native_xyxy": [
+    6860,
+    2992,
+    7884,
+    3768
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_011",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_011.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_011.json",
+   "image_size": [
+    1024,
+    776
+   ],
+   "native_xyxy": [
+    7546,
+    2992,
+    8570,
+    3768
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_012",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_012.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_012.json",
+   "image_size": [
+    1024,
+    776
+   ],
+   "native_xyxy": [
+    8232,
+    2992,
+    9256,
+    3768
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 1,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_013",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_013.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_013.json",
+   "image_size": [
+    963,
+    1024
+   ],
+   "native_xyxy": [
+    1372,
+    3430,
+    2335,
+    4454
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_014_ic",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_014_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_014_ic.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    2058,
+    3430,
+    3082,
+    4454
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_015_ic",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_015_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_015_ic.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    2224,
+    3430,
+    3248,
+    4454
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_016",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_016.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_016.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    3430,
+    3430,
+    4454,
+    4454
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_017",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_017.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_017.json",
+   "image_size": [
+    792,
+    1024
+   ],
+   "native_xyxy": [
+    4116,
+    3430,
+    4908,
+    4454
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_018",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_018.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_018.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    7546,
+    3430,
+    8570,
+    4454
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 1,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_019",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_019.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_019.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    8232,
+    3430,
+    9256,
+    4454
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 1,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_020",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_020.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_020.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    8918,
+    3430,
+    9942,
+    4454
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_021",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_021.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_021.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    1372,
+    4116,
+    2396,
+    5140
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_022",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_022.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_022.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    2058,
+    4116,
+    3082,
+    5140
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_023",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_023.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_023.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    2744,
+    4116,
+    3768,
+    5140
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_024",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_024.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_024.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    686,
+    4802,
+    1710,
+    5826
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 3,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_025",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_025.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_025.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    1372,
+    4802,
+    2396,
+    5826
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 2,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_026",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_026.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_026.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    4116,
+    4802,
+    5140,
+    5826
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 3,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_027",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_027.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_027.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    4802,
+    4802,
+    5826,
+    5826
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 3,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_028",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_028.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_028.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    5488,
+    4802,
+    6512,
+    5826
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_029",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_029.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_029.json",
+   "image_size": [
+    860,
+    1024
+   ],
+   "native_xyxy": [
+    5652,
+    5488,
+    6512,
+    6512
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_030",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_030.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_030.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    6174,
+    6174,
+    7198,
+    7198
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 2,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_031",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_031.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_031.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    8918,
+    6174,
+    9942,
+    7198
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_032",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_032.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_032.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    9604,
+    6174,
+    10628,
+    7198
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_033",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_033.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_033.json",
+   "image_size": [
+    1024,
+    868
+   ],
+   "native_xyxy": [
+    6174,
+    6860,
+    7198,
+    7728
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 3,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_034",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_034.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_034.json",
+   "image_size": [
+    1024,
+    868
+   ],
+   "native_xyxy": [
+    6860,
+    6860,
+    7884,
+    7728
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 4,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_035",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_035.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_035.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    8918,
+    6860,
+    9942,
+    7884
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_036",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_036.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_036.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    9604,
+    6860,
+    10628,
+    7884
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_037",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_037.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_037.json",
+   "image_size": [
+    1024,
+    912
+   ],
+   "native_xyxy": [
+    5488,
+    6972,
+    6512,
+    7884
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_038",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_038.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_038.json",
+   "image_size": [
+    834,
+    1024
+   ],
+   "native_xyxy": [
+    6174,
+    7546,
+    7008,
+    8570
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_039",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_039.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_039.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    3430,
+    8232,
+    4454,
+    9256
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_040",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_040.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_040.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    4116,
+    8232,
+    5140,
+    9256
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_041",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_041.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_041.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    4802,
+    8232,
+    5826,
+    9256
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_042_ic",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_042_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_042_ic.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    2330,
+    8918,
+    3354,
+    9942
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_043_ic",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_043_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_043_ic.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    2744,
+    8918,
+    3768,
+    9942
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_044_ic",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_044_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_044_ic.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    2330,
+    9176,
+    3354,
+    10200
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_tr_045_ic",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_tr_045_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_tr_045_ic.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    2744,
+    9176,
+    3768,
+    10200
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_val_001_opamp",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_val_001_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_val_001_opamp.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    2106,
+    1372,
+    3130,
+    2396
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 1,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_val_002_opamp",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_val_002_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_val_002_opamp.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    2720,
+    1372,
+    3744,
+    2396
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 1,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_val_003",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_val_003.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_val_003.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    3430,
+    1372,
+    4454,
+    2396
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 4,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_val_004_ic",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_val_004_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_val_004_ic.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    4116,
+    1372,
+    5140,
+    2396
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 2,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_val_005_opamp",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_val_005_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_val_005_opamp.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    2106,
+    1878,
+    3130,
+    2902
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 1,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_val_006_opamp",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_val_006_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_val_006_opamp.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    2720,
+    1878,
+    3744,
+    2902
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 1,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_val_007_opamp",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_val_007_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_val_007_opamp.json",
+   "image_size": [
+    1024,
+    956
+   ],
+   "native_xyxy": [
+    6989,
+    4802,
+    8013,
+    5758
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_val_008_opamp",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_val_008_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_val_008_opamp.json",
+   "image_size": [
+    1313,
+    956
+   ],
+   "native_xyxy": [
+    7374,
+    4802,
+    8687,
+    5758
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr620_val_009_opamp",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr620",
+   "bench_source": "full_sheet",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_val_009_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr620_val_009_opamp.json",
+   "image_size": [
+    1024,
+    956
+   ],
+   "native_xyxy": [
+    8028,
+    4802,
+    9052,
+    5758
+   ],
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "n_transistors": 0,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr800_tr_005",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr800",
+   "bench_source": "train",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr800_tr_005.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr800_tr_005.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    9646,
+    1071,
+    11247,
+    2672
+   ],
+   "source_schematic": "schematics/yamaha_cr800.png",
+   "n_transistors": 6,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr800_tr_015",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr800",
+   "bench_source": "train",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr800_tr_015.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr800_tr_015.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    10718,
+    2143,
+    12319,
+    3744
+   ],
+   "source_schematic": "schematics/yamaha_cr800.png",
+   "n_transistors": 7,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr800_val_001_opamp",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr800",
+   "bench_source": "val",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/yamaha_cr800_val_001_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr800_val_001_opamp.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    5685,
+    1071,
+    7286,
+    2672
+   ],
+   "source_schematic": "schematics/yamaha_cr800.png",
+   "n_transistors": 1,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr800_val_003_opamp",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr800",
+   "bench_source": "check_set",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/yamaha_cr800_val_003_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr800_val_003_opamp.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    5685,
+    1703,
+    7286,
+    3304
+   ],
+   "source_schematic": "schematics/yamaha_cr800.png",
+   "n_transistors": 3,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr800_val_004_opamp",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr800",
+   "bench_source": "val",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/yamaha_cr800_val_004_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr800_val_004_opamp.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    6031,
+    1703,
+    7632,
+    3304
+   ],
+   "source_schematic": "schematics/yamaha_cr800.png",
+   "n_transistors": 2,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr800_val_005_ic",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr800",
+   "bench_source": "val",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/yamaha_cr800_val_005_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr800_val_005_ic.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    1932,
+    4403,
+    3533,
+    6004
+   ],
+   "source_schematic": "schematics/yamaha_cr800.png",
+   "n_transistors": 3,
+   "adjudicated": true
+  },
+  {
+   "tile_id": "yamaha_cr800_val_006_ic",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr800",
+   "bench_source": "val",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/yamaha_cr800_val_006_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr800_val_006_ic.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "native_xyxy": [
+    2143,
+    4403,
+    3744,
+    6004
+   ],
+   "source_schematic": "schematics/yamaha_cr800.png",
+   "n_transistors": 3,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr1020_tr_008",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr1020",
+   "bench_source": "train",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr1020_tr_008.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr1020_tr_008.json",
+   "image_size": [
+    1088,
+    1088
+   ],
+   "native_xyxy": [
+    15905,
+    2650,
+    17884,
+    4630
+   ],
+   "source_schematic": "schematics/yamaha_cr1020.png",
+   "n_transistors": 7,
+   "adjudicated": true
+  },
+  {
+   "tile_id": "yamaha_cr1020_tr_060_ic",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr1020",
+   "bench_source": "train",
+   "split": "train",
+   "image_path": "training/sources/tiles/images/yamaha_cr1020_tr_060_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr1020_tr_060_ic.json",
+   "image_size": [
+    1680,
+    1088
+   ],
+   "native_xyxy": [
+    15789,
+    11081,
+    18844,
+    13060
+   ],
+   "source_schematic": "schematics/yamaha_cr1020.png",
+   "n_transistors": 9,
+   "adjudicated": true
+  },
+  {
+   "tile_id": "yamaha_cr1020_val_002_ic",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr1020",
+   "bench_source": "check_set",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/yamaha_cr1020_val_002_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr1020_val_002_ic.json",
+   "image_size": [
+    1218,
+    1385
+   ],
+   "native_xyxy": [
+    6627,
+    3976,
+    8842,
+    6495
+   ],
+   "source_schematic": "schematics/yamaha_cr1020.png",
+   "n_transistors": 2,
+   "adjudicated": true
+  },
+  {
+   "tile_id": "yamaha_cr1020_val_003_opamp",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr1020",
+   "bench_source": "val",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/yamaha_cr1020_val_003_opamp.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr1020_val_003_opamp.json",
+   "image_size": [
+    1088,
+    919
+   ],
+   "native_xyxy": [
+    7863,
+    3976,
+    9842,
+    5648
+   ],
+   "source_schematic": "schematics/yamaha_cr1020.png",
+   "n_transistors": 1,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr1020_val_004_ic",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr1020",
+   "bench_source": "val",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/yamaha_cr1020_val_004_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr1020_val_004_ic.json",
+   "image_size": [
+    1218,
+    1088
+   ],
+   "native_xyxy": [
+    6627,
+    5301,
+    8842,
+    7280
+   ],
+   "source_schematic": "schematics/yamaha_cr1020.png",
+   "n_transistors": 3,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr1020_val_005_ic",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr1020",
+   "bench_source": "val",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/yamaha_cr1020_val_005_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr1020_val_005_ic.json",
+   "image_size": [
+    1800,
+    1088
+   ],
+   "native_xyxy": [
+    6658,
+    5301,
+    9931,
+    7280
+   ],
+   "source_schematic": "schematics/yamaha_cr1020.png",
+   "n_transistors": 5,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr1020_val_006_ic",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr1020",
+   "bench_source": "val",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/yamaha_cr1020_val_006_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr1020_val_006_ic.json",
+   "image_size": [
+    1744,
+    1088
+   ],
+   "native_xyxy": [
+    9278,
+    6629,
+    12450,
+    8608
+   ],
+   "source_schematic": "schematics/yamaha_cr1020.png",
+   "n_transistors": 6,
+   "adjudicated": true
+  },
+  {
+   "tile_id": "yamaha_cr1020_val_007_ic",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr1020",
+   "bench_source": "val",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/yamaha_cr1020_val_007_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr1020_val_007_ic.json",
+   "image_size": [
+    1404,
+    1088
+   ],
+   "native_xyxy": [
+    10029,
+    6629,
+    12582,
+    8608
+   ],
+   "source_schematic": "schematics/yamaha_cr1020.png",
+   "n_transistors": 4,
+   "adjudicated": true
+  },
+  {
+   "tile_id": "yamaha_cr1020_val_008_ic",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr1020",
+   "bench_source": "val",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/yamaha_cr1020_val_008_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr1020_val_008_ic.json",
+   "image_size": [
+    1561,
+    1088
+   ],
+   "native_xyxy": [
+    9610,
+    7560,
+    12450,
+    9539
+   ],
+   "source_schematic": "schematics/yamaha_cr1020.png",
+   "n_transistors": 2,
+   "adjudicated": false
+  },
+  {
+   "tile_id": "yamaha_cr1020_val_009_ic",
+   "brand": "yamaha",
+   "schematic_id": "yamaha_cr1020",
+   "bench_source": "val",
+   "split": "val",
+   "image_path": "training/sources/tiles/images/yamaha_cr1020_val_009_ic.png",
+   "gt_path": "training/benchmarks/transistors/gt/yamaha_cr1020_val_009_ic.json",
+   "image_size": [
+    1404,
+    1088
+   ],
+   "native_xyxy": [
+    10029,
+    7560,
+    12582,
+    9539
+   ],
+   "source_schematic": "schematics/yamaha_cr1020.png",
+   "n_transistors": 1,
+   "adjudicated": false
+  }
+ ]
+}

@@ -632,7 +632,7 @@ def test_dotted_box_isolates_components_but_passes_solid_perpendicular_wire() ->
     _draw_wire(nt, gray, (142, 187), (156, 187), t=3)
     _draw_wire(nt, gray, (164, 203), (178, 203), t=3)
 
-    from training.outline_teacher import detect_dotted_dashed_outlines
+    from training.datagen.synth.outline_teacher import detect_dotted_dashed_outlines
 
     dotted_res = detect_dotted_dashed_outlines(nt, stroke_w=3.0)
     assert len(dotted_res.tracks) >= 1, "Expected vertical dashed track to be detected"

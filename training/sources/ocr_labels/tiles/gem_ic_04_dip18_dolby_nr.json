@@ -1,0 +1,1560 @@
+{
+  "tile_id": "gem_ic_04_dip18_dolby_nr",
+  "brand": "gemini_ic",
+  "split": "train",
+  "stage": "ic_schematic",
+  "notes": "Synthetic multi-pin DIP IC schematic (gem_ic_04_dip18_dolby_nr)",
+  "image_path": "training/sources/synth_ic_tiles/images/gem_ic_04_dip18_dolby_nr.png",
+  "img_w": 1408,
+  "img_h": 768,
+  "model": "gemini-4-neon",
+  "tile_summary": "Clean DIP-18 Dolby NR IC (IC3 NE645B) schematic tile with moderate text density including pin numbers 1-18, resistor/capacitor RefDes, voltage rails, and signal net labels.",
+  "audit_summary": "All 55 Pass-1 detections verified against the clean tile; no missed tokens, misreads, box errors, or false positives found.",
+  "pass1_count": 55,
+  "pass2_added": 0,
+  "pass2_updated": 0,
+  "pass2_removed": 0,
+  "final_count": 55,
+  "boxes": [
+    {
+      "idx": 0,
+      "text": "R12",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        285,
+        25,
+        50,
+        25
+      ],
+      "bbox_xyxy": [
+        285,
+        25,
+        335,
+        50
+      ],
+      "raw_norm_box": [
+        35,
+        204,
+        65,
+        239
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_000.png",
+      "crop_w": 50,
+      "crop_h": 25
+    },
+    {
+      "idx": 1,
+      "text": "+12V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        1293,
+        52,
+        71,
+        25
+      ],
+      "bbox_xyxy": [
+        1293,
+        52,
+        1364,
+        77
+      ],
+      "raw_norm_box": [
+        68,
+        920,
+        98,
+        969
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_001.png",
+      "crop_w": 71,
+      "crop_h": 25
+    },
+    {
+      "idx": 2,
+      "text": "R14",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        966,
+        106,
+        51,
+        25
+      ],
+      "bbox_xyxy": [
+        966,
+        106,
+        1017,
+        131
+      ],
+      "raw_norm_box": [
+        138,
+        687,
+        169,
+        722
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_002.png",
+      "crop_w": 51,
+      "crop_h": 25
+    },
+    {
+      "idx": 3,
+      "text": "R15",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1048,
+        105,
+        51,
+        26
+      ],
+      "bbox_xyxy": [
+        1048,
+        105,
+        1099,
+        131
+      ],
+      "raw_norm_box": [
+        138,
+        745,
+        169,
+        780
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_003.png",
+      "crop_w": 51,
+      "crop_h": 26
+    },
+    {
+      "idx": 4,
+      "text": "R7",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        887,
+        113,
+        37,
+        26
+      ],
+      "bbox_xyxy": [
+        887,
+        113,
+        924,
+        139
+      ],
+      "raw_norm_box": [
+        148,
+        630,
+        179,
+        656
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_004.png",
+      "crop_w": 37,
+      "crop_h": 26
+    },
+    {
+      "idx": 5,
+      "text": "C11",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1196,
+        124,
+        46,
+        27
+      ],
+      "bbox_xyxy": [
+        1196,
+        124,
+        1242,
+        151
+      ],
+      "raw_norm_box": [
+        163,
+        850,
+        195,
+        882
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_005.png",
+      "crop_w": 46,
+      "crop_h": 27
+    },
+    {
+      "idx": 6,
+      "text": "C5",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        181,
+        160,
+        40,
+        26
+      ],
+      "bbox_xyxy": [
+        181,
+        160,
+        221,
+        186
+      ],
+      "raw_norm_box": [
+        210,
+        130,
+        241,
+        157
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_006.png",
+      "crop_w": 40,
+      "crop_h": 26
+    },
+    {
+      "idx": 7,
+      "text": "R13",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        293,
+        168,
+        51,
+        26
+      ],
+      "bbox_xyxy": [
+        293,
+        168,
+        344,
+        194
+      ],
+      "raw_norm_box": [
+        220,
+        209,
+        250,
+        244
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_007.png",
+      "crop_w": 51,
+      "crop_h": 26
+    },
+    {
+      "idx": 8,
+      "text": "REC",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        34,
+        185,
+        60,
+        26
+      ],
+      "bbox_xyxy": [
+        34,
+        185,
+        94,
+        211
+      ],
+      "raw_norm_box": [
+        242,
+        24,
+        273,
+        66
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_008.png",
+      "crop_w": 60,
+      "crop_h": 26
+    },
+    {
+      "idx": 9,
+      "text": "-12V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        1305,
+        191,
+        65,
+        26
+      ],
+      "bbox_xyxy": [
+        1305,
+        191,
+        1370,
+        217
+      ],
+      "raw_norm_box": [
+        250,
+        928,
+        281,
+        973
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_009.png",
+      "crop_w": 65,
+      "crop_h": 26
+    },
+    {
+      "idx": 10,
+      "text": "OUT",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        33,
+        213,
+        63,
+        26
+      ],
+      "bbox_xyxy": [
+        33,
+        213,
+        96,
+        239
+      ],
+      "raw_norm_box": [
+        279,
+        24,
+        310,
+        68
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_010.png",
+      "crop_w": 63,
+      "crop_h": 26
+    },
+    {
+      "idx": 11,
+      "text": "C8",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1084,
+        235,
+        41,
+        27
+      ],
+      "bbox_xyxy": [
+        1084,
+        235,
+        1125,
+        262
+      ],
+      "raw_norm_box": [
+        308,
+        770,
+        339,
+        797
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_011.png",
+      "crop_w": 41,
+      "crop_h": 27
+    },
+    {
+      "idx": 12,
+      "text": "C6",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        205,
+        290,
+        40,
+        26
+      ],
+      "bbox_xyxy": [
+        205,
+        290,
+        245,
+        316
+      ],
+      "raw_norm_box": [
+        379,
+        146,
+        410,
+        173
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_012.png",
+      "crop_w": 40,
+      "crop_h": 26
+    },
+    {
+      "idx": 13,
+      "text": "1",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        386,
+        295,
+        14,
+        30
+      ],
+      "bbox_xyxy": [
+        386,
+        295,
+        400,
+        325
+      ],
+      "raw_norm_box": [
+        386,
+        275,
+        422,
+        285
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_013.png",
+      "crop_w": 14,
+      "crop_h": 30
+    },
+    {
+      "idx": 14,
+      "text": "2",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        463,
+        294,
+        22,
+        31
+      ],
+      "bbox_xyxy": [
+        463,
+        294,
+        485,
+        325
+      ],
+      "raw_norm_box": [
+        386,
+        330,
+        422,
+        345
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_014.png",
+      "crop_w": 22,
+      "crop_h": 31
+    },
+    {
+      "idx": 15,
+      "text": "3",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        542,
+        294,
+        24,
+        32
+      ],
+      "bbox_xyxy": [
+        542,
+        294,
+        566,
+        326
+      ],
+      "raw_norm_box": [
+        386,
+        386,
+        422,
+        401
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_015.png",
+      "crop_w": 24,
+      "crop_h": 32
+    },
+    {
+      "idx": 16,
+      "text": "4",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        621,
+        295,
+        24,
+        30
+      ],
+      "bbox_xyxy": [
+        621,
+        295,
+        645,
+        325
+      ],
+      "raw_norm_box": [
+        386,
+        442,
+        422,
+        457
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_016.png",
+      "crop_w": 24,
+      "crop_h": 30
+    },
+    {
+      "idx": 17,
+      "text": "5",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        701,
+        295,
+        23,
+        31
+      ],
+      "bbox_xyxy": [
+        701,
+        295,
+        724,
+        326
+      ],
+      "raw_norm_box": [
+        386,
+        499,
+        422,
+        514
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_017.png",
+      "crop_w": 23,
+      "crop_h": 31
+    },
+    {
+      "idx": 18,
+      "text": "6",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        781,
+        295,
+        23,
+        31
+      ],
+      "bbox_xyxy": [
+        781,
+        295,
+        804,
+        326
+      ],
+      "raw_norm_box": [
+        386,
+        555,
+        422,
+        570
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_018.png",
+      "crop_w": 23,
+      "crop_h": 31
+    },
+    {
+      "idx": 19,
+      "text": "7",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        861,
+        295,
+        22,
+        31
+      ],
+      "bbox_xyxy": [
+        861,
+        295,
+        883,
+        326
+      ],
+      "raw_norm_box": [
+        386,
+        612,
+        422,
+        627
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_019.png",
+      "crop_w": 22,
+      "crop_h": 31
+    },
+    {
+      "idx": 20,
+      "text": "8",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        939,
+        295,
+        24,
+        31
+      ],
+      "bbox_xyxy": [
+        939,
+        295,
+        963,
+        326
+      ],
+      "raw_norm_box": [
+        386,
+        668,
+        422,
+        683
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_020.png",
+      "crop_w": 24,
+      "crop_h": 31
+    },
+    {
+      "idx": 21,
+      "text": "9",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        1019,
+        295,
+        23,
+        31
+      ],
+      "bbox_xyxy": [
+        1019,
+        295,
+        1042,
+        326
+      ],
+      "raw_norm_box": [
+        386,
+        725,
+        422,
+        740
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_021.png",
+      "crop_w": 23,
+      "crop_h": 31
+    },
+    {
+      "idx": 22,
+      "text": "R15",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1100,
+        300,
+        50,
+        26
+      ],
+      "bbox_xyxy": [
+        1100,
+        300,
+        1150,
+        326
+      ],
+      "raw_norm_box": [
+        392,
+        781,
+        422,
+        816
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_022.png",
+      "crop_w": 50,
+      "crop_h": 26
+    },
+    {
+      "idx": 23,
+      "text": "IC3",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        684,
+        342,
+        58,
+        32
+      ],
+      "bbox_xyxy": [
+        684,
+        342,
+        742,
+        374
+      ],
+      "raw_norm_box": [
+        446,
+        486,
+        484,
+        526
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_023.png",
+      "crop_w": 58,
+      "crop_h": 32
+    },
+    {
+      "idx": 24,
+      "text": "NE645B",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        642,
+        379,
+        141,
+        32
+      ],
+      "bbox_xyxy": [
+        642,
+        379,
+        783,
+        411
+      ],
+      "raw_norm_box": [
+        495,
+        456,
+        533,
+        556
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_024.png",
+      "crop_w": 141,
+      "crop_h": 32
+    },
+    {
+      "idx": 25,
+      "text": "GND",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        1306,
+        370,
+        65,
+        26
+      ],
+      "bbox_xyxy": [
+        1306,
+        370,
+        1371,
+        396
+      ],
+      "raw_norm_box": [
+        484,
+        928,
+        515,
+        973
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_025.png",
+      "crop_w": 65,
+      "crop_h": 26
+    },
+    {
+      "idx": 26,
+      "text": "18",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        374,
+        427,
+        40,
+        31
+      ],
+      "bbox_xyxy": [
+        374,
+        427,
+        414,
+        458
+      ],
+      "raw_norm_box": [
+        559,
+        267,
+        595,
+        294
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_026.png",
+      "crop_w": 40,
+      "crop_h": 31
+    },
+    {
+      "idx": 27,
+      "text": "17",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        455,
+        428,
+        38,
+        30
+      ],
+      "bbox_xyxy": [
+        455,
+        428,
+        493,
+        458
+      ],
+      "raw_norm_box": [
+        559,
+        323,
+        595,
+        351
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_027.png",
+      "crop_w": 38,
+      "crop_h": 30
+    },
+    {
+      "idx": 28,
+      "text": "16",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        533,
+        427,
+        39,
+        31
+      ],
+      "bbox_xyxy": [
+        533,
+        427,
+        572,
+        458
+      ],
+      "raw_norm_box": [
+        559,
+        379,
+        595,
+        406
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_028.png",
+      "crop_w": 39,
+      "crop_h": 31
+    },
+    {
+      "idx": 29,
+      "text": "15",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        613,
+        428,
+        39,
+        31
+      ],
+      "bbox_xyxy": [
+        613,
+        428,
+        652,
+        459
+      ],
+      "raw_norm_box": [
+        559,
+        436,
+        595,
+        463
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_029.png",
+      "crop_w": 39,
+      "crop_h": 31
+    },
+    {
+      "idx": 30,
+      "text": "14",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        692,
+        428,
+        40,
+        30
+      ],
+      "bbox_xyxy": [
+        692,
+        428,
+        732,
+        458
+      ],
+      "raw_norm_box": [
+        559,
+        492,
+        595,
+        519
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_030.png",
+      "crop_w": 40,
+      "crop_h": 30
+    },
+    {
+      "idx": 31,
+      "text": "13",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        772,
+        427,
+        39,
+        32
+      ],
+      "bbox_xyxy": [
+        772,
+        427,
+        811,
+        459
+      ],
+      "raw_norm_box": [
+        559,
+        549,
+        595,
+        576
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_031.png",
+      "crop_w": 39,
+      "crop_h": 32
+    },
+    {
+      "idx": 32,
+      "text": "12",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        852,
+        428,
+        38,
+        30
+      ],
+      "bbox_xyxy": [
+        852,
+        428,
+        890,
+        458
+      ],
+      "raw_norm_box": [
+        559,
+        606,
+        595,
+        633
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_032.png",
+      "crop_w": 38,
+      "crop_h": 30
+    },
+    {
+      "idx": 33,
+      "text": "11",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        933,
+        428,
+        31,
+        31
+      ],
+      "bbox_xyxy": [
+        933,
+        428,
+        964,
+        459
+      ],
+      "raw_norm_box": [
+        559,
+        663,
+        595,
+        686
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_033.png",
+      "crop_w": 31,
+      "crop_h": 31
+    },
+    {
+      "idx": 34,
+      "text": "10",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        1010,
+        428,
+        40,
+        31
+      ],
+      "bbox_xyxy": [
+        1010,
+        428,
+        1050,
+        459
+      ],
+      "raw_norm_box": [
+        559,
+        719,
+        595,
+        746
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_034.png",
+      "crop_w": 40,
+      "crop_h": 31
+    },
+    {
+      "idx": 35,
+      "text": "C4",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1118,
+        469,
+        40,
+        27
+      ],
+      "bbox_xyxy": [
+        1118,
+        469,
+        1158,
+        496
+      ],
+      "raw_norm_box": [
+        613,
+        794,
+        644,
+        822
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_035.png",
+      "crop_w": 40,
+      "crop_h": 27
+    },
+    {
+      "idx": 36,
+      "text": "R14",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        167,
+        482,
+        51,
+        26
+      ],
+      "bbox_xyxy": [
+        167,
+        482,
+        218,
+        508
+      ],
+      "raw_norm_box": [
+        629,
+        119,
+        660,
+        155
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_036.png",
+      "crop_w": 51,
+      "crop_h": 26
+    },
+    {
+      "idx": 37,
+      "text": "PLAY",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        35,
+        507,
+        73,
+        25
+      ],
+      "bbox_xyxy": [
+        35,
+        507,
+        108,
+        532
+      ],
+      "raw_norm_box": [
+        661,
+        25,
+        692,
+        75
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_037.png",
+      "crop_w": 73,
+      "crop_h": 25
+    },
+    {
+      "idx": 38,
+      "text": "IN",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        35,
+        534,
+        29,
+        26
+      ],
+      "bbox_xyxy": [
+        35,
+        534,
+        64,
+        560
+      ],
+      "raw_norm_box": [
+        697,
+        25,
+        728,
+        45
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_038.png",
+      "crop_w": 29,
+      "crop_h": 26
+    },
+    {
+      "idx": 39,
+      "text": "C5",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        292,
+        546,
+        40,
+        27
+      ],
+      "bbox_xyxy": [
+        292,
+        546,
+        332,
+        573
+      ],
+      "raw_norm_box": [
+        714,
+        208,
+        745,
+        235
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_039.png",
+      "crop_w": 40,
+      "crop_h": 27
+    },
+    {
+      "idx": 40,
+      "text": "R12",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        554,
+        539,
+        57,
+        35
+      ],
+      "bbox_xyxy": [
+        554,
+        539,
+        611,
+        574
+      ],
+      "raw_norm_box": [
+        709,
+        398,
+        740,
+        433
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_040.png",
+      "crop_w": 57,
+      "crop_h": 35
+    },
+    {
+      "idx": 41,
+      "text": "C7",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        644,
+        544,
+        40,
+        26
+      ],
+      "bbox_xyxy": [
+        644,
+        544,
+        684,
+        570
+      ],
+      "raw_norm_box": [
+        711,
+        458,
+        742,
+        485
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_041.png",
+      "crop_w": 40,
+      "crop_h": 26
+    },
+    {
+      "idx": 42,
+      "text": "-12V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        1307,
+        553,
+        62,
+        26
+      ],
+      "bbox_xyxy": [
+        1307,
+        553,
+        1369,
+        579
+      ],
+      "raw_norm_box": [
+        721,
+        928,
+        752,
+        973
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_042.png",
+      "crop_w": 62,
+      "crop_h": 26
+    },
+    {
+      "idx": 43,
+      "text": "R13",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        885,
+        579,
+        51,
+        26
+      ],
+      "bbox_xyxy": [
+        885,
+        579,
+        936,
+        605
+      ],
+      "raw_norm_box": [
+        755,
+        629,
+        786,
+        664
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_043.png",
+      "crop_w": 51,
+      "crop_h": 26
+    },
+    {
+      "idx": 44,
+      "text": "R13",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        180,
+        592,
+        51,
+        26
+      ],
+      "bbox_xyxy": [
+        180,
+        592,
+        231,
+        618
+      ],
+      "raw_norm_box": [
+        772,
+        128,
+        803,
+        163
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_044.png",
+      "crop_w": 51,
+      "crop_h": 26
+    },
+    {
+      "idx": 45,
+      "text": "C6",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        325,
+        589,
+        40,
+        26
+      ],
+      "bbox_xyxy": [
+        325,
+        589,
+        365,
+        615
+      ],
+      "raw_norm_box": [
+        770,
+        232,
+        801,
+        259
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_045.png",
+      "crop_w": 40,
+      "crop_h": 26
+    },
+    {
+      "idx": 46,
+      "text": "R16",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        733,
+        586,
+        51,
+        26
+      ],
+      "bbox_xyxy": [
+        733,
+        586,
+        784,
+        612
+      ],
+      "raw_norm_box": [
+        764,
+        521,
+        795,
+        557
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_046.png",
+      "crop_w": 51,
+      "crop_h": 26
+    },
+    {
+      "idx": 47,
+      "text": "C11",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1060,
+        602,
+        45,
+        27
+      ],
+      "bbox_xyxy": [
+        1060,
+        602,
+        1105,
+        629
+      ],
+      "raw_norm_box": [
+        786,
+        754,
+        817,
+        785
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_047.png",
+      "crop_w": 45,
+      "crop_h": 27
+    },
+    {
+      "idx": 48,
+      "text": "R12",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1205,
+        608,
+        51,
+        25
+      ],
+      "bbox_xyxy": [
+        1205,
+        608,
+        1256,
+        633
+      ],
+      "raw_norm_box": [
+        793,
+        856,
+        824,
+        891
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_048.png",
+      "crop_w": 51,
+      "crop_h": 25
+    },
+    {
+      "idx": 49,
+      "text": "GND",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        301,
+        644,
+        64,
+        25
+      ],
+      "bbox_xyxy": [
+        301,
+        644,
+        365,
+        669
+      ],
+      "raw_norm_box": [
+        840,
+        214,
+        871,
+        259
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_049.png",
+      "crop_w": 64,
+      "crop_h": 25
+    },
+    {
+      "idx": 50,
+      "text": "+12V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        516,
+        692,
+        72,
+        25
+      ],
+      "bbox_xyxy": [
+        516,
+        692,
+        588,
+        717
+      ],
+      "raw_norm_box": [
+        902,
+        368,
+        933,
+        417
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_050.png",
+      "crop_w": 72,
+      "crop_h": 25
+    },
+    {
+      "idx": 51,
+      "text": "PLAY",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        600,
+        692,
+        72,
+        25
+      ],
+      "bbox_xyxy": [
+        600,
+        692,
+        672,
+        717
+      ],
+      "raw_norm_box": [
+        902,
+        426,
+        933,
+        477
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_051.png",
+      "crop_w": 72,
+      "crop_h": 25
+    },
+    {
+      "idx": 52,
+      "text": "N.F.",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        768,
+        692,
+        52,
+        26
+      ],
+      "bbox_xyxy": [
+        768,
+        692,
+        820,
+        718
+      ],
+      "raw_norm_box": [
+        902,
+        546,
+        933,
+        581
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_052.png",
+      "crop_w": 52,
+      "crop_h": 26
+    },
+    {
+      "idx": 53,
+      "text": "BIAS",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        841,
+        692,
+        67,
+        26
+      ],
+      "bbox_xyxy": [
+        841,
+        692,
+        908,
+        718
+      ],
+      "raw_norm_box": [
+        902,
+        598,
+        933,
+        645
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_053.png",
+      "crop_w": 67,
+      "crop_h": 26
+    },
+    {
+      "idx": 54,
+      "text": "-12V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        921,
+        693,
+        62,
+        25
+      ],
+      "bbox_xyxy": [
+        921,
+        693,
+        983,
+        718
+      ],
+      "raw_norm_box": [
+        902,
+        654,
+        933,
+        699
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/gem_ic_04_dip18_dolby_nr_054.png",
+      "crop_w": 62,
+      "crop_h": 25
+    }
+  ]
+}

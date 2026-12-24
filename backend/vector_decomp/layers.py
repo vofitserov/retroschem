@@ -1398,7 +1398,7 @@ def refine_dotted_outlines_post_components(
     Builds an exclusion mask from Layer 3 detected component bodies (excluding
     `ext_port` terminal posts), ground symbols, and Layer 2 confirmed OCR text
     tokens, runs the supplied `detect_fn(..., exclude_mask=...)` (e.g. the offline
-    teacher `training.outline_teacher.detect_dotted_dashed_outlines`), protects
+    teacher `training.datagen.synth.outline_teacher.detect_dotted_dashed_outlines`), protects
     perpendicular solid crossing wires, and heals solid wire intersections.
     When `detect_fn` is `None`, returns an empty mask (runtime production uses
     the 6-channel neural `wire_field` path).

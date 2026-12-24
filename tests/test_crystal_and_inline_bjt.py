@@ -41,7 +41,7 @@ from backend.vintage_library import (
 )
 
 TOSHIBA_PATH = Path(__file__).resolve().parent.parent / "schematics" / "toshiba_sa725.jpg"
-VAL_XTAL_001 = Path(__file__).resolve().parent.parent / "training" / "tiles_1000" / "images" / "toshiba_sa725_val_001_xtal.png"
+VAL_XTAL_001 = Path(__file__).resolve().parent.parent / "training" / "sources" / "tiles" / "images" / "toshiba_sa725_val_001_xtal.png"
 
 
 def _side_of(dx: float, dy: float) -> str:

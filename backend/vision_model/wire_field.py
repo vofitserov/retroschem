@@ -61,7 +61,7 @@ DEFAULT_WIRE_FIELD_WEIGHTS: Path = (
 WIRE_FIELD_WEIGHTS_ENV: str = "RETROSCHEM_WIRE_FIELD_WEIGHTS"
 NEURAL_OUTLINES_ENV: str = "RETROSCHEM_NEURAL_OUTLINES"
 
-# Component types excluded from `comp_body_mask` (strictly matching `synth_dataset.py` & Stage 1)
+# Component types excluded from `comp_body_mask` (strictly matching `training/datagen/synth/synth_circuits.py` & Stage 1)
 COMP_BODY_EXCLUDED_TYPES: frozenset[str] = frozenset(
     {"gnd", "junction", "crossing", "ext_port", "ic_pin", "cap_plus"}
 )

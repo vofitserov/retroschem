@@ -1,0 +1,329 @@
+{
+  "tile_id": "toshiba_tr_h15_am_t103_left",
+  "brand": "toshiba",
+  "split": "train",
+  "stage": "am_if",
+  "is_non_circuit": false,
+  "notes": "AM-IF T103 transformer, D101 1S1555, R116/R117, C123..C125",
+  "image_path": "training/multi_brand_tiles/images/toshiba_tr_h15_am_t103_left.png",
+  "img_w": 1620,
+  "img_h": 1360,
+  "model": "gemini-4-neon",
+  "tile_summary": "Low-density schematic tile showing the AM-IF transformer T103, diode D101 (1S1555), resistors R116 and R117, capacitor C117, and two red-boxed voltage callouts.",
+  "audit_summary": "Updated category of #10 ('820' under R117) from 'number' to 'value'. All other readable tokens in the tile are accurately detected and tightly boxed; ignored cut-off border fragments at the top ('0.047') and right edge ('R11...', '47...').",
+  "pass1_count": 11,
+  "pass2_added": 0,
+  "pass2_updated": 1,
+  "pass2_removed": 0,
+  "final_count": 11,
+  "boxes": [
+    {
+      "idx": 0,
+      "text": "D101",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1018,
+        80,
+        115,
+        68
+      ],
+      "bbox_xyxy": [
+        1018,
+        80,
+        1133,
+        148
+      ],
+      "raw_norm_box": [
+        60,
+        628,
+        107,
+        700
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h15_am_t103_left_000.png",
+      "crop_w": 115,
+      "crop_h": 68
+    },
+    {
+      "idx": 1,
+      "text": "0.7V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        1416,
+        133,
+        139,
+        74
+      ],
+      "bbox_xyxy": [
+        1416,
+        133,
+        1555,
+        207
+      ],
+      "raw_norm_box": [
+        102,
+        878,
+        148,
+        956
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h15_am_t103_left_001.png",
+      "crop_w": 139,
+      "crop_h": 74
+    },
+    {
+      "idx": 2,
+      "text": "1S1555",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        882,
+        166,
+        271,
+        96
+      ],
+      "bbox_xyxy": [
+        882,
+        166,
+        1153,
+        262
+      ],
+      "raw_norm_box": [
+        123,
+        544,
+        192,
+        712
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h15_am_t103_left_002.png",
+      "crop_w": 271,
+      "crop_h": 96
+    },
+    {
+      "idx": 3,
+      "text": "R116",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1283,
+        164,
+        124,
+        62
+      ],
+      "bbox_xyxy": [
+        1283,
+        164,
+        1407,
+        226
+      ],
+      "raw_norm_box": [
+        121,
+        792,
+        166,
+        868
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h15_am_t103_left_003.png",
+      "crop_w": 124,
+      "crop_h": 62
+    },
+    {
+      "idx": 4,
+      "text": "150K",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        1292,
+        296,
+        133,
+        63
+      ],
+      "bbox_xyxy": [
+        1292,
+        296,
+        1425,
+        359
+      ],
+      "raw_norm_box": [
+        217,
+        796,
+        263,
+        880
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h15_am_t103_left_004.png",
+      "crop_w": 133,
+      "crop_h": 63
+    },
+    {
+      "idx": 5,
+      "text": "T103",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        748,
+        359,
+        137,
+        61
+      ],
+      "bbox_xyxy": [
+        748,
+        359,
+        885,
+        420
+      ],
+      "raw_norm_box": [
+        263,
+        461,
+        308,
+        546
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h15_am_t103_left_005.png",
+      "crop_w": 137,
+      "crop_h": 61
+    },
+    {
+      "idx": 6,
+      "text": "3V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        1535,
+        508,
+        85,
+        68
+      ],
+      "bbox_xyxy": [
+        1535,
+        508,
+        1620,
+        576
+      ],
+      "raw_norm_box": [
+        374,
+        951,
+        419,
+        998
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h15_am_t103_left_006.png",
+      "crop_w": 85,
+      "crop_h": 68
+    },
+    {
+      "idx": 7,
+      "text": "C117",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1,
+        758,
+        128,
+        61
+      ],
+      "bbox_xyxy": [
+        1,
+        758,
+        129,
+        819
+      ],
+      "raw_norm_box": [
+        558,
+        3,
+        602,
+        77
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h15_am_t103_left_007.png",
+      "crop_w": 128,
+      "crop_h": 61
+    },
+    {
+      "idx": 8,
+      "text": "R117",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        529,
+        841,
+        129,
+        61
+      ],
+      "bbox_xyxy": [
+        529,
+        841,
+        658,
+        902
+      ],
+      "raw_norm_box": [
+        618,
+        327,
+        662,
+        404
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h15_am_t103_left_008.png",
+      "crop_w": 129,
+      "crop_h": 61
+    },
+    {
+      "idx": 9,
+      "text": "2PUJ",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        5,
+        844,
+        143,
+        62
+      ],
+      "bbox_xyxy": [
+        5,
+        844,
+        148,
+        906
+      ],
+      "raw_norm_box": [
+        621,
+        5,
+        665,
+        91
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h15_am_t103_left_009.png",
+      "crop_w": 143,
+      "crop_h": 62
+    },
+    {
+      "idx": 10,
+      "text": "820",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        537,
+        908,
+        112,
+        63
+      ],
+      "bbox_xyxy": [
+        537,
+        908,
+        649,
+        971
+      ],
+      "raw_norm_box": [
+        668,
+        332,
+        714,
+        400
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h15_am_t103_left_010.png",
+      "crop_w": 112,
+      "crop_h": 63
+    }
+  ]
+}

@@ -25,7 +25,7 @@ from typing import Any, Dict, List, Tuple
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-TILES_MANIFEST = REPO / "training/tiles_1000/manifest.json"
+TILES_MANIFEST = REPO / "training/sources/tiles/manifest.json"
 FULL_SHEETS = ["schematics/toshiba_sa725.jpg", "schematics/yamaha_cr620.jpg"]
 GOLDEN_KEYS = (
     "composite_score",
@@ -46,7 +46,7 @@ LOWER_IS_BETTER = {"hard_negative_fps", "auto_number_violations", "false_junctio
 
 # Untracked (gitignored) data the gate needs; symlinked from RETROSCHEM_DATA_ROOT when the
 # gate runs inside a separate git worktree / workspace copy.
-_UNTRACKED_DATA = ["training/tiles_1000/images", "training/multi_brand_tiles/images"]
+_UNTRACKED_DATA = ["training/sources/tiles/images", "training/multi_brand_tiles/images"]
 
 
 def _ensure_data() -> None:

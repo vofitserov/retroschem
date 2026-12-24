@@ -599,7 +599,7 @@ def test_frontend_symbols_js_crystal_2pin_and_3pin():
 # ---------------------------------------------------------------------------
 
 def test_synth_dataset_renders_2pin_3pin_crystals_and_ic_pins():
-    from training.synth_dataset import (
+    from training.datagen.synth.synth_circuits import (
         format_yolo_pose_lines,
         generate_scene,
         render_crystal,

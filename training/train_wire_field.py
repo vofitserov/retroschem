@@ -36,7 +36,7 @@ Features:
 Usage:
   ./.venv-train/bin/python training/train_wire_field.py \
       --dataset-dir training/wire_field_dataset \
-      --out-onnx training/self_improve_staging/candidates/wire_field_candidate.onnx
+      --out-onnx training/staging/candidates/wire_field_candidate.onnx
 
 Smoke verification:
   ./.venv-train/bin/python training/train_wire_field.py \
@@ -117,7 +117,7 @@ def unpack_wire_field_label_bits(packed: np.ndarray) -> Tuple[np.ndarray, np.nda
     """Decode bit-packed `(H, W)` uint8 PNG -> `(masks_6ch, comp_body_mask, ignore_mask)` in `{0, 255}`.
 
     Handles BOTH 6-channel PNGs (bit 7 = `non_wire_outline`) and legacy 5-channel PNGs
-    (bit 7 == 0 -> `masks_6ch[5]` is all zeros) without relying on `build_wire_field_dataset.py`.
+    (bit 7 == 0 -> `masks_6ch[5]` is all zeros) without relying on `build_wire_masks.py`.
     """
     if packed.ndim != 2:
         raise ValueError(f"Expected 2D packed label array, got {packed.shape}")
@@ -1084,19 +1084,19 @@ def main() -> None:
     parser.add_argument(
         "--dataset-dir",
         type=Path,
-        default=REPO_ROOT / "training" / "wire_field_dataset",
-        help="Dataset directory produced by build_wire_field_dataset.py.",
+        default=REPO_ROOT / "training" / "scratch" / "wire_masks",
+        help="Dataset directory produced by training/datagen/build_wire_masks.py.",
     )
     parser.add_argument(
         "--work-dir",
         type=Path,
-        default=REPO_ROOT / "training" / "runs" / "wire_field_v2_6ch",
+        default=REPO_ROOT / "training" / "runs" / "wire_masks",
         help="Directory for checkpoints (best.pt, last.pt) and metrics.json.",
     )
     parser.add_argument(
         "--out-onnx",
         type=Path,
-        default=REPO_ROOT / "training" / "self_improve_staging" / "candidates" / "wire_field_candidate.onnx",
+        default=REPO_ROOT / "training" / "staging" / "candidates" / "wire_field_candidate.onnx",
         help="Output path for exported FP16 ONNX weights.",
     )
     parser.add_argument("--epochs-a", type=int, default=15, help="Stage A synthetic pre-training epochs.")

@@ -1,0 +1,245 @@
+{
+  "tile_id": "toshiba_tr_hn01_pkg_bjts",
+  "brand": "toshiba",
+  "split": "train",
+  "stage": "hard_negative_pkg",
+  "is_non_circuit": true,
+  "notes": "Hard neg: 2SC941, 2SC1923, 2SC496 3D TO-92 drawings",
+  "image_path": "training/multi_brand_tiles/images/toshiba_tr_hn01_pkg_bjts.png",
+  "img_w": 1180,
+  "img_h": 2150,
+  "model": "gemini-4-neon",
+  "tile_summary": "Low-density transistor package legend tile showing 3D outlines for 2SC941, 2SC1923, and a partially visible third transistor with E, C, B lead labels.",
+  "audit_summary": "All 8 Pass-1 detections (E, C, B, 2SC941, E, C, B, 2SC1923) are accurately transcribed, categorized, and tightly boxed; no readable text was missed (only severely cut-off unreadable fragments at the top-right and bottom edges were properly ignored).",
+  "pass1_count": 8,
+  "pass2_added": 0,
+  "pass2_updated": 0,
+  "pass2_removed": 0,
+  "final_count": 8,
+  "boxes": [
+    {
+      "idx": 0,
+      "text": "E",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        404,
+        695,
+        36,
+        52
+      ],
+      "bbox_xyxy": [
+        404,
+        695,
+        440,
+        747
+      ],
+      "raw_norm_box": [
+        323,
+        343,
+        347,
+        371
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_hn01_pkg_bjts_000.png",
+      "crop_w": 36,
+      "crop_h": 52
+    },
+    {
+      "idx": 1,
+      "text": "C",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        471,
+        738,
+        32,
+        49
+      ],
+      "bbox_xyxy": [
+        471,
+        738,
+        503,
+        787
+      ],
+      "raw_norm_box": [
+        343,
+        400,
+        366,
+        425
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_hn01_pkg_bjts_001.png",
+      "crop_w": 32,
+      "crop_h": 49
+    },
+    {
+      "idx": 2,
+      "text": "B",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        541,
+        778,
+        30,
+        51
+      ],
+      "bbox_xyxy": [
+        541,
+        778,
+        571,
+        829
+      ],
+      "raw_norm_box": [
+        361,
+        458,
+        385,
+        483
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_hn01_pkg_bjts_002.png",
+      "crop_w": 30,
+      "crop_h": 51
+    },
+    {
+      "idx": 3,
+      "text": "2SC941",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        343,
+        874,
+        293,
+        79
+      ],
+      "bbox_xyxy": [
+        343,
+        874,
+        636,
+        953
+      ],
+      "raw_norm_box": [
+        406,
+        290,
+        443,
+        539
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_hn01_pkg_bjts_003.png",
+      "crop_w": 293,
+      "crop_h": 79
+    },
+    {
+      "idx": 4,
+      "text": "E",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        405,
+        1493,
+        29,
+        48
+      ],
+      "bbox_xyxy": [
+        405,
+        1493,
+        434,
+        1541
+      ],
+      "raw_norm_box": [
+        695,
+        343,
+        718,
+        366
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_hn01_pkg_bjts_004.png",
+      "crop_w": 29,
+      "crop_h": 48
+    },
+    {
+      "idx": 5,
+      "text": "C",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        459,
+        1496,
+        29,
+        48
+      ],
+      "bbox_xyxy": [
+        459,
+        1496,
+        488,
+        1544
+      ],
+      "raw_norm_box": [
+        696,
+        390,
+        719,
+        411
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_hn01_pkg_bjts_005.png",
+      "crop_w": 29,
+      "crop_h": 48
+    },
+    {
+      "idx": 6,
+      "text": "B",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        512,
+        1492,
+        30,
+        54
+      ],
+      "bbox_xyxy": [
+        512,
+        1492,
+        542,
+        1546
+      ],
+      "raw_norm_box": [
+        695,
+        435,
+        719,
+        458
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_hn01_pkg_bjts_006.png",
+      "crop_w": 30,
+      "crop_h": 54
+    },
+    {
+      "idx": 7,
+      "text": "2SC1923",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        353,
+        1548,
+        331,
+        79
+      ],
+      "bbox_xyxy": [
+        353,
+        1548,
+        684,
+        1627
+      ],
+      "raw_norm_box": [
+        720,
+        299,
+        757,
+        579
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_hn01_pkg_bjts_007.png",
+      "crop_w": 331,
+      "crop_h": 79
+    }
+  ]
+}

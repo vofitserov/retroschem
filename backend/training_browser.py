@@ -86,6 +86,7 @@ _DATASET_META: Dict[str, Dict[str, Any]] = {
         "name": "1,000-Tile Audited GT",
         "origin": "real",
         "task": "pose",
+        "rel_dir": "sources/tile_labels",
         "editable": True,
         "description": (
             "1,000 overlapping IC-safe tiles across all 14 vintage Pioneer, Yamaha, and Toshiba "
@@ -103,30 +104,11 @@ _DATASET_META: Dict[str, Dict[str, Any]] = {
             "and Toshiba SA-725 with two-pass Gemini audits & distilled YOLO-pose labels."
         ),
     },
-    "new_brand_tiles": {
-        "name": "Multi-Model Coil & IC Tiles",
-        "origin": "real",
-        "task": "pose",
-        "editable": True,
-        "description": (
-            "54 curated coil-rich, IC, and hard-negative tiles spanning 11 additional vintage "
-            "models (Pioneer SX-626/727/750/780/3700, Yamaha CR-600/800/1020, Toshiba SA-304/400/500)."
-        ),
-    },
-    "yamaha_tiles": {
-        "name": "Yamaha CR-620 Legacy",
-        "origin": "real",
-        "task": "pose",
-        "editable": True,
-        "description": (
-            "Yamaha CR-620 real schematic tiles (train/val + hard negatives) with "
-            "Pass 1 / Pass 2 Gemini audits and distilled YOLO-pose keypoints."
-        ),
-    },
     "gemini_ocr_dataset": {
         "name": "Gemini OCR Ground Truth",
         "origin": "real",
         "task": "ocr",
+        "rel_dir": "sources/ocr_labels",
         "editable": False,
         "description": (
             "Exhaustive two-pass Gemini OCR token boxes, horizontal/vertical orientations, "
@@ -137,6 +119,7 @@ _DATASET_META: Dict[str, Dict[str, Any]] = {
         "name": "External Port Examples",
         "origin": "real",
         "task": "external_ports",
+        "rel_dir": "benchmarks/external_ports",
         "editable": True,
         "description": (
             "Curated real-schematic board-edge & dash-dot module terminal post ground truth "
@@ -147,6 +130,7 @@ _DATASET_META: Dict[str, Dict[str, Any]] = {
         "name": "Self-Improve Harvested Real",
         "origin": "real",
         "task": "pose",
+        "rel_dir": "staging",
         "editable": True,
         "description": (
             "Teacher-verified real tiles and mined sheet-margin/connector hard negatives "
@@ -158,6 +142,7 @@ _DATASET_META: Dict[str, Dict[str, Any]] = {
         "name": "Gemini Synthetic IC Tiles",
         "origin": "synthetic",
         "task": "pose",
+        "rel_dir": "sources/synth_ic_tiles",
         "editable": True,
         "description": (
             "Gemini AI-generated DIP/SIP multi-pin IC schematic tiles with Gemini JSON object "
@@ -189,8 +174,6 @@ _DATASET_META: Dict[str, Dict[str, Any]] = {
 _DATASET_ORDER: Tuple[str, ...] = (
     "tiles_1000_gt",
     "multi_brand_tiles",
-    "new_brand_tiles",
-    "yamaha_tiles",
     "gemini_ocr_dataset",
     "external_port_examples",
     "self_improve_staging",
@@ -509,7 +492,7 @@ def _parse_gemini_annotation(
 ) -> Tuple[List[Dict[str, Any]], str, Optional[Dict[str, int]]]:
     """
     Uniformly parse Gemini JSON annotations across all RetroSchem schemas:
-      - `multi_brand_tiles`, `yamaha_tiles`, `new_brand_tiles`: `objects` with `ymin, xmin, ymax, xmax` in `[0..1000]`
+      - `multi_brand_tiles`: `objects` with `ymin, xmin, ymax, xmax` in `[0..1000]`
       - `gemini_ic_tiles`: `objects` with `x0, y0, x1, y1` in `[0..1]`
       - `tiles_1000_gt`: `components` with `bbox_norm: [x0, y0, x1, y1]` in `[0..1]` and `pins` (`x_norm`, `y_norm`)
     Returns `(gemini_objects, audit_summary, audit_stats)`.
@@ -1191,7 +1174,7 @@ class TrainingDataCatalog:
             held_out_reason=held_out_reason,
             editable=editable,
             details_loaded=False,
-            dataset_dir=self._training_root / ds,
+            dataset_dir=self._training_root / str(_DATASET_META.get(ds, {}).get("rel_dir") or ds),
             label_path=label_path,
             annotation_path=annotation_path,
             ground_truth_path=ground_truth_path,

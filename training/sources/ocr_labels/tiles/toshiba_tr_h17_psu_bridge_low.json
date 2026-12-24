@@ -1,0 +1,748 @@
+{
+  "tile_id": "toshiba_tr_h17_psu_bridge_low",
+  "brand": "toshiba",
+  "split": "train",
+  "stage": "power_supply",
+  "notes": "PSU M4C-41 diode bridge, D903..D906 RD22F zeners & 1S1555, R905..R908, C909..C912",
+  "image_path": "training/multi_brand_tiles/images/toshiba_tr_h17_psu_bridge_low.png",
+  "img_w": 1760,
+  "img_h": 1480,
+  "model": "gemini-4-neon",
+  "tile_summary": "Power supply schematic tile showing symmetric filter capacitors (C909-C912), resistors (R905-R908), and zener/rectifier diodes (D903-D906) with part number callouts on the right; moderate text density with all horizontal labels.",
+  "audit_summary": "Pass-1 detections are all accurate with tight boxes. Added the two missed 'x' multiplier characters on the right edge next to RD22F and 1S1555.",
+  "pass1_count": 24,
+  "pass2_added": 2,
+  "pass2_updated": 0,
+  "pass2_removed": 0,
+  "final_count": 26,
+  "boxes": [
+    {
+      "idx": 0,
+      "text": "C909",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        633,
+        283,
+        147,
+        63
+      ],
+      "bbox_xyxy": [
+        633,
+        283,
+        780,
+        346
+      ],
+      "raw_norm_box": [
+        191,
+        361,
+        233,
+        443
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h17_psu_bridge_low_000.png",
+      "crop_w": 147,
+      "crop_h": 63
+    },
+    {
+      "idx": 1,
+      "text": "C910",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        841,
+        277,
+        149,
+        68
+      ],
+      "bbox_xyxy": [
+        841,
+        277,
+        990,
+        345
+      ],
+      "raw_norm_box": [
+        191,
+        481,
+        233,
+        559
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h17_psu_bridge_low_001.png",
+      "crop_w": 149,
+      "crop_h": 68
+    },
+    {
+      "idx": 2,
+      "text": "6800/35",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        605,
+        348,
+        221,
+        75
+      ],
+      "bbox_xyxy": [
+        605,
+        348,
+        826,
+        423
+      ],
+      "raw_norm_box": [
+        239,
+        347,
+        282,
+        466
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h17_psu_bridge_low_002.png",
+      "crop_w": 221,
+      "crop_h": 75
+    },
+    {
+      "idx": 3,
+      "text": "6800/35",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        827,
+        348,
+        212,
+        75
+      ],
+      "bbox_xyxy": [
+        827,
+        348,
+        1039,
+        423
+      ],
+      "raw_norm_box": [
+        239,
+        471,
+        282,
+        588
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h17_psu_bridge_low_003.png",
+      "crop_w": 212,
+      "crop_h": 75
+    },
+    {
+      "idx": 4,
+      "text": "R905",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        636,
+        485,
+        149,
+        62
+      ],
+      "bbox_xyxy": [
+        636,
+        485,
+        785,
+        547
+      ],
+      "raw_norm_box": [
+        328,
+        362,
+        369,
+        446
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h17_psu_bridge_low_004.png",
+      "crop_w": 149,
+      "crop_h": 62
+    },
+    {
+      "idx": 5,
+      "text": "R906",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        856,
+        485,
+        158,
+        62
+      ],
+      "bbox_xyxy": [
+        856,
+        485,
+        1014,
+        547
+      ],
+      "raw_norm_box": [
+        328,
+        487,
+        369,
+        576
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h17_psu_bridge_low_005.png",
+      "crop_w": 158,
+      "crop_h": 62
+    },
+    {
+      "idx": 6,
+      "text": "S2.2K(1)",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        613,
+        546,
+        207,
+        70
+      ],
+      "bbox_xyxy": [
+        613,
+        546,
+        820,
+        616
+      ],
+      "raw_norm_box": [
+        369,
+        349,
+        412,
+        465
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h17_psu_bridge_low_006.png",
+      "crop_w": 207,
+      "crop_h": 70
+    },
+    {
+      "idx": 7,
+      "text": "S2.2K(1)",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        821,
+        540,
+        206,
+        76
+      ],
+      "bbox_xyxy": [
+        821,
+        540,
+        1027,
+        616
+      ],
+      "raw_norm_box": [
+        369,
+        470,
+        412,
+        584
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h17_psu_bridge_low_007.png",
+      "crop_w": 206,
+      "crop_h": 76
+    },
+    {
+      "idx": 8,
+      "text": "R907",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        639,
+        684,
+        154,
+        61
+      ],
+      "bbox_xyxy": [
+        639,
+        684,
+        793,
+        745
+      ],
+      "raw_norm_box": [
+        461,
+        364,
+        503,
+        449
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h17_psu_bridge_low_008.png",
+      "crop_w": 154,
+      "crop_h": 61
+    },
+    {
+      "idx": 9,
+      "text": "R908",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        857,
+        683,
+        148,
+        62
+      ],
+      "bbox_xyxy": [
+        857,
+        683,
+        1005,
+        745
+      ],
+      "raw_norm_box": [
+        461,
+        488,
+        503,
+        571
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h17_psu_bridge_low_009.png",
+      "crop_w": 148,
+      "crop_h": 62
+    },
+    {
+      "idx": 10,
+      "text": "S220(1)",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        619,
+        756,
+        198,
+        64
+      ],
+      "bbox_xyxy": [
+        619,
+        756,
+        817,
+        820
+      ],
+      "raw_norm_box": [
+        510,
+        355,
+        553,
+        464
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h17_psu_bridge_low_010.png",
+      "crop_w": 198,
+      "crop_h": 64
+    },
+    {
+      "idx": 11,
+      "text": "S220(1)",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        821,
+        749,
+        192,
+        75
+      ],
+      "bbox_xyxy": [
+        821,
+        749,
+        1013,
+        824
+      ],
+      "raw_norm_box": [
+        510,
+        470,
+        553,
+        572
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h17_psu_bridge_low_011.png",
+      "crop_w": 192,
+      "crop_h": 75
+    },
+    {
+      "idx": 12,
+      "text": "D903",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        662,
+        934,
+        151,
+        64
+      ],
+      "bbox_xyxy": [
+        662,
+        934,
+        813,
+        998
+      ],
+      "raw_norm_box": [
+        631,
+        377,
+        673,
+        462
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h17_psu_bridge_low_012.png",
+      "crop_w": 151,
+      "crop_h": 64
+    },
+    {
+      "idx": 13,
+      "text": "D904",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        840,
+        936,
+        151,
+        62
+      ],
+      "bbox_xyxy": [
+        840,
+        936,
+        991,
+        998
+      ],
+      "raw_norm_box": [
+        631,
+        478,
+        673,
+        562
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h17_psu_bridge_low_013.png",
+      "crop_w": 151,
+      "crop_h": 62
+    },
+    {
+      "idx": 14,
+      "text": "D903~904",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1372,
+        950,
+        310,
+        63
+      ],
+      "bbox_xyxy": [
+        1372,
+        950,
+        1682,
+        1013
+      ],
+      "raw_norm_box": [
+        641,
+        780,
+        684,
+        957
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h17_psu_bridge_low_014.png",
+      "crop_w": 310,
+      "crop_h": 63
+    },
+    {
+      "idx": 15,
+      "text": "D905",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        636,
+        1022,
+        151,
+        63
+      ],
+      "bbox_xyxy": [
+        636,
+        1022,
+        787,
+        1085
+      ],
+      "raw_norm_box": [
+        690,
+        362,
+        732,
+        447
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h17_psu_bridge_low_015.png",
+      "crop_w": 151,
+      "crop_h": 63
+    },
+    {
+      "idx": 16,
+      "text": "D906",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        845,
+        1023,
+        150,
+        63
+      ],
+      "bbox_xyxy": [
+        845,
+        1023,
+        995,
+        1086
+      ],
+      "raw_norm_box": [
+        690,
+        481,
+        732,
+        565
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h17_psu_bridge_low_016.png",
+      "crop_w": 150,
+      "crop_h": 63
+    },
+    {
+      "idx": 17,
+      "text": "RD22F",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        1459,
+        1018,
+        268,
+        94
+      ],
+      "bbox_xyxy": [
+        1459,
+        1018,
+        1727,
+        1112
+      ],
+      "raw_norm_box": [
+        688,
+        829,
+        750,
+        978
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h17_psu_bridge_low_017.png",
+      "crop_w": 268,
+      "crop_h": 94
+    },
+    {
+      "idx": 18,
+      "text": "x",
+      "orientation": "H",
+      "category": "other",
+      "has_subscript": false,
+      "bbox": [
+        1731,
+        1032,
+        29,
+        66
+      ],
+      "bbox_xyxy": [
+        1731,
+        1032,
+        1760,
+        1098
+      ],
+      "raw_norm_box": [
+        698,
+        984,
+        741,
+        1000
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h17_psu_bridge_low_018.png",
+      "crop_w": 29,
+      "crop_h": 66
+    },
+    {
+      "idx": 19,
+      "text": "D905~906",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1375,
+        1147,
+        297,
+        63
+      ],
+      "bbox_xyxy": [
+        1375,
+        1147,
+        1672,
+        1210
+      ],
+      "raw_norm_box": [
+        775,
+        782,
+        817,
+        950
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h17_psu_bridge_low_019.png",
+      "crop_w": 297,
+      "crop_h": 63
+    },
+    {
+      "idx": 20,
+      "text": "C911",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        630,
+        1186,
+        117,
+        66
+      ],
+      "bbox_xyxy": [
+        630,
+        1186,
+        747,
+        1252
+      ],
+      "raw_norm_box": [
+        803,
+        359,
+        845,
+        424
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h17_psu_bridge_low_020.png",
+      "crop_w": 117,
+      "crop_h": 66
+    },
+    {
+      "idx": 21,
+      "text": "C912",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        848,
+        1186,
+        136,
+        65
+      ],
+      "bbox_xyxy": [
+        848,
+        1186,
+        984,
+        1251
+      ],
+      "raw_norm_box": [
+        803,
+        483,
+        845,
+        558
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h17_psu_bridge_low_021.png",
+      "crop_w": 136,
+      "crop_h": 65
+    },
+    {
+      "idx": 22,
+      "text": "1S1555",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        1459,
+        1216,
+        252,
+        100
+      ],
+      "bbox_xyxy": [
+        1459,
+        1216,
+        1711,
+        1316
+      ],
+      "raw_norm_box": [
+        822,
+        829,
+        885,
+        969
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h17_psu_bridge_low_022.png",
+      "crop_w": 252,
+      "crop_h": 100
+    },
+    {
+      "idx": 23,
+      "text": "x",
+      "orientation": "H",
+      "category": "other",
+      "has_subscript": false,
+      "bbox": [
+        1715,
+        1235,
+        40,
+        66
+      ],
+      "bbox_xyxy": [
+        1715,
+        1235,
+        1755,
+        1301
+      ],
+      "raw_norm_box": [
+        834,
+        974,
+        879,
+        996
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h17_psu_bridge_low_023.png",
+      "crop_w": 40,
+      "crop_h": 66
+    },
+    {
+      "idx": 24,
+      "text": "220/25",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        580,
+        1253,
+        220,
+        62
+      ],
+      "bbox_xyxy": [
+        580,
+        1253,
+        800,
+        1315
+      ],
+      "raw_norm_box": [
+        847,
+        330,
+        889,
+        454
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h17_psu_bridge_low_024.png",
+      "crop_w": 220,
+      "crop_h": 62
+    },
+    {
+      "idx": 25,
+      "text": "220/25",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        827,
+        1254,
+        196,
+        63
+      ],
+      "bbox_xyxy": [
+        827,
+        1254,
+        1023,
+        1317
+      ],
+      "raw_norm_box": [
+        847,
+        470,
+        889,
+        580
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h17_psu_bridge_low_025.png",
+      "crop_w": 196,
+      "crop_h": 63
+    }
+  ]
+}

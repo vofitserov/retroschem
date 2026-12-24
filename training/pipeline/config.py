@@ -16,7 +16,7 @@ REPO_ROOT: Path = Path(__file__).resolve().parents[2]
 TRAINING_ROOT: Path = REPO_ROOT / "training"
 SCHEMATICS_DIR: Path = REPO_ROOT / "schematics"
 WEIGHTS_DIR: Path = REPO_ROOT / "backend" / "vision_model" / "weights"
-STAGING_DIR: Path = TRAINING_ROOT / "self_improve_staging"
+STAGING_DIR: Path = TRAINING_ROOT / "staging"
 CATALOG_PATH: Path = TRAINING_ROOT / "catalog.json"
 
 DEFAULT_GEMINI_PROJECT: str = os.environ.get("GOOGLE_CLOUD_PROJECT", "vofitserov-retroschem-test")
@@ -185,7 +185,7 @@ DATASET_REGISTRY: Dict[str, Dict[str, Any]] = {
         "name": "1,000-Tile Audited GT",
         "origin": "real",
         "task": "pose",
-        "rel_dir": "tiles_1000_gt",
+        "rel_dir": "sources/tile_labels",
         "editable": True,
         "description": (
             "1,000 overlapping IC-safe tiles across all 14 vintage Pioneer, Yamaha, and Toshiba "
@@ -204,33 +204,11 @@ DATASET_REGISTRY: Dict[str, Dict[str, Any]] = {
             "and Toshiba SA-725 with two-pass Gemini audits & distilled YOLO-pose labels."
         ),
     },
-    "new_brand_tiles": {
-        "name": "Multi-Model Coil & IC Tiles",
-        "origin": "real",
-        "task": "pose",
-        "rel_dir": "new_brand_tiles",
-        "editable": True,
-        "description": (
-            "54 curated coil-rich, IC, and hard-negative tiles spanning 11 additional vintage "
-            "models (Pioneer SX-626/727/750/780/3700, Yamaha CR-600/800/1020, Toshiba SA-304/400/500)."
-        ),
-    },
-    "yamaha_tiles": {
-        "name": "Yamaha CR-620 Legacy",
-        "origin": "real",
-        "task": "pose",
-        "rel_dir": "yamaha_tiles",
-        "editable": True,
-        "description": (
-            "Yamaha CR-620 real schematic tiles (train/val + hard negatives) with "
-            "Pass 1 / Pass 2 Gemini audits and distilled YOLO-pose keypoints."
-        ),
-    },
     "gemini_ocr_dataset": {
         "name": "Gemini OCR Ground Truth",
         "origin": "real",
         "task": "ocr",
-        "rel_dir": "gemini_ocr_dataset",
+        "rel_dir": "sources/ocr_labels",
         "editable": False,
         "description": (
             "Exhaustive two-pass Gemini OCR token boxes, horizontal/vertical orientations, "
@@ -241,7 +219,7 @@ DATASET_REGISTRY: Dict[str, Dict[str, Any]] = {
         "name": "External Port Examples",
         "origin": "real",
         "task": "external_ports",
-        "rel_dir": "external_port_examples",
+        "rel_dir": "benchmarks/external_ports",
         "editable": True,
         "description": (
             "Curated real-schematic board-edge & dash-dot module terminal post ground truth "
@@ -252,7 +230,7 @@ DATASET_REGISTRY: Dict[str, Dict[str, Any]] = {
         "name": "Self-Improve Harvested Real",
         "origin": "real",
         "task": "pose",
-        "rel_dir": "self_improve_staging",
+        "rel_dir": "staging",
         "editable": True,
         "description": (
             "Teacher-verified real tiles and mined sheet-margin/connector hard negatives "
@@ -264,7 +242,7 @@ DATASET_REGISTRY: Dict[str, Dict[str, Any]] = {
         "name": "Gemini Synthetic IC Tiles",
         "origin": "synthetic",
         "task": "pose",
-        "rel_dir": "gemini_ic_tiles",
+        "rel_dir": "sources/synth_ic_tiles",
         "editable": True,
         "description": (
             "12 Gemini AI-generated DIP/SIP multi-pin IC schematic tiles with structured JSON "
@@ -299,8 +277,6 @@ DATASET_ORDER: Tuple[str, ...] = (
     # Real datasets first
     "tiles_1000_gt",
     "multi_brand_tiles",
-    "new_brand_tiles",
-    "yamaha_tiles",
     "gemini_ocr_dataset",
     "external_port_examples",
     "self_improve_staging",
@@ -341,10 +317,10 @@ def load_all_exclusions(training_root: Optional[Path] = None) -> Dict[str, Any]:
     """
     Aggregate all held-out evaluation tile IDs, image SHA-256s, and parent-sheet exclusion
     rectangles across:
-      1. `training/golden_eval/manifest.json` (frozen 15-tile golden benchmark)
-      2. `training/tiles_1000_gt/manifest.json` (`split == 'eval'` 20 held-out tiles)
-      3. `training/gemini_ocr_dataset/manifest.json` (`split == 'val'` 10 frozen OCR tiles)
-      4. `training/coil_bench/manifest.json` (frozen held-out coil-winding benchmark)
+      1. `training/benchmarks/golden/manifest.json` (frozen 15-tile golden benchmark)
+      2. `training/sources/tile_labels/manifest.json` (`split == 'eval'` 20 held-out tiles)
+      3. `training/sources/ocr_labels/manifest.json` (`split == 'val'` 10 frozen OCR tiles)
+      4. `training/benchmarks/coils/manifest.json` (frozen held-out coil-winding benchmark)
     """
     troot = Path(training_root) if training_root is not None else TRAINING_ROOT
     tile_ids: Set[str] = set()
@@ -352,7 +328,7 @@ def load_all_exclusions(training_root: Optional[Path] = None) -> Dict[str, Any]:
     rects_by_schematic: Dict[str, List[Tuple[int, int, int, int]]] = {}
 
     # 1. Frozen golden_eval
-    gp = troot / "golden_eval" / "manifest.json"
+    gp = troot / "benchmarks" / "golden" / "manifest.json"
     if gp.is_file():
         g = json.loads(gp.read_text(encoding="utf-8"))
         excl = g.get("exclusions") or {}
@@ -364,7 +340,7 @@ def load_all_exclusions(training_root: Optional[Path] = None) -> Dict[str, Any]:
                     rects_by_schematic.setdefault(str(sid), []).append(tuple(int(v) for v in r))
 
     # 2. tiles_1000_gt eval split
-    tp = troot / "tiles_1000_gt" / "manifest.json"
+    tp = troot / "sources" / "tile_labels" / "manifest.json"
     if tp.is_file():
         tm = json.loads(tp.read_text(encoding="utf-8"))
         for t in tm.get("tiles") or ():
@@ -382,7 +358,7 @@ def load_all_exclusions(training_root: Optional[Path] = None) -> Dict[str, Any]:
                     rects_by_schematic.setdefault(sid, []).append((x0, y0, max(1, x1 - x0), max(1, y1 - y0)))
 
     # 3. gemini_ocr_dataset val split
-    op = troot / "gemini_ocr_dataset" / "manifest.json"
+    op = troot / "sources" / "ocr_labels" / "manifest.json"
     if op.is_file():
         om = json.loads(op.read_text(encoding="utf-8"))
         for t in om.get("tiles") or ():
@@ -395,7 +371,7 @@ def load_all_exclusions(training_root: Optional[Path] = None) -> Dict[str, Any]:
                     sha256s.add(sha)
 
     # 4. Frozen coil_bench
-    cp = troot / "coil_bench" / "manifest.json"
+    cp = troot / "benchmarks" / "coils" / "manifest.json"
     if cp.is_file():
         cm = json.loads(cp.read_text(encoding="utf-8"))
         excl = cm.get("exclusions") or {}

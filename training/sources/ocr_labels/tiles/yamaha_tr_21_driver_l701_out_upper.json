@@ -1,0 +1,637 @@
+{
+  "tile_id": "yamaha_tr_21_driver_l701_out_upper",
+  "brand": "yamaha",
+  "split": "train",
+  "stage": "power_driver",
+  "is_non_circuit": false,
+  "notes": "Output coil L701, R725/R727, C729/C731/C739, speaker SW701, gnds",
+  "image_path": "training/multi_brand_tiles/images/yamaha_tr_21_driver_l701_out_upper.png",
+  "img_w": 1080,
+  "img_h": 1040,
+  "model": "gemini-4-neon",
+  "tile_summary": "Power amplifier output stage schematic tile with low-to-moderate text density showing output coil L701, resistors, capacitors, test point TL, and speaker selector switch SW701.",
+  "audit_summary": "All 22 Pass-1 detections verified against the clean tile; no missed tokens, misreads, box errors, or false positives found.",
+  "pass1_count": 22,
+  "pass2_added": 0,
+  "pass2_updated": 0,
+  "pass2_removed": 0,
+  "final_count": 22,
+  "boxes": [
+    {
+      "idx": 0,
+      "text": "R725",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        181,
+        195,
+        63,
+        22
+      ],
+      "bbox_xyxy": [
+        181,
+        195,
+        244,
+        217
+      ],
+      "raw_norm_box": [
+        187,
+        168,
+        208,
+        225
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_21_driver_l701_out_upper_000.png",
+      "crop_w": 63,
+      "crop_h": 22
+    },
+    {
+      "idx": 1,
+      "text": "TL",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        297,
+        195,
+        33,
+        21
+      ],
+      "bbox_xyxy": [
+        297,
+        195,
+        330,
+        216
+      ],
+      "raw_norm_box": [
+        187,
+        276,
+        207,
+        304
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_21_driver_l701_out_upper_001.png",
+      "crop_w": 33,
+      "crop_h": 21
+    },
+    {
+      "idx": 2,
+      "text": "5P0.47",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        52,
+        225,
+        26,
+        84
+      ],
+      "bbox_xyxy": [
+        52,
+        225,
+        78,
+        309
+      ],
+      "raw_norm_box": [
+        218,
+        50,
+        296,
+        69
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_21_driver_l701_out_upper_002.png",
+      "crop_w": 84,
+      "crop_h": 26
+    },
+    {
+      "idx": 3,
+      "text": "R721",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        29,
+        237,
+        22,
+        62
+      ],
+      "bbox_xyxy": [
+        29,
+        237,
+        51,
+        299
+      ],
+      "raw_norm_box": [
+        227,
+        28,
+        288,
+        46
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_21_driver_l701_out_upper_003.png",
+      "crop_w": 62,
+      "crop_h": 22
+    },
+    {
+      "idx": 4,
+      "text": "1P4.7",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        181,
+        244,
+        65,
+        24
+      ],
+      "bbox_xyxy": [
+        181,
+        244,
+        246,
+        268
+      ],
+      "raw_norm_box": [
+        235,
+        168,
+        256,
+        226
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_21_driver_l701_out_upper_004.png",
+      "crop_w": 65,
+      "crop_h": 24
+    },
+    {
+      "idx": 5,
+      "text": "OFF",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        925,
+        247,
+        53,
+        22
+      ],
+      "bbox_xyxy": [
+        925,
+        247,
+        978,
+        269
+      ],
+      "raw_norm_box": [
+        238,
+        857,
+        257,
+        906
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_21_driver_l701_out_upper_005.png",
+      "crop_w": 53,
+      "crop_h": 22
+    },
+    {
+      "idx": 6,
+      "text": "L701",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        174,
+        275,
+        63,
+        24
+      ],
+      "bbox_xyxy": [
+        174,
+        275,
+        237,
+        299
+      ],
+      "raw_norm_box": [
+        265,
+        162,
+        286,
+        219
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_21_driver_l701_out_upper_006.png",
+      "crop_w": 63,
+      "crop_h": 24
+    },
+    {
+      "idx": 7,
+      "text": "A",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        938,
+        289,
+        20,
+        21
+      ],
+      "bbox_xyxy": [
+        938,
+        289,
+        958,
+        310
+      ],
+      "raw_norm_box": [
+        278,
+        869,
+        297,
+        886
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_21_driver_l701_out_upper_007.png",
+      "crop_w": 20,
+      "crop_h": 21
+    },
+    {
+      "idx": 8,
+      "text": "3μH",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        177,
+        342,
+        57,
+        24
+      ],
+      "bbox_xyxy": [
+        177,
+        342,
+        234,
+        366
+      ],
+      "raw_norm_box": [
+        329,
+        165,
+        350,
+        216
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_21_driver_l701_out_upper_008.png",
+      "crop_w": 57,
+      "crop_h": 24
+    },
+    {
+      "idx": 9,
+      "text": "B",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        939,
+        383,
+        17,
+        22
+      ],
+      "bbox_xyxy": [
+        939,
+        383,
+        956,
+        405
+      ],
+      "raw_norm_box": [
+        369,
+        870,
+        389,
+        885
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_21_driver_l701_out_upper_009.png",
+      "crop_w": 17,
+      "crop_h": 22
+    },
+    {
+      "idx": 10,
+      "text": "5P0.47",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        54,
+        414,
+        23,
+        86
+      ],
+      "bbox_xyxy": [
+        54,
+        414,
+        77,
+        500
+      ],
+      "raw_norm_box": [
+        399,
+        51,
+        480,
+        70
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_21_driver_l701_out_upper_010.png",
+      "crop_w": 86,
+      "crop_h": 23
+    },
+    {
+      "idx": 11,
+      "text": "R723",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        33,
+        419,
+        23,
+        67
+      ],
+      "bbox_xyxy": [
+        33,
+        419,
+        56,
+        486
+      ],
+      "raw_norm_box": [
+        402,
+        31,
+        465,
+        50
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_21_driver_l701_out_upper_011.png",
+      "crop_w": 67,
+      "crop_h": 23
+    },
+    {
+      "idx": 12,
+      "text": "C729",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        110,
+        416,
+        23,
+        63
+      ],
+      "bbox_xyxy": [
+        110,
+        416,
+        133,
+        479
+      ],
+      "raw_norm_box": [
+        400,
+        104,
+        459,
+        122
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_21_driver_l701_out_upper_012.png",
+      "crop_w": 63,
+      "crop_h": 23
+    },
+    {
+      "idx": 13,
+      "text": "0.1",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        181,
+        429,
+        22,
+        35
+      ],
+      "bbox_xyxy": [
+        181,
+        429,
+        203,
+        464
+      ],
+      "raw_norm_box": [
+        412,
+        168,
+        445,
+        187
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_21_driver_l701_out_upper_013.png",
+      "crop_w": 35,
+      "crop_h": 22
+    },
+    {
+      "idx": 14,
+      "text": "A+B",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        917,
+        452,
+        57,
+        22
+      ],
+      "bbox_xyxy": [
+        917,
+        452,
+        974,
+        474
+      ],
+      "raw_norm_box": [
+        435,
+        850,
+        455,
+        901
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_21_driver_l701_out_upper_014.png",
+      "crop_w": 57,
+      "crop_h": 22
+    },
+    {
+      "idx": 15,
+      "text": "R727",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        176,
+        477,
+        21,
+        71
+      ],
+      "bbox_xyxy": [
+        176,
+        477,
+        197,
+        548
+      ],
+      "raw_norm_box": [
+        459,
+        164,
+        526,
+        182
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_21_driver_l701_out_upper_015.png",
+      "crop_w": 71,
+      "crop_h": 21
+    },
+    {
+      "idx": 16,
+      "text": "2P10",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        200,
+        479,
+        23,
+        68
+      ],
+      "bbox_xyxy": [
+        200,
+        479,
+        223,
+        547
+      ],
+      "raw_norm_box": [
+        460,
+        186,
+        524,
+        204
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_21_driver_l701_out_upper_016.png",
+      "crop_w": 68,
+      "crop_h": 23
+    },
+    {
+      "idx": 17,
+      "text": "C731",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        107,
+        575,
+        22,
+        54
+      ],
+      "bbox_xyxy": [
+        107,
+        575,
+        129,
+        629
+      ],
+      "raw_norm_box": [
+        553,
+        99,
+        604,
+        118
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_21_driver_l701_out_upper_017.png",
+      "crop_w": 54,
+      "crop_h": 22
+    },
+    {
+      "idx": 18,
+      "text": "0.1",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        181,
+        572,
+        22,
+        35
+      ],
+      "bbox_xyxy": [
+        181,
+        572,
+        203,
+        607
+      ],
+      "raw_norm_box": [
+        550,
+        168,
+        582,
+        187
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_21_driver_l701_out_upper_018.png",
+      "crop_w": 35,
+      "crop_h": 22
+    },
+    {
+      "idx": 19,
+      "text": "C739",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        587,
+        810,
+        63,
+        23
+      ],
+      "bbox_xyxy": [
+        587,
+        810,
+        650,
+        833
+      ],
+      "raw_norm_box": [
+        780,
+        545,
+        800,
+        601
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_21_driver_l701_out_upper_019.png",
+      "crop_w": 63,
+      "crop_h": 23
+    },
+    {
+      "idx": 20,
+      "text": "4.7/63",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        583,
+        835,
+        77,
+        24
+      ],
+      "bbox_xyxy": [
+        583,
+        835,
+        660,
+        859
+      ],
+      "raw_norm_box": [
+        804,
+        541,
+        825,
+        610
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_21_driver_l701_out_upper_020.png",
+      "crop_w": 77,
+      "crop_h": 24
+    },
+    {
+      "idx": 21,
+      "text": "SW701",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        962,
+        887,
+        33,
+        102
+      ],
+      "bbox_xyxy": [
+        962,
+        887,
+        995,
+        989
+      ],
+      "raw_norm_box": [
+        853,
+        896,
+        949,
+        916
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_21_driver_l701_out_upper_021.png",
+      "crop_w": 102,
+      "crop_h": 33
+    }
+  ]
+}

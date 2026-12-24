@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Frozen real-data Coil-Winding Benchmark (`training/coil_bench/`).
+"""Frozen real-data Coil-Winding Benchmark (`training/benchmarks/coils/`).
 
 Evaluates a YOLOv11n-Pose ONNX model on held-out real Pioneer, Yamaha, and Toshiba
 schematic tiles containing standalone 2/3/4-pin coils and 2/3/4-winding transformers
@@ -19,7 +19,7 @@ Metrics reported:
 Usage:
   ./.venv/bin/python tools/coil_bench.py
   ./.venv/bin/python tools/coil_bench.py --weights backend/vision_model/weights/yolov11n_pose_circuit.onnx --json
-  ./.venv/bin/python tools/coil_bench.py --out training/coil_bench/baseline_metrics.json
+  ./.venv/bin/python tools/coil_bench.py --out training/benchmarks/coils/baseline_metrics.json
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ from backend.vision_model.schema import (
     NUM_KEYPOINTS,
 )
 
-DEFAULT_MANIFEST_PATH: Path = REPO_ROOT / "training" / "coil_bench" / "manifest.json"
+DEFAULT_MANIFEST_PATH: Path = REPO_ROOT / "training" / "benchmarks" / "coils" / "manifest.json"
 IND_CLASS_ID: int = CLASS_TO_ID["ind"]
 TX_CLASS_ID: int = CLASS_TO_ID["transformer"]
 IND_4PIN_NAMES: Tuple[str, str, str, str] = ("p0", "p1", "tap1", "tap2")
@@ -834,7 +834,7 @@ def print_report(report: Dict[str, Any]) -> None:
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(description="Evaluate YOLOv11n-Pose ONNX weights on frozen training/coil_bench/.")
+    ap = argparse.ArgumentParser(description="Evaluate YOLOv11n-Pose ONNX weights on frozen training/benchmarks/coils/.")
     ap.add_argument("--weights", type=Path, default=DEFAULT_WEIGHTS_PATH, help="Path to pose ONNX weights.")
     ap.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST_PATH, help="Path to coil_bench manifest.json.")
     ap.add_argument("--conf", type=float, default=0.25, help="Detection confidence threshold.")

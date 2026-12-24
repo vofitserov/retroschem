@@ -1,0 +1,357 @@
+{
+  "tile_id": "toshiba_tr_h18_psu_t901_ac",
+  "brand": "toshiba",
+  "split": "train",
+  "stage": "power_supply",
+  "is_non_circuit": false,
+  "notes": "AC Power Transformer T901, F901 fuse, C901..C903, S901",
+  "image_path": "training/multi_brand_tiles/images/toshiba_tr_h18_psu_t901_ac.png",
+  "img_w": 1560,
+  "img_h": 1860,
+  "model": "gemini-4-neon",
+  "tile_summary": "Low-density power supply AC primary schematic tile showing power transformer T901, fuse F901, switch S901, capacitor C901, jack J901, and five circled terminal pins.",
+  "audit_summary": "All 12 text tokens on the tile (T901, F901, 2.5A UL, S901, C901, 0.022, J901, and circled pin numbers 1-5) are accurately transcribed with tight bounding boxes and correct categories. No missed tokens, misreads, or false positives found.",
+  "pass1_count": 12,
+  "pass2_added": 0,
+  "pass2_updated": 0,
+  "pass2_removed": 0,
+  "final_count": 12,
+  "boxes": [
+    {
+      "idx": 0,
+      "text": "5",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        81,
+        444,
+        35,
+        62
+      ],
+      "bbox_xyxy": [
+        81,
+        444,
+        116,
+        506
+      ],
+      "raw_norm_box": [
+        237,
+        50,
+        271,
+        76
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h18_psu_t901_ac_000.png",
+      "crop_w": 35,
+      "crop_h": 62
+    },
+    {
+      "idx": 1,
+      "text": "T901",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        254,
+        419,
+        136,
+        62
+      ],
+      "bbox_xyxy": [
+        254,
+        419,
+        390,
+        481
+      ],
+      "raw_norm_box": [
+        225,
+        162,
+        259,
+        251
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h18_psu_t901_ac_001.png",
+      "crop_w": 136,
+      "crop_h": 62
+    },
+    {
+      "idx": 2,
+      "text": "F901",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        740,
+        420,
+        141,
+        62
+      ],
+      "bbox_xyxy": [
+        740,
+        420,
+        881,
+        482
+      ],
+      "raw_norm_box": [
+        226,
+        474,
+        259,
+        566
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h18_psu_t901_ac_002.png",
+      "crop_w": 141,
+      "crop_h": 62
+    },
+    {
+      "idx": 3,
+      "text": "2.5A UL",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        720,
+        499,
+        229,
+        63
+      ],
+      "bbox_xyxy": [
+        720,
+        499,
+        949,
+        562
+      ],
+      "raw_norm_box": [
+        268,
+        461,
+        302,
+        608
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h18_psu_t901_ac_003.png",
+      "crop_w": 229,
+      "crop_h": 63
+    },
+    {
+      "idx": 4,
+      "text": "4",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        82,
+        724,
+        39,
+        58
+      ],
+      "bbox_xyxy": [
+        82,
+        724,
+        121,
+        782
+      ],
+      "raw_norm_box": [
+        389,
+        52,
+        421,
+        77
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h18_psu_t901_ac_004.png",
+      "crop_w": 39,
+      "crop_h": 58
+    },
+    {
+      "idx": 5,
+      "text": "3",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        80,
+        996,
+        37,
+        62
+      ],
+      "bbox_xyxy": [
+        80,
+        996,
+        117,
+        1058
+      ],
+      "raw_norm_box": [
+        535,
+        51,
+        568,
+        75
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h18_psu_t901_ac_005.png",
+      "crop_w": 37,
+      "crop_h": 62
+    },
+    {
+      "idx": 6,
+      "text": "S901",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1278,
+        1075,
+        169,
+        76
+      ],
+      "bbox_xyxy": [
+        1278,
+        1075,
+        1447,
+        1151
+      ],
+      "raw_norm_box": [
+        576,
+        819,
+        619,
+        928
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h18_psu_t901_ac_006.png",
+      "crop_w": 169,
+      "crop_h": 76
+    },
+    {
+      "idx": 7,
+      "text": "C901",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        848,
+        1216,
+        139,
+        61
+      ],
+      "bbox_xyxy": [
+        848,
+        1216,
+        987,
+        1277
+      ],
+      "raw_norm_box": [
+        654,
+        543,
+        686,
+        632
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h18_psu_t901_ac_007.png",
+      "crop_w": 139,
+      "crop_h": 61
+    },
+    {
+      "idx": 8,
+      "text": "2",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        88,
+        1283,
+        35,
+        61
+      ],
+      "bbox_xyxy": [
+        88,
+        1283,
+        123,
+        1344
+      ],
+      "raw_norm_box": [
+        692,
+        55,
+        723,
+        79
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h18_psu_t901_ac_008.png",
+      "crop_w": 35,
+      "crop_h": 61
+    },
+    {
+      "idx": 9,
+      "text": "0.022",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        814,
+        1288,
+        179,
+        64
+      ],
+      "bbox_xyxy": [
+        814,
+        1288,
+        993,
+        1352
+      ],
+      "raw_norm_box": [
+        693,
+        521,
+        726,
+        637
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h18_psu_t901_ac_009.png",
+      "crop_w": 179,
+      "crop_h": 64
+    },
+    {
+      "idx": 10,
+      "text": "1",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        95,
+        1580,
+        11,
+        58
+      ],
+      "bbox_xyxy": [
+        95,
+        1580,
+        106,
+        1638
+      ],
+      "raw_norm_box": [
+        847,
+        61,
+        879,
+        69
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h18_psu_t901_ac_010.png",
+      "crop_w": 11,
+      "crop_h": 58
+    },
+    {
+      "idx": 11,
+      "text": "J901",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        839,
+        1758,
+        170,
+        77
+      ],
+      "bbox_xyxy": [
+        839,
+        1758,
+        1009,
+        1835
+      ],
+      "raw_norm_box": [
+        946,
+        537,
+        986,
+        647
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_h18_psu_t901_ac_011.png",
+      "crop_w": 170,
+      "crop_h": 77
+    }
+  ]
+}

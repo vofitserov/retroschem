@@ -1,0 +1,22 @@
+{
+ "tile_id": "yamaha_cr620_tr_044_ic",
+ "brand": "yamaha",
+ "schematic_id": "yamaha_cr620",
+ "image_path": "training/sources/tiles/images/yamaha_cr620_tr_044_ic.png",
+ "image_size": [
+  1024,
+  1024
+ ],
+ "native_xyxy": [
+  2330,
+  9176,
+  3354,
+  10200
+ ],
+ "work_scale": 1.0,
+ "bench_source": "full_sheet",
+ "adjudicated": false,
+ "n_pass1": 0,
+ "n_pass2": 0,
+ "transistors": []
+}

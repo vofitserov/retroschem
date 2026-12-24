@@ -1,0 +1,175 @@
+{
+ "tile_id": "pioneer_sx550_grid_r03c03",
+ "brand": "pioneer",
+ "schematic_id": "pioneer_sx550",
+ "image_path": "training/benchmarks/transistors/sheet_tiles/pioneer_sx550_grid_r03c03.png",
+ "image_size": [
+  1400,
+  1400
+ ],
+ "native_xyxy": [
+  3000,
+  3000,
+  4400,
+  4400
+ ],
+ "work_scale": 1.0,
+ "bench_source": "sheet_grid",
+ "adjudicated": false,
+ "n_pass1": 2,
+ "n_pass2": 2,
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "pnp",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.953,
+   "cy_norm": 0.264,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.925,
+     "exit_y_norm": 0.264
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.976,
+     "exit_y_norm": 0.246
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.976,
+     "exit_y_norm": 0.282
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "npn",
+    "terminals": [
+     {
+      "name": "B",
+      "side": "L",
+      "exit_x_norm": 0.925,
+      "exit_y_norm": 0.264
+     },
+     {
+      "name": "C",
+      "side": "U",
+      "exit_x_norm": 0.976,
+      "exit_y_norm": 0.246
+     },
+     {
+      "name": "E",
+      "side": "D",
+      "exit_x_norm": 0.976,
+      "exit_y_norm": 0.282
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "pnp",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "Lower-right angled lead carries the arrowhead, pointing toward the base bar (IN)."
+    },
+    {
+     "type": "pnp",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "The arrowhead is on the lower-right angled lead (emitter) and points up-left toward the base bar (IN)."
+    }
+   ],
+   "verify": "corrected_by_zoom"
+  },
+  {
+   "id": "Q2",
+   "type": "pnp",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.955,
+   "cy_norm": 0.422,
+   "half_size_norm": 0.028,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.927,
+     "exit_y_norm": 0.422
+    },
+    {
+     "name": "E",
+     "side": "U",
+     "exit_x_norm": 0.978,
+     "exit_y_norm": 0.404
+    },
+    {
+     "name": "C",
+     "side": "D",
+     "exit_x_norm": 0.978,
+     "exit_y_norm": 0.44
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "npn",
+    "terminals": [
+     {
+      "name": "B",
+      "side": "L",
+      "exit_x_norm": 0.927,
+      "exit_y_norm": 0.422
+     },
+     {
+      "name": "E",
+      "side": "U",
+      "exit_x_norm": 0.978,
+      "exit_y_norm": 0.404
+     },
+     {
+      "name": "C",
+      "side": "D",
+      "exit_x_norm": 0.978,
+      "exit_y_norm": 0.44
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "pnp",
+     "sides": {
+      "B": "L",
+      "E": "U",
+      "C": "D"
+     },
+     "arrow": "The arrowhead is on the upper-right angled lead and points toward the base bar (IN)."
+    },
+    {
+     "type": "pnp",
+     "sides": {
+      "B": "L",
+      "E": "U",
+      "C": "D"
+     },
+     "arrow": "The arrowhead is on the upper-right angled lead and points toward the base bar (IN)."
+    }
+   ],
+   "verify": "corrected_by_zoom"
+  }
+ ]
+}

@@ -22,7 +22,7 @@ from backend.vector_decomp.graph_tracer import (
 )
 from backend.vector_decomp.schema import DetectedElement, VectorGraph
 from backend.vector_decomp.wire_schema import _line_hits_mask
-from training.outline_teacher import detect_dotted_dashed_outlines
+from training.datagen.synth.outline_teacher import detect_dotted_dashed_outlines
 
 
 def _draw_dashed_h(img: np.ndarray, y: int, x0: int, x1: int, dash: int = 16, gap: int = 10) -> None:

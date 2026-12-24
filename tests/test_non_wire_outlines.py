@@ -32,7 +32,7 @@ from backend.vector_decomp.layers import (
 )
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
 from backend.vintage_library import get_world_pins
-from training.outline_teacher import detect_dotted_dashed_outlines
+from training.datagen.synth.outline_teacher import detect_dotted_dashed_outlines
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN_CHECKOUT = Path("/Users/vofitserov/CircutConverter")
@@ -46,7 +46,7 @@ def _find_tile_1000(filename: str) -> Optional[Path]:
     if MAIN_CHECKOUT.exists():
         roots.append(MAIN_CHECKOUT)
     for base in roots:
-        cand = base / "training" / "tiles_1000" / "images" / filename
+        cand = base / "training" / "sources" / "tiles" / "images" / filename
         if cand.is_file():
             return cand
     return None

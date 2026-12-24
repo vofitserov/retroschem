@@ -1,0 +1,99 @@
+{
+ "tile_id": "toshiba_sa725_grid_r01c05",
+ "brand": "toshiba",
+ "schematic_id": "toshiba_sa725",
+ "image_path": "training/benchmarks/transistors/sheet_tiles/toshiba_sa725_grid_r01c05.png",
+ "image_size": [
+  1400,
+  1400
+ ],
+ "native_xyxy": [
+  5000,
+  1000,
+  6400,
+  2400
+ ],
+ "work_scale": 1.0,
+ "bench_source": "sheet_grid",
+ "adjudicated": false,
+ "n_pass1": 1,
+ "n_pass2": 1,
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": "2SC1923-O",
+   "cx_norm": 0.128,
+   "cy_norm": 0.52,
+   "half_size_norm": 0.086,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.042,
+     "exit_y_norm": 0.52
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.168,
+     "exit_y_norm": 0.448
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.168,
+     "exit_y_norm": 0.596
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "npn",
+    "terminals": [
+     {
+      "name": "B",
+      "side": "L",
+      "exit_x_norm": 0.042,
+      "exit_y_norm": 0.52
+     },
+     {
+      "name": "C",
+      "side": "R",
+      "exit_x_norm": 0.168,
+      "exit_y_norm": 0.448
+     },
+     {
+      "name": "E",
+      "side": "D",
+      "exit_x_norm": 0.168,
+      "exit_y_norm": 0.596
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "R",
+      "E": "D"
+     },
+     "arrow": "Arrowhead is on the lower-right angled lead and points away from the vertical base bar (OUT)."
+    },
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "R",
+      "E": "D"
+     },
+     "arrow": "Lower-right angled lead, pointing away from the base bar (OUT)."
+    }
+   ],
+   "verify": "agree"
+  }
+ ]
+}

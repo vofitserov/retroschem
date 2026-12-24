@@ -1,0 +1,1617 @@
+{
+  "tile_id": "pioneer_tr_ov_04",
+  "brand": "pioneer",
+  "split": "train",
+  "stage": "overlap_grid",
+  "is_non_circuit": false,
+  "notes": "Auto-selected overlapping grid tile (score=0.0626)",
+  "image_path": "training/multi_brand_tiles/images/pioneer_tr_ov_04.png",
+  "img_w": 980,
+  "img_h": 980,
+  "model": "gemini-4-neon",
+  "tile_summary": "Pioneer schematic tile showing a dual-channel transistor amplifier stage (Q7, Q8) with dense horizontal and vertical component RefDes, values, DC voltages, and rotary switch pin numbers 4-9.",
+  "audit_summary": "Audited all 57 Pass-1 detections across the entire tile; all readable tokens, transcriptions, orientations, categories, subscript flags, and tight bounding boxes are accurate with no missed tokens or false positives (top-edge cut-off fragments above C105, R27, and R28 properly excluded).",
+  "pass1_count": 57,
+  "pass2_added": 0,
+  "pass2_updated": 0,
+  "pass2_removed": 0,
+  "final_count": 57,
+  "boxes": [
+    {
+      "idx": 0,
+      "text": "C105",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        276,
+        25,
+        41,
+        53
+      ],
+      "bbox_xyxy": [
+        276,
+        25,
+        317,
+        78
+      ],
+      "raw_norm_box": [
+        25,
+        282,
+        78,
+        323
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_000.png",
+      "crop_w": 53,
+      "crop_h": 41
+    },
+    {
+      "idx": 1,
+      "text": "R27",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        794,
+        26,
+        41,
+        44
+      ],
+      "bbox_xyxy": [
+        794,
+        26,
+        835,
+        70
+      ],
+      "raw_norm_box": [
+        29,
+        812,
+        71,
+        851
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_001.png",
+      "crop_w": 44,
+      "crop_h": 41
+    },
+    {
+      "idx": 2,
+      "text": "R28",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        899,
+        28,
+        39,
+        47
+      ],
+      "bbox_xyxy": [
+        899,
+        28,
+        938,
+        75
+      ],
+      "raw_norm_box": [
+        28,
+        917,
+        73,
+        956
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_002.png",
+      "crop_w": 47,
+      "crop_h": 39
+    },
+    {
+      "idx": 3,
+      "text": "C34",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        336,
+        185,
+        46,
+        44
+      ],
+      "bbox_xyxy": [
+        336,
+        185,
+        382,
+        229
+      ],
+      "raw_norm_box": [
+        191,
+        344,
+        232,
+        387
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_003.png",
+      "crop_w": 46,
+      "crop_h": 44
+    },
+    {
+      "idx": 4,
+      "text": "9100P",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        387,
+        188,
+        89,
+        36
+      ],
+      "bbox_xyxy": [
+        387,
+        188,
+        476,
+        224
+      ],
+      "raw_norm_box": [
+        194,
+        397,
+        227,
+        482
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_004.png",
+      "crop_w": 89,
+      "crop_h": 36
+    },
+    {
+      "idx": 5,
+      "text": "5.1K",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        555,
+        181,
+        32,
+        61
+      ],
+      "bbox_xyxy": [
+        555,
+        181,
+        587,
+        242
+      ],
+      "raw_norm_box": [
+        184,
+        568,
+        245,
+        598
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_005.png",
+      "crop_w": 61,
+      "crop_h": 32
+    },
+    {
+      "idx": 6,
+      "text": "1500P",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        701,
+        183,
+        33,
+        78
+      ],
+      "bbox_xyxy": [
+        701,
+        183,
+        734,
+        261
+      ],
+      "raw_norm_box": [
+        188,
+        716,
+        264,
+        747
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_006.png",
+      "crop_w": 78,
+      "crop_h": 33
+    },
+    {
+      "idx": 7,
+      "text": "100K",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        792,
+        178,
+        32,
+        66
+      ],
+      "bbox_xyxy": [
+        792,
+        178,
+        824,
+        244
+      ],
+      "raw_norm_box": [
+        183,
+        810,
+        247,
+        841
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_007.png",
+      "crop_w": 66,
+      "crop_h": 32
+    },
+    {
+      "idx": 8,
+      "text": "560P",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        505,
+        205,
+        37,
+        75
+      ],
+      "bbox_xyxy": [
+        505,
+        205,
+        542,
+        280
+      ],
+      "raw_norm_box": [
+        209,
+        518,
+        284,
+        550
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_008.png",
+      "crop_w": 75,
+      "crop_h": 37
+    },
+    {
+      "idx": 9,
+      "text": "C40",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        626,
+        203,
+        39,
+        47
+      ],
+      "bbox_xyxy": [
+        626,
+        203,
+        665,
+        250
+      ],
+      "raw_norm_box": [
+        207,
+        640,
+        254,
+        679
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_009.png",
+      "crop_w": 47,
+      "crop_h": 39
+    },
+    {
+      "idx": 10,
+      "text": "C36",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        428,
+        232,
+        41,
+        48
+      ],
+      "bbox_xyxy": [
+        428,
+        232,
+        469,
+        280
+      ],
+      "raw_norm_box": [
+        239,
+        437,
+        284,
+        477
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_010.png",
+      "crop_w": 48,
+      "crop_h": 41
+    },
+    {
+      "idx": 11,
+      "text": "R37",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        554,
+        243,
+        42,
+        44
+      ],
+      "bbox_xyxy": [
+        554,
+        243,
+        596,
+        287
+      ],
+      "raw_norm_box": [
+        248,
+        566,
+        292,
+        606
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_011.png",
+      "crop_w": 44,
+      "crop_h": 42
+    },
+    {
+      "idx": 12,
+      "text": "R39",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        791,
+        244,
+        43,
+        44
+      ],
+      "bbox_xyxy": [
+        791,
+        244,
+        834,
+        288
+      ],
+      "raw_norm_box": [
+        250,
+        810,
+        292,
+        849
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_012.png",
+      "crop_w": 44,
+      "crop_h": 43
+    },
+    {
+      "idx": 13,
+      "text": "R33",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        339,
+        294,
+        52,
+        41
+      ],
+      "bbox_xyxy": [
+        339,
+        294,
+        391,
+        335
+      ],
+      "raw_norm_box": [
+        302,
+        348,
+        341,
+        397
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_013.png",
+      "crop_w": 52,
+      "crop_h": 41
+    },
+    {
+      "idx": 14,
+      "text": "R35",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        407,
+        295,
+        43,
+        40
+      ],
+      "bbox_xyxy": [
+        407,
+        295,
+        450,
+        335
+      ],
+      "raw_norm_box": [
+        303,
+        418,
+        342,
+        457
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_014.png",
+      "crop_w": 43,
+      "crop_h": 40
+    },
+    {
+      "idx": 15,
+      "text": "10K",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        444,
+        291,
+        47,
+        42
+      ],
+      "bbox_xyxy": [
+        444,
+        291,
+        491,
+        333
+      ],
+      "raw_norm_box": [
+        303,
+        456,
+        334,
+        495
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_015.png",
+      "crop_w": 47,
+      "crop_h": 42
+    },
+    {
+      "idx": 16,
+      "text": "6.3V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        609,
+        292,
+        67,
+        43
+      ],
+      "bbox_xyxy": [
+        609,
+        292,
+        676,
+        335
+      ],
+      "raw_norm_box": [
+        300,
+        625,
+        338,
+        688
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_016.png",
+      "crop_w": 67,
+      "crop_h": 43
+    },
+    {
+      "idx": 17,
+      "text": "C42",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        680,
+        310,
+        48,
+        39
+      ],
+      "bbox_xyxy": [
+        680,
+        310,
+        728,
+        349
+      ],
+      "raw_norm_box": [
+        318,
+        695,
+        356,
+        739
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_017.png",
+      "crop_w": 48,
+      "crop_h": 39
+    },
+    {
+      "idx": 18,
+      "text": "0.47/35",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        731,
+        311,
+        108,
+        35
+      ],
+      "bbox_xyxy": [
+        731,
+        311,
+        839,
+        346
+      ],
+      "raw_norm_box": [
+        319,
+        747,
+        353,
+        855
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_018.png",
+      "crop_w": 108,
+      "crop_h": 35
+    },
+    {
+      "idx": 19,
+      "text": "Q7",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        613,
+        339,
+        37,
+        36
+      ],
+      "bbox_xyxy": [
+        613,
+        339,
+        650,
+        375
+      ],
+      "raw_norm_box": [
+        346,
+        626,
+        381,
+        661
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_019.png",
+      "crop_w": 37,
+      "crop_h": 36
+    },
+    {
+      "idx": 20,
+      "text": "8.2K",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        338,
+        367,
+        64,
+        34
+      ],
+      "bbox_xyxy": [
+        338,
+        367,
+        402,
+        401
+      ],
+      "raw_norm_box": [
+        375,
+        346,
+        408,
+        410
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_020.png",
+      "crop_w": 64,
+      "crop_h": 34
+    },
+    {
+      "idx": 21,
+      "text": "11.2V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        465,
+        363,
+        58,
+        35
+      ],
+      "bbox_xyxy": [
+        465,
+        363,
+        523,
+        398
+      ],
+      "raw_norm_box": [
+        371,
+        478,
+        405,
+        533
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_021.png",
+      "crop_w": 58,
+      "crop_h": 35
+    },
+    {
+      "idx": 22,
+      "text": "R41",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        685,
+        372,
+        48,
+        39
+      ],
+      "bbox_xyxy": [
+        685,
+        372,
+        733,
+        411
+      ],
+      "raw_norm_box": [
+        381,
+        700,
+        417,
+        746
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_022.png",
+      "crop_w": 48,
+      "crop_h": 39
+    },
+    {
+      "idx": 23,
+      "text": "1K",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        743,
+        372,
+        35,
+        32
+      ],
+      "bbox_xyxy": [
+        743,
+        372,
+        778,
+        404
+      ],
+      "raw_norm_box": [
+        382,
+        760,
+        411,
+        792
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_023.png",
+      "crop_w": 35,
+      "crop_h": 32
+    },
+    {
+      "idx": 24,
+      "text": "C38",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        405,
+        425,
+        44,
+        41
+      ],
+      "bbox_xyxy": [
+        405,
+        425,
+        449,
+        466
+      ],
+      "raw_norm_box": [
+        436,
+        415,
+        474,
+        457
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_024.png",
+      "crop_w": 44,
+      "crop_h": 41
+    },
+    {
+      "idx": 25,
+      "text": "R43",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        552,
+        428,
+        35,
+        47
+      ],
+      "bbox_xyxy": [
+        552,
+        428,
+        587,
+        475
+      ],
+      "raw_norm_box": [
+        438,
+        564,
+        483,
+        600
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_025.png",
+      "crop_w": 47,
+      "crop_h": 35
+    },
+    {
+      "idx": 26,
+      "text": "2200P",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        457,
+        427,
+        80,
+        38
+      ],
+      "bbox_xyxy": [
+        457,
+        427,
+        537,
+        465
+      ],
+      "raw_norm_box": [
+        442,
+        468,
+        473,
+        547
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_026.png",
+      "crop_w": 80,
+      "crop_h": 38
+    },
+    {
+      "idx": 27,
+      "text": "24K",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        623,
+        428,
+        33,
+        53
+      ],
+      "bbox_xyxy": [
+        623,
+        428,
+        656,
+        481
+      ],
+      "raw_norm_box": [
+        441,
+        637,
+        488,
+        669
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_027.png",
+      "crop_w": 53,
+      "crop_h": 33
+    },
+    {
+      "idx": 28,
+      "text": "R42",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        700,
+        443,
+        48,
+        37
+      ],
+      "bbox_xyxy": [
+        700,
+        443,
+        748,
+        480
+      ],
+      "raw_norm_box": [
+        453,
+        715,
+        490,
+        761
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_028.png",
+      "crop_w": 48,
+      "crop_h": 37
+    },
+    {
+      "idx": 29,
+      "text": "1K",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        755,
+        446,
+        36,
+        31
+      ],
+      "bbox_xyxy": [
+        755,
+        446,
+        791,
+        477
+      ],
+      "raw_norm_box": [
+        456,
+        772,
+        486,
+        805
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_029.png",
+      "crop_w": 36,
+      "crop_h": 31
+    },
+    {
+      "idx": 30,
+      "text": "C39",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        410,
+        494,
+        47,
+        40
+      ],
+      "bbox_xyxy": [
+        410,
+        494,
+        457,
+        534
+      ],
+      "raw_norm_box": [
+        506,
+        421,
+        544,
+        464
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_030.png",
+      "crop_w": 47,
+      "crop_h": 40
+    },
+    {
+      "idx": 31,
+      "text": "2200P",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        487,
+        497,
+        83,
+        34
+      ],
+      "bbox_xyxy": [
+        487,
+        497,
+        570,
+        531
+      ],
+      "raw_norm_box": [
+        509,
+        499,
+        541,
+        580
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_031.png",
+      "crop_w": 83,
+      "crop_h": 34
+    },
+    {
+      "idx": 32,
+      "text": "R34",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        323,
+        516,
+        54,
+        39
+      ],
+      "bbox_xyxy": [
+        323,
+        516,
+        377,
+        555
+      ],
+      "raw_norm_box": [
+        528,
+        330,
+        564,
+        382
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_032.png",
+      "crop_w": 54,
+      "crop_h": 39
+    },
+    {
+      "idx": 33,
+      "text": "Q8",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        614,
+        520,
+        38,
+        39
+      ],
+      "bbox_xyxy": [
+        614,
+        520,
+        652,
+        559
+      ],
+      "raw_norm_box": [
+        532,
+        628,
+        569,
+        664
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_033.png",
+      "crop_w": 38,
+      "crop_h": 39
+    },
+    {
+      "idx": 34,
+      "text": "11.2V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        463,
+        531,
+        61,
+        33
+      ],
+      "bbox_xyxy": [
+        463,
+        531,
+        524,
+        564
+      ],
+      "raw_norm_box": [
+        544,
+        474,
+        576,
+        534
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_034.png",
+      "crop_w": 61,
+      "crop_h": 33
+    },
+    {
+      "idx": 35,
+      "text": "C43",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        688,
+        556,
+        49,
+        41
+      ],
+      "bbox_xyxy": [
+        688,
+        556,
+        737,
+        597
+      ],
+      "raw_norm_box": [
+        566,
+        704,
+        608,
+        751
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_035.png",
+      "crop_w": 49,
+      "crop_h": 41
+    },
+    {
+      "idx": 36,
+      "text": "0.47/35",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        739,
+        560,
+        104,
+        38
+      ],
+      "bbox_xyxy": [
+        739,
+        560,
+        843,
+        598
+      ],
+      "raw_norm_box": [
+        571,
+        756,
+        607,
+        859
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_036.png",
+      "crop_w": 104,
+      "crop_h": 38
+    },
+    {
+      "idx": 37,
+      "text": "4",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        28,
+        583,
+        21,
+        29
+      ],
+      "bbox_xyxy": [
+        28,
+        583,
+        49,
+        612
+      ],
+      "raw_norm_box": [
+        596,
+        28,
+        626,
+        51
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_037.png",
+      "crop_w": 21,
+      "crop_h": 29
+    },
+    {
+      "idx": 38,
+      "text": "6.3V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        613,
+        577,
+        61,
+        40
+      ],
+      "bbox_xyxy": [
+        613,
+        577,
+        674,
+        617
+      ],
+      "raw_norm_box": [
+        590,
+        627,
+        628,
+        685
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_038.png",
+      "crop_w": 61,
+      "crop_h": 40
+    },
+    {
+      "idx": 39,
+      "text": "8.2K",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        322,
+        588,
+        65,
+        35
+      ],
+      "bbox_xyxy": [
+        322,
+        588,
+        387,
+        623
+      ],
+      "raw_norm_box": [
+        601,
+        330,
+        633,
+        394
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_039.png",
+      "crop_w": 65,
+      "crop_h": 35
+    },
+    {
+      "idx": 40,
+      "text": "R36",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        407,
+        586,
+        41,
+        44
+      ],
+      "bbox_xyxy": [
+        407,
+        586,
+        448,
+        630
+      ],
+      "raw_norm_box": [
+        600,
+        417,
+        640,
+        454
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_040.png",
+      "crop_w": 41,
+      "crop_h": 44
+    },
+    {
+      "idx": 41,
+      "text": "10K",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        446,
+        587,
+        43,
+        33
+      ],
+      "bbox_xyxy": [
+        446,
+        587,
+        489,
+        620
+      ],
+      "raw_norm_box": [
+        601,
+        458,
+        631,
+        497
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_041.png",
+      "crop_w": 43,
+      "crop_h": 33
+    },
+    {
+      "idx": 42,
+      "text": "5",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        78,
+        617,
+        20,
+        33
+      ],
+      "bbox_xyxy": [
+        78,
+        617,
+        98,
+        650
+      ],
+      "raw_norm_box": [
+        631,
+        80,
+        660,
+        101
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_042.png",
+      "crop_w": 20,
+      "crop_h": 33
+    },
+    {
+      "idx": 43,
+      "text": "560P",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        509,
+        620,
+        34,
+        71
+      ],
+      "bbox_xyxy": [
+        509,
+        620,
+        543,
+        691
+      ],
+      "raw_norm_box": [
+        634,
+        520,
+        705,
+        552
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_043.png",
+      "crop_w": 71,
+      "crop_h": 34
+    },
+    {
+      "idx": 44,
+      "text": "5.1K",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        554,
+        622,
+        32,
+        53
+      ],
+      "bbox_xyxy": [
+        554,
+        622,
+        586,
+        675
+      ],
+      "raw_norm_box": [
+        635,
+        568,
+        683,
+        597
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_044.png",
+      "crop_w": 53,
+      "crop_h": 32
+    },
+    {
+      "idx": 45,
+      "text": "C37",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        433,
+        639,
+        37,
+        42
+      ],
+      "bbox_xyxy": [
+        433,
+        639,
+        470,
+        681
+      ],
+      "raw_norm_box": [
+        651,
+        444,
+        694,
+        480
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_045.png",
+      "crop_w": 42,
+      "crop_h": 37
+    },
+    {
+      "idx": 46,
+      "text": "1500P",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        691,
+        639,
+        31,
+        78
+      ],
+      "bbox_xyxy": [
+        691,
+        639,
+        722,
+        717
+      ],
+      "raw_norm_box": [
+        653,
+        705,
+        730,
+        736
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_046.png",
+      "crop_w": 78,
+      "crop_h": 31
+    },
+    {
+      "idx": 47,
+      "text": "R40",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        725,
+        646,
+        35,
+        46
+      ],
+      "bbox_xyxy": [
+        725,
+        646,
+        760,
+        692
+      ],
+      "raw_norm_box": [
+        657,
+        743,
+        705,
+        778
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_047.png",
+      "crop_w": 46,
+      "crop_h": 35
+    },
+    {
+      "idx": 48,
+      "text": "100K",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        794,
+        633,
+        35,
+        67
+      ],
+      "bbox_xyxy": [
+        794,
+        633,
+        829,
+        700
+      ],
+      "raw_norm_box": [
+        647,
+        812,
+        711,
+        842
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_048.png",
+      "crop_w": 67,
+      "crop_h": 35
+    },
+    {
+      "idx": 49,
+      "text": "C35",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        390,
+        661,
+        44,
+        37
+      ],
+      "bbox_xyxy": [
+        390,
+        661,
+        434,
+        698
+      ],
+      "raw_norm_box": [
+        675,
+        400,
+        710,
+        441
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_049.png",
+      "crop_w": 44,
+      "crop_h": 37
+    },
+    {
+      "idx": 50,
+      "text": "6",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        108,
+        670,
+        20,
+        31
+      ],
+      "bbox_xyxy": [
+        108,
+        670,
+        128,
+        701
+      ],
+      "raw_norm_box": [
+        683,
+        111,
+        712,
+        130
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_050.png",
+      "crop_w": 20,
+      "crop_h": 31
+    },
+    {
+      "idx": 51,
+      "text": "R38",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        552,
+        668,
+        38,
+        46
+      ],
+      "bbox_xyxy": [
+        552,
+        668,
+        590,
+        714
+      ],
+      "raw_norm_box": [
+        684,
+        564,
+        727,
+        601
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_051.png",
+      "crop_w": 46,
+      "crop_h": 38
+    },
+    {
+      "idx": 52,
+      "text": "C41",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": true,
+      "bbox": [
+        616,
+        668,
+        36,
+        50
+      ],
+      "bbox_xyxy": [
+        616,
+        668,
+        652,
+        718
+      ],
+      "raw_norm_box": [
+        684,
+        631,
+        731,
+        666
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_052.png",
+      "crop_w": 50,
+      "crop_h": 36
+    },
+    {
+      "idx": 53,
+      "text": "7",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        105,
+        732,
+        20,
+        30
+      ],
+      "bbox_xyxy": [
+        105,
+        732,
+        125,
+        762
+      ],
+      "raw_norm_box": [
+        747,
+        107,
+        775,
+        127
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_053.png",
+      "crop_w": 20,
+      "crop_h": 30
+    },
+    {
+      "idx": 54,
+      "text": "9100P",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        426,
+        724,
+        87,
+        39
+      ],
+      "bbox_xyxy": [
+        426,
+        724,
+        513,
+        763
+      ],
+      "raw_norm_box": [
+        745,
+        437,
+        777,
+        521
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_054.png",
+      "crop_w": 87,
+      "crop_h": 39
+    },
+    {
+      "idx": 55,
+      "text": "8",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        74,
+        782,
+        18,
+        35
+      ],
+      "bbox_xyxy": [
+        74,
+        782,
+        92,
+        817
+      ],
+      "raw_norm_box": [
+        800,
+        74,
+        828,
+        93
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_055.png",
+      "crop_w": 18,
+      "crop_h": 35
+    },
+    {
+      "idx": 56,
+      "text": "9",
+      "orientation": "H",
+      "category": "pin_number",
+      "has_subscript": false,
+      "bbox": [
+        18,
+        810,
+        19,
+        33
+      ],
+      "bbox_xyxy": [
+        18,
+        810,
+        37,
+        843
+      ],
+      "raw_norm_box": [
+        826,
+        17,
+        855,
+        37
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/pioneer_tr_ov_04_056.png",
+      "crop_w": 19,
+      "crop_h": 33
+    }
+  ]
+}

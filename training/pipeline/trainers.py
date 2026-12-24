@@ -1,10 +1,10 @@
 """
 Unified model training, ONNX candidate export, evaluation benchmarking, and
 atomic registry promotion for RetroSchem's four neural models:
-  - `pose`       — 26-class YOLOv11n-Pose (`train_yolo_v8_tiles1000.py`)
+  - `pose`       — 26-class YOLOv11n-Pose (`train_pose.py`)
   - `text`       — 5-class YOLOv11n-Text (`train_yolo_text.py`)
   - `ocr`        — 47-char ElectronicsCRNN (`train_electronics_ocr.py`)
-  - `wire_field` — 5-channel MobileNetV3-Small FPN Wire Field (`train_wire_field.py`)
+  - `wire_field` — 6-channel MobileNetV3-Small FPN Wire Field (`train_wire_field.py`)
 """
 
 from __future__ import annotations
@@ -21,36 +21,36 @@ from .datasets import resolve_python
 
 MODEL_TRAINERS: Dict[str, Dict[str, Any]] = {
     "pose": {
-        "script": "training/train_yolo_v8_tiles1000.py",
+        "script": "training/train_pose.py",
         "registry_kind": "yolo_pose",
-        "default_data_yaml": "training/self_improve_staging/dataset_v8/data.yaml",
-        "default_candidate": "training/self_improve_staging/candidates/yolov11n_pose_v8_iter1.onnx",
+        "default_data_yaml": "training/scratch/symbol_pose/data.yaml",
+        "default_candidate": "training/staging/candidates/yolov11n_pose_v8_iter1.onnx",
         "production_weights": "backend/vision_model/weights/yolov11n_pose_circuit.onnx",
         "description": "26-class YOLOv11n-Pose symbol + keypoint + ic_pin + ext_port + crystal detector (~5.7 MB FP16 ONNX).",
     },
     "text": {
         "script": "training/train_yolo_text.py",
         "registry_kind": "yolo_text",
-        "default_data_yaml": "training/dataset_text_v3/data.yaml",
-        "default_candidate": "training/self_improve_staging/candidates/yolov11n_text_candidate.onnx",
+        "default_data_yaml": "training/scratch/text_boxes/data.yaml",
+        "default_candidate": "training/staging/candidates/yolov11n_text_candidate.onnx",
         "production_weights": "backend/vision_model/weights/yolov11n_text_circuit.onnx",
         "description": "5-class YOLOv11n-Text native H/V/subscript/prose detector (~5.5 MB FP16 ONNX).",
     },
     "ocr": {
         "script": "training/train_electronics_ocr.py",
         "registry_kind": "electronics_ocr",
-        "default_data_dir": "training/ocr_dataset_v5",
-        "default_candidate": "training/self_improve_staging/candidates/electronics_ocr_candidate.onnx",
+        "default_data_dir": "training/scratch/ocr_crops",
+        "default_candidate": "training/staging/candidates/electronics_ocr_candidate.onnx",
         "production_weights": "backend/vision_model/weights/electronics_ocr.onnx",
         "description": "47-token Vintage Electronics OCR CRNN (~3.5 MB dynamic-width ONNX).",
     },
     "wire_field": {
         "script": "training/train_wire_field.py",
         "registry_kind": "wire_field",
-        "default_data_dir": "training/wire_field_dataset",
-        "default_candidate": "training/self_improve_staging/candidates/wire_field_candidate.onnx",
+        "default_data_dir": "training/scratch/wire_masks",
+        "default_candidate": "training/staging/candidates/wire_field_candidate.onnx",
         "production_weights": "backend/vision_model/weights/wire_field.onnx",
-        "description": "5-ch MobileNetV3-Small FPN Wire/Junction/Crossing field (~3.7 MB FP16 ONNX).",
+        "description": "6-ch MobileNetV3-Small FPN Wire/Junction/Crossing/Outline field (~3.7 MB FP16 ONNX).",
     },
 }
 
@@ -60,11 +60,11 @@ EVAL_SUITES: Dict[str, Dict[str, Any]] = {
         "description": "Frozen 15-tile Golden Eval composite benchmark (never trained on).",
     },
     "eval20": {
-        "cmd": ["tools/eval_tiles1000.py", "--split", "eval", "--workers", "4"],
+        "cmd": ["tools/eval_tiles.py", "--split", "eval", "--workers", "4"],
         "description": "20 held-out multi-brand tiles from tiles_1000_gt (components, nets, IC pins, ports, OCR).",
     },
     "val80": {
-        "cmd": ["tools/eval_tiles1000.py", "--split", "val", "--workers", "4"],
+        "cmd": ["tools/eval_tiles.py", "--split", "val", "--workers", "4"],
         "description": "80 validation tiles from tiles_1000_gt.",
     },
     "ports": {

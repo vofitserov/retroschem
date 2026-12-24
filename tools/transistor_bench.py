@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Transistor orientation / pin-side benchmark against Gemini GT in training/transistor_bench.
+"""Transistor orientation / pin-side benchmark against Gemini GT in training/benchmarks/transistors.
 
 Tile mode (default): runs the layered pipeline on every GT tile (<= 2200 px), matches predicted
 transistors to GT by image position and scores type, per-terminal side, full orientation, C/E swaps,
@@ -33,7 +33,7 @@ from typing import Any, Dict, List, Optional, Tuple
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-GT_DIR = REPO / "training/transistor_bench"
+GT_DIR = REPO / "training/benchmarks/transistors"
 RESULTS = REPO / "tools/ablation_results"
 TX_TYPES = ("npn", "pnp", "njf", "pjf", "nmos", "pmos")
 FAMILY = {"npn": "bjt", "pnp": "bjt", "njf": "jfet", "pjf": "jfet", "nmos": "mos", "pmos": "mos"}
@@ -447,7 +447,7 @@ def full_gt(sheet: str, tiles: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
 
 
 def full_mode(args) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    man = json.loads((REPO / "training/tiles_1000/manifest.json").read_text())
+    man = json.loads((REPO / "training/sources/tiles/manifest.json").read_text())
     # complete-coverage grid GT (tiles_1000 only covers selected regions of each sheet)
     sheet_gt = GT_DIR / "sheet_manifest.json"
     tiles = load_gt("sheet_manifest.json") if sheet_gt.exists() else load_gt()

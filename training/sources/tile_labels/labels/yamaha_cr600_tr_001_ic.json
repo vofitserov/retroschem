@@ -1,0 +1,293 @@
+{
+ "label_version": "1.0",
+ "tile_id": "yamaha_cr600_tr_001_ic",
+ "image_path": "training/sources/tiles/images/yamaha_cr600_tr_001_ic.png",
+ "image_w": 2254,
+ "image_h": 1392,
+ "brand": "yamaha",
+ "schematic_id": "yamaha_cr600",
+ "model_name": "Yamaha CR-600",
+ "components": [
+  {
+   "id": "E1",
+   "type": "ext_port",
+   "bbox_norm": [
+    0.913,
+    0.943,
+    0.9235,
+    0.956
+   ],
+   "pins": [
+    {
+     "name": "pin",
+     "x_norm": 0.9185,
+     "y_norm": 0.956
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": "AGCB",
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E2",
+   "type": "res",
+   "bbox_norm": [
+    0.913,
+    0.9625,
+    0.9235,
+    1.0
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.9185,
+     "y_norm": 0.9625
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.9185,
+     "y_norm": 1.0
+    }
+   ],
+   "refdes": "R1",
+   "value": "1M",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": true,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  }
+ ],
+ "texts": [
+  {
+   "text": "CR-600",
+   "bbox_norm": [
+    0.263,
+    0.452,
+    0.456,
+    0.5085
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T1"
+  },
+  {
+   "text": "OVERALL SCHEMATIC DIAGRA",
+   "bbox_norm": [
+    0.2435,
+    0.6945,
+    1.0,
+    0.751
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T2"
+  },
+  {
+   "text": "FRONT END",
+   "bbox_norm": [
+    0.7655,
+    0.9145,
+    0.868,
+    0.9365
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T3"
+  },
+  {
+   "text": "FL523U",
+   "bbox_norm": [
+    0.907,
+    0.9155,
+    0.9755,
+    0.938
+   ],
+   "orientation": "H",
+   "category": "part_number",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T4"
+  },
+  {
+   "text": "E",
+   "bbox_norm": [
+    0.7025,
+    0.971,
+    0.7135,
+    0.989
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T5"
+  },
+  {
+   "text": "BL",
+   "bbox_norm": [
+    0.701,
+    0.9545,
+    0.7175,
+    0.9695
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T6"
+  },
+  {
+   "text": "R1",
+   "bbox_norm": [
+    0.888,
+    0.9715,
+    0.9005,
+    0.9855
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E2",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T7"
+  },
+  {
+   "text": "V1",
+   "bbox_norm": [
+    0.9025,
+    0.958,
+    0.9145,
+    0.973
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T8"
+  },
+  {
+   "text": "AGCB",
+   "bbox_norm": [
+    0.9225,
+    0.958,
+    0.954,
+    0.9735
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": "E1",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T9"
+  },
+  {
+   "text": "GE30007",
+   "bbox_norm": [
+    0.634,
+    0.982,
+    0.686,
+    0.9975
+   ],
+   "orientation": "H",
+   "category": "part_number",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T10"
+  },
+  {
+   "text": "1M",
+   "bbox_norm": [
+    0.889,
+    0.9865,
+    0.9015,
+    0.9995
+   ],
+   "orientation": "H",
+   "category": "value",
+   "type": "text",
+   "owner_component_id": "E2",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T11"
+  },
+  {
+   "text": "FET",
+   "bbox_norm": [
+    0.947,
+    0.975,
+    0.98,
+    0.9955
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T12"
+  }
+ ],
+ "junctions": [],
+ "crossings": [],
+ "nets": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1.pin",
+    "E2.p0"
+   ]
+  }
+ ],
+ "audit": {
+  "n_comp_a": 2,
+  "n_comp_b": 2,
+  "n_comp_agreed": 2,
+  "n_comp_disputed": 0,
+  "comp_adjudicated": false,
+  "n_zoom": 0,
+  "zoom_corrected": 0,
+  "zoom_rejected": 0,
+  "n_text_a": 12,
+  "n_text_b": 12,
+  "n_text_agreed": 12,
+  "n_text_disputed": 0,
+  "net_source": "both",
+  "net_pair_jaccard_ab": 1.0,
+  "seconds": 89.2
+ },
+ "split": "train",
+ "held_out_reason": null
+}

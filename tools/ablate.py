@@ -17,7 +17,7 @@ from typing import Any, Callable, Dict, List, Tuple
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-CHECK_MANIFEST = REPO / "training/check_set_v1/manifest.json"
+CHECK_MANIFEST = REPO / "training/benchmarks/regression/manifest.json"
 KEYS = (
     "component_f1", "component_precision", "component_recall", "rare_class_f1",
     "connection_f1", "connection_f1_micro", "refdes_exact_match", "value_accuracy",
@@ -85,8 +85,8 @@ def layout_score(name: str, spec) -> Dict[str, Any]:
     sys.path.insert(0, str(REPO / "training"))
     from run_self_improve_layout_loop import load_tiles_from_manifest, run_layout_eval_iteration
 
-    tiles = load_tiles_from_manifest(REPO / "training/tiles_1000/manifest.json", subset="gemini_eval_subset")
-    out_dir = REPO / "training/layout_eval_runs" / f"ablate_{name}"
+    tiles = load_tiles_from_manifest(REPO / "training/sources/tiles/manifest.json", subset="gemini_eval_subset")
+    out_dir = REPO / "training/runs/layout_eval" / f"ablate_{name}"
     with patched(spec):
         res = run_layout_eval_iteration(tiles, iteration=f"ablate_{name}", out_dir=out_dir, force=True, verbose=False)
     s = res["summary"]

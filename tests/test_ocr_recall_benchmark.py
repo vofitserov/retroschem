@@ -2,14 +2,14 @@
 Comprehensive Regression Benchmark Suite for RetroSchem OCR Recall & Electronics-OCR v2.
 
 Covers 4 core layers of the upgraded vintage-schematic OCR pipeline:
-1. Gemini Real-Schematic OCR Dataset (`training/gemini_ocr_dataset/manifest.json`)
+1. Gemini Real-Schematic OCR Dataset (`training/sources/ocr_labels/manifest.json`)
    integrity, orientation/category/subscript/number coverage, and strict zero-leakage
-   between `train` tiles, `val` tiles, and `training/golden_eval/manifest.json`.
+   between `train` tiles, `val` tiles, and `training/benchmarks/golden/manifest.json`.
 2. Centralized `OCRRecallConfig` + `backend/vector_decomp/ocr_recall_tuned.json`
    loading, tuned parameter verification, round-trip serialization, and context override.
 3. Standalone `recognize_general_ocr_crops` & `recognize_general_dual_orientation`
    accuracy across the full 570-crop held-out real schematic validation set
-   (`training/gemini_ocr_dataset/crops_val.jsonl`, Pioneer/Yamaha/Toshiba).
+   (`training/sources/ocr_labels/crops_val.jsonl`, Pioneer/Yamaha/Toshiba).
 4. End-to-end `extract_ocr_tokens` recall floors across all 10 held-out Val tiles
    (H, V, numbers, pin numbers, lowered subscripts, RefDes, values) plus strict
    `no_text_bin` structural-preservation safety checks for Layers 3 & 4.
@@ -74,7 +74,7 @@ def _resolve_repo_or_data_path(rel_path: str) -> Path:
     if dp.is_file():
         return dp
     return p
-GEMINI_OCR_DIR = REPO_ROOT / "training" / "gemini_ocr_dataset"
+GEMINI_OCR_DIR = REPO_ROOT / "training" / "sources" / "ocr_labels"
 GEMINI_MANIFEST_PATH = GEMINI_OCR_DIR / "manifest.json"
 CROPS_TRAIN_JSONL = GEMINI_OCR_DIR / "crops_train.jsonl"
 CROPS_VAL_JSONL = GEMINI_OCR_DIR / "crops_val.jsonl"

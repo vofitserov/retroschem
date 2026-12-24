@@ -1,0 +1,491 @@
+{
+ "label_version": "1.0",
+ "tile_id": "yamaha_cr620_tr_004",
+ "image_path": "training/sources/tiles/images/yamaha_cr620_tr_004.png",
+ "image_w": 1024,
+ "image_h": 1024,
+ "brand": "yamaha",
+ "schematic_id": "yamaha_cr620",
+ "model_name": "Yamaha CR-620",
+ "components": [
+  {
+   "id": "E1",
+   "type": "other",
+   "bbox_norm": [
+    0.767,
+    0.056,
+    0.827,
+    0.118
+   ],
+   "pins": [
+    {
+     "name": "t1",
+     "x_norm": 0.812,
+     "y_norm": 0.0855
+    },
+    {
+     "name": "t2",
+     "x_norm": 0.798,
+     "y_norm": 0.118
+    }
+   ],
+   "refdes": null,
+   "value": "75Ω",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E2",
+   "type": "cap",
+   "bbox_norm": [
+    0.9245,
+    0.182,
+    0.9615,
+    0.2275
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.943,
+     "y_norm": 0.182
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.9435,
+     "y_norm": 0.2275
+    }
+   ],
+   "refdes": "C301",
+   "value": "0.001",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E3",
+   "type": "ext_port",
+   "bbox_norm": [
+    0.7825,
+    0.2175,
+    0.8145,
+    0.2505
+   ],
+   "pins": [
+    {
+     "name": "pin",
+     "x_norm": 0.8145,
+     "y_norm": 0.2335
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": "300 Ω",
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E4",
+   "type": "gnd",
+   "bbox_norm": [
+    0.926,
+    0.2945,
+    0.9625,
+    0.3155
+   ],
+   "pins": [
+    {
+     "name": "gnd",
+     "x_norm": 0.9435,
+     "y_norm": 0.2945
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E5",
+   "type": "ext_port",
+   "bbox_norm": [
+    0.7835,
+    0.353,
+    0.815,
+    0.386
+   ],
+   "pins": [
+    {
+     "name": "pin",
+     "x_norm": 0.815,
+     "y_norm": 0.369
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": "300 Ω",
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E6",
+   "type": "res",
+   "bbox_norm": [
+    0.9345,
+    0.4135,
+    0.9555,
+    0.4645
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.945,
+     "y_norm": 0.4135
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.945,
+     "y_norm": 0.4645
+    }
+   ],
+   "refdes": "R311",
+   "value": "1/2P 2.2M",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E7",
+   "type": "ext_port",
+   "bbox_norm": [
+    0.7855,
+    0.487,
+    0.817,
+    0.519
+   ],
+   "pins": [
+    {
+     "name": "pin",
+     "x_norm": 0.817,
+     "y_norm": 0.503
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": "E",
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E8",
+   "type": "ext_port",
+   "bbox_norm": [
+    0.786,
+    0.62,
+    0.8175,
+    0.652
+   ],
+   "pins": [
+    {
+     "name": "pin",
+     "x_norm": 0.8175,
+     "y_norm": 0.636
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": "AM",
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  }
+ ],
+ "texts": [
+  {
+   "text": "75Ω",
+   "bbox_norm": [
+    0.761,
+    0.115,
+    0.781,
+    0.159
+   ],
+   "orientation": "V-up",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": "E1",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T1"
+  },
+  {
+   "text": "C301",
+   "bbox_norm": [
+    0.969,
+    0.168,
+    0.987,
+    0.23
+   ],
+   "orientation": "V-up",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E2",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T2"
+  },
+  {
+   "text": "0.001",
+   "bbox_norm": [
+    0.9895,
+    0.167,
+    1.0,
+    0.2305
+   ],
+   "orientation": "V-up",
+   "category": "value",
+   "type": "text",
+   "owner_component_id": "E2",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T3"
+  },
+  {
+   "text": "B",
+   "bbox_norm": [
+    0.4945,
+    0.274,
+    0.537,
+    0.33
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T4"
+  },
+  {
+   "text": "300 Ω",
+   "bbox_norm": [
+    0.773,
+    0.266,
+    0.7925,
+    0.331
+   ],
+   "orientation": "V-up",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": "E3",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T5"
+  },
+  {
+   "text": "C302",
+   "bbox_norm": [
+    0.972,
+    0.261,
+    0.991,
+    0.324
+   ],
+   "orientation": "V-up",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T6"
+  },
+  {
+   "text": "R311",
+   "bbox_norm": [
+    0.882,
+    0.41,
+    0.9005,
+    0.466
+   ],
+   "orientation": "V-up",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E6",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T7"
+  },
+  {
+   "text": "1/2P 2.2M",
+   "bbox_norm": [
+    0.907,
+    0.381,
+    0.927,
+    0.495
+   ],
+   "orientation": "V-up",
+   "category": "value",
+   "type": "text",
+   "owner_component_id": "E6",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T8"
+  },
+  {
+   "text": "L301",
+   "bbox_norm": [
+    0.9795,
+    0.4185,
+    0.998,
+    0.476
+   ],
+   "orientation": "V-up",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T9"
+  },
+  {
+   "text": "E",
+   "bbox_norm": [
+    0.7655,
+    0.496,
+    0.784,
+    0.51
+   ],
+   "orientation": "V-up",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": "E7",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T10"
+  },
+  {
+   "text": "AM",
+   "bbox_norm": [
+    0.766,
+    0.613,
+    0.7845,
+    0.653
+   ],
+   "orientation": "V-up",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": "E8",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T11"
+  }
+ ],
+ "junctions": [
+  {
+   "x_norm": 0.943,
+   "y_norm": 0.1515,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.9445,
+   "y_norm": 0.369,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.946,
+   "y_norm": 0.635,
+   "agreed_by": "both"
+  }
+ ],
+ "crossings": [
+  {
+   "x_norm": 0.9435,
+   "y_norm": 0.2335,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.9455,
+   "y_norm": 0.503,
+   "agreed_by": "both"
+  }
+ ],
+ "nets": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1.t2",
+    "E2.p0"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E2.p1",
+    "E4.gnd"
+   ]
+  },
+  {
+   "net_id": "N3",
+   "members": [
+    "E5.pin",
+    "E6.p0"
+   ]
+  },
+  {
+   "net_id": "N4",
+   "members": [
+    "E6.p1",
+    "E8.pin"
+   ]
+  }
+ ],
+ "audit": {
+  "n_comp_a": 8,
+  "n_comp_b": 8,
+  "n_comp_agreed": 8,
+  "n_comp_disputed": 0,
+  "comp_adjudicated": false,
+  "n_zoom": 0,
+  "zoom_corrected": 0,
+  "zoom_rejected": 0,
+  "n_text_a": 11,
+  "n_text_b": 11,
+  "n_text_agreed": 11,
+  "n_text_disputed": 0,
+  "net_source": "both",
+  "net_pair_jaccard_ab": 1.0,
+  "seconds": 183.9
+ },
+ "split": "train",
+ "held_out_reason": null
+}

@@ -171,7 +171,7 @@ def _summarize_annotation_json(
 ) -> Tuple[int, int, int, Set[str], List[str], List[str], str, List[str]]:
     """
     Fast summary extraction from any RetroSchem annotation JSON:
-      - `multi_brand_tiles` / `yamaha_tiles` / `new_brand_tiles` / `gemini_ic_tiles`: `objects`
+      - `multi_brand_tiles` / `gemini_ic_tiles`: `objects`
       - `tiles_1000_gt/labels/*.json`: `components` + `texts`
       - `gemini_ocr_dataset/tiles/*.json`: `boxes`
     Returns:
@@ -367,9 +367,14 @@ def _make_entry(
 # Per-Dataset Scanners
 # ---------------------------------------------------------------------------
 
+def _dataset_dir(training_root: Path, ds: str) -> Path:
+    rel = str(DATASET_REGISTRY.get(ds, {}).get("rel_dir") or ds)
+    return (training_root / rel).resolve()
+
+
 def _scan_tiles_1000_gt(training_root: Path) -> List[Dict[str, Any]]:
     ds = "tiles_1000_gt"
-    ds_dir = (training_root / ds).resolve()
+    ds_dir = _dataset_dir(training_root, ds)
     mp = ds_dir / "manifest.json"
     if not mp.is_file():
         return []
@@ -432,7 +437,7 @@ def _scan_tiles_1000_gt(training_root: Path) -> List[Dict[str, Any]]:
 
 def _scan_multi_brand_tiles(training_root: Path) -> List[Dict[str, Any]]:
     ds = "multi_brand_tiles"
-    ds_dir = (training_root / ds).resolve()
+    ds_dir = _dataset_dir(training_root, ds)
     mp = ds_dir / "manifest.json"
     if not mp.is_file():
         return []
@@ -440,7 +445,6 @@ def _scan_multi_brand_tiles(training_root: Path) -> List[Dict[str, Any]]:
     if not isinstance(manifest, dict):
         return []
     brands_meta = manifest.get("brands") if isinstance(manifest.get("brands"), dict) else {}
-    yamaha_dir = (training_root / "yamaha_tiles").resolve()
     out: List[Dict[str, Any]] = []
     for entry in manifest.get("tiles") or ():
         if not isinstance(entry, dict):
@@ -467,17 +471,8 @@ def _scan_multi_brand_tiles(training_root: Path) -> List[Dict[str, Any]]:
         raw_lbl = entry.get("label_path")
         lbl_path = _safe_resolve(training_root, ds_dir, raw_lbl if raw_lbl else f"labels_distilled/{tile_id}.txt")
         ann_path = _safe_resolve(training_root, ds_dir, entry.get("annotation_path"))
-        reuse_id = _clean_str(entry.get("reuse_yamaha_id"))
-        pass1 = _find_overlay(
-            training_root, ds_dir, "pass1_overlays", tile_id,
-            fallback_dir=yamaha_dir if reuse_id else None,
-            fallback_stem=reuse_id,
-        )
-        pass2 = _find_overlay(
-            training_root, ds_dir, "pass2_overlays", tile_id,
-            fallback_dir=yamaha_dir if reuse_id else None,
-            fallback_stem=reuse_id,
-        )
+        pass1 = _find_overlay(training_root, ds_dir, "pass1_overlays", tile_id)
+        pass2 = _find_overlay(training_root, ds_dir, "pass2_overlays", tile_id)
         rec = _make_entry(
             training_root=training_root,
             dataset=ds,
@@ -503,123 +498,9 @@ def _scan_multi_brand_tiles(training_root: Path) -> List[Dict[str, Any]]:
     return out
 
 
-def _scan_new_brand_tiles(training_root: Path) -> List[Dict[str, Any]]:
-    ds = "new_brand_tiles"
-    ds_dir = (training_root / ds).resolve()
-    mp = ds_dir / "manifest.json"
-    if not mp.is_file():
-        return []
-    manifest = json.loads(mp.read_text(encoding="utf-8"))
-    if not isinstance(manifest, dict):
-        return []
-    out: List[Dict[str, Any]] = []
-    for entry in manifest.get("tiles") or ():
-        if not isinstance(entry, dict):
-            continue
-        tile_id = str(entry.get("tile_id") or "").strip()
-        if not tile_id or not _SAFE_TILE_RE.match(tile_id):
-            continue
-        split = str(entry.get("split") or "train").strip().lower()
-        img_path = _safe_resolve(training_root, ds_dir, entry.get("image_path") or f"images/{split}/{tile_id}.png")
-        if img_path is None or not img_path.is_file():
-            continue
-        kind = "hard_negative" if bool(entry.get("hard_negative", False)) else "circuit"
-        ts = entry.get("tile_size")
-        w = int(ts[0]) if isinstance(ts, list) and len(ts) == 2 else 0
-        h = int(ts[1]) if isinstance(ts, list) and len(ts) == 2 else 0
-        cb = entry.get("source_crop_bbox")
-        crop_xywh = [int(v) for v in cb] if isinstance(cb, list) and len(cb) == 4 else None
-        lbl_path = _safe_resolve(training_root, ds_dir, entry.get("label_path") or f"labels/{split}/{tile_id}.txt")
-        ann_path = _safe_resolve(training_root, ds_dir, entry.get("annotation_path") or f"annotations/{tile_id}.json")
-        overlay = _safe_resolve(training_root, ds_dir, entry.get("overlay_path")) or _find_overlay(training_root, ds_dir, "overlays", tile_id)
-        if overlay is not None and not overlay.is_file():
-            overlay = None
-        rec = _make_entry(
-            training_root=training_root,
-            dataset=ds,
-            tile_id=tile_id,
-            brand=entry.get("brand"),
-            schematic_id=entry.get("schematic_id"),
-            model_name=entry.get("model_name"),
-            split=split,
-            kind=kind,
-            source_schematic=str(entry.get("source_schematic") or ""),
-            width=w,
-            height=h,
-            crop_xywh=crop_xywh,
-            raw_image_path=img_path,
-            pass2_overlay_path=overlay,
-            label_path=lbl_path,
-            annotation_path=ann_path,
-            notes=str(entry.get("notes") or "").strip(),
-        )
-        if rec is not None:
-            out.append(rec)
-    return out
-
-
-def _scan_yamaha_tiles(training_root: Path) -> List[Dict[str, Any]]:
-    ds = "yamaha_tiles"
-    ds_dir = (training_root / ds).resolve()
-    mp = ds_dir / "manifest.json"
-    if not mp.is_file():
-        return []
-    manifest = json.loads(mp.read_text(encoding="utf-8"))
-    if not isinstance(manifest, dict):
-        return []
-    source_schematic = str(manifest.get("source_schematic") or "")
-    out: List[Dict[str, Any]] = []
-    for entry in manifest.get("tiles") or ():
-        if not isinstance(entry, dict):
-            continue
-        tile_id = str(entry.get("tile_id") or "").strip()
-        if not tile_id or not _SAFE_TILE_RE.match(tile_id):
-            continue
-        img_path = _safe_resolve(training_root, ds_dir, entry.get("image_path") or f"images/{tile_id}.png")
-        if img_path is None or not img_path.is_file():
-            continue
-        split = str(entry.get("split") or "train").strip().lower()
-        kind = "hard_negative" if bool(entry.get("hard_negative", False)) else "circuit"
-        w = int(entry.get("w") or 0)
-        h = int(entry.get("h") or 0)
-        crop_xywh = (
-            [int(entry["x"]), int(entry["y"]), int(entry["w"]), int(entry["h"])]
-            if all(entry.get(k) is not None for k in ("x", "y", "w", "h"))
-            else None
-        )
-        raw_lbl = entry.get("label_path")
-        lbl_path = _safe_resolve(training_root, ds_dir, raw_lbl if raw_lbl else f"labels_distilled/{tile_id}.txt")
-        ann_path = _safe_resolve(training_root, ds_dir, entry.get("annotation_path"))
-        pass1 = _find_overlay(training_root, ds_dir, "pass1_overlays", tile_id)
-        pass2 = _find_overlay(training_root, ds_dir, "pass2_overlays", tile_id)
-        rec = _make_entry(
-            training_root=training_root,
-            dataset=ds,
-            tile_id=tile_id,
-            brand="yamaha",
-            schematic_id="yamaha_cr620",
-            model_name="Yamaha CR-620",
-            split=split,
-            kind=kind,
-            source_schematic=source_schematic,
-            width=w,
-            height=h,
-            crop_xywh=crop_xywh,
-            raw_image_path=img_path,
-            pass1_overlay_path=pass1,
-            pass2_overlay_path=pass2,
-            label_path=lbl_path,
-            annotation_path=ann_path,
-            notes=str(entry.get("notes") or "").strip(),
-        )
-        if rec is not None:
-            out.append(rec)
-    return out
-
-
 def _scan_gemini_ocr_dataset(training_root: Path) -> List[Dict[str, Any]]:
     ds = "gemini_ocr_dataset"
-    ds_dir = (training_root / ds).resolve()
+    ds_dir = _dataset_dir(training_root, ds)
     mp = ds_dir / "manifest.json"
     if not mp.is_file():
         return []
@@ -667,7 +548,7 @@ def _scan_gemini_ocr_dataset(training_root: Path) -> List[Dict[str, Any]]:
 
 def _scan_external_port_examples(training_root: Path) -> List[Dict[str, Any]]:
     ds = "external_port_examples"
-    ds_dir = (training_root / ds).resolve()
+    ds_dir = _dataset_dir(training_root, ds)
     mp = ds_dir / "manifest.json"
     if not mp.is_file():
         return []
@@ -727,7 +608,7 @@ def _scan_external_port_examples(training_root: Path) -> List[Dict[str, Any]]:
 
 def _scan_self_improve_staging(training_root: Path) -> List[Dict[str, Any]]:
     ds = "self_improve_staging"
-    ds_dir = (training_root / ds).resolve()
+    ds_dir = _dataset_dir(training_root, ds)
     if not ds_dir.is_dir():
         return []
     out: List[Dict[str, Any]] = []
@@ -826,7 +707,7 @@ def _scan_self_improve_staging(training_root: Path) -> List[Dict[str, Any]]:
 
 def _scan_gemini_ic_tiles(training_root: Path) -> List[Dict[str, Any]]:
     ds = "gemini_ic_tiles"
-    ds_dir = (training_root / ds).resolve()
+    ds_dir = _dataset_dir(training_root, ds)
     mp = ds_dir / "manifest.json"
     if not mp.is_file():
         return []
@@ -938,7 +819,7 @@ def _scan_synth_pose_circuits(training_root: Path) -> List[Dict[str, Any]]:
                 model_name=model_lbl,
                 split=split,
                 kind=kind,
-                source_schematic="training/synth_dataset.py",
+                source_schematic="training/datagen/synth/synth_circuits.py",
                 width=0,
                 height=0,
                 crop_xywh=None,
@@ -977,7 +858,7 @@ def _scan_synth_text_tiles(training_root: Path) -> List[Dict[str, Any]]:
                 model_name="Synthetic 5-Class Text Tile",
                 split=split,
                 kind="synth_text",
-                source_schematic="training/build_text_det_dataset.py",
+                source_schematic="training/datagen/synth/text_det_synth.py",
                 width=0,
                 height=0,
                 crop_xywh=None,
@@ -1009,8 +890,6 @@ def build_unified_catalog(
     # 1. Real-schematic datasets
     items.extend(_scan_tiles_1000_gt(troot))
     items.extend(_scan_multi_brand_tiles(troot))
-    items.extend(_scan_new_brand_tiles(troot))
-    items.extend(_scan_yamaha_tiles(troot))
     items.extend(_scan_gemini_ocr_dataset(troot))
     items.extend(_scan_external_port_examples(troot))
     items.extend(_scan_self_improve_staging(troot))

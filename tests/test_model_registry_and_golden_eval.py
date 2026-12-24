@@ -3,7 +3,7 @@ QA & Verification Suite for Frozen Golden Eval, Versioned Model Registry,
 Active ONNX Runtime, and Zero-Leakage Guardrails.
 
 Covers all kept subsystems end-to-end without mutating production weights,
-`registry.json`, or `training/self_improve_staging/`:
+`registry.json`, or `training/staging/`:
   1. Frozen Golden Eval Manifest Integrity: 15 tiles across Pioneer/Yamaha/Toshiba
      (12 circuit + 3 hard-negative), valid SHA-256 checksums, and strictly zero
      overlap with `training/dataset_v6/` training images.
@@ -76,7 +76,6 @@ def _resolve_repo_or_data_path(rel_path: str) -> Path:
 
 HIRES_TILES_DIR = REPO_ROOT / "tests" / "tile_benchmark" / "tiles_sx550_hires"
 DATASET_V6_DIR = _resolve_repo_or_data_path("training/dataset_v6")
-OCR_DATASET_DIR = _resolve_repo_or_data_path("training/ocr_dataset")
 
 
 def _sha256_file(path: Path) -> str:
@@ -100,7 +99,7 @@ def _rects_overlap_strict(a: Tuple[int, int, int, int], b: Tuple[int, int, int, 
 
 def test_frozen_golden_eval_manifest_integrity_and_zero_dataset_v6_overlap():
     """
-    Verify `training/golden_eval/manifest.json`:
+    Verify `training/benchmarks/golden/manifest.json`:
       - Frozen 15-tile benchmark spanning Pioneer, Yamaha, Toshiba (12 circuit + 3 hard-negative)
       - Every image & annotation SHA-256 matches on-disk bytes
       - Strictly 0 overlapping images (by SHA-256 AND excluded tile ID) inside `training/dataset_v6/`
@@ -416,32 +415,21 @@ def test_active_promoted_yolo_23cls_and_electronics_ocr_runtime():
     assert 0.5 <= ocr_mb <= 5.0, f"Expected compact ~2.1-3.5 MB OCR ONNX, got {ocr_mb:.2f} MB"
     assert is_electronics_ocr_available() is True
 
-    real_val_manifest = OCR_DATASET_DIR / "real_val_manifest.jsonl"
-    assert real_val_manifest.is_file()
-    entries = [
-        json.loads(line)
-        for line in real_val_manifest.read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
-    sub_entries: List[Tuple[str, str]] = [
-        (e["png_path"], str(e["label"]).strip().upper())
-        for e in entries
-        if e.get("category") == "real_refdes_subscript"
-    ]
-    gemini_val_crops = _resolve_repo_or_data_path("training/gemini_ocr_dataset/crops_val.jsonl")
-    if gemini_val_crops.is_file():
-        for line in gemini_val_crops.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            ge = json.loads(line)
-            if ge.get("has_subscript") and ge.get("category") == "refdes":
-                sub_entries.append((ge["image_path"], str(ge["text"]).strip().upper()))
-
-    ref_entries: List[Tuple[str, str]] = [
-        (e["png_path"], str(e["label"]).strip().upper())
-        for e in entries
-        if e.get("category") == "real_refdes"
-    ][:18]
+    gemini_val_crops = _resolve_repo_or_data_path("training/sources/ocr_labels/crops_val.jsonl")
+    assert gemini_val_crops.is_file()
+    sub_entries: List[Tuple[str, str]] = []
+    ref_entries: List[Tuple[str, str]] = []
+    for line in gemini_val_crops.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        ge = json.loads(line)
+        if ge.get("category") != "refdes":
+            continue
+        pair = (ge["image_path"], str(ge["text"]).strip().upper())
+        if ge.get("has_subscript"):
+            sub_entries.append(pair)
+        elif len(ref_entries) < 18:
+            ref_entries.append(pair)
     sample_entries = sub_entries + ref_entries
     assert len(sub_entries) >= 2 and len(sample_entries) >= 15
 
@@ -530,7 +518,7 @@ def test_empty_vision_fusion_guard_and_hard_negatives_zero_leakage():
            (even with stray wire junctions) stays `vision_active=True` with no components.
          - Active YOLO with a real component keeps exactly that component.
          - `vision_res=None` (YOLO disabled) reports `vision_active=False` cleanly.
-      2. Staged hard-negative dataset invariants (`training/self_improve_staging/hard_negatives/`):
+      2. Staged hard-negative dataset invariants (`training/staging/hard_negatives/`):
          - Strictly empty 0-byte `.txt` labels and 0px overlap with Frozen Golden exclusions.
     """
     from backend.vector_decomp.schema import VectorGraph
@@ -582,7 +570,7 @@ def test_empty_vision_fusion_guard_and_hard_negatives_zero_leakage():
     assert res_no_vis.elements == []
 
     # --- 2. Staged hard-negatives zero-leakage & empty-label verification ---
-    hn_manifest = _resolve_repo_or_data_path("training/self_improve_staging/hard_negatives/manifest.json")
+    hn_manifest = _resolve_repo_or_data_path("training/staging/hard_negatives/manifest.json")
     if hn_manifest.is_file():
         hn_data = json.loads(hn_manifest.read_text(encoding="utf-8"))
         assert hn_data.get("golden_overlap_verified_zero") is True

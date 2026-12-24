@@ -5,7 +5,7 @@ For a candidate (or a '+'-joined combination of candidates) the patches are appl
 scored on:
   * golden composite + check set (tools/ablate.py score),
   * transistor tile bench (tools/transistor_bench.py tile mode; TOTAL row),
-  * external-port bench (training/external_port_examples; same matching as tools/port_bench.py),
+  * external-port bench (training/benchmarks/external_ports; same matching as tools/port_bench.py),
   * the 1000-tile eval is run separately (spawn workers): see setup_from_env().
 Each result is written to tools/ablation_results/simplify/<name>.json.
 
@@ -88,7 +88,7 @@ def _live(spec: Spec) -> bool:
 def port_bench() -> Dict[str, Any]:
     from backend.cv_pipeline import CVOptions, extract_schematic_from_gif
 
-    root = REPO / "training/external_port_examples"
+    root = REPO / "training/benchmarks/external_ports"
     man = json.loads((root / "manifest.json").read_text())
     tot = hit = pred_tot = 0
     for ex in man["examples"]:
@@ -133,9 +133,9 @@ def transistor_bench() -> Dict[str, Any]:
 
 
 def setup_from_env() -> None:
-    """tools/eval_tiles1000.py --setup hook: apply the patches of candidate $SB_CANDIDATE ('+'-joined) for good.
+    """tools/eval_tiles.py --setup hook: apply the patches of candidate $SB_CANDIDATE ('+'-joined) for good.
 
-    Usage: SB_CANDIDATE=diag_bridge_diodes .venv/bin/python tools/eval_tiles1000.py \\
+    Usage: SB_CANDIDATE=diag_bridge_diodes .venv/bin/python tools/eval_tiles.py \\
                --setup tools.simplify_bench:setup_from_env --name diag_bridge_diodes
     """
     import importlib

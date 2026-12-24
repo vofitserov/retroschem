@@ -13,7 +13,7 @@ Key feature — Surgical Backbone + Neck Warm-Start (Zero Internet Dependency):
   (`text_H`, `text_V`, `text_sub_H`, `text_sub_V`, `text_prose`).
 
 Outputs:
-  - Candidate: `training/self_improve_staging/candidates/yolov11n_text_candidate.onnx` + `.json`
+  - Candidate: `training/staging/candidates/yolov11n_text_candidate.onnx` + `.json`
   - Initial weights (unless `--candidate-only`): `backend/vision_model/weights/yolov11n_text_circuit.onnx`
 
 Usage:
@@ -58,20 +58,20 @@ from backend.vector_decomp.schematic_ocr_engine import (
     clear_yolo_text_cache,
 )
 
-DEFAULT_DATA_YAML = REPO_ROOT / "training" / "dataset_text" / "data.yaml"
-DEFAULT_PROJECT_DIR = REPO_ROOT / "training" / "runs" / "text_det"
+DEFAULT_DATA_YAML = REPO_ROOT / "training" / "scratch" / "text_boxes" / "data.yaml"
+DEFAULT_PROJECT_DIR = REPO_ROOT / "training" / "runs" / "text_boxes"
 DEFAULT_CANDIDATE_ONNX = (
     REPO_ROOT
     / "training"
-    / "self_improve_staging"
+    / "staging"
     / "candidates"
     / "yolov11n_text_candidate.onnx"
 )
-DEFAULT_GEMINI_DIR = REPO_ROOT / "training" / "gemini_ocr_dataset"
+DEFAULT_GEMINI_DIR = REPO_ROOT / "training" / "sources" / "ocr_labels"
 
 _DEFAULT_BASE_CANDIDATES: Tuple[Path, ...] = (
-    REPO_ROOT / "training" / "runs" / "pose" / "yolov11n_circuit_v5_final" / "best.pt",
-    REPO_ROOT / "training" / "runs" / "pose" / "yolov11n_circuit_v5e" / "weights" / "best.pt",
+    REPO_ROOT / "training" / "runs" / "symbol_pose" / "yolov11n_circuit_v5_final" / "best.pt",
+    REPO_ROOT / "training" / "runs" / "symbol_pose" / "yolov11n_circuit_v5e" / "weights" / "best.pt",
     REPO_ROOT / "training" / "yolo11n-pose.pt",
 )
 
@@ -561,7 +561,7 @@ def main() -> None:
     from training.train_yolo_pose import select_device
 
     if not args.data.is_file():
-        raise FileNotFoundError(f"Dataset YAML not found: {args.data}. Run training/build_text_det_dataset.py first!")
+        raise FileNotFoundError(f"Dataset YAML not found: {args.data}. Run `python training/cli.py build-dataset --model text` first!")
 
     base_w = args.base_weights or resolve_default_base_weights()
     warm_pt = args.project / args.name / "warmstart_init.pt"

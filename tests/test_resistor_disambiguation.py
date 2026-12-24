@@ -47,7 +47,7 @@ from backend.vintage_library import parse_spice_value
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 SX550_PATH = Path(__file__).resolve().parent.parent / "schematics" / "pioneer_sx550.png"
-YAMAHA_TILE_DIR = ROOT_DIR / "training" / "yamaha_tiles" / "images"
+YAMAHA_TILE_DIR = ROOT_DIR / "training" / "multi_brand_tiles" / "images"
 TOSHIBA_TILE_DIR = ROOT_DIR / "training" / "multi_brand_tiles" / "images"
 
 
@@ -399,7 +399,7 @@ def test_red_ink_dc_bias_voltage_rejection_synthetic_and_real():
     assert not any(getattr(t, "extra", {}).get("is_red_ink") for t in toks_gray)
 
     # 3. Real Yamaha CR-620 & Toshiba SA-725 color crops
-    yamaha_tr18 = YAMAHA_TILE_DIR / "tr_18_driver_upper_ic701_ic703.png"
+    yamaha_tr18 = YAMAHA_TILE_DIR / "yamaha_tr_18_driver_upper_ic701_ic703.png"
     if yamaha_tr18.is_file():
         y_bgr = cv2.imread(str(yamaha_tr18))
         y_gray, y_bin, _, _, y_dense = _preprocess_vintage_image(y_bgr, CVOptions(auto_deskew=False))
@@ -425,15 +425,15 @@ def test_red_ink_dc_bias_voltage_rejection_synthetic_and_real():
 
 
 @pytest.mark.skipif(
-    not (YAMAHA_TILE_DIR / "tr_18_driver_upper_ic701_ic703.png").is_file(),
+    not (YAMAHA_TILE_DIR / "yamaha_tr_18_driver_upper_ic701_ic703.png").is_file(),
     reason="Yamaha CR-620 tiles not present",
 )
 def test_real_yamaha_tiles_vr701_power_resistors_and_no_cap_rating_leak():
     """
     End-to-end verification on real Yamaha CR-620 tiles:
-      - `tr_18_driver_upper_ic701_ic703.png`: VR701 gets '10k' (NOT '707'!), R717 gets '390' from '2P390'.
-      - `val_02_mpx_ic201.png`: zero '25' cap-rating leak onto resistors, R225 recovered from clipped '225'.
-      - `tr_21_driver_l701_out_upper.png`: R721/R723 parse '5P0.47' (~0.47Ω) and R725 parses '1P4.7' (4.7Ω).
+      - `yamaha_tr_18_driver_upper_ic701_ic703.png`: VR701 gets '10k' (NOT '707'!), R717 gets '390' from '2P390'.
+      - `yamaha_val_02_mpx_ic201.png`: zero '25' cap-rating leak onto resistors, R225 recovered from clipped '225'.
+      - `yamaha_tr_21_driver_l701_out_upper.png`: R721/R723 parse '5P0.47' (~0.47Ω) and R725 parses '1P4.7' (4.7Ω).
     """
     def _assert_no_non_e24_bare_res(comps, label: str):
         bad = []
@@ -452,7 +452,7 @@ def test_real_yamaha_tiles_vr701_power_resistors_and_no_cap_rating_leak():
         assert not bad, f"{label} has non-E24/decimal>=10 bare resistor values: {bad}"
 
     # 1. Yamaha Power Driver (tr_18): VR701='10k' (now classified as varres, not '707'), R717='390' (from '2P390')
-    p_tr18 = YAMAHA_TILE_DIR / "tr_18_driver_upper_ic701_ic703.png"
+    p_tr18 = YAMAHA_TILE_DIR / "yamaha_tr_18_driver_upper_ic701_ic703.png"
     res18 = extract_schematic_from_gif(p_tr18.read_bytes(), filename=p_tr18.name, options=CVOptions())
     comps18 = res18["schematic"].components
     _assert_no_non_e24_bare_res(comps18, "Yamaha tr_18")
@@ -463,7 +463,7 @@ def test_real_yamaha_tiles_vr701_power_resistors_and_no_cap_rating_leak():
     assert "R717" in by_ref18 and by_ref18["R717"].value == "390", f"R717 wrong: {by_ref18.get('R717')}"
 
     # 2. Yamaha MPX (val_02): no '25' cap-rating leak, R225 recovered
-    p_v02 = YAMAHA_TILE_DIR / "val_02_mpx_ic201.png"
+    p_v02 = YAMAHA_TILE_DIR / "yamaha_val_02_mpx_ic201.png"
     if p_v02.is_file():
         res02 = extract_schematic_from_gif(p_v02.read_bytes(), filename=p_v02.name, options=CVOptions())
         comps02 = res02["schematic"].components
@@ -474,7 +474,7 @@ def test_real_yamaha_tiles_vr701_power_resistors_and_no_cap_rating_leak():
         assert "R225" in by_ref02, f"Expected clipped '225' recovered as R225 in {sorted(by_ref02)}"
 
     # 3. Yamaha Power Output (tr_21): 5P0.47 -> 0.47Ω, 1P4.7 -> 4.7Ω
-    p_tr21 = YAMAHA_TILE_DIR / "tr_21_driver_l701_out_upper.png"
+    p_tr21 = YAMAHA_TILE_DIR / "yamaha_tr_21_driver_l701_out_upper.png"
     if p_tr21.is_file():
         res21 = extract_schematic_from_gif(p_tr21.read_bytes(), filename=p_tr21.name, options=CVOptions())
         comps21 = res21["schematic"].components

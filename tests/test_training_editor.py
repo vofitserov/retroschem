@@ -57,7 +57,7 @@ def _make_minimal_png(width: int, height: int) -> bytes:
 
 
 def _build_fixture_training_root(tmp_path: Path) -> Path:
-    """Build an isolated mini training/ root covering all 4 datasets."""
+    """Build an isolated mini training/ root covering the editable dataset schemas."""
     root = tmp_path / "training"
 
     # 1. multi_brand_tiles (Pioneer circuit tile + tile with no .txt yet)
@@ -112,12 +112,32 @@ def _build_fixture_training_root(tmp_path: Path) -> Path:
         encoding="utf-8",
     )
 
+    (mb_dir / "images" / "tr_01_yam.png").write_bytes(_make_minimal_png(1120, 1120))
+    (mb_dir / "labels_distilled" / "tr_01_yam.txt").write_text(
+        "1 0.300000 0.400000 0.040000 0.030000 "
+        "0.280000 0.400000 2 0.320000 0.400000 2 0.000000 0.000000 0 0.000000 0.000000 0\n",
+        encoding="utf-8",
+    )
+    (mb_dir / "annotations" / "tr_01_yam.json").write_text(
+        json.dumps({
+            "audit_summary": "Yamaha C301 clean.",
+            "objects": [
+                {"cls": "cap", "ymin": 385, "xmin": 280, "ymax": 415, "xmax": 320, "refdes": "C301", "part_number": None}
+            ],
+        }),
+        encoding="utf-8",
+    )
+
     mb_manifest = {
         "brands": {
             "pioneer": {
                 "name": "Pioneer SX-550",
                 "source_schematic": "schematics/pioneer_sx550.png",
-            }
+            },
+            "yamaha": {
+                "name": "Yamaha CR-620",
+                "source_schematic": "schematics/yamaha_cr620.jpg",
+            },
         },
         "tiles": [
             {
@@ -146,51 +166,23 @@ def _build_fixture_training_root(tmp_path: Path) -> Path:
                 "annotation_path": None,
                 "label_path": None,
             },
+            {
+                "tile_id": "tr_01_yam",
+                "brand": "yamaha",
+                "split": "train",
+                "hard_negative": False,
+                "w": 1120,
+                "h": 1120,
+                "image_path": "images/tr_01_yam.png",
+                "annotation_path": "annotations/tr_01_yam.json",
+                "label_path": "labels_distilled/tr_01_yam.txt",
+            },
         ],
     }
     (mb_dir / "manifest.json").write_text(json.dumps(mb_manifest, indent=2), encoding="utf-8")
 
-    # 2. yamaha_tiles
-    ym_dir = root / "yamaha_tiles"
-    (ym_dir / "images").mkdir(parents=True)
-    (ym_dir / "labels_distilled").mkdir(parents=True)
-    (ym_dir / "annotations").mkdir(parents=True)
-    (ym_dir / "images" / "tr_01_yam.png").write_bytes(_make_minimal_png(1120, 1120))
-    (ym_dir / "labels_distilled" / "tr_01_yam.txt").write_text(
-        "1 0.300000 0.400000 0.040000 0.030000 "
-        "0.280000 0.400000 2 0.320000 0.400000 2 0.000000 0.000000 0 0.000000 0.000000 0\n",
-        encoding="utf-8",
-    )
-    (ym_dir / "annotations" / "tr_01_yam.json").write_text(
-        json.dumps({
-            "audit_summary": "Yamaha C301 clean.",
-            "objects": [
-                {"cls": "cap", "ymin": 385, "xmin": 280, "ymax": 415, "xmax": 320, "refdes": "C301", "part_number": None}
-            ],
-        }),
-        encoding="utf-8",
-    )
-    (ym_dir / "manifest.json").write_text(
-        json.dumps({
-            "source_schematic": "schematics/yamaha_cr620.jpg",
-            "tiles": [
-                {
-                    "tile_id": "tr_01_yam",
-                    "split": "train",
-                    "hard_negative": False,
-                    "w": 1120,
-                    "h": 1120,
-                    "image_path": "images/tr_01_yam.png",
-                    "annotation_path": "annotations/tr_01_yam.json",
-                    "label_path": "labels_distilled/tr_01_yam.txt",
-                }
-            ],
-        }),
-        encoding="utf-8",
-    )
-
-    # 3. gemini_ic_tiles (0..1 x0/y0/x1/y1 schema)
-    gi_dir = root / "gemini_ic_tiles"
+    # 2. gemini_ic_tiles (0..1 x0/y0/x1/y1 schema)
+    gi_dir = root / "sources" / "synth_ic_tiles"
     (gi_dir / "images").mkdir(parents=True)
     (gi_dir / "labels_distilled").mkdir(parents=True)
     (gi_dir / "annotations").mkdir(parents=True)
@@ -232,7 +224,7 @@ def _build_fixture_training_root(tmp_path: Path) -> Path:
     )
 
     # 4. external_port_examples
-    ep_dir = root / "external_port_examples"
+    ep_dir = root / "benchmarks" / "external_ports"
     (ep_dir / "images").mkdir(parents=True)
     (ep_dir / "ground_truth").mkdir(parents=True)
     (ep_dir / "images" / "pioneer_edge_01.png").write_bytes(_make_minimal_png(1200, 600))
@@ -570,7 +562,7 @@ def test_gemini_objects_edit_preserves_metadata_both_schemas(isolated_env):
 
     # B. gemini_ic_tiles (0..1 x0/y0/x1/y1 schema)
     gi_id = "gemini_ic_tiles:gem_ic_01"
-    gi_ann = train_root / "gemini_ic_tiles" / "annotations" / "gem_ic_01.json"
+    gi_ann = train_root / "sources" / "synth_ic_tiles" / "annotations" / "gem_ic_01.json"
 
     r_gi = client.put(
         f"/api/training-data/items/{gi_id}/labels",
@@ -615,7 +607,7 @@ def test_gemini_objects_edit_preserves_metadata_both_schemas(isolated_env):
 def test_external_ports_edit_and_roundtrip(isolated_env):
     client, _, train_root = isolated_env
     ep_id = "external_port_examples:pioneer_edge_01"
-    gt_file = train_root / "external_port_examples" / "ground_truth" / "pioneer_edge_01.json"
+    gt_file = train_root / "benchmarks" / "external_ports" / "ground_truth" / "pioneer_edge_01.json"
 
     resp = client.put(
         f"/api/training-data/items/{ep_id}/labels",
@@ -841,13 +833,13 @@ def test_symlink_escape_rejected_on_save(isolated_env, tmp_path: Path):
 
     # Force catalog load, then replace label file with a symlink pointing outside training_root
     cat.get_summary()
-    lbl_file = train_root / "yamaha_tiles" / "labels_distilled" / "tr_01_yam.txt"
+    lbl_file = train_root / "multi_brand_tiles" / "labels_distilled" / "tr_01_yam.txt"
     lbl_file.unlink()
     lbl_file.symlink_to(outside_secret)
 
     with pytest.raises(InvalidItemIdError):
         cat.save_item_labels(
-            "yamaha_tiles:tr_01_yam",
+            "multi_brand_tiles:tr_01_yam",
             {"yolo_boxes": [{"cls": "res", "cx": 0.5, "cy": 0.5, "w": 0.1, "h": 0.1}]},
         )
     assert outside_secret.read_text(encoding="utf-8") == "DO_NOT_OVERWRITE"

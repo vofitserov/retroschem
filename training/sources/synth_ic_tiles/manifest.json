@@ -1,0 +1,170 @@
+[
+  {
+    "tile_id": "gem_ic_01_dip16_fm_if",
+    "size": [
+      1408,
+      768
+    ],
+    "objects": 63,
+    "ics": 1,
+    "ic_pins": 0,
+    "gen_s": 9.0,
+    "ann_s": 79.0,
+    "image_path": "training/sources/synth_ic_tiles/images/gem_ic_01_dip16_fm_if.png",
+    "label_path": "training/sources/synth_ic_tiles/labels/gem_ic_01_dip16_fm_if.txt"
+  },
+  {
+    "tile_id": "gem_ic_02_dip16_am_inverted",
+    "size": [
+      1408,
+      768
+    ],
+    "objects": 2,
+    "ics": 1,
+    "ic_pins": 0,
+    "gen_s": 9.4,
+    "ann_s": 49.1,
+    "image_path": "training/sources/synth_ic_tiles/images/gem_ic_02_dip16_am_inverted.png",
+    "label_path": "training/sources/synth_ic_tiles/labels/gem_ic_02_dip16_am_inverted.txt"
+  },
+  {
+    "tile_id": "gem_ic_03_dip14_mpx_decoder",
+    "size": [
+      1408,
+      768
+    ],
+    "objects": 44,
+    "ics": 1,
+    "ic_pins": 0,
+    "gen_s": 10.8,
+    "ann_s": 74.4,
+    "image_path": "training/sources/synth_ic_tiles/images/gem_ic_03_dip14_mpx_decoder.png",
+    "label_path": "training/sources/synth_ic_tiles/labels/gem_ic_03_dip14_mpx_decoder.txt"
+  },
+  {
+    "tile_id": "gem_ic_04_dip18_dolby_nr",
+    "size": [
+      1408,
+      768
+    ],
+    "objects": 69,
+    "ics": 1,
+    "ic_pins": 0,
+    "gen_s": 9.5,
+    "ann_s": 96.7,
+    "image_path": "training/sources/synth_ic_tiles/images/gem_ic_04_dip18_dolby_nr.png",
+    "label_path": "training/sources/synth_ic_tiles/labels/gem_ic_04_dip18_dolby_nr.txt"
+  },
+  {
+    "tile_id": "gem_ic_05_dip14_vertical_quad",
+    "size": [
+      1408,
+      768
+    ],
+    "objects": 1,
+    "ics": 1,
+    "ic_pins": 0,
+    "gen_s": 9.8,
+    "ann_s": 30.6,
+    "image_path": "training/sources/synth_ic_tiles/images/gem_ic_05_dip14_vertical_quad.png",
+    "label_path": "training/sources/synth_ic_tiles/labels/gem_ic_05_dip14_vertical_quad.txt"
+  },
+  {
+    "tile_id": "gem_ic_06_dip8_timer_555",
+    "size": [
+      1408,
+      768
+    ],
+    "objects": 1,
+    "ics": 1,
+    "ic_pins": 0,
+    "gen_s": 9.8,
+    "ann_s": 28.5,
+    "image_path": "training/sources/synth_ic_tiles/images/gem_ic_06_dip8_timer_555.png",
+    "label_path": "training/sources/synth_ic_tiles/labels/gem_ic_06_dip8_timer_555.txt"
+  },
+  {
+    "tile_id": "gem_ic_07_dip16_pll_synth",
+    "size": [
+      1408,
+      768
+    ],
+    "objects": 1,
+    "ics": 1,
+    "ic_pins": 0,
+    "gen_s": 7.2,
+    "ann_s": 48.6,
+    "image_path": "training/sources/synth_ic_tiles/images/gem_ic_07_dip16_pll_synth.png",
+    "label_path": "training/sources/synth_ic_tiles/labels/gem_ic_07_dip16_pll_synth.txt"
+  },
+  {
+    "tile_id": "gem_ic_08_dual_opamp_7pin",
+    "size": [
+      1408,
+      768
+    ],
+    "objects": 1,
+    "ics": 1,
+    "ic_pins": 0,
+    "gen_s": 7.7,
+    "ann_s": 31.1,
+    "image_path": "training/sources/synth_ic_tiles/images/gem_ic_08_dual_opamp_7pin.png",
+    "label_path": "training/sources/synth_ic_tiles/labels/gem_ic_08_dual_opamp_7pin.txt"
+  },
+  {
+    "tile_id": "gem_ic_09_sip12_audio_amp",
+    "size": [
+      1408,
+      768
+    ],
+    "objects": 2,
+    "ics": 2,
+    "ic_pins": 0,
+    "gen_s": 10.1,
+    "ann_s": 53.0,
+    "image_path": "training/sources/synth_ic_tiles/images/gem_ic_09_sip12_audio_amp.png",
+    "label_path": "training/sources/synth_ic_tiles/labels/gem_ic_09_sip12_audio_amp.txt"
+  },
+  {
+    "tile_id": "gem_ic_10_dip14_opamp_audio",
+    "size": [
+      1408,
+      768
+    ],
+    "objects": 49,
+    "ics": 1,
+    "ic_pins": 0,
+    "gen_s": 8.9,
+    "ann_s": 67.3,
+    "image_path": "training/sources/synth_ic_tiles/images/gem_ic_10_dip14_opamp_audio.png",
+    "label_path": "training/sources/synth_ic_tiles/labels/gem_ic_10_dip14_opamp_audio.txt"
+  },
+  {
+    "tile_id": "gem_ic_11_two_dip_ics_stage",
+    "size": [
+      1408,
+      768
+    ],
+    "objects": 1,
+    "ics": 1,
+    "ic_pins": 0,
+    "gen_s": 8.3,
+    "ann_s": 57.5,
+    "image_path": "training/sources/synth_ic_tiles/images/gem_ic_11_two_dip_ics_stage.png",
+    "label_path": "training/sources/synth_ic_tiles/labels/gem_ic_11_two_dip_ics_stage.txt"
+  },
+  {
+    "tile_id": "gem_ic_12_dip20_logic_tuner",
+    "size": [
+      1408,
+      768
+    ],
+    "objects": 1,
+    "ics": 1,
+    "ic_pins": 0,
+    "gen_s": 7.8,
+    "ann_s": 34.2,
+    "image_path": "training/sources/synth_ic_tiles/images/gem_ic_12_dip20_logic_tuner.png",
+    "label_path": "training/sources/synth_ic_tiles/labels/gem_ic_12_dip20_logic_tuner.txt"
+  }
+]

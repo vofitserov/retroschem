@@ -1,0 +1,402 @@
+{
+ "label_version": "1.0",
+ "tile_id": "toshiba_sa725_val_004_ic",
+ "image_path": "training/sources/tiles/images/toshiba_sa725_val_004_ic.png",
+ "image_w": 1344,
+ "image_h": 1344,
+ "brand": "toshiba",
+ "schematic_id": "toshiba_sa725",
+ "model_name": "Toshiba SA-725",
+ "components": [
+  {
+   "id": "E1",
+   "type": "other",
+   "bbox_norm": [
+    0.5025,
+    0.0,
+    0.8145,
+    0.134
+   ],
+   "pins": [
+    {
+     "name": "t1",
+     "x_norm": 0.504,
+     "y_norm": 0.0555
+    },
+    {
+     "name": "t2",
+     "x_norm": 0.8125,
+     "y_norm": 0.053
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": true,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E2",
+   "type": "res",
+   "bbox_norm": [
+    0.412,
+    0.5295,
+    0.4525,
+    0.627
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.428,
+     "y_norm": 0.5295
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.4315,
+     "y_norm": 0.627
+    }
+   ],
+   "refdes": "R901",
+   "value": "1.5M(1/2)",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E3",
+   "type": "res",
+   "bbox_norm": [
+    0.413,
+    0.739,
+    0.4535,
+    0.837
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.432,
+     "y_norm": 0.739
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.4325,
+     "y_norm": 0.837
+    }
+   ],
+   "refdes": "R902",
+   "value": "1.5M(1/2)",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E4",
+   "type": "other",
+   "bbox_norm": [
+    0.782,
+    0.6995,
+    0.927,
+    0.888
+   ],
+   "pins": [
+    {
+     "name": "t1",
+     "x_norm": 0.817,
+     "y_norm": 0.7005
+    },
+    {
+     "name": "t2",
+     "x_norm": 0.89,
+     "y_norm": 0.7005
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E5",
+   "type": "gnd",
+   "bbox_norm": [
+    0.405,
+    0.989,
+    0.4615,
+    1.0
+   ],
+   "pins": [
+    {
+     "name": "gnd",
+     "x_norm": 0.433,
+     "y_norm": 0.991
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": true,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  }
+ ],
+ "texts": [
+  {
+   "text": "R901",
+   "bbox_norm": [
+    0.4745,
+    0.5215,
+    0.5745,
+    0.566
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E2",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T1"
+  },
+  {
+   "text": "1.5M(1/2)",
+   "bbox_norm": [
+    0.4745,
+    0.5725,
+    0.66,
+    0.6195
+   ],
+   "orientation": "H",
+   "category": "value",
+   "type": "text",
+   "owner_component_id": "E2",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T2"
+  },
+  {
+   "text": "D903~904",
+   "bbox_norm": [
+    0.064,
+    0.663,
+    0.294,
+    0.7085
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T3"
+  },
+  {
+   "text": "RD22Fx2",
+   "bbox_norm": [
+    0.1285,
+    0.7135,
+    0.408,
+    0.782
+   ],
+   "orientation": "H",
+   "category": "part_number",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T4"
+  },
+  {
+   "text": "R902",
+   "bbox_norm": [
+    0.475,
+    0.732,
+    0.583,
+    0.7775
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E3",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T5"
+  },
+  {
+   "text": "1.5M(1/2)",
+   "bbox_norm": [
+    0.484,
+    0.785,
+    0.66,
+    0.833
+   ],
+   "orientation": "H",
+   "category": "value",
+   "type": "text",
+   "owner_component_id": "E3",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T6"
+  },
+  {
+   "text": "D905~906",
+   "bbox_norm": [
+    0.0665,
+    0.8095,
+    0.2855,
+    0.855
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T7"
+  },
+  {
+   "text": "1S1555x2",
+   "bbox_norm": [
+    0.128,
+    0.86,
+    0.39,
+    0.929
+   ],
+   "orientation": "H",
+   "category": "part_number",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T8"
+  },
+  {
+   "text": "AC120V",
+   "bbox_norm": [
+    0.7585,
+    0.9165,
+    0.9665,
+    0.972
+   ],
+   "orientation": "H",
+   "category": "voltage",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T9"
+  },
+  {
+   "text": "60H",
+   "bbox_norm": [
+    0.8265,
+    0.985,
+    0.928,
+    1.0
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T10"
+  }
+ ],
+ "junctions": [
+  {
+   "x_norm": 0.426,
+   "y_norm": 0.056,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.887,
+   "y_norm": 0.052,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.4265,
+   "y_norm": 0.425,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.432,
+   "y_norm": 0.933,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.269,
+   "y_norm": 0.9355,
+   "agreed_by": "both"
+  }
+ ],
+ "crossings": [],
+ "nets": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1.t1",
+    "E2.p0",
+    "E4.t1"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E1.t2",
+    "E4.t2"
+   ]
+  },
+  {
+   "net_id": "N3",
+   "members": [
+    "E2.p1",
+    "E3.p0"
+   ]
+  },
+  {
+   "net_id": "N4",
+   "members": [
+    "E3.p1",
+    "E5.gnd"
+   ]
+  }
+ ],
+ "audit": {
+  "n_comp_a": 5,
+  "n_comp_b": 5,
+  "n_comp_agreed": 5,
+  "n_comp_disputed": 0,
+  "comp_adjudicated": false,
+  "n_zoom": 0,
+  "zoom_corrected": 0,
+  "zoom_rejected": 0,
+  "n_text_a": 10,
+  "n_text_b": 10,
+  "n_text_agreed": 10,
+  "n_text_disputed": 0,
+  "net_source": "both",
+  "net_pair_jaccard_ab": 1.0,
+  "seconds": 60.1
+ },
+ "split": "val",
+ "held_out_reason": null
+}

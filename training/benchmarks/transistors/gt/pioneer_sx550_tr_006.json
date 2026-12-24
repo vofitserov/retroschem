@@ -1,0 +1,22 @@
+{
+ "tile_id": "pioneer_sx550_tr_006",
+ "brand": "pioneer",
+ "schematic_id": "pioneer_sx550",
+ "image_path": "training/sources/tiles/images/pioneer_sx550_tr_006.png",
+ "image_size": [
+  1024,
+  795
+ ],
+ "native_xyxy": [
+  5488,
+  2973,
+  6512,
+  3768
+ ],
+ "work_scale": 1.0,
+ "bench_source": "full_sheet",
+ "adjudicated": false,
+ "n_pass1": 0,
+ "n_pass2": 0,
+ "transistors": []
+}

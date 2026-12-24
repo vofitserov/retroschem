@@ -1,0 +1,491 @@
+{
+ "label_version": "1.0",
+ "tile_id": "yamaha_cr600_tr_026",
+ "image_path": "training/sources/tiles/images/yamaha_cr600_tr_026.png",
+ "image_w": 1024,
+ "image_h": 1024,
+ "brand": "yamaha",
+ "schematic_id": "yamaha_cr600",
+ "model_name": "Yamaha CR-600",
+ "components": [
+  {
+   "id": "E1",
+   "type": "ext_port",
+   "bbox_norm": [
+    0.487,
+    0.9315,
+    0.5045,
+    0.95
+   ],
+   "pins": [
+    {
+     "name": "pin",
+     "x_norm": 0.5045,
+     "y_norm": 0.9405
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": "N",
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E2",
+   "type": "npn",
+   "bbox_norm": [
+    0.9844,
+    0.9434,
+    1.0,
+    1.0
+   ],
+   "pins": [
+    {
+     "name": "B",
+     "x_norm": 0.9855,
+     "y_norm": 0.9815
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": true,
+   "plus_mark": null,
+   "confidence": "medium",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "npn",
+      "obs": "Only the left arc of a transistor circle and its horizontal base lead are visible; the rest of the transistor including the emitter arrow is cut off at the righ"
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  },
+  {
+   "id": "E3",
+   "type": "polcap",
+   "bbox_norm": [
+    0.8852,
+    0.9653,
+    0.9099,
+    0.9986
+   ],
+   "pins": [
+    {
+     "name": "neg",
+     "x_norm": 0.8852,
+     "y_norm": 0.9808
+    },
+    {
+     "name": "pos",
+     "x_norm": 0.9099,
+     "y_norm": 0.9808
+    }
+   ],
+   "refdes": "C501",
+   "value": "1/35",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": {
+    "x_norm": 0.9196,
+    "y_norm": 0.9664
+   },
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "polcap",
+      "obs": "Horizontal polarized capacitor with a '+' mark on the right side and value 1/35 printed above."
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  },
+  {
+   "id": "E4",
+   "type": "res",
+   "bbox_norm": [
+    0.9225,
+    0.9716,
+    0.9544,
+    0.9883
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.9225,
+     "y_norm": 0.9799
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.9544,
+     "y_norm": 0.9799
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "medium",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "res",
+      "obs": "Horizontal zigzag resistor symbol with three upper peaks and three lower troughs between two horizontal leads."
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  }
+ ],
+ "texts": [
+  {
+   "text": "6P PIN",
+   "bbox_norm": [
+    0.0,
+    0.5745,
+    0.1125,
+    0.603
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T1"
+  },
+  {
+   "text": "JACK",
+   "bbox_norm": [
+    0.0025,
+    0.6085,
+    0.089,
+    0.637
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T2"
+  },
+  {
+   "text": "C63531",
+   "bbox_norm": [
+    0.0,
+    0.646,
+    0.1145,
+    0.675
+   ],
+   "orientation": "H",
+   "category": "part_number",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "category_alt": "other",
+   "id": "T3"
+  },
+  {
+   "text": "PRE",
+   "bbox_norm": [
+    0.502,
+    0.7575,
+    0.577,
+    0.7875
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T4"
+  },
+  {
+   "text": "LC63161",
+   "bbox_norm": [
+    0.6215,
+    0.758,
+    0.7645,
+    0.7885
+   ],
+   "orientation": "H",
+   "category": "part_number",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "category_alt": "other",
+   "id": "T5"
+  },
+  {
+   "text": "2",
+   "bbox_norm": [
+    0.4585,
+    0.8635,
+    0.4755,
+    0.8845
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T6"
+  },
+  {
+   "text": "N",
+   "bbox_norm": [
+    0.5065,
+    0.912,
+    0.5225,
+    0.9315
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": "E1",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T7"
+  },
+  {
+   "text": "C501",
+   "bbox_norm": [
+    0.864,
+    0.9175,
+    0.9195,
+    0.938
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E3",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T8"
+  },
+  {
+   "text": "TR50",
+   "bbox_norm": [
+    0.9245,
+    0.9105,
+    1.0,
+    0.9385
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T9"
+  },
+  {
+   "text": "3",
+   "bbox_norm": [
+    0.4575,
+    0.961,
+    0.4725,
+    0.981
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T10"
+  },
+  {
+   "text": "TE-",
+   "bbox_norm": [
+    0.5805,
+    0.951,
+    0.6,
+    0.9955
+   ],
+   "orientation": "V-up",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T11"
+  },
+  {
+   "text": "EO",
+   "bbox_norm": [
+    0.6045,
+    0.965,
+    0.624,
+    0.9955
+   ],
+   "orientation": "V-up",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T12"
+  },
+  {
+   "text": "1/35",
+   "bbox_norm": [
+    0.863,
+    0.941,
+    0.918,
+    0.9625
+   ],
+   "orientation": "H",
+   "category": "value",
+   "type": "text",
+   "owner_component_id": "E3",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T13"
+  },
+  {
+   "text": "23",
+   "bbox_norm": [
+    0.9405,
+    0.948,
+    0.9735,
+    0.9675
+   ],
+   "orientation": "H",
+   "category": "voltage",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T14"
+  },
+  {
+   "text": "EN",
+   "bbox_norm": [
+    0.505,
+    0.992,
+    0.54,
+    1.0
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T15"
+  }
+ ],
+ "junctions": [
+  {
+   "x_norm": 0.97,
+   "y_norm": 0.9815,
+   "agreed_by": "both"
+  }
+ ],
+ "crossings": [
+  {
+   "x_norm": 0.852,
+   "y_norm": 0.081,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.889,
+   "y_norm": 0.081,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.924,
+   "y_norm": 0.081,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.8515,
+   "y_norm": 0.113,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.8885,
+   "y_norm": 0.113,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.924,
+   "y_norm": 0.113,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.173,
+   "y_norm": 0.491,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.2495,
+   "y_norm": 0.54,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.319,
+   "y_norm": 0.59,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.379,
+   "y_norm": 0.6405,
+   "agreed_by": "both"
+  }
+ ],
+ "nets": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E3.pos",
+    "E4.p0"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E2.B",
+    "E4.p1"
+   ]
+  }
+ ],
+ "audit": {
+  "n_comp_a": 4,
+  "n_comp_b": 4,
+  "n_comp_agreed": 4,
+  "n_comp_disputed": 0,
+  "comp_adjudicated": false,
+  "n_zoom": 3,
+  "zoom_corrected": 0,
+  "zoom_rejected": 0,
+  "n_text_a": 16,
+  "n_text_b": 15,
+  "n_text_agreed": 15,
+  "n_text_disputed": 1,
+  "net_source": "both",
+  "net_pair_jaccard_ab": 1.0,
+  "seconds": 189.2
+ },
+ "split": "train",
+ "held_out_reason": null
+}

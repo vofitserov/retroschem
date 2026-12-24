@@ -21,10 +21,10 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 SETS = {
-    "golden": REPO / "training/golden_eval/manifest.json",
-    "check": REPO / "training/check_set_v1/manifest.json",
-    "x0.6": REPO / "training/check_set_v1/resampled/manifest_x0.6.json",
-    "x2": REPO / "training/check_set_v1/resampled/manifest_x2.json",
+    "golden": REPO / "training/benchmarks/golden/manifest.json",
+    "check": REPO / "training/benchmarks/regression/manifest.json",
+    "x0.6": REPO / "training/benchmarks/regression/resampled/manifest_x0.6.json",
+    "x2": REPO / "training/benchmarks/regression/resampled/manifest_x2.json",
 }
 KEYS = ("composite_score", "component_f1", "component_precision", "component_recall", "rare_class_f1",
         "connection_f1", "connection_f1_micro", "refdes_exact_match", "value_accuracy")
@@ -79,7 +79,7 @@ def main() -> int:
             sets = a.split("=", 1)[1].split(",")
     root = os.environ.get("RETROSCHEM_DATA_ROOT")
     if root:
-        for rel in ("training/tiles_1000/images", "training/multi_brand_tiles/images"):
+        for rel in ("training/sources/tiles/images", "training/multi_brand_tiles/images"):
             dst, src = REPO / rel, Path(root) / rel
             if not dst.exists() and src.exists():
                 dst.parent.mkdir(parents=True, exist_ok=True)

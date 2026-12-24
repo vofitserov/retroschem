@@ -1,6 +1,6 @@
 """
 Canonical schematic tile component, pin, OCR-text, netlist, adjudication, and
-zoom-verification prompts (used by `tools/label_tiles.py` and `tools/build_check_set.py`).
+zoom-verification prompts (used by `training/datagen/labeling/label_tiles.py` and `training/datagen/labeling/build_check_set.py`).
 """
 
 from __future__ import annotations

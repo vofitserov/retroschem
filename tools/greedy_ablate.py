@@ -3,7 +3,7 @@
 
 For each candidate (in order) the candidate is switched off ON TOP OF all previously accepted
 removals and scored:
-  1. deterministic gate: Frozen Golden Eval + check set (training/check_set_v1),
+  1. deterministic gate: Frozen Golden Eval + check set (training/benchmarks/regression),
   2. Gemini layout eval on the 20 held-out tiles (only if the deterministic gate passes).
 A candidate is accepted only if both gates pass. Results are appended to
 tools/ablation_results/greedy_log.jsonl so the run is resumable.

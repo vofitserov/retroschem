@@ -1,0 +1,99 @@
+{
+ "tile_id": "yamaha_cr620_grid_r01c02",
+ "brand": "yamaha",
+ "schematic_id": "yamaha_cr620",
+ "image_path": "training/benchmarks/transistors/sheet_tiles/yamaha_cr620_grid_r01c02.png",
+ "image_size": [
+  1400,
+  1400
+ ],
+ "native_xyxy": [
+  2000,
+  1000,
+  3400,
+  2400
+ ],
+ "work_scale": 1.0,
+ "bench_source": "sheet_grid",
+ "adjudicated": false,
+ "n_pass1": 1,
+ "n_pass2": 1,
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": "TR1",
+   "part_number": "2SK61 GR2",
+   "cx_norm": 0.159,
+   "cy_norm": 0.819,
+   "half_size_norm": 0.03,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.129,
+     "exit_y_norm": 0.819
+    },
+    {
+     "name": "C",
+     "side": "R",
+     "exit_x_norm": 0.186,
+     "exit_y_norm": 0.806
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.17,
+     "exit_y_norm": 0.847
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "njf",
+    "terminals": [
+     {
+      "name": "G",
+      "side": "L",
+      "exit_x_norm": 0.129,
+      "exit_y_norm": 0.819
+     },
+     {
+      "name": "D",
+      "side": "R",
+      "exit_x_norm": 0.186,
+      "exit_y_norm": 0.806
+     },
+     {
+      "name": "S",
+      "side": "D",
+      "exit_x_norm": 0.17,
+      "exit_y_norm": 0.847
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "R",
+      "E": "D"
+     },
+     "arrow": "The arrowhead is on the lower-right lead (which turns downward to exit the bottom of the circle) and points to the right, away from the vertical base bar (OUT)."
+    },
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "R",
+      "E": "D"
+     },
+     "arrow": "The arrowhead is on the lower-right lead and points away from the vertical base bar (OUT)."
+    }
+   ],
+   "verify": "corrected_by_zoom"
+  }
+ ]
+}

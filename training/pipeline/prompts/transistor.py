@@ -1,6 +1,6 @@
 """
 Canonical transistor orientation & pin-exit-side ground-truth prompts
-(used by `tools/build_transistor_gt.py`).
+(used by `training/datagen/labeling/build_transistor_gt.py`).
 """
 
 from __future__ import annotations

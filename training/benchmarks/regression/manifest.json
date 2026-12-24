@@ -1,0 +1,450 @@
+{
+ "version": "1.0.0",
+ "frozen": false,
+ "description": "Check set: 20 held-out tiles_1000 Gemini-eval tiles with Gemini 2-pass + adjudicated component-level GT. Used to gate behaviour-changing simplifications; NEVER train on these tiles.",
+ "summary": {
+  "total_tiles": 19,
+  "circuit_tiles": 19,
+  "hard_negative_tiles": 0,
+  "connection_gt_tiles": 19
+ },
+ "tiles": [
+  {
+   "tile_id": "pioneer_sx626_val_001_opamp_xtal",
+   "brand": "pioneer",
+   "split": "check_set",
+   "source_schematic": "schematics/pioneer_sx626.png",
+   "hard_negative": false,
+   "has_connection_gt": true,
+   "annotation_format": "oracle_hires",
+   "image_path": "training/sources/tiles/images/pioneer_sx626_val_001_opamp_xtal.png",
+   "annotation_path": "training/benchmarks/regression/annotations/pioneer_sx626_val_001_opamp_xtal.json",
+   "image_size": [
+    1088,
+    1088
+   ],
+   "image_sha256": "c31c9cc103655d40077965acf48b8f703ae96b3d017499eb22575fd2b094782c",
+   "annotation_sha256": "61dd6f2bcee21a3f1ac3aee4fd554b9f9f1b011dcf3192782aa8d32b22706014",
+   "tags": [
+    "pioneer",
+    "circuit",
+    "connection_gt",
+    "gemini_adjudicated"
+   ]
+  },
+  {
+   "tile_id": "pioneer_sx626_val_002_opamp",
+   "brand": "pioneer",
+   "split": "check_set",
+   "source_schematic": "schematics/pioneer_sx626.png",
+   "hard_negative": false,
+   "has_connection_gt": true,
+   "annotation_format": "oracle_hires",
+   "image_path": "training/sources/tiles/images/pioneer_sx626_val_002_opamp.png",
+   "annotation_path": "training/benchmarks/regression/annotations/pioneer_sx626_val_002_opamp.json",
+   "image_size": [
+    1088,
+    855
+   ],
+   "image_sha256": "f15b94ee1192b0b4aa085451127502ba7f57a50a5c0c454b6f3928895fe287ef",
+   "annotation_sha256": "214911e5f4e5807f934506a56b7e42e83f49d1a9a9ba718c8ecad6e914ec94f7",
+   "tags": [
+    "pioneer",
+    "circuit",
+    "connection_gt",
+    "gemini_adjudicated"
+   ]
+  },
+  {
+   "tile_id": "pioneer_sx727_val_003",
+   "brand": "pioneer",
+   "split": "check_set",
+   "source_schematic": "schematics/pioneer_sx727.png",
+   "hard_negative": false,
+   "has_connection_gt": true,
+   "annotation_format": "oracle_hires",
+   "image_path": "training/sources/tiles/images/pioneer_sx727_val_003.png",
+   "annotation_path": "training/benchmarks/regression/annotations/pioneer_sx727_val_003.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "image_sha256": "6ca4a5892d08c36c35985efb9dcd1606c00030aa6fc96ae246c65399698346e0",
+   "annotation_sha256": "a8cc36737a0c8a46622203cb9e57a4cceb4f0455ed4ade4dbddccb367ece1428",
+   "tags": [
+    "pioneer",
+    "circuit",
+    "connection_gt",
+    "gemini_adjudicated"
+   ]
+  },
+  {
+   "tile_id": "pioneer_sx727_val_005",
+   "brand": "pioneer",
+   "split": "check_set",
+   "source_schematic": "schematics/pioneer_sx727.png",
+   "hard_negative": false,
+   "has_connection_gt": true,
+   "annotation_format": "oracle_hires",
+   "image_path": "training/sources/tiles/images/pioneer_sx727_val_005.png",
+   "annotation_path": "training/benchmarks/regression/annotations/pioneer_sx727_val_005.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "image_sha256": "b68f7fcf642d4cbe2a2c21b2530f9b8cecde7670709c4ca6abea3c9647a69bf0",
+   "annotation_sha256": "ce4a05f7392f074df792fdc2ae1864c4a66b6faa5ef28051cdd9caaa66082a0e",
+   "tags": [
+    "pioneer",
+    "circuit",
+    "connection_gt",
+    "gemini_adjudicated"
+   ]
+  },
+  {
+   "tile_id": "pioneer_sx3700_val_001_opamp",
+   "brand": "pioneer",
+   "split": "check_set",
+   "source_schematic": "schematics/pioneer_sx3700.jpg",
+   "hard_negative": false,
+   "has_connection_gt": true,
+   "annotation_format": "oracle_hires",
+   "image_path": "training/sources/tiles/images/pioneer_sx3700_val_001_opamp.png",
+   "annotation_path": "training/benchmarks/regression/annotations/pioneer_sx3700_val_001_opamp.json",
+   "image_size": [
+    1088,
+    1088
+   ],
+   "image_sha256": "1715bbf29796c1c7abeaa815077d53b1b37710da88e1adea9a6f9633dbf3c943",
+   "annotation_sha256": "41f08380c59b4aedd79b8108ac403b5ec9bbd75078fdaeef36d2f0cf9d8aedcf",
+   "tags": [
+    "pioneer",
+    "circuit",
+    "connection_gt",
+    "gemini_adjudicated"
+   ]
+  },
+  {
+   "tile_id": "pioneer_sx3700_val_004_ic",
+   "brand": "pioneer",
+   "split": "check_set",
+   "source_schematic": "schematics/pioneer_sx3700.jpg",
+   "hard_negative": false,
+   "has_connection_gt": true,
+   "annotation_format": "oracle_hires",
+   "image_path": "training/sources/tiles/images/pioneer_sx3700_val_004_ic.png",
+   "annotation_path": "training/benchmarks/regression/annotations/pioneer_sx3700_val_004_ic.json",
+   "image_size": [
+    1396,
+    2093
+   ],
+   "image_sha256": "3fbb4dd231543a9d036bc7a429664660a54f6d7ea9115515266c6957b3053712",
+   "annotation_sha256": "4693fbd2fc375138581b9af0fb6856afcc062efba5314902638e50a8e87b4d35",
+   "tags": [
+    "pioneer",
+    "circuit",
+    "connection_gt",
+    "gemini_adjudicated"
+   ]
+  },
+  {
+   "tile_id": "toshiba_sa304_val_005",
+   "brand": "toshiba",
+   "split": "check_set",
+   "source_schematic": "schematics/toshiba_sa304.png",
+   "hard_negative": false,
+   "has_connection_gt": true,
+   "annotation_format": "oracle_hires",
+   "image_path": "training/sources/tiles/images/toshiba_sa304_val_005.png",
+   "annotation_path": "training/benchmarks/regression/annotations/toshiba_sa304_val_005.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "image_sha256": "b31469af573b39503e70dde1d229d862fc46822b4774184a77bd2d94db425b35",
+   "annotation_sha256": "749a161b5e61a47a7ff4ac9dccad609cdd587ccc327ce0898a41653acd9110ee",
+   "tags": [
+    "toshiba",
+    "circuit",
+    "connection_gt",
+    "gemini_adjudicated"
+   ]
+  },
+  {
+   "tile_id": "toshiba_sa400_val_003_opamp",
+   "brand": "toshiba",
+   "split": "check_set",
+   "source_schematic": "schematics/toshiba_sa400.png",
+   "hard_negative": false,
+   "has_connection_gt": true,
+   "annotation_format": "oracle_hires",
+   "image_path": "training/sources/tiles/images/toshiba_sa400_val_003_opamp.png",
+   "annotation_path": "training/benchmarks/regression/annotations/toshiba_sa400_val_003_opamp.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "image_sha256": "33c20777f9b6e2d19c26d4e1b170235526e13b7c48adb97605c5ae5dd4992089",
+   "annotation_sha256": "e9bfaa88cc2ea2e6ba470675c01b90342fcc759f032cc328e2f484d2c3d9bb99",
+   "tags": [
+    "toshiba",
+    "circuit",
+    "connection_gt",
+    "gemini_adjudicated"
+   ]
+  },
+  {
+   "tile_id": "toshiba_sa400_val_004_ic",
+   "brand": "toshiba",
+   "split": "check_set",
+   "source_schematic": "schematics/toshiba_sa400.png",
+   "hard_negative": false,
+   "has_connection_gt": true,
+   "annotation_format": "oracle_hires",
+   "image_path": "training/sources/tiles/images/toshiba_sa400_val_004_ic.png",
+   "annotation_path": "training/benchmarks/regression/annotations/toshiba_sa400_val_004_ic.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "image_sha256": "c35996092700a81efecb9e56a66616e1e1e96e8d60abf1edbc38d076a12fc186",
+   "annotation_sha256": "07bcdfe6d95f1023b5e1a145a73c80816a2acdd39a0f4730bbe6b2ca28950b09",
+   "tags": [
+    "toshiba",
+    "circuit",
+    "connection_gt",
+    "gemini_adjudicated"
+   ]
+  },
+  {
+   "tile_id": "toshiba_sa500_val_001_opamp",
+   "brand": "toshiba",
+   "split": "check_set",
+   "source_schematic": "schematics/toshiba_sa500.png",
+   "hard_negative": false,
+   "has_connection_gt": true,
+   "annotation_format": "oracle_hires",
+   "image_path": "training/sources/tiles/images/toshiba_sa500_val_001_opamp.png",
+   "annotation_path": "training/benchmarks/regression/annotations/toshiba_sa500_val_001_opamp.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "image_sha256": "3820e359803a5d27871abd4255de7b866f0cbe5712f968747b9ec164dcdd5021",
+   "annotation_sha256": "e96fee0c839e3848440da836fa67144ffa25a8b2afbac9cc1e37383dcd826551",
+   "tags": [
+    "toshiba",
+    "circuit",
+    "connection_gt",
+    "gemini_adjudicated"
+   ]
+  },
+  {
+   "tile_id": "toshiba_sa500_val_007_ic",
+   "brand": "toshiba",
+   "split": "check_set",
+   "source_schematic": "schematics/toshiba_sa500.png",
+   "hard_negative": false,
+   "has_connection_gt": true,
+   "annotation_format": "oracle_hires",
+   "image_path": "training/sources/tiles/images/toshiba_sa500_val_007_ic.png",
+   "annotation_path": "training/benchmarks/regression/annotations/toshiba_sa500_val_007_ic.json",
+   "image_size": [
+    1073,
+    1024
+   ],
+   "image_sha256": "8323dae8071a9b6312155a14e93c24304a4aef5ad225ede7546a238f14cd4006",
+   "annotation_sha256": "017fa2a8a49e0fa6662e841af5ffbbea1dfce49f17a757bc1fdcb3c766a1cf41",
+   "tags": [
+    "toshiba",
+    "circuit",
+    "connection_gt",
+    "gemini_adjudicated"
+   ]
+  },
+  {
+   "tile_id": "toshiba_sa725_val_001_xtal",
+   "brand": "toshiba",
+   "split": "check_set",
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "hard_negative": false,
+   "has_connection_gt": true,
+   "annotation_format": "oracle_hires",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_val_001_xtal.png",
+   "annotation_path": "training/benchmarks/regression/annotations/toshiba_sa725_val_001_xtal.json",
+   "image_size": [
+    1344,
+    1344
+   ],
+   "image_sha256": "e2683b7e4297e747a9f7ffdadc87927a210a860e5fac5106e8a009787a311a15",
+   "annotation_sha256": "9fae17906029bf03e5dd40ca6becf9689fea84fd80c58f8a47f934a9655fc682",
+   "tags": [
+    "toshiba",
+    "circuit",
+    "connection_gt",
+    "gemini_adjudicated"
+   ]
+  },
+  {
+   "tile_id": "toshiba_sa725_val_007_xtal",
+   "brand": "toshiba",
+   "split": "check_set",
+   "source_schematic": "schematics/toshiba_sa725.jpg",
+   "hard_negative": false,
+   "has_connection_gt": true,
+   "annotation_format": "oracle_hires",
+   "image_path": "training/sources/tiles/images/toshiba_sa725_val_007_xtal.png",
+   "annotation_path": "training/benchmarks/regression/annotations/toshiba_sa725_val_007_xtal.json",
+   "image_size": [
+    1268,
+    1090
+   ],
+   "image_sha256": "c3d9c84e2dd8acefb16b6537aac2581c3cfad82f4cbe667274dc2f9ea877972b",
+   "annotation_sha256": "6d07e90e33c233d1ac8a5e1095d0ac93c2844badd51ecc139e04eb031a0b3dea",
+   "tags": [
+    "toshiba",
+    "circuit",
+    "connection_gt",
+    "gemini_adjudicated"
+   ]
+  },
+  {
+   "tile_id": "yamaha_cr600_val_004",
+   "brand": "yamaha",
+   "split": "check_set",
+   "source_schematic": "schematics/yamaha_cr600.png",
+   "hard_negative": false,
+   "has_connection_gt": true,
+   "annotation_format": "oracle_hires",
+   "image_path": "training/sources/tiles/images/yamaha_cr600_val_004.png",
+   "annotation_path": "training/benchmarks/regression/annotations/yamaha_cr600_val_004.json",
+   "image_size": [
+    982,
+    1024
+   ],
+   "image_sha256": "d4fee2842cdabae2c09c1d98a1bf13397c4eedbefb4648f76ecfb40124ad10c7",
+   "annotation_sha256": "b95b840d27f88f0429f7edb3c7a456ece4cce72e0c7957317667ae68d5c785c6",
+   "tags": [
+    "yamaha",
+    "circuit",
+    "connection_gt",
+    "gemini_adjudicated"
+   ]
+  },
+  {
+   "tile_id": "yamaha_cr600_val_005_ic",
+   "brand": "yamaha",
+   "split": "check_set",
+   "source_schematic": "schematics/yamaha_cr600.png",
+   "hard_negative": false,
+   "has_connection_gt": true,
+   "annotation_format": "oracle_hires",
+   "image_path": "training/sources/tiles/images/yamaha_cr600_val_005_ic.png",
+   "annotation_path": "training/benchmarks/regression/annotations/yamaha_cr600_val_005_ic.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "image_sha256": "8500f7917868746774e2c74ae1e27391102db2b2d9e4d6ec7bec2e6943babe4b",
+   "annotation_sha256": "cef51e66fe90bf755c5fc679dc5053f05bf95867ac280a343e4769a2ae936972",
+   "tags": [
+    "yamaha",
+    "circuit",
+    "connection_gt",
+    "gemini_adjudicated"
+   ]
+  },
+  {
+   "tile_id": "yamaha_cr600_val_006",
+   "brand": "yamaha",
+   "split": "check_set",
+   "source_schematic": "schematics/yamaha_cr600.png",
+   "hard_negative": false,
+   "has_connection_gt": true,
+   "annotation_format": "oracle_hires",
+   "image_path": "training/sources/tiles/images/yamaha_cr600_val_006.png",
+   "annotation_path": "training/benchmarks/regression/annotations/yamaha_cr600_val_006.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "image_sha256": "203f52aef64a353b2cd6908b24eb2595fdcd5bc22e936149c66f9fdef3d2c2a6",
+   "annotation_sha256": "2be1f219554e1306b20e84c371d79edf73e5a309a8c747895660b1f009f665d6",
+   "tags": [
+    "yamaha",
+    "circuit",
+    "connection_gt",
+    "gemini_adjudicated"
+   ]
+  },
+  {
+   "tile_id": "yamaha_cr620_val_003",
+   "brand": "yamaha",
+   "split": "check_set",
+   "source_schematic": "schematics/yamaha_cr620.jpg",
+   "hard_negative": false,
+   "has_connection_gt": true,
+   "annotation_format": "oracle_hires",
+   "image_path": "training/sources/tiles/images/yamaha_cr620_val_003.png",
+   "annotation_path": "training/benchmarks/regression/annotations/yamaha_cr620_val_003.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "image_sha256": "aa10777648f1de9cbe3880891349166186b7d83ca3759ec6cc3862e42648245e",
+   "annotation_sha256": "f33b142df9d8cade70d11824eb0a67775f80d9db288b6ef499ad7c65b875578e",
+   "tags": [
+    "yamaha",
+    "circuit",
+    "connection_gt",
+    "gemini_adjudicated"
+   ]
+  },
+  {
+   "tile_id": "yamaha_cr800_val_003_opamp",
+   "brand": "yamaha",
+   "split": "check_set",
+   "source_schematic": "schematics/yamaha_cr800.png",
+   "hard_negative": false,
+   "has_connection_gt": true,
+   "annotation_format": "oracle_hires",
+   "image_path": "training/sources/tiles/images/yamaha_cr800_val_003_opamp.png",
+   "annotation_path": "training/benchmarks/regression/annotations/yamaha_cr800_val_003_opamp.json",
+   "image_size": [
+    1024,
+    1024
+   ],
+   "image_sha256": "0f045b1793df20db31ab92f7dda36035307e5a522f1111395200e4eea22dfc43",
+   "annotation_sha256": "a49cd7f6f58d74a89f5481da578b6c5542ff03b163657147eec50dfab411cab4",
+   "tags": [
+    "yamaha",
+    "circuit",
+    "connection_gt",
+    "gemini_adjudicated"
+   ]
+  },
+  {
+   "tile_id": "yamaha_cr1020_val_002_ic",
+   "brand": "yamaha",
+   "split": "check_set",
+   "source_schematic": "schematics/yamaha_cr1020.png",
+   "hard_negative": false,
+   "has_connection_gt": true,
+   "annotation_format": "oracle_hires",
+   "image_path": "training/sources/tiles/images/yamaha_cr1020_val_002_ic.png",
+   "annotation_path": "training/benchmarks/regression/annotations/yamaha_cr1020_val_002_ic.json",
+   "image_size": [
+    1218,
+    1385
+   ],
+   "image_sha256": "f2a514fad4846346f8ef0c63bb6c3d1013807037126027a3b5b5b8bb7ecf0cbe",
+   "annotation_sha256": "98eaff803408fe85a9f86dff9467af802275bd9616acfb95e8fc4bd43e8c8c59",
+   "tags": [
+    "yamaha",
+    "circuit",
+    "connection_gt",
+    "gemini_adjudicated"
+   ]
+  }
+ ]
+}

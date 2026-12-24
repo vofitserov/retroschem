@@ -1,4 +1,4 @@
-"""Unit tests for Phase 0 Frozen Coil-Winding Benchmark (`training/coil_bench/` & `tools/coil_bench.py`).
+"""Unit tests for Phase 0 Frozen Coil-Winding Benchmark (`training/benchmarks/coils/` & `tools/coil_bench.py`).
 
 Verifies:
   - Canonical 4-way coil orientation right-hand rule (`R0`, `R90`, `R180`, `R270`)
@@ -8,7 +8,7 @@ Verifies:
     `transformer` coverage, partial-border ignoring, 4-way orientation accuracy,
     2/3/4-pin accuracy, and per-pin localization error (px).
   - Zero-leakage exclusion loading in `training.pipeline.config.load_all_exclusions()`
-    (isolated fixture + real frozen `training/coil_bench/manifest.json`, zero overlap
+    (isolated fixture + real frozen `training/benchmarks/coils/manifest.json`, zero overlap
     with `golden_eval`, zero pairwise tile overlap).
   - `EVAL_SUITES["coils"]` registration in `training.pipeline.trainers`.
   - Full manifest integrity (SHA-256 checksums, image dimensions, canonical `p0->p1`
@@ -40,8 +40,8 @@ from training.pipeline.config import load_all_exclusions
 from training.pipeline.trainers import EVAL_SUITES
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-MANIFEST_PATH = REPO_ROOT / "training" / "coil_bench" / "manifest.json"
-AUDIT_PATH = REPO_ROOT / "training" / "coil_bench" / "audit_summary.json"
+MANIFEST_PATH = REPO_ROOT / "training" / "benchmarks" / "coils" / "manifest.json"
+AUDIT_PATH = REPO_ROOT / "training" / "benchmarks" / "coils" / "audit_summary.json"
 
 
 # ---------------------------------------------------------------------------
@@ -270,7 +270,7 @@ def test_eval_suite_coils_registered():
 
 
 def test_load_all_exclusions_includes_coil_bench_fixture(tmp_path: Path):
-    cb_dir = tmp_path / "coil_bench"
+    cb_dir = tmp_path / "benchmarks" / "coils"
     cb_dir.mkdir(parents=True)
     fixture_manifest = {
         "version": "1.0.0",
@@ -303,12 +303,12 @@ def test_load_all_exclusions_includes_coil_bench_fixture(tmp_path: Path):
 
 
 # ---------------------------------------------------------------------------
-# 4. Frozen Real `training/coil_bench/` Manifest & Audit Integrity
+# 4. Frozen Real `training/benchmarks/coils/` Manifest & Audit Integrity
 # ---------------------------------------------------------------------------
 
 def test_frozen_coil_bench_manifest_integrity_and_zero_leakage():
-    assert MANIFEST_PATH.is_file(), "training/coil_bench/manifest.json must exist"
-    assert AUDIT_PATH.is_file(), "training/coil_bench/audit_summary.json must exist"
+    assert MANIFEST_PATH.is_file(), "training/benchmarks/coils/manifest.json must exist"
+    assert AUDIT_PATH.is_file(), "training/benchmarks/coils/audit_summary.json must exist"
 
     audit = json.loads(AUDIT_PATH.read_text(encoding="utf-8"))
     assert audit["pin_count_distribution"]["kpt_shape_4_3_meets_98pct_gate"] is True
@@ -319,7 +319,7 @@ def test_frozen_coil_bench_manifest_integrity_and_zero_leakage():
     assert len(tiles) >= 12
 
     excl = load_all_exclusions()
-    ge_man = json.loads((REPO_ROOT / "training/golden_eval/manifest.json").read_text(encoding="utf-8"))
+    ge_man = json.loads((REPO_ROOT / "training/benchmarks/golden/manifest.json").read_text(encoding="utf-8"))
     b2s = {"pioneer": "pioneer_sx550", "yamaha": "yamaha_cr620", "toshiba": "toshiba_sa725"}
 
     brands = set()

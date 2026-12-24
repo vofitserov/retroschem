@@ -1,0 +1,1028 @@
+{
+  "tile_id": "toshiba_val_05_if_t104_diodes",
+  "brand": "toshiba",
+  "split": "val",
+  "stage": "multi_brand_tiles_val",
+  "notes": "Toshiba SA-725 IF Detector: T104 transformer, 5 diodes D102..D105/D108, resistors, polcaps",
+  "image_path": "training/multi_brand_tiles/images/toshiba_val_05_if_t104_diodes.png",
+  "img_w": 1320,
+  "img_h": 1320,
+  "model": "gemini-4-neon",
+  "tile_summary": "Toshiba SA-725 IF detector schematic tile featuring transformer T104, diodes D102-D104 and D108, resistors, capacitors, and red-boxed voltage callouts with moderate horizontal text density.",
+  "audit_summary": "Verified all 36 Pass-1 detections against Image 1; no readable tokens were missed (ignored electrolytic '+' marks and the severely cut-off ambiguous red voltage box at the top border) and no false positives were found. Updated #17 ('560' under R121) category from 'number' to 'value'.",
+  "pass1_count": 36,
+  "pass2_added": 0,
+  "pass2_updated": 1,
+  "pass2_removed": 0,
+  "final_count": 36,
+  "boxes": [
+    {
+      "idx": 0,
+      "text": "0.6V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        609,
+        0,
+        127,
+        39
+      ],
+      "bbox_xyxy": [
+        609,
+        0,
+        736,
+        39
+      ],
+      "raw_norm_box": [
+        0,
+        466,
+        25,
+        553
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_000.png",
+      "crop_w": 127,
+      "crop_h": 39
+    },
+    {
+      "idx": 1,
+      "text": "22K",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        926,
+        0,
+        117,
+        33
+      ],
+      "bbox_xyxy": [
+        926,
+        0,
+        1043,
+        33
+      ],
+      "raw_norm_box": [
+        0,
+        703,
+        23,
+        789
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_001.png",
+      "crop_w": 117,
+      "crop_h": 33
+    },
+    {
+      "idx": 2,
+      "text": "D108",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1118,
+        0,
+        143,
+        34
+      ],
+      "bbox_xyxy": [
+        1118,
+        0,
+        1261,
+        34
+      ],
+      "raw_norm_box": [
+        0,
+        848,
+        25,
+        955
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_002.png",
+      "crop_w": 143,
+      "crop_h": 34
+    },
+    {
+      "idx": 3,
+      "text": "C125",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        0,
+        103,
+        128,
+        63
+      ],
+      "bbox_xyxy": [
+        0,
+        103,
+        128,
+        166
+      ],
+      "raw_norm_box": [
+        78,
+        0,
+        125,
+        96
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_003.png",
+      "crop_w": 128,
+      "crop_h": 63
+    },
+    {
+      "idx": 4,
+      "text": "C128",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        188,
+        78,
+        135,
+        65
+      ],
+      "bbox_xyxy": [
+        188,
+        78,
+        323,
+        143
+      ],
+      "raw_norm_box": [
+        62,
+        144,
+        107,
+        243
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_004.png",
+      "crop_w": 135,
+      "crop_h": 65
+    },
+    {
+      "idx": 5,
+      "text": "C132",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        601,
+        91,
+        134,
+        62
+      ],
+      "bbox_xyxy": [
+        601,
+        91,
+        735,
+        153
+      ],
+      "raw_norm_box": [
+        70,
+        456,
+        115,
+        557
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_005.png",
+      "crop_w": 134,
+      "crop_h": 62
+    },
+    {
+      "idx": 6,
+      "text": "R125",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        921,
+        113,
+        133,
+        62
+      ],
+      "bbox_xyxy": [
+        921,
+        113,
+        1054,
+        175
+      ],
+      "raw_norm_box": [
+        88,
+        700,
+        133,
+        797
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_006.png",
+      "crop_w": 133,
+      "crop_h": 62
+    },
+    {
+      "idx": 7,
+      "text": "0.01",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        0,
+        173,
+        118,
+        65
+      ],
+      "bbox_xyxy": [
+        0,
+        173,
+        118,
+        238
+      ],
+      "raw_norm_box": [
+        131,
+        0,
+        179,
+        89
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_007.png",
+      "crop_w": 118,
+      "crop_h": 65
+    },
+    {
+      "idx": 8,
+      "text": "100/10",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        172,
+        165,
+        181,
+        64
+      ],
+      "bbox_xyxy": [
+        172,
+        165,
+        353,
+        229
+      ],
+      "raw_norm_box": [
+        126,
+        132,
+        174,
+        267
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_008.png",
+      "crop_w": 181,
+      "crop_h": 64
+    },
+    {
+      "idx": 9,
+      "text": "0.047",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        570,
+        164,
+        176,
+        67
+      ],
+      "bbox_xyxy": [
+        570,
+        164,
+        746,
+        231
+      ],
+      "raw_norm_box": [
+        125,
+        433,
+        174,
+        565
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_009.png",
+      "crop_w": 176,
+      "crop_h": 67
+    },
+    {
+      "idx": 10,
+      "text": "3.3K",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        925,
+        189,
+        123,
+        72
+      ],
+      "bbox_xyxy": [
+        925,
+        189,
+        1048,
+        261
+      ],
+      "raw_norm_box": [
+        144,
+        701,
+        194,
+        793
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_010.png",
+      "crop_w": 123,
+      "crop_h": 72
+    },
+    {
+      "idx": 11,
+      "text": "C126",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        310,
+        355,
+        145,
+        63
+      ],
+      "bbox_xyxy": [
+        310,
+        355,
+        455,
+        418
+      ],
+      "raw_norm_box": [
+        271,
+        235,
+        316,
+        343
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_011.png",
+      "crop_w": 145,
+      "crop_h": 63
+    },
+    {
+      "idx": 12,
+      "text": "0V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        579,
+        356,
+        94,
+        66
+      ],
+      "bbox_xyxy": [
+        579,
+        356,
+        673,
+        422
+      ],
+      "raw_norm_box": [
+        274,
+        443,
+        320,
+        505
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_012.png",
+      "crop_w": 94,
+      "crop_h": 66
+    },
+    {
+      "idx": 13,
+      "text": "1/50",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        325,
+        427,
+        146,
+        63
+      ],
+      "bbox_xyxy": [
+        325,
+        427,
+        471,
+        490
+      ],
+      "raw_norm_box": [
+        323,
+        246,
+        370,
+        352
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_013.png",
+      "crop_w": 146,
+      "crop_h": 63
+    },
+    {
+      "idx": 14,
+      "text": "R121",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1037,
+        438,
+        119,
+        61
+      ],
+      "bbox_xyxy": [
+        1037,
+        438,
+        1156,
+        499
+      ],
+      "raw_norm_box": [
+        332,
+        786,
+        377,
+        875
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_014.png",
+      "crop_w": 119,
+      "crop_h": 61
+    },
+    {
+      "idx": 15,
+      "text": "1N60",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        780,
+        461,
+        199,
+        91
+      ],
+      "bbox_xyxy": [
+        780,
+        461,
+        979,
+        552
+      ],
+      "raw_norm_box": [
+        350,
+        591,
+        417,
+        741
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_015.png",
+      "crop_w": 199,
+      "crop_h": 91
+    },
+    {
+      "idx": 16,
+      "text": "D102",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        629,
+        490,
+        130,
+        64
+      ],
+      "bbox_xyxy": [
+        629,
+        490,
+        759,
+        554
+      ],
+      "raw_norm_box": [
+        373,
+        478,
+        418,
+        575
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_016.png",
+      "crop_w": 130,
+      "crop_h": 64
+    },
+    {
+      "idx": 17,
+      "text": "560",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        1046,
+        508,
+        115,
+        62
+      ],
+      "bbox_xyxy": [
+        1046,
+        508,
+        1161,
+        570
+      ],
+      "raw_norm_box": [
+        386,
+        793,
+        431,
+        880
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_017.png",
+      "crop_w": 115,
+      "crop_h": 62
+    },
+    {
+      "idx": 18,
+      "text": "R119",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        181,
+        615,
+        128,
+        63
+      ],
+      "bbox_xyxy": [
+        181,
+        615,
+        309,
+        678
+      ],
+      "raw_norm_box": [
+        466,
+        138,
+        511,
+        234
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_018.png",
+      "crop_w": 128,
+      "crop_h": 63
+    },
+    {
+      "idx": 19,
+      "text": "C131",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1031,
+        655,
+        115,
+        62
+      ],
+      "bbox_xyxy": [
+        1031,
+        655,
+        1146,
+        717
+      ],
+      "raw_norm_box": [
+        496,
+        782,
+        541,
+        868
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_019.png",
+      "crop_w": 115,
+      "crop_h": 62
+    },
+    {
+      "idx": 20,
+      "text": "33K",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        184,
+        684,
+        123,
+        61
+      ],
+      "bbox_xyxy": [
+        184,
+        684,
+        307,
+        745
+      ],
+      "raw_norm_box": [
+        519,
+        139,
+        565,
+        233
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_020.png",
+      "crop_w": 123,
+      "crop_h": 61
+    },
+    {
+      "idx": 21,
+      "text": "0.01",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        1036,
+        721,
+        112,
+        62
+      ],
+      "bbox_xyxy": [
+        1036,
+        721,
+        1148,
+        783
+      ],
+      "raw_norm_box": [
+        547,
+        786,
+        592,
+        870
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_021.png",
+      "crop_w": 112,
+      "crop_h": 62
+    },
+    {
+      "idx": 22,
+      "text": "D104",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1056,
+        792,
+        137,
+        63
+      ],
+      "bbox_xyxy": [
+        1056,
+        792,
+        1193,
+        855
+      ],
+      "raw_norm_box": [
+        601,
+        801,
+        646,
+        903
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_022.png",
+      "crop_w": 137,
+      "crop_h": 63
+    },
+    {
+      "idx": 23,
+      "text": "R122",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1026,
+        868,
+        136,
+        61
+      ],
+      "bbox_xyxy": [
+        1026,
+        868,
+        1162,
+        929
+      ],
+      "raw_norm_box": [
+        658,
+        779,
+        703,
+        880
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_023.png",
+      "crop_w": 136,
+      "crop_h": 61
+    },
+    {
+      "idx": 24,
+      "text": "T104",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        552,
+        875,
+        138,
+        61
+      ],
+      "bbox_xyxy": [
+        552,
+        875,
+        690,
+        936
+      ],
+      "raw_norm_box": [
+        664,
+        419,
+        709,
+        521
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_024.png",
+      "crop_w": 138,
+      "crop_h": 61
+    },
+    {
+      "idx": 25,
+      "text": "C127",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        326,
+        935,
+        133,
+        64
+      ],
+      "bbox_xyxy": [
+        326,
+        935,
+        459,
+        999
+      ],
+      "raw_norm_box": [
+        710,
+        248,
+        756,
+        349
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_025.png",
+      "crop_w": 133,
+      "crop_h": 64
+    },
+    {
+      "idx": 26,
+      "text": "1K",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        1063,
+        936,
+        61,
+        60
+      ],
+      "bbox_xyxy": [
+        1063,
+        936,
+        1124,
+        996
+      ],
+      "raw_norm_box": [
+        710,
+        805,
+        754,
+        853
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_026.png",
+      "crop_w": 61,
+      "crop_h": 60
+    },
+    {
+      "idx": 27,
+      "text": "D103",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        711,
+        953,
+        140,
+        64
+      ],
+      "bbox_xyxy": [
+        711,
+        953,
+        851,
+        1017
+      ],
+      "raw_norm_box": [
+        724,
+        539,
+        769,
+        644
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_027.png",
+      "crop_w": 140,
+      "crop_h": 64
+    },
+    {
+      "idx": 28,
+      "text": "3.3/50",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        325,
+        1007,
+        193,
+        67
+      ],
+      "bbox_xyxy": [
+        325,
+        1007,
+        518,
+        1074
+      ],
+      "raw_norm_box": [
+        763,
+        247,
+        811,
+        392
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_028.png",
+      "crop_w": 193,
+      "crop_h": 67
+    },
+    {
+      "idx": 29,
+      "text": "1N60",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        643,
+        1039,
+        213,
+        93
+      ],
+      "bbox_xyxy": [
+        643,
+        1039,
+        856,
+        1132
+      ],
+      "raw_norm_box": [
+        788,
+        488,
+        856,
+        648
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_029.png",
+      "crop_w": 213,
+      "crop_h": 93
+    },
+    {
+      "idx": 30,
+      "text": "R120",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        272,
+        1080,
+        137,
+        63
+      ],
+      "bbox_xyxy": [
+        272,
+        1080,
+        409,
+        1143
+      ],
+      "raw_norm_box": [
+        818,
+        207,
+        864,
+        309
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_030.png",
+      "crop_w": 137,
+      "crop_h": 63
+    },
+    {
+      "idx": 31,
+      "text": "R123",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1054,
+        1138,
+        131,
+        61
+      ],
+      "bbox_xyxy": [
+        1054,
+        1138,
+        1185,
+        1199
+      ],
+      "raw_norm_box": [
+        862,
+        800,
+        907,
+        897
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_031.png",
+      "crop_w": 131,
+      "crop_h": 61
+    },
+    {
+      "idx": 32,
+      "text": "C129",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        825,
+        1173,
+        131,
+        64
+      ],
+      "bbox_xyxy": [
+        825,
+        1173,
+        956,
+        1237
+      ],
+      "raw_norm_box": [
+        890,
+        625,
+        935,
+        724
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_032.png",
+      "crop_w": 131,
+      "crop_h": 64
+    },
+    {
+      "idx": 33,
+      "text": "33K",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        288,
+        1210,
+        113,
+        63
+      ],
+      "bbox_xyxy": [
+        288,
+        1210,
+        401,
+        1273
+      ],
+      "raw_norm_box": [
+        917,
+        219,
+        963,
+        303
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_033.png",
+      "crop_w": 113,
+      "crop_h": 63
+    },
+    {
+      "idx": 34,
+      "text": "5.6K",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        1053,
+        1210,
+        124,
+        63
+      ],
+      "bbox_xyxy": [
+        1053,
+        1210,
+        1177,
+        1273
+      ],
+      "raw_norm_box": [
+        917,
+        799,
+        964,
+        891
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_034.png",
+      "crop_w": 124,
+      "crop_h": 63
+    },
+    {
+      "idx": 35,
+      "text": "0.01",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        804,
+        1239,
+        120,
+        67
+      ],
+      "bbox_xyxy": [
+        804,
+        1239,
+        924,
+        1306
+      ],
+      "raw_norm_box": [
+        940,
+        614,
+        985,
+        699
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/val/toshiba_val_05_if_t104_diodes_035.png",
+      "crop_w": 120,
+      "crop_h": 67
+    }
+  ]
+}

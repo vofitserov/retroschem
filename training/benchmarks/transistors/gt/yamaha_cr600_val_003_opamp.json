@@ -1,0 +1,403 @@
+{
+ "tile_id": "yamaha_cr600_val_003_opamp",
+ "brand": "yamaha",
+ "schematic_id": "yamaha_cr600",
+ "image_path": "training/sources/tiles/images/yamaha_cr600_val_003_opamp.png",
+ "image_size": [
+  1024,
+  1024
+ ],
+ "native_xyxy": [
+  5562,
+  1854,
+  6946,
+  3238
+ ],
+ "work_scale": 0.74,
+ "bench_source": "val",
+ "adjudicated": false,
+ "n_pass1": 5,
+ "n_pass2": 5,
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.04,
+   "cy_norm": 0.186,
+   "half_size_norm": 0.048,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.0,
+     "exit_y_norm": 0.186
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.065,
+     "exit_y_norm": 0.145
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.065,
+     "exit_y_norm": 0.227
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "npn",
+    "terminals": [
+     {
+      "name": "B",
+      "side": "L",
+      "exit_x_norm": 0.0,
+      "exit_y_norm": 0.186
+     },
+     {
+      "name": "C",
+      "side": "U",
+      "exit_x_norm": 0.065,
+      "exit_y_norm": 0.145
+     },
+     {
+      "name": "E",
+      "side": "D",
+      "exit_x_norm": 0.065,
+      "exit_y_norm": 0.227
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "Lower-right angled lead has an arrowhead pointing away from the base bar (OUT)."
+    },
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "Lower-right angled lead carries the arrowhead pointing away from the base bar (OUT)."
+    }
+   ],
+   "verify": "agree"
+  },
+  {
+   "id": "Q2",
+   "type": "npn",
+   "refdes": "TR106",
+   "part_number": null,
+   "cx_norm": 0.174,
+   "cy_norm": 0.762,
+   "half_size_norm": 0.049,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.125,
+     "exit_y_norm": 0.762
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.203,
+     "exit_y_norm": 0.722
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.203,
+     "exit_y_norm": 0.8
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "npn",
+    "terminals": [
+     {
+      "name": "B",
+      "side": "L",
+      "exit_x_norm": 0.125,
+      "exit_y_norm": 0.762
+     },
+     {
+      "name": "C",
+      "side": "U",
+      "exit_x_norm": 0.203,
+      "exit_y_norm": 0.722
+     },
+     {
+      "name": "E",
+      "side": "D",
+      "exit_x_norm": 0.203,
+      "exit_y_norm": 0.8
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "Lower-right angled lead has an arrowhead pointing down-right, away from the base bar (OUT)."
+    },
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "Lower-right angled lead carries the arrowhead, pointing away from the base bar (OUT)."
+    }
+   ],
+   "verify": "agree"
+  },
+  {
+   "id": "Q3",
+   "type": "npn",
+   "refdes": "TR107",
+   "part_number": "2SC458CorD",
+   "cx_norm": 0.634,
+   "cy_norm": 0.788,
+   "half_size_norm": 0.049,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.586,
+     "exit_y_norm": 0.788
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.656,
+     "exit_y_norm": 0.744
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.656,
+     "exit_y_norm": 0.831
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "npn",
+    "terminals": [
+     {
+      "name": "B",
+      "side": "L",
+      "exit_x_norm": 0.586,
+      "exit_y_norm": 0.788
+     },
+     {
+      "name": "C",
+      "side": "U",
+      "exit_x_norm": 0.656,
+      "exit_y_norm": 0.744
+     },
+     {
+      "name": "E",
+      "side": "D",
+      "exit_x_norm": 0.656,
+      "exit_y_norm": 0.831
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "Lower-right angled lead carries the arrowhead, pointing away from the base bar (OUT)."
+    },
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "Lower-right angled lead carries the arrowhead, pointing away from the base bar (OUT)."
+    }
+   ],
+   "verify": "agree"
+  },
+  {
+   "id": "Q4",
+   "type": "npn",
+   "refdes": "TR108",
+   "part_number": "2SC458CorD",
+   "cx_norm": 0.755,
+   "cy_norm": 0.788,
+   "half_size_norm": 0.049,
+   "has_circle": true,
+   "is_partial_on_border": false,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.707,
+     "exit_y_norm": 0.788
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.772,
+     "exit_y_norm": 0.742
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.772,
+     "exit_y_norm": 0.833
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "npn",
+    "terminals": [
+     {
+      "name": "B",
+      "side": "L",
+      "exit_x_norm": 0.707,
+      "exit_y_norm": 0.788
+     },
+     {
+      "name": "C",
+      "side": "U",
+      "exit_x_norm": 0.772,
+      "exit_y_norm": 0.742
+     },
+     {
+      "name": "E",
+      "side": "D",
+      "exit_x_norm": 0.772,
+      "exit_y_norm": 0.833
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "Arrowhead is on the lower-right angled lead, pointing away from the base bar (OUT)."
+    },
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "Lower-right angled lead, pointing away from the base bar (OUT)."
+    }
+   ],
+   "verify": "agree"
+  },
+  {
+   "id": "Q5",
+   "type": "npn",
+   "refdes": "TR109",
+   "part_number": "2SC458CorD",
+   "cx_norm": 0.969,
+   "cy_norm": 0.718,
+   "half_size_norm": 0.049,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": 0.921,
+     "exit_y_norm": 0.718
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": 0.988,
+     "exit_y_norm": 0.674
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.988,
+     "exit_y_norm": 0.762
+    }
+   ],
+   "confidence": "high",
+   "tile_read": {
+    "type": "npn",
+    "terminals": [
+     {
+      "name": "B",
+      "side": "L",
+      "exit_x_norm": 0.921,
+      "exit_y_norm": 0.718
+     },
+     {
+      "name": "C",
+      "side": "U",
+      "exit_x_norm": 0.988,
+      "exit_y_norm": 0.674
+     },
+     {
+      "name": "E",
+      "side": "D",
+      "exit_x_norm": 0.988,
+      "exit_y_norm": 0.762
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "The arrowhead is on the lower-right angled lead and points away from the base bar (OUT)."
+    },
+    {
+     "type": "npn",
+     "sides": {
+      "B": "L",
+      "C": "U",
+      "E": "D"
+     },
+     "arrow": "Arrowhead is on the lower-right angled lead, pointing away from the base bar (OUT)."
+    }
+   ],
+   "verify": "agree"
+  }
+ ]
+}

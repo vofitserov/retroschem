@@ -1,0 +1,91 @@
+{
+ "tile_id": "toshiba_sa725_val_002",
+ "brand": "toshiba",
+ "schematic_id": "toshiba_sa725",
+ "image_path": "training/sources/tiles/images/toshiba_sa725_val_002.png",
+ "image_size": [
+  1344,
+  1292
+ ],
+ "native_xyxy": [
+  4500,
+  1800,
+  5844,
+  3092
+ ],
+ "work_scale": 1.0,
+ "bench_source": "full_sheet",
+ "adjudicated": false,
+ "n_pass1": 1,
+ "n_pass2": 1,
+ "transistors": [
+  {
+   "id": "Q1",
+   "type": "npn",
+   "refdes": null,
+   "part_number": null,
+   "cx_norm": 0.505,
+   "cy_norm": -0.045,
+   "half_size_norm": 0.082,
+   "has_circle": true,
+   "is_partial_on_border": true,
+   "terminals": [
+    {
+     "name": "B",
+     "side": "L",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "C",
+     "side": "U",
+     "exit_x_norm": null,
+     "exit_y_norm": null
+    },
+    {
+     "name": "E",
+     "side": "D",
+     "exit_x_norm": 0.545,
+     "exit_y_norm": 0.028
+    }
+   ],
+   "confidence": "medium",
+   "tile_read": {
+    "type": "npn",
+    "terminals": [
+     {
+      "name": "B",
+      "side": "L",
+      "exit_x_norm": null,
+      "exit_y_norm": null
+     },
+     {
+      "name": "C",
+      "side": "U",
+      "exit_x_norm": null,
+      "exit_y_norm": null
+     },
+     {
+      "name": "E",
+      "side": "D",
+      "exit_x_norm": 0.545,
+      "exit_y_norm": 0.028
+     }
+    ]
+   },
+   "zoom_reads": [
+    {
+     "type": "not_a_transistor",
+     "sides": {},
+     "arrow": "The centered symbol is a resistor labeled R105 1K (not a transistor); only the very bottom edge of a transistor circle is partially visible at the top border of the crop."
+    },
+    {
+     "type": "not_a_transistor",
+     "sides": {},
+     "arrow": "No transistor is centered in the crop; the center shows resistor R105 (1K) and a capacitor, with only the bottom edge of a transistor visible at the top margin."
+    }
+   ],
+   "verify": "zoom_disagree_kept_tile_read"
+  }
+ ]
+}

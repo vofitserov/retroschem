@@ -1,0 +1,575 @@
+{
+ "label_version": "1.0",
+ "tile_id": "yamaha_cr1020_tr_001",
+ "image_path": "training/sources/tiles/images/yamaha_cr1020_tr_001.png",
+ "image_w": 1088,
+ "image_h": 1088,
+ "brand": "yamaha",
+ "schematic_id": "yamaha_cr1020",
+ "model_name": "Yamaha CR-1020",
+ "components": [
+  {
+   "id": "E1",
+   "type": "ext_port",
+   "bbox_norm": [
+    0.7425,
+    0.4,
+    0.801,
+    0.4595
+   ],
+   "pins": [
+    {
+     "name": "pin",
+     "x_norm": 0.801,
+     "y_norm": 0.4295
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": "75Ω",
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E2",
+   "type": "ext_port",
+   "bbox_norm": [
+    0.7425,
+    0.521,
+    0.801,
+    0.5805
+   ],
+   "pins": [
+    {
+     "name": "pin",
+     "x_norm": 0.801,
+     "y_norm": 0.55
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": "300Ω",
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E4",
+   "type": "ext_port",
+   "bbox_norm": [
+    0.742,
+    0.6035,
+    0.8005,
+    0.6625
+   ],
+   "pins": [
+    {
+     "name": "pin",
+     "x_norm": 0.8005,
+     "y_norm": 0.633
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": "300Ω",
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E5",
+   "type": "ext_port",
+   "bbox_norm": [
+    0.7425,
+    0.752,
+    0.8015,
+    0.812
+   ],
+   "pins": [
+    {
+     "name": "pin",
+     "x_norm": 0.8015,
+     "y_norm": 0.782
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": "E",
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E6",
+   "type": "ext_port",
+   "bbox_norm": [
+    0.7425,
+    0.868,
+    0.802,
+    0.928
+   ],
+   "pins": [
+    {
+     "name": "pin",
+     "x_norm": 0.802,
+     "y_norm": 0.898
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": "AM",
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E3",
+   "type": "ind",
+   "bbox_norm": [
+    0.9037,
+    0.492,
+    0.9738,
+    0.5185
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.9725,
+     "y_norm": 0.5028
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.9047,
+     "y_norm": 0.5028
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": "GE 3000",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "B",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E7",
+   "type": "ind",
+   "bbox_norm": [
+    0.9044,
+    0.5559,
+    0.9734,
+    0.5835
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.9056,
+     "y_norm": 0.5716
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.9722,
+     "y_norm": 0.5716
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": "GE 3000",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "T",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E8",
+   "type": "ind",
+   "bbox_norm": [
+    0.9047,
+    0.6187,
+    0.9731,
+    0.6457
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.9719,
+     "y_norm": 0.6306
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.9059,
+     "y_norm": 0.6306
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": "GE 3000",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "B",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  },
+  {
+   "id": "E9",
+   "type": "ind",
+   "bbox_norm": [
+    0.9066,
+    0.6798,
+    0.9747,
+    0.708
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.9078,
+     "y_norm": 0.6961
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.9734,
+     "y_norm": 0.6961
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": "GE 3000",
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "loop_bulge_side": "T",
+   "confidence": "high",
+   "agreed_by": "coil_relabel_v1",
+   "verify": {
+    "result": "coil_winding_relabel",
+    "notes": ""
+   }
+  }
+ ],
+ "texts": [
+  {
+   "text": "COUPLER",
+   "bbox_norm": [
+    0.738,
+    0.14,
+    0.9995,
+    0.185
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T1"
+  },
+  {
+   "text": "C. BOARD",
+   "bbox_norm": [
+    0.74,
+    0.196,
+    1.0,
+    0.2415
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T2"
+  },
+  {
+   "text": "NA 0690",
+   "bbox_norm": [
+    0.849,
+    0.259,
+    1.0,
+    0.285
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "category_alt": "part_number",
+   "id": "T3"
+  },
+  {
+   "text": "GE 3000",
+   "bbox_norm": [
+    0.858,
+    0.3895,
+    0.998,
+    0.415
+   ],
+   "orientation": "H",
+   "category": "part_number",
+   "type": "text",
+   "owner_component_id": "E3",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T4"
+  },
+  {
+   "text": "75Ω",
+   "bbox_norm": [
+    0.61,
+    0.4125,
+    0.6965,
+    0.4415
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": "E1",
+   "agreed_by": "both",
+   "confidence": "high",
+   "category_alt": "value",
+   "id": "T5"
+  },
+  {
+   "text": "FM",
+   "bbox_norm": [
+    0.6285,
+    0.48,
+    0.683,
+    0.5085
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T6"
+  },
+  {
+   "text": "300Ω",
+   "bbox_norm": [
+    0.588,
+    0.578,
+    0.696,
+    0.608
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": "E4",
+   "agreed_by": "both",
+   "confidence": "high",
+   "category_alt": "value",
+   "id": "T7"
+  },
+  {
+   "text": "A",
+   "bbox_norm": [
+    0.326,
+    0.68,
+    0.372,
+    0.734
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T8"
+  },
+  {
+   "text": "E",
+   "bbox_norm": [
+    0.6745,
+    0.766,
+    0.694,
+    0.795
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": "E5",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T9"
+  },
+  {
+   "text": "BALLOON",
+   "bbox_norm": [
+    0.835,
+    0.805,
+    0.993,
+    0.83
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T10"
+  },
+  {
+   "text": "TRANSFO",
+   "bbox_norm": [
+    0.837,
+    0.8385,
+    0.994,
+    0.864
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T11"
+  },
+  {
+   "text": "AM",
+   "bbox_norm": [
+    0.6475,
+    0.8865,
+    0.708,
+    0.9145
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": "E6",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T12"
+  }
+ ],
+ "junctions": [
+  {
+   "x_norm": 0.991,
+   "y_norm": 0.429,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.991,
+   "y_norm": 0.502,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.887,
+   "y_norm": 0.697,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.8865,
+   "y_norm": 0.7815,
+   "agreed_by": "both"
+  }
+ ],
+ "crossings": [
+  {
+   "x_norm": 0.8865,
+   "y_norm": 0.5725,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.8865,
+   "y_norm": 0.6325,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.991,
+   "y_norm": 0.572,
+   "agreed_by": "both"
+  }
+ ],
+ "nets": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1.pin",
+    "E3.p0",
+    "E8.p0"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E2.pin",
+    "E7.p0"
+   ]
+  },
+  {
+   "net_id": "N3",
+   "members": [
+    "E4.pin",
+    "E8.p1"
+   ]
+  },
+  {
+   "net_id": "N4",
+   "members": [
+    "E3.p1",
+    "E5.pin",
+    "E9.p0"
+   ]
+  }
+ ],
+ "audit": {
+  "n_comp_a": 6,
+  "n_comp_b": 6,
+  "n_comp_agreed": 6,
+  "n_comp_disputed": 0,
+  "comp_adjudicated": false,
+  "n_zoom": 0,
+  "zoom_corrected": 0,
+  "zoom_rejected": 0,
+  "n_text_a": 12,
+  "n_text_b": 12,
+  "n_text_agreed": 12,
+  "n_text_disputed": 0,
+  "net_source": "both",
+  "net_pair_jaccard_ab": 1.0,
+  "seconds": 96.4,
+  "coil_relabel": {
+   "prev_ind": 0,
+   "prev_transformer": 1,
+   "new_ind": 4,
+   "rejected_hints": 0
+  }
+ },
+ "split": "train",
+ "held_out_reason": null
+}

@@ -4,7 +4,7 @@
 Measures unwired / open component pins and synthetic ``NET0xx`` split-net
 labels across three frozen diagnostic suites:
 
-  eval20 : 20 held-out multi-brand tiles from ``training/tiles_1000_gt/manifest.json``
+  eval20 : 20 held-out multi-brand tiles from ``training/sources/tile_labels/manifest.json``
   hires  : 12 SX-550 non-native hires tiles + 4 SX-550 IC tiles under
            ``tests/tile_benchmark/{tiles_sx550_hires,tiles_sx550_ics}/``
   shift  : 4 overlapping shifted Pioneer HA1137 crops under
@@ -52,7 +52,7 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 MAIN_CHECKOUT = Path("/Users/vofitserov/CircutConverter")
-DEFAULT_MANIFEST = "training/tiles_1000_gt/manifest.json"
+DEFAULT_MANIFEST = "training/sources/tile_labels/manifest.json"
 BORDER_MARGIN_PX = 25.0
 SHIFT_TILE_NAMES: Tuple[str, ...] = (
     "pioneer_tr_h01_ha1137_left.png",

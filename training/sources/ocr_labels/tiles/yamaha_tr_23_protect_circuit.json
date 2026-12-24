@@ -1,0 +1,2120 @@
+{
+  "tile_id": "yamaha_tr_23_protect_circuit",
+  "brand": "yamaha",
+  "split": "train",
+  "stage": "protect",
+  "notes": "Protect Circuit: TR901..TR904, D901..D903, D805/D806 bridges, R/C/polcap",
+  "image_path": "training/multi_brand_tiles/images/yamaha_tr_23_protect_circuit.png",
+  "img_w": 1180,
+  "img_h": 960,
+  "model": "gemini-4-neon",
+  "tile_summary": "High-density Yamaha CR-620 protect circuit and power supply bridge rectifier schematic tile containing transistors TR901-TR904, relay RY901, diodes D901-D902 and D805-D806, associated resistors, capacitors, part numbers, and red voltage readings.",
+  "audit_summary": "Pass-1 achieved 100% recall with accurate transcriptions and tight boxes across all quadrants; updated #9 ('180') category from 'number' to 'value' (180-ohm rating for R907).",
+  "pass1_count": 75,
+  "pass2_added": 0,
+  "pass2_updated": 1,
+  "pass2_removed": 0,
+  "final_count": 75,
+  "boxes": [
+    {
+      "idx": 0,
+      "text": "D901",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        578,
+        36,
+        62,
+        32
+      ],
+      "bbox_xyxy": [
+        578,
+        36,
+        640,
+        68
+      ],
+      "raw_norm_box": [
+        37,
+        488,
+        69,
+        543
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_000.png",
+      "crop_w": 62,
+      "crop_h": 32
+    },
+    {
+      "idx": 1,
+      "text": "R903",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        970,
+        28,
+        66,
+        23
+      ],
+      "bbox_xyxy": [
+        970,
+        28,
+        1036,
+        51
+      ],
+      "raw_norm_box": [
+        31,
+        822,
+        52,
+        877
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_001.png",
+      "crop_w": 66,
+      "crop_h": 23
+    },
+    {
+      "idx": 2,
+      "text": "1S1885",
+      "orientation": "V",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        752,
+        40,
+        42,
+        95
+      ],
+      "bbox_xyxy": [
+        752,
+        40,
+        794,
+        135
+      ],
+      "raw_norm_box": [
+        42,
+        642,
+        138,
+        668
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_002.png",
+      "crop_w": 95,
+      "crop_h": 42
+    },
+    {
+      "idx": 3,
+      "text": "1S1555",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        559,
+        81,
+        90,
+        32
+      ],
+      "bbox_xyxy": [
+        559,
+        81,
+        649,
+        113
+      ],
+      "raw_norm_box": [
+        85,
+        473,
+        118,
+        550
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_003.png",
+      "crop_w": 90,
+      "crop_h": 32
+    },
+    {
+      "idx": 4,
+      "text": "270K",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        972,
+        77,
+        62,
+        33
+      ],
+      "bbox_xyxy": [
+        972,
+        77,
+        1034,
+        110
+      ],
+      "raw_norm_box": [
+        86,
+        825,
+        108,
+        875
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_004.png",
+      "crop_w": 62,
+      "crop_h": 33
+    },
+    {
+      "idx": 5,
+      "text": "R907",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        972,
+        98,
+        64,
+        31
+      ],
+      "bbox_xyxy": [
+        972,
+        98,
+        1036,
+        129
+      ],
+      "raw_norm_box": [
+        108,
+        825,
+        128,
+        876
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_005.png",
+      "crop_w": 64,
+      "crop_h": 31
+    },
+    {
+      "idx": 6,
+      "text": "2SC1885(Y,GR)",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        113,
+        148,
+        209,
+        43
+      ],
+      "bbox_xyxy": [
+        113,
+        148,
+        322,
+        191
+      ],
+      "raw_norm_box": [
+        153,
+        98,
+        193,
+        273
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_006.png",
+      "crop_w": 209,
+      "crop_h": 43
+    },
+    {
+      "idx": 7,
+      "text": "D902",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        680,
+        142,
+        31,
+        64
+      ],
+      "bbox_xyxy": [
+        680,
+        142,
+        711,
+        206
+      ],
+      "raw_norm_box": [
+        148,
+        577,
+        215,
+        602
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_007.png",
+      "crop_w": 64,
+      "crop_h": 31
+    },
+    {
+      "idx": 8,
+      "text": "or",
+      "orientation": "V",
+      "category": "other",
+      "has_subscript": false,
+      "bbox": [
+        765,
+        152,
+        25,
+        26
+      ],
+      "bbox_xyxy": [
+        765,
+        152,
+        790,
+        178
+      ],
+      "raw_norm_box": [
+        157,
+        649,
+        185,
+        668
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_008.png",
+      "crop_w": 26,
+      "crop_h": 25
+    },
+    {
+      "idx": 9,
+      "text": "5P",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        963,
+        149,
+        42,
+        30
+      ],
+      "bbox_xyxy": [
+        963,
+        149,
+        1005,
+        179
+      ],
+      "raw_norm_box": [
+        154,
+        816,
+        182,
+        850
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_009.png",
+      "crop_w": 42,
+      "crop_h": 30
+    },
+    {
+      "idx": 10,
+      "text": "180",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        1014,
+        148,
+        52,
+        32
+      ],
+      "bbox_xyxy": [
+        1014,
+        148,
+        1066,
+        180
+      ],
+      "raw_norm_box": [
+        154,
+        861,
+        181,
+        903
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_010.png",
+      "crop_w": 52,
+      "crop_h": 32
+    },
+    {
+      "idx": 11,
+      "text": "R904",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        394,
+        153,
+        23,
+        64
+      ],
+      "bbox_xyxy": [
+        394,
+        153,
+        417,
+        217
+      ],
+      "raw_norm_box": [
+        161,
+        335,
+        225,
+        353
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_011.png",
+      "crop_w": 64,
+      "crop_h": 23
+    },
+    {
+      "idx": 12,
+      "text": "39K",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        451,
+        161,
+        22,
+        48
+      ],
+      "bbox_xyxy": [
+        451,
+        161,
+        473,
+        209
+      ],
+      "raw_norm_box": [
+        166,
+        382,
+        217,
+        400
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_012.png",
+      "crop_w": 48,
+      "crop_h": 22
+    },
+    {
+      "idx": 13,
+      "text": "or",
+      "orientation": "H",
+      "category": "other",
+      "has_subscript": false,
+      "bbox": [
+        75,
+        188,
+        27,
+        25
+      ],
+      "bbox_xyxy": [
+        75,
+        188,
+        102,
+        213
+      ],
+      "raw_norm_box": [
+        195,
+        65,
+        222,
+        85
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_013.png",
+      "crop_w": 27,
+      "crop_h": 25
+    },
+    {
+      "idx": 14,
+      "text": "2SC2320(E,Y)",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        113,
+        178,
+        199,
+        40
+      ],
+      "bbox_xyxy": [
+        113,
+        178,
+        312,
+        218
+      ],
+      "raw_norm_box": [
+        188,
+        98,
+        226,
+        263
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_014.png",
+      "crop_w": 199,
+      "crop_h": 40
+    },
+    {
+      "idx": 15,
+      "text": "1.3",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        517,
+        181,
+        40,
+        26
+      ],
+      "bbox_xyxy": [
+        517,
+        181,
+        557,
+        207
+      ],
+      "raw_norm_box": [
+        190,
+        437,
+        215,
+        470
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_015.png",
+      "crop_w": 40,
+      "crop_h": 26
+    },
+    {
+      "idx": 16,
+      "text": "W06C",
+      "orientation": "V",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        753,
+        192,
+        42,
+        74
+      ],
+      "bbox_xyxy": [
+        753,
+        192,
+        795,
+        266
+      ],
+      "raw_norm_box": [
+        199,
+        643,
+        276,
+        669
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_016.png",
+      "crop_w": 74,
+      "crop_h": 42
+    },
+    {
+      "idx": 17,
+      "text": "100/35",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        955,
+        185,
+        26,
+        82
+      ],
+      "bbox_xyxy": [
+        955,
+        185,
+        981,
+        267
+      ],
+      "raw_norm_box": [
+        193,
+        809,
+        276,
+        829
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_017.png",
+      "crop_w": 82,
+      "crop_h": 26
+    },
+    {
+      "idx": 18,
+      "text": "1.3",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        340,
+        203,
+        40,
+        25
+      ],
+      "bbox_xyxy": [
+        340,
+        203,
+        380,
+        228
+      ],
+      "raw_norm_box": [
+        212,
+        289,
+        237,
+        321
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_018.png",
+      "crop_w": 40,
+      "crop_h": 25
+    },
+    {
+      "idx": 19,
+      "text": "TR901",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        204,
+        220,
+        79,
+        32
+      ],
+      "bbox_xyxy": [
+        204,
+        220,
+        283,
+        252
+      ],
+      "raw_norm_box": [
+        230,
+        174,
+        261,
+        240
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_019.png",
+      "crop_w": 79,
+      "crop_h": 32
+    },
+    {
+      "idx": 20,
+      "text": "0.3",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        682,
+        224,
+        48,
+        26
+      ],
+      "bbox_xyxy": [
+        682,
+        224,
+        730,
+        250
+      ],
+      "raw_norm_box": [
+        234,
+        578,
+        259,
+        616
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_020.png",
+      "crop_w": 48,
+      "crop_h": 26
+    },
+    {
+      "idx": 21,
+      "text": "RY901",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        806,
+        209,
+        89,
+        39
+      ],
+      "bbox_xyxy": [
+        806,
+        209,
+        895,
+        248
+      ],
+      "raw_norm_box": [
+        224,
+        688,
+        256,
+        757
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_021.png",
+      "crop_w": 89,
+      "crop_h": 39
+    },
+    {
+      "idx": 22,
+      "text": "0",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        245,
+        268,
+        22,
+        26
+      ],
+      "bbox_xyxy": [
+        245,
+        268,
+        267,
+        294
+      ],
+      "raw_norm_box": [
+        279,
+        209,
+        304,
+        226
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_022.png",
+      "crop_w": 22,
+      "crop_h": 26
+    },
+    {
+      "idx": 23,
+      "text": "R905",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        396,
+        274,
+        23,
+        65
+      ],
+      "bbox_xyxy": [
+        396,
+        274,
+        419,
+        339
+      ],
+      "raw_norm_box": [
+        286,
+        337,
+        352,
+        355
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_023.png",
+      "crop_w": 65,
+      "crop_h": 23
+    },
+    {
+      "idx": 24,
+      "text": "10K",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        449,
+        273,
+        23,
+        48
+      ],
+      "bbox_xyxy": [
+        449,
+        273,
+        472,
+        321
+      ],
+      "raw_norm_box": [
+        284,
+        382,
+        332,
+        398
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_024.png",
+      "crop_w": 48,
+      "crop_h": 23
+    },
+    {
+      "idx": 25,
+      "text": "C902",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        530,
+        272,
+        24,
+        65
+      ],
+      "bbox_xyxy": [
+        530,
+        272,
+        554,
+        337
+      ],
+      "raw_norm_box": [
+        285,
+        450,
+        351,
+        467
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_025.png",
+      "crop_w": 65,
+      "crop_h": 24
+    },
+    {
+      "idx": 26,
+      "text": "47/35",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        555,
+        277,
+        25,
+        68
+      ],
+      "bbox_xyxy": [
+        555,
+        277,
+        580,
+        345
+      ],
+      "raw_norm_box": [
+        289,
+        473,
+        359,
+        490
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_026.png",
+      "crop_w": 68,
+      "crop_h": 25
+    },
+    {
+      "idx": 27,
+      "text": "MS12D4-0Z",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        773,
+        275,
+        138,
+        32
+      ],
+      "bbox_xyxy": [
+        773,
+        275,
+        911,
+        307
+      ],
+      "raw_norm_box": [
+        286,
+        654,
+        319,
+        770
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_027.png",
+      "crop_w": 138,
+      "crop_h": 32
+    },
+    {
+      "idx": 28,
+      "text": "C903",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        950,
+        276,
+        26,
+        64
+      ],
+      "bbox_xyxy": [
+        950,
+        276,
+        976,
+        340
+      ],
+      "raw_norm_box": [
+        289,
+        807,
+        353,
+        824
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_028.png",
+      "crop_w": 64,
+      "crop_h": 26
+    },
+    {
+      "idx": 29,
+      "text": "47/16",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        158,
+        297,
+        31,
+        73
+      ],
+      "bbox_xyxy": [
+        158,
+        297,
+        189,
+        370
+      ],
+      "raw_norm_box": [
+        316,
+        139,
+        384,
+        155
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_029.png",
+      "crop_w": 73,
+      "crop_h": 31
+    },
+    {
+      "idx": 30,
+      "text": "C901",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        134,
+        304,
+        27,
+        64
+      ],
+      "bbox_xyxy": [
+        134,
+        304,
+        161,
+        368
+      ],
+      "raw_norm_box": [
+        322,
+        117,
+        381,
+        134
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_030.png",
+      "crop_w": 64,
+      "crop_h": 27
+    },
+    {
+      "idx": 31,
+      "text": "or",
+      "orientation": "H",
+      "category": "other",
+      "has_subscript": false,
+      "bbox": [
+        774,
+        313,
+        26,
+        24
+      ],
+      "bbox_xyxy": [
+        774,
+        313,
+        800,
+        337
+      ],
+      "raw_norm_box": [
+        322,
+        656,
+        351,
+        677
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_031.png",
+      "crop_w": 26,
+      "crop_h": 24
+    },
+    {
+      "idx": 32,
+      "text": "4×-7",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        800,
+        306,
+        67,
+        34
+      ],
+      "bbox_xyxy": [
+        800,
+        306,
+        867,
+        340
+      ],
+      "raw_norm_box": [
+        320,
+        679,
+        352,
+        735
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_032.png",
+      "crop_w": 67,
+      "crop_h": 34
+    },
+    {
+      "idx": 33,
+      "text": "0",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        345,
+        345,
+        23,
+        26
+      ],
+      "bbox_xyxy": [
+        345,
+        345,
+        368,
+        371
+      ],
+      "raw_norm_box": [
+        359,
+        294,
+        384,
+        311
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_033.png",
+      "crop_w": 23,
+      "crop_h": 26
+    },
+    {
+      "idx": 34,
+      "text": "0.4",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        581,
+        329,
+        45,
+        25
+      ],
+      "bbox_xyxy": [
+        581,
+        329,
+        626,
+        354
+      ],
+      "raw_norm_box": [
+        344,
+        493,
+        368,
+        530
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_034.png",
+      "crop_w": 45,
+      "crop_h": 25
+    },
+    {
+      "idx": 35,
+      "text": "W0",
+      "orientation": "V",
+      "category": "other",
+      "has_subscript": false,
+      "bbox": [
+        634,
+        328,
+        32,
+        39
+      ],
+      "bbox_xyxy": [
+        634,
+        328,
+        666,
+        367
+      ],
+      "raw_norm_box": [
+        343,
+        537,
+        381,
+        563
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_035.png",
+      "crop_w": 39,
+      "crop_h": 32
+    },
+    {
+      "idx": 36,
+      "text": "0",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        743,
+        340,
+        22,
+        25
+      ],
+      "bbox_xyxy": [
+        743,
+        340,
+        765,
+        365
+      ],
+      "raw_norm_box": [
+        355,
+        631,
+        380,
+        647
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_036.png",
+      "crop_w": 22,
+      "crop_h": 25
+    },
+    {
+      "idx": 37,
+      "text": "TR903",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        552,
+        387,
+        80,
+        32
+      ],
+      "bbox_xyxy": [
+        552,
+        387,
+        632,
+        419
+      ],
+      "raw_norm_box": [
+        405,
+        469,
+        436,
+        535
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_037.png",
+      "crop_w": 80,
+      "crop_h": 32
+    },
+    {
+      "idx": 38,
+      "text": "TR904",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        755,
+        388,
+        82,
+        33
+      ],
+      "bbox_xyxy": [
+        755,
+        388,
+        837,
+        421
+      ],
+      "raw_norm_box": [
+        407,
+        641,
+        438,
+        709
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_038.png",
+      "crop_w": 82,
+      "crop_h": 33
+    },
+    {
+      "idx": 39,
+      "text": "0.6",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        375,
+        404,
+        45,
+        27
+      ],
+      "bbox_xyxy": [
+        375,
+        404,
+        420,
+        431
+      ],
+      "raw_norm_box": [
+        421,
+        318,
+        447,
+        355
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_039.png",
+      "crop_w": 45,
+      "crop_h": 27
+    },
+    {
+      "idx": 40,
+      "text": "2SC1815(Y,GR)",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        500,
+        420,
+        215,
+        43
+      ],
+      "bbox_xyxy": [
+        500,
+        420,
+        715,
+        463
+      ],
+      "raw_norm_box": [
+        440,
+        424,
+        480,
+        606
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_040.png",
+      "crop_w": 215,
+      "crop_h": 43
+    },
+    {
+      "idx": 41,
+      "text": "2SD734(E,F)",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        738,
+        424,
+        181,
+        38
+      ],
+      "bbox_xyxy": [
+        738,
+        424,
+        919,
+        462
+      ],
+      "raw_norm_box": [
+        443,
+        625,
+        479,
+        777
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_041.png",
+      "crop_w": 181,
+      "crop_h": 38
+    },
+    {
+      "idx": 42,
+      "text": "or",
+      "orientation": "H",
+      "category": "other",
+      "has_subscript": false,
+      "bbox": [
+        924,
+        433,
+        27,
+        25
+      ],
+      "bbox_xyxy": [
+        924,
+        433,
+        951,
+        458
+      ],
+      "raw_norm_box": [
+        448,
+        783,
+        476,
+        804
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_042.png",
+      "crop_w": 27,
+      "crop_h": 25
+    },
+    {
+      "idx": 43,
+      "text": "TR902",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        116,
+        440,
+        80,
+        33
+      ],
+      "bbox_xyxy": [
+        116,
+        440,
+        196,
+        473
+      ],
+      "raw_norm_box": [
+        461,
+        100,
+        491,
+        165
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_043.png",
+      "crop_w": 80,
+      "crop_h": 33
+    },
+    {
+      "idx": 44,
+      "text": "R906",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        372,
+        444,
+        23,
+        70
+      ],
+      "bbox_xyxy": [
+        372,
+        444,
+        395,
+        514
+      ],
+      "raw_norm_box": [
+        464,
+        316,
+        533,
+        334
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_044.png",
+      "crop_w": 70,
+      "crop_h": 23
+    },
+    {
+      "idx": 45,
+      "text": "680K",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        399,
+        448,
+        23,
+        67
+      ],
+      "bbox_xyxy": [
+        399,
+        448,
+        422,
+        515
+      ],
+      "raw_norm_box": [
+        469,
+        339,
+        535,
+        356
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_045.png",
+      "crop_w": 67,
+      "crop_h": 23
+    },
+    {
+      "idx": 46,
+      "text": "2SC2320(E,F)",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        500,
+        458,
+        195,
+        39
+      ],
+      "bbox_xyxy": [
+        500,
+        458,
+        695,
+        497
+      ],
+      "raw_norm_box": [
+        478,
+        425,
+        515,
+        588
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_046.png",
+      "crop_w": 195,
+      "crop_h": 39
+    },
+    {
+      "idx": 47,
+      "text": "2SC1959 (O,Y)",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        736,
+        457,
+        217,
+        41
+      ],
+      "bbox_xyxy": [
+        736,
+        457,
+        953,
+        498
+      ],
+      "raw_norm_box": [
+        479,
+        624,
+        519,
+        807
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_047.png",
+      "crop_w": 217,
+      "crop_h": 41
+    },
+    {
+      "idx": 48,
+      "text": "2SA999(E,F)",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        111,
+        472,
+        165,
+        39
+      ],
+      "bbox_xyxy": [
+        111,
+        472,
+        276,
+        511
+      ],
+      "raw_norm_box": [
+        494,
+        96,
+        531,
+        232
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_048.png",
+      "crop_w": 165,
+      "crop_h": 39
+    },
+    {
+      "idx": 49,
+      "text": "or",
+      "orientation": "H",
+      "category": "other",
+      "has_subscript": false,
+      "bbox": [
+        463,
+        468,
+        27,
+        25
+      ],
+      "bbox_xyxy": [
+        463,
+        468,
+        490,
+        493
+      ],
+      "raw_norm_box": [
+        486,
+        392,
+        512,
+        414
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_049.png",
+      "crop_w": 27,
+      "crop_h": 25
+    },
+    {
+      "idx": 50,
+      "text": "E",
+      "orientation": "H",
+      "category": "other",
+      "has_subscript": false,
+      "bbox": [
+        0,
+        512,
+        11,
+        22
+      ],
+      "bbox_xyxy": [
+        0,
+        512,
+        11,
+        534
+      ],
+      "raw_norm_box": [
+        534,
+        0,
+        555,
+        11
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_050.png",
+      "crop_w": 11,
+      "crop_h": 22
+    },
+    {
+      "idx": 51,
+      "text": "or",
+      "orientation": "H",
+      "category": "other",
+      "has_subscript": false,
+      "bbox": [
+        75,
+        516,
+        26,
+        25
+      ],
+      "bbox_xyxy": [
+        75,
+        516,
+        101,
+        541
+      ],
+      "raw_norm_box": [
+        537,
+        64,
+        563,
+        84
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_051.png",
+      "crop_w": 26,
+      "crop_h": 25
+    },
+    {
+      "idx": 52,
+      "text": "2SA1015 (O,Y)",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        109,
+        505,
+        212,
+        42
+      ],
+      "bbox_xyxy": [
+        109,
+        505,
+        321,
+        547
+      ],
+      "raw_norm_box": [
+        528,
+        94,
+        568,
+        272
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_052.png",
+      "crop_w": 212,
+      "crop_h": 42
+    },
+    {
+      "idx": 53,
+      "text": "-41.0",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        527,
+        530,
+        107,
+        31
+      ],
+      "bbox_xyxy": [
+        527,
+        530,
+        634,
+        561
+      ],
+      "raw_norm_box": [
+        553,
+        452,
+        578,
+        532
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_053.png",
+      "crop_w": 107,
+      "crop_h": 31
+    },
+    {
+      "idx": 54,
+      "text": "0.01/500×4",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        378,
+        544,
+        147,
+        24
+      ],
+      "bbox_xyxy": [
+        378,
+        544,
+        525,
+        568
+      ],
+      "raw_norm_box": [
+        566,
+        325,
+        589,
+        440
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_054.png",
+      "crop_w": 147,
+      "crop_h": 24
+    },
+    {
+      "idx": 55,
+      "text": "C823",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        430,
+        574,
+        55,
+        56
+      ],
+      "bbox_xyxy": [
+        430,
+        574,
+        485,
+        630
+      ],
+      "raw_norm_box": [
+        599,
+        366,
+        654,
+        411
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_055.png",
+      "crop_w": 55,
+      "crop_h": 56
+    },
+    {
+      "idx": 56,
+      "text": "D805",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        126,
+        575,
+        64,
+        34
+      ],
+      "bbox_xyxy": [
+        126,
+        575,
+        190,
+        609
+      ],
+      "raw_norm_box": [
+        601,
+        108,
+        632,
+        161
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_056.png",
+      "crop_w": 64,
+      "crop_h": 34
+    },
+    {
+      "idx": 57,
+      "text": "C822",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        202,
+        581,
+        58,
+        60
+      ],
+      "bbox_xyxy": [
+        202,
+        581,
+        260,
+        641
+      ],
+      "raw_norm_box": [
+        606,
+        171,
+        661,
+        215
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_057.png",
+      "crop_w": 58,
+      "crop_h": 60
+    },
+    {
+      "idx": 58,
+      "text": "SS-3R",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        114,
+        618,
+        72,
+        35
+      ],
+      "bbox_xyxy": [
+        114,
+        618,
+        186,
+        653
+      ],
+      "raw_norm_box": [
+        646,
+        96,
+        678,
+        156
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_058.png",
+      "crop_w": 72,
+      "crop_h": 35
+    },
+    {
+      "idx": 59,
+      "text": "10000/45",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        638,
+        702,
+        26,
+        115
+      ],
+      "bbox_xyxy": [
+        638,
+        702,
+        664,
+        817
+      ],
+      "raw_norm_box": [
+        733,
+        543,
+        850,
+        561
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_059.png",
+      "crop_w": 115,
+      "crop_h": 26
+    },
+    {
+      "idx": 60,
+      "text": "C827",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        567,
+        724,
+        23,
+        63
+      ],
+      "bbox_xyxy": [
+        567,
+        724,
+        590,
+        787
+      ],
+      "raw_norm_box": [
+        754,
+        481,
+        818,
+        498
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_060.png",
+      "crop_w": 63,
+      "crop_h": 23
+    },
+    {
+      "idx": 61,
+      "text": "R817",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        670,
+        720,
+        22,
+        63
+      ],
+      "bbox_xyxy": [
+        670,
+        720,
+        692,
+        783
+      ],
+      "raw_norm_box": [
+        749,
+        568,
+        815,
+        585
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_061.png",
+      "crop_w": 63,
+      "crop_h": 22
+    },
+    {
+      "idx": 62,
+      "text": "12K",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        728,
+        724,
+        22,
+        48
+      ],
+      "bbox_xyxy": [
+        728,
+        724,
+        750,
+        772
+      ],
+      "raw_norm_box": [
+        754,
+        617,
+        804,
+        634
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_062.png",
+      "crop_w": 48,
+      "crop_h": 22
+    },
+    {
+      "idx": 63,
+      "text": "R819",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        763,
+        723,
+        21,
+        60
+      ],
+      "bbox_xyxy": [
+        763,
+        723,
+        784,
+        783
+      ],
+      "raw_norm_box": [
+        753,
+        647,
+        815,
+        664
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_063.png",
+      "crop_w": 60,
+      "crop_h": 21
+    },
+    {
+      "idx": 64,
+      "text": "12K",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        822,
+        725,
+        22,
+        50
+      ],
+      "bbox_xyxy": [
+        822,
+        725,
+        844,
+        775
+      ],
+      "raw_norm_box": [
+        756,
+        697,
+        807,
+        714
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_064.png",
+      "crop_w": 50,
+      "crop_h": 22
+    },
+    {
+      "idx": 65,
+      "text": "D806",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        487,
+        747,
+        66,
+        33
+      ],
+      "bbox_xyxy": [
+        487,
+        747,
+        553,
+        780
+      ],
+      "raw_norm_box": [
+        780,
+        413,
+        811,
+        467
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_065.png",
+      "crop_w": 66,
+      "crop_h": 33
+    },
+    {
+      "idx": 66,
+      "text": "SS-3",
+      "orientation": "H",
+      "category": "part_number",
+      "has_subscript": false,
+      "bbox": [
+        498,
+        785,
+        55,
+        33
+      ],
+      "bbox_xyxy": [
+        498,
+        785,
+        553,
+        818
+      ],
+      "raw_norm_box": [
+        820,
+        423,
+        851,
+        468
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_066.png",
+      "crop_w": 55,
+      "crop_h": 33
+    },
+    {
+      "idx": 67,
+      "text": "C824",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        196,
+        803,
+        58,
+        62
+      ],
+      "bbox_xyxy": [
+        196,
+        803,
+        254,
+        865
+      ],
+      "raw_norm_box": [
+        843,
+        166,
+        900,
+        210
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_067.png",
+      "crop_w": 58,
+      "crop_h": 62
+    },
+    {
+      "idx": 68,
+      "text": "C825",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        433,
+        804,
+        56,
+        61
+      ],
+      "bbox_xyxy": [
+        433,
+        804,
+        489,
+        865
+      ],
+      "raw_norm_box": [
+        844,
+        371,
+        901,
+        414
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_068.png",
+      "crop_w": 56,
+      "crop_h": 61
+    },
+    {
+      "idx": 69,
+      "text": "000/45",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        639,
+        868,
+        34,
+        92
+      ],
+      "bbox_xyxy": [
+        639,
+        868,
+        673,
+        960
+      ],
+      "raw_norm_box": [
+        905,
+        547,
+        999,
+        565
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_069.png",
+      "crop_w": 92,
+      "crop_h": 34
+    },
+    {
+      "idx": 70,
+      "text": "826",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        570,
+        906,
+        24,
+        53
+      ],
+      "bbox_xyxy": [
+        570,
+        906,
+        594,
+        959
+      ],
+      "raw_norm_box": [
+        946,
+        485,
+        998,
+        502
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_070.png",
+      "crop_w": 53,
+      "crop_h": 24
+    },
+    {
+      "idx": 71,
+      "text": "818",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        669,
+        915,
+        22,
+        42
+      ],
+      "bbox_xyxy": [
+        669,
+        915,
+        691,
+        957
+      ],
+      "raw_norm_box": [
+        954,
+        567,
+        999,
+        584
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_071.png",
+      "crop_w": 42,
+      "crop_h": 22
+    },
+    {
+      "idx": 72,
+      "text": "820",
+      "orientation": "V",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        759,
+        912,
+        22,
+        47
+      ],
+      "bbox_xyxy": [
+        759,
+        912,
+        781,
+        959
+      ],
+      "raw_norm_box": [
+        954,
+        644,
+        999,
+        661
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_072.png",
+      "crop_w": 47,
+      "crop_h": 22
+    },
+    {
+      "idx": 73,
+      "text": "2K",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        726,
+        921,
+        22,
+        35
+      ],
+      "bbox_xyxy": [
+        726,
+        921,
+        748,
+        956
+      ],
+      "raw_norm_box": [
+        962,
+        616,
+        999,
+        634
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_073.png",
+      "crop_w": 35,
+      "crop_h": 22
+    },
+    {
+      "idx": 74,
+      "text": "2K",
+      "orientation": "V",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        815,
+        925,
+        23,
+        35
+      ],
+      "bbox_xyxy": [
+        815,
+        925,
+        838,
+        960
+      ],
+      "raw_norm_box": [
+        963,
+        692,
+        999,
+        710
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/yamaha_tr_23_protect_circuit_074.png",
+      "crop_w": 35,
+      "crop_h": 23
+    }
+  ]
+}

@@ -1,5 +1,5 @@
 """Comprehensive unit tests for Phase 2 Synthetic Independent Coil-Winding &
-Multi-Winding Transformer Generator (`training/synth_dataset.py`).
+Multi-Winding Transformer Generator (`training/datagen/synth/synth_circuits.py`).
 
 Verifies the locked architecture contract:
   - ZERO class `4` (`transformer`) boxes across 60+ full & specialist scenes.
@@ -33,7 +33,7 @@ from backend.vision_model.schema import (
     NUM_CLASSES,
     NUM_KEYPOINTS,
 )
-import training.synth_dataset as sd
+import training.datagen.synth.synth_circuits as sd
 
 
 IND_CID = CLASS_TO_ID["ind"]
@@ -371,7 +371,7 @@ def test_zero_transformer_boxes_and_coil_distributions_across_60_scenes():
 
 def test_coil_specialist_generator_and_wave2_backwards_compat(tmp_path: Path):
     """Verify `generate_coil_specialist_sample()` (for Wave 2 integration) and
-    `build_dataset_v8_tiles1000.py` backwards compatibility + verification mosaic export.
+    `training/datagen/build_symbol_pose.py` backwards compatibility + verification mosaic export.
     """
     rot_counts: Counter = Counter()
     pin_counts: Counter = Counter()

@@ -1,0 +1,417 @@
+{
+ "label_version": "1.0",
+ "tile_id": "pioneer_sx626_tr_086",
+ "image_path": "training/sources/tiles/images/pioneer_sx626_tr_086.png",
+ "image_w": 1088,
+ "image_h": 1088,
+ "brand": "pioneer",
+ "schematic_id": "pioneer_sx626",
+ "model_name": "Pioneer SX-626",
+ "components": [
+  {
+   "id": "E1",
+   "type": "ext_port",
+   "bbox_norm": [
+    0.4915,
+    0.0175,
+    0.523,
+    0.0505
+   ],
+   "pins": [
+    {
+     "name": "pin",
+     "x_norm": 0.523,
+     "y_norm": 0.033
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": "14",
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E2",
+   "type": "res",
+   "bbox_norm": [
+    0.204,
+    0.075,
+    0.236,
+    0.1935
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.22,
+     "y_norm": 0.075
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.22,
+     "y_norm": 0.1935
+    }
+   ],
+   "refdes": "R6",
+   "value": "3.3K",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E3",
+   "type": "varres",
+   "bbox_norm": [
+    0.5828,
+    0.1303,
+    0.6843,
+    0.219
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.6016,
+     "y_norm": 0.1303
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.5989,
+     "y_norm": 0.219
+    },
+    {
+     "name": "W",
+     "x_norm": 0.6843,
+     "y_norm": 0.167
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "varres",
+      "obs": "Vertical zigzag resistor with a horizontal wiper arrow pointing into its right side from a vertical wire."
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  },
+  {
+   "id": "E4",
+   "type": "varres",
+   "bbox_norm": [
+    0.7443,
+    0.1223,
+    0.8184,
+    0.2123
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.77,
+     "y_norm": 0.12
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.7665,
+     "y_norm": 0.218
+    },
+    {
+     "name": "W",
+     "x_norm": 0.825,
+     "y_norm": 0.1605
+    },
+    {
+     "name": "t1",
+     "x_norm": 0.741,
+     "y_norm": 0.1765
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "varres",
+      "obs": "Vertical variable resistor (potentiometer) with a wiper arrow on the right and a fixed center/loudness tap on the left."
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  },
+  {
+   "id": "E5",
+   "type": "other",
+   "bbox_norm": [
+    0.0,
+    0.196,
+    0.06,
+    0.349
+   ],
+   "pins": [
+    {
+     "name": "t1",
+     "x_norm": 0.035,
+     "y_norm": 0.2115
+    },
+    {
+     "name": "t2",
+     "x_norm": 0.028,
+     "y_norm": 0.349
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": true,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E6",
+   "type": "gnd",
+   "bbox_norm": [
+    0.569,
+    0.3255,
+    0.622,
+    0.359
+   ],
+   "pins": [
+    {
+     "name": "gnd",
+     "x_norm": 0.5975,
+     "y_norm": 0.3255
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E7",
+   "type": "gnd",
+   "bbox_norm": [
+    0.739,
+    0.314,
+    0.792,
+    0.3475
+   ],
+   "pins": [
+    {
+     "name": "gnd",
+     "x_norm": 0.7655,
+     "y_norm": 0.314
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  }
+ ],
+ "texts": [
+  {
+   "text": "14",
+   "bbox_norm": [
+    0.5235,
+    0.052,
+    0.5615,
+    0.0865
+   ],
+   "orientation": "H",
+   "category": "net-label",
+   "type": "text",
+   "owner_component_id": "E1",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T1"
+  },
+  {
+   "text": "3.3K",
+   "bbox_norm": [
+    0.245,
+    0.068,
+    0.283,
+    0.158
+   ],
+   "orientation": "V-up",
+   "category": "value",
+   "type": "text",
+   "owner_component_id": "E2",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T2"
+  },
+  {
+   "text": "R6",
+   "bbox_norm": [
+    0.242,
+    0.1765,
+    0.2875,
+    0.226
+   ],
+   "orientation": "V-up",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E2",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T3"
+  },
+  {
+   "text": "MODE",
+   "bbox_norm": [
+    0.059,
+    0.252,
+    0.1725,
+    0.2925
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T4"
+  },
+  {
+   "text": "-014",
+   "bbox_norm": [
+    0.0,
+    0.657,
+    0.146,
+    0.7105
+   ],
+   "orientation": "H",
+   "category": "other",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T5"
+  }
+ ],
+ "junctions": [
+  {
+   "x_norm": 0.028,
+   "y_norm": 0.409,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.684,
+   "y_norm": 0.168,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.7545,
+   "y_norm": 0.1765,
+   "agreed_by": "both"
+  }
+ ],
+ "crossings": [
+  {
+   "x_norm": 0.22,
+   "y_norm": 0.0295,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.396,
+   "y_norm": 0.031,
+   "agreed_by": "both"
+  },
+  {
+   "x_norm": 0.434,
+   "y_norm": 0.031,
+   "agreed_by": "both"
+  }
+ ],
+ "nets": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E2.p1",
+    "E5.t1"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E1.pin",
+    "E3.p0"
+   ]
+  },
+  {
+   "net_id": "N3",
+   "members": [
+    "E3.p1",
+    "E6.gnd"
+   ]
+  },
+  {
+   "net_id": "N4",
+   "members": [
+    "E3.W",
+    "E4.p0"
+   ]
+  },
+  {
+   "net_id": "N5",
+   "members": [
+    "E4.p1",
+    "E7.gnd"
+   ]
+  }
+ ],
+ "audit": {
+  "n_comp_a": 7,
+  "n_comp_b": 7,
+  "n_comp_agreed": 7,
+  "n_comp_disputed": 0,
+  "comp_adjudicated": false,
+  "n_zoom": 2,
+  "zoom_corrected": 0,
+  "zoom_rejected": 0,
+  "n_text_a": 5,
+  "n_text_b": 5,
+  "n_text_agreed": 5,
+  "n_text_disputed": 0,
+  "net_source": "both",
+  "net_pair_jaccard_ab": 1.0,
+  "seconds": 131.4
+ },
+ "split": "train",
+ "held_out_reason": null
+}

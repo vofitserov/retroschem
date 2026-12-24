@@ -3,7 +3,7 @@ Frozen Golden Evaluation Benchmark for RetroSchem Self-Improvement Loop.
 
 Evaluates candidate YOLOv11n-pose (20-class or 23-class) and Electronics OCR ONNX
 models against the strictly held-out, spatially disjoint Frozen Golden Eval Set
-(`training/golden_eval/manifest.json`) spanning Pioneer SX-550, Yamaha CR-620,
+(`training/benchmarks/golden/manifest.json`) spanning Pioneer SX-550, Yamaha CR-620,
 and Toshiba SA-725 (circuit tiles + hard-negative tiles).
 
 Design invariants:
@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_GOLDEN_MANIFEST_PATH: Path = _REPO_ROOT / "training" / "golden_eval" / "manifest.json"
+DEFAULT_GOLDEN_MANIFEST_PATH: Path = _REPO_ROOT / "training" / "benchmarks" / "golden" / "manifest.json"
 
 RARE_CLASSES: Tuple[str, ...] = (
     "varres",
@@ -326,7 +326,7 @@ def verify_golden_manifest_integrity(manifest_path: Optional[Path] = None) -> Di
 
 def load_golden_exclusions(manifest_path: Optional[Path] = None) -> Dict[str, Any]:
     """
-    Return structured zero-leakage exclusion tables from `training/golden_eval/manifest.json`:
+    Return structured zero-leakage exclusion tables from `training/benchmarks/golden/manifest.json`:
       - `all_excluded_tile_ids`: set of excluded tile IDs
       - `exclusion_rects_by_brand`: `{brand: [(x, y, w, h), ...]}`
       - `exclusion_rects_by_schematic`: `{schematic_path: [(x, y, w, h), ...]}`

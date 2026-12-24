@@ -127,7 +127,7 @@ def test_summary_endpoint_schema_and_counts(client: TestClient):
     data = resp.json()
 
     assert data["origin"] == "all"
-    assert data["origins"]["real"] >= 1400
+    assert data["origins"]["real"] >= 1300
     assert data["origins"]["synthetic"] >= 3900
     assert data["origins"]["all"] == data["origins"]["real"] + data["origins"]["synthetic"] == data["total_tiles"]
     assert data["total_yolo_labels"] > 100000
@@ -139,8 +139,6 @@ def test_summary_endpoint_schema_and_counts(client: TestClient):
     expected_real = {
         "tiles_1000_gt",
         "multi_brand_tiles",
-        "new_brand_tiles",
-        "yamaha_tiles",
         "gemini_ocr_dataset",
         "external_port_examples",
         "self_improve_staging",
@@ -163,9 +161,8 @@ def test_summary_endpoint_schema_and_counts(client: TestClient):
     assert ds_by_id["multi_brand_tiles"]["train"] == 150
     assert ds_by_id["multi_brand_tiles"]["val"] == 22
 
-    assert ds_by_id["yamaha_tiles"]["count"] == 44
-    assert ds_by_id["yamaha_tiles"]["train"] == 36
-    assert ds_by_id["yamaha_tiles"]["val"] == 8
+    assert "new_brand_tiles" not in ds_by_id
+    assert "yamaha_tiles" not in ds_by_id
 
     assert ds_by_id["gemini_ic_tiles"]["count"] == 12
     assert ds_by_id["gemini_ic_tiles"]["origin"] == "synthetic"
@@ -296,7 +293,7 @@ def test_items_filters_and_search(client: TestClient):
     # Strict origin separation: real vs synthetic
     r_real = client.get("/api/training-data/items", params={"origin": "real", "page_size": 50})
     assert r_real.status_code == 200
-    assert r_real.json()["total"] >= 1400
+    assert r_real.json()["total"] >= 1300
     assert all(it["origin"] == "real" for it in r_real.json()["items"])
 
     r_syn = client.get("/api/training-data/items", params={"origin": "synthetic", "page_size": 50})
@@ -335,7 +332,7 @@ def test_items_filters_and_search(client: TestClient):
     assert r_eval.json()["total"] == 20
     assert all(it["split"] == "eval" for it in r_eval.json()["items"])
 
-    # Filter by hard_negative on multi_brand_tiles + yamaha_tiles
+    # Filter by hard_negative on multi_brand_tiles
     r_hn = client.get("/api/training-data/items", params={"dataset": "multi_brand_tiles", "kind": "hard_negative", "page_size": 100})
     assert r_hn.status_code == 200
     assert r_hn.json()["total"] == 22
@@ -429,13 +426,6 @@ def test_item_detail_multi_brand_circuit_and_hard_negative(client: TestClient):
     assert r15["px_bbox"][0] == pytest.approx(rx * d["width"], abs=0.5)
     assert r15["px_bbox"][1] == pytest.approx(ry * d["height"], abs=0.5)
 
-    # Check reused Yamaha tile in multi_brand_tiles inherits pass1/pass2 overlays cleanly
-    r_reused = client.get("/api/training-data/items/multi_brand_tiles:yamaha_tr_01_ant_balun_input")
-    assert r_reused.status_code == 200
-    reused = r_reused.json()
-    assert reused["has_pass1_overlay"] is True
-    assert reused["has_pass2_overlay"] is True
-
     # Check hard_negative tile
     hn_list = client.get(
         "/api/training-data/items",
@@ -454,18 +444,18 @@ def test_item_detail_multi_brand_circuit_and_hard_negative(client: TestClient):
 
 
 def test_item_detail_yamaha_gemini_ic_and_external_ports(client: TestClient):
-    # 1. yamaha_tiles
-    r_yt = client.get("/api/training-data/items/yamaha_tiles:tr_01_ant_balun_input")
+    # 1. Yamaha tile inside multi_brand_tiles
+    r_yt = client.get("/api/training-data/items/multi_brand_tiles:yamaha_tr_01_ant_balun_input")
     assert r_yt.status_code == 200
     yt = r_yt.json()
-    assert yt["dataset"] == "yamaha_tiles"
+    assert yt["dataset"] == "multi_brand_tiles"
     assert yt["origin"] == "real"
     assert yt["brand"] == "yamaha"
     assert yt["brand_name"] == "Yamaha"
     assert yt["model_name"] == "Yamaha CR-620"
     assert yt["width"] == 1120 and yt["height"] == 1120
     assert yt["gemini_object_count"] == 7
-    assert yt["has_pass1_overlay"] is True and yt["has_pass2_overlay"] is True
+    assert "raw" in yt["overlay_urls"]
 
     # 2. gemini_ic_tiles (0..1 x0/y0/x1/y1 schema + distilled YOLO labels)
     r_gi = client.get("/api/training-data/items/gemini_ic_tiles:gem_ic_01_dip16_fm_if")
@@ -690,7 +680,7 @@ def test_catalog_unit_rejects_traversal_and_escaping_manifest_paths(tmp_path: Pa
     secret_png.write_bytes(_make_minimal_png(40, 30))
 
     train_root = tmp_path / "training"
-    ds_dir = train_root / "yamaha_tiles"
+    ds_dir = train_root / "multi_brand_tiles"
     (ds_dir / "images").mkdir(parents=True)
     (ds_dir / "labels_distilled").mkdir(parents=True)
 
@@ -707,10 +697,16 @@ def test_catalog_unit_rejects_traversal_and_escaping_manifest_paths(tmp_path: Pa
     escape_link.symlink_to(secret_png)
 
     manifest = {
-        "source_schematic": "schematics/yamaha_cr620.jpg",
+        "brands": {
+            "yamaha": {
+                "name": "Yamaha CR-620",
+                "source_schematic": "schematics/yamaha_cr620.jpg",
+            }
+        },
         "tiles": [
             {
                 "tile_id": "good_tile",
+                "brand": "yamaha",
                 "split": "train",
                 "hard_negative": False,
                 "image_path": "images/good_tile.png",
@@ -743,7 +739,7 @@ def test_catalog_unit_rejects_traversal_and_escaping_manifest_paths(tmp_path: Pa
     summary = cat.get_summary()
     assert summary["total_tiles"] == 1  # Both traversal & symlink escape ignored!
 
-    detail = cat.get_item("yamaha_tiles:good_tile")
+    detail = cat.get_item("multi_brand_tiles:good_tile")
     # Header-only PNG fallback resolved exact 320x240 dimensions!
     assert detail["width"] == 320
     assert detail["height"] == 240
@@ -754,12 +750,12 @@ def test_catalog_unit_rejects_traversal_and_escaping_manifest_paths(tmp_path: Pa
     assert npn["px_keypoints"][0] == {"name": "B", "x": 128.0, "y": 120.0, "vis": 2}
 
     with pytest.raises(InvalidItemIdError):
-        cat.get_item("yamaha_tiles:../secret")
+        cat.get_item("multi_brand_tiles:../secret")
     with pytest.raises(InvalidItemIdError):
-        cat.get_item("yamaha_tiles:a/b")
+        cat.get_item("multi_brand_tiles:a/b")
     with pytest.raises(InvalidItemIdError):
-        cat.get_item("yamaha_tiles:a\\b")
+        cat.get_item("multi_brand_tiles:a\\b")
     with pytest.raises(TrainingItemNotFoundError):
-        cat.get_item("yamaha_tiles:symlink_escape")
+        cat.get_item("multi_brand_tiles:symlink_escape")
     with pytest.raises(TrainingItemNotFoundError):
-        cat.get_item("yamaha_tiles:traversal_manifest")
+        cat.get_item("multi_brand_tiles:traversal_manifest")

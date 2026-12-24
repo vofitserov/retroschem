@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""External-port (terminal post) recall/precision on the hand-labelled examples in training/external_port_examples.
+"""External-port (terminal post) recall/precision on the hand-labelled examples in training/benchmarks/external_ports.
 
 The golden eval and check set ignore ext_port, so run this whenever port detection changes.
 Usage: ./.venv/bin/python tools/port_bench.py
@@ -8,7 +8,7 @@ import json, sys, math
 from pathlib import Path
 sys.path.insert(0, ".")
 from backend.cv_pipeline import extract_schematic_from_gif, CVOptions
-root = Path("training/external_port_examples")
+root = Path("training/benchmarks/external_ports")
 m = json.load(open(root / "manifest.json"))
 tot = hit = pred_tot = 0
 for ex in m["examples"]:

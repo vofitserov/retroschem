@@ -1,0 +1,289 @@
+{
+ "label_version": "1.0",
+ "tile_id": "toshiba_sa400_tr_005",
+ "image_path": "training/sources/tiles/images/toshiba_sa400_tr_005.png",
+ "image_w": 1024,
+ "image_h": 1024,
+ "brand": "toshiba",
+ "schematic_id": "toshiba_sa400",
+ "model_name": "Toshiba SA-400",
+ "components": [
+  {
+   "id": "E1",
+   "type": "cap",
+   "bbox_norm": [
+    0.019,
+    0.543,
+    0.049,
+    0.581
+   ],
+   "pins": [
+    {
+     "name": "p0",
+     "x_norm": 0.019,
+     "y_norm": 0.56
+    },
+    {
+     "name": "p1",
+     "x_norm": 0.049,
+     "y_norm": 0.5605
+    }
+   ],
+   "refdes": "C254",
+   "value": "0.02",
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  },
+  {
+   "id": "E2",
+   "type": "diode",
+   "bbox_norm": [
+    0.0732,
+    0.6422,
+    0.1215,
+    0.6939
+   ],
+   "pins": [
+    {
+     "name": "cathode",
+     "x_norm": 0.0956,
+     "y_norm": 0.6422
+    },
+    {
+     "name": "anode",
+     "x_norm": 0.0956,
+     "y_norm": 0.6939
+    }
+   ],
+   "refdes": "D250",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "diode",
+      "obs": "Vertical diode symbol with filled triangle pointing upward to a straight horizontal cathode bar."
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  },
+  {
+   "id": "E3",
+   "type": "diode",
+   "bbox_norm": [
+    0.1765,
+    0.705,
+    0.2245,
+    0.7553
+   ],
+   "pins": [
+    {
+     "name": "anode",
+     "x_norm": 0.2003,
+     "y_norm": 0.705
+    },
+    {
+     "name": "cathode",
+     "x_norm": 0.1986,
+     "y_norm": 0.7553
+    }
+   ],
+   "refdes": "D251",
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": {
+    "zoom_reads": [
+     {
+      "type": "diode",
+      "obs": "Vertical diode symbol pointing downward with a filled triangle on top and a straight horizontal cathode bar at the bottom."
+     }
+    ],
+    "result": "zoom_confirmed"
+   }
+  },
+  {
+   "id": "E4",
+   "type": "gnd",
+   "bbox_norm": [
+    0.074,
+    0.812,
+    0.112,
+    0.8355
+   ],
+   "pins": [
+    {
+     "name": "gnd",
+     "x_norm": 0.095,
+     "y_norm": 0.813
+    }
+   ],
+   "refdes": null,
+   "value": null,
+   "part_number": null,
+   "label": null,
+   "is_partial_on_border": false,
+   "plus_mark": null,
+   "confidence": "high",
+   "agreed_by": "both",
+   "verify": null
+  }
+ ],
+ "texts": [
+  {
+   "text": "D251",
+   "bbox_norm": [
+    0.0,
+    0.374,
+    0.095,
+    0.413
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T1"
+  },
+  {
+   "text": "160",
+   "bbox_norm": [
+    0.0,
+    0.4175,
+    0.0655,
+    0.4565
+   ],
+   "orientation": "H",
+   "category": "part_number",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T2"
+  },
+  {
+   "text": "254",
+   "bbox_norm": [
+    0.0125,
+    0.479,
+    0.071,
+    0.509
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": null,
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T3"
+  },
+  {
+   "text": "0.02",
+   "bbox_norm": [
+    0.001,
+    0.512,
+    0.068,
+    0.541
+   ],
+   "orientation": "H",
+   "category": "value",
+   "type": "text",
+   "owner_component_id": "E1",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T4"
+  },
+  {
+   "text": "D250",
+   "bbox_norm": [
+    0.102,
+    0.6015,
+    0.185,
+    0.631
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E2",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T5"
+  },
+  {
+   "text": "D251",
+   "bbox_norm": [
+    0.118,
+    0.768,
+    0.1855,
+    0.797
+   ],
+   "orientation": "H",
+   "category": "refdes",
+   "type": "text",
+   "owner_component_id": "E3",
+   "agreed_by": "both",
+   "confidence": "high",
+   "id": "T6"
+  }
+ ],
+ "junctions": [
+  {
+   "x_norm": 0.095,
+   "y_norm": 0.5615,
+   "agreed_by": "both"
+  }
+ ],
+ "crossings": [],
+ "nets": [
+  {
+   "net_id": "N1",
+   "members": [
+    "E1.p1",
+    "E2.cathode",
+    "E3.anode"
+   ]
+  },
+  {
+   "net_id": "N2",
+   "members": [
+    "E2.anode",
+    "E4.gnd"
+   ]
+  }
+ ],
+ "audit": {
+  "n_comp_a": 4,
+  "n_comp_b": 4,
+  "n_comp_agreed": 4,
+  "n_comp_disputed": 0,
+  "comp_adjudicated": false,
+  "n_zoom": 2,
+  "zoom_corrected": 0,
+  "zoom_rejected": 0,
+  "n_text_a": 6,
+  "n_text_b": 6,
+  "n_text_agreed": 6,
+  "n_text_disputed": 0,
+  "net_source": "both",
+  "net_pair_jaccard_ab": 1.0,
+  "seconds": 720.8
+ },
+ "split": "train",
+ "held_out_reason": null
+}

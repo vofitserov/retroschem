@@ -3,7 +3,7 @@
 Exhaustive OCR Recall Evaluation & Multi-Stage Parameter Tuning Harness.
 
 Evaluates `extract_ocr_tokens` against the
-Gemini real-schematic OCR dataset (`training/gemini_ocr_dataset/`), tuning
+Gemini real-schematic OCR dataset (`training/sources/ocr_labels/`), tuning
 strictly on the **Train** split and reporting unbiased generalization on the
 **Held-Out Val** split.
 
@@ -17,7 +17,7 @@ RefDes, Values, Part Numbers):
 Usage:
   .venv/bin/python training/tune_ocr_recall.py --eval-only --split both
   .venv/bin/python training/tune_ocr_recall.py --save-config
-  .venv/bin/python training/tune_ocr_recall.py --weights training/self_improve_staging/candidates/electronics_ocr_v2_candidate.onnx --save-config
+  .venv/bin/python training/tune_ocr_recall.py --weights training/staging/candidates/electronics_ocr_v2_candidate.onnx --save-config
 """
 
 from __future__ import annotations
@@ -60,7 +60,7 @@ from backend.vector_decomp.ocr_recall_config import (
 )
 from backend.vector_decomp.schema import AnnotatedTextToken
 
-DEFAULT_DATASET_DIR = ROOT / "training" / "gemini_ocr_dataset"
+DEFAULT_DATASET_DIR = ROOT / "training" / "sources" / "ocr_labels"
 
 
 # ---------------------------------------------------------------------------
@@ -108,8 +108,7 @@ def _resolve_image_path(raw_path: str, dataset_dir: Path) -> Path:
         for base in (
             r / "tests" / "tile_benchmark" / "tiles_sx550_hires",
             r / "training" / "multi_brand_tiles" / "images",
-            r / "training" / "gemini_ic_tiles" / "images",
-            r / "training" / "yamaha_tiles" / "images",
+            r / "training" / "sources" / "synth_ic_tiles" / "images",
         ):
             cand = base / name
             if cand.is_file():
@@ -144,7 +143,7 @@ def _parse_gt_bbox(item: Dict[str, Any], img_w: int, img_h: int) -> Optional[Tup
 def load_gemini_ocr_dataset(
     dataset_dir: Path = DEFAULT_DATASET_DIR,
 ) -> Tuple[List[TileSample], List[TileSample]]:
-    """Load Train and Held-Out Val tiles from `training/gemini_ocr_dataset/`."""
+    """Load Train and Held-Out Val tiles from `training/sources/ocr_labels/`."""
     tiles_dir = dataset_dir / "tiles"
     manifest_path = dataset_dir / "manifest.json"
 

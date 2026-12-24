@@ -116,23 +116,23 @@ def _build_stub_cv_result(raw_bytes: bytes, filename: str) -> Dict[str, Any]:
 
 
 def _build_mini_training_root(tmp_path: Path, tile_names: List[str]) -> Path:
-    """Create an isolated mini training/ root with valid yamaha_tiles fixtures."""
+    """Create an isolated mini training/ root with valid multi_brand_tiles fixtures."""
     root = tmp_path / "training"
-    ym_dir = root / "yamaha_tiles"
-    (ym_dir / "images").mkdir(parents=True)
-    (ym_dir / "labels_distilled").mkdir(parents=True)
-    (ym_dir / "annotations").mkdir(parents=True)
+    mb_dir = root / "multi_brand_tiles"
+    (mb_dir / "images").mkdir(parents=True)
+    (mb_dir / "labels_distilled").mkdir(parents=True)
+    (mb_dir / "annotations").mkdir(parents=True)
 
     tiles = []
     for idx, name in enumerate(tile_names):
         w, h = 320 + idx * 16, 240 + idx * 16
-        (ym_dir / "images" / f"{name}.png").write_bytes(_make_minimal_png(w, h))
-        (ym_dir / "labels_distilled" / f"{name}.txt").write_text(
+        (mb_dir / "images" / f"{name}.png").write_bytes(_make_minimal_png(w, h))
+        (mb_dir / "labels_distilled" / f"{name}.txt").write_text(
             "0 0.500000 0.500000 0.100000 0.100000 "
             "0.450000 0.500000 2 0.550000 0.500000 2 0.000000 0.000000 0 0.000000 0.000000 0\n",
             encoding="utf-8",
         )
-        (ym_dir / "annotations" / f"{name}.json").write_text(
+        (mb_dir / "annotations" / f"{name}.json").write_text(
             json.dumps({
                 "audit_summary": f"Fixture {name}",
                 "objects": [
@@ -143,6 +143,7 @@ def _build_mini_training_root(tmp_path: Path, tile_names: List[str]) -> Path:
         )
         tiles.append({
             "tile_id": name,
+            "brand": "yamaha",
             "split": "train",
             "hard_negative": False,
             "w": w,
@@ -152,8 +153,11 @@ def _build_mini_training_root(tmp_path: Path, tile_names: List[str]) -> Path:
             "annotation_path": f"annotations/{name}.json",
         })
 
-    (ym_dir / "manifest.json").write_text(
-        json.dumps({"source_schematic": "fixture.png", "tiles": tiles}),
+    (mb_dir / "manifest.json").write_text(
+        json.dumps({
+            "brands": {"yamaha": {"name": "Yamaha CR-620", "source_schematic": "fixture.png"}},
+            "tiles": tiles,
+        }),
         encoding="utf-8",
     )
     return root
@@ -449,50 +453,50 @@ def test_layer_cache_lru_eviction_model_invalidation_and_cold_image_fetch(
     )
 
     # 1. Cold fetch via get_item_layer_image lazily populates cache
-    png_bytes, mime, w, h = cat.get_item_layer_image("yamaha_tiles:tile_a", "layer_components")
+    png_bytes, mime, w, h = cat.get_item_layer_image("multi_brand_tiles:tile_a", "layer_components")
     assert mime == "image/png"
     assert png_bytes[:8] == b"\x89PNG\r\n\x1a\n"
     assert (w, h) == (320, 240)
     assert call_count == 1
 
     # Immediate get_item_layers hits cache populated by get_item_layer_image
-    res_a_hit = cat.get_item_layers("yamaha_tiles:tile_a")
+    res_a_hit = cat.get_item_layers("multi_brand_tiles:tile_a")
     assert res_a_hit["cached"] is True
     assert call_count == 1
 
     # 2. Bounded LRU eviction (max_layer_cache=2): tile_b, tile_c -> tile_a evicted
-    res_b = cat.get_item_layers("yamaha_tiles:tile_b")
+    res_b = cat.get_item_layers("multi_brand_tiles:tile_b")
     assert res_b["cached"] is False
-    res_c = cat.get_item_layers("yamaha_tiles:tile_c")
+    res_c = cat.get_item_layers("multi_brand_tiles:tile_c")
     assert res_c["cached"] is False
     assert len(cat._layer_cache) == 2
-    assert {k[0] for k in cat._layer_cache.keys()} == {"yamaha_tiles:tile_b", "yamaha_tiles:tile_c"}
+    assert {k[0] for k in cat._layer_cache.keys()} == {"multi_brand_tiles:tile_b", "multi_brand_tiles:tile_c"}
 
     # tile_a must recompute after eviction
-    res_a_evicted = cat.get_item_layers("yamaha_tiles:tile_a")
+    res_a_evicted = cat.get_item_layers("multi_brand_tiles:tile_a")
     assert res_a_evicted["cached"] is False
     assert call_count == 4
 
     # 3. Auto-invalidation when active model / registry.json changes (promotion or rollback)
     reg_file.write_text('{"version": 2, "promoted": true}', encoding="utf-8")
     os.utime(reg_file, ns=(time.time_ns() + 1_000_000_000, time.time_ns() + 1_000_000_000))
-    res_a_after_model = cat.get_item_layers("yamaha_tiles:tile_a")
+    res_a_after_model = cat.get_item_layers("multi_brand_tiles:tile_a")
     assert res_a_after_model["cached"] is False
     assert call_count == 5
     # Stale model_sig entry for tile_a was replaced (not duplicated)
-    assert sum(1 for k in cat._layer_cache if k[0] == "yamaha_tiles:tile_a") == 1
+    assert sum(1 for k in cat._layer_cache if k[0] == "multi_brand_tiles:tile_a") == 1
 
     # 4. Auto-invalidation when tile image mtime changes
-    img_a = train_root / "yamaha_tiles" / "images" / "tile_a.png"
+    img_a = train_root / "multi_brand_tiles" / "images" / "tile_a.png"
     new_ns = img_a.stat().st_mtime_ns + 2_000_000_000
     os.utime(img_a, ns=(new_ns, new_ns))
-    res_a_after_img = cat.get_item_layers("yamaha_tiles:tile_a")
+    res_a_after_img = cat.get_item_layers("multi_brand_tiles:tile_a")
     assert res_a_after_img["cached"] is False
     assert call_count == 6
 
     # 5. Editing GT labels updates ground_truth_summary while keeping CV layers cached!
     cat.save_item_labels(
-        "yamaha_tiles:tile_a",
+        "multi_brand_tiles:tile_a",
         {
             "yolo_boxes": [
                 {"cls": "res", "cx": 0.5, "cy": 0.5, "w": 0.1, "h": 0.1},
@@ -500,7 +504,7 @@ def test_layer_cache_lru_eviction_model_invalidation_and_cold_image_fetch(
             ]
         },
     )
-    res_a_after_edit = cat.get_item_layers("yamaha_tiles:tile_a")
+    res_a_after_edit = cat.get_item_layers("multi_brand_tiles:tile_a")
     assert res_a_after_edit["cached"] is True
     assert call_count == 6
     assert res_a_after_edit["ground_truth_summary"]["yolo_count"] == 2
@@ -530,7 +534,7 @@ def test_per_item_lock_deduplicates_parallel_cv_inference(
     cat = TrainingDataCatalog(training_root=train_root, max_layer_cache=4)
 
     with ThreadPoolExecutor(max_workers=4) as pool:
-        futs = [pool.submit(cat.get_item_layers, "yamaha_tiles:tile_parallel") for _ in range(4)]
+        futs = [pool.submit(cat.get_item_layers, "multi_brand_tiles:tile_parallel") for _ in range(4)]
         results = [f.result() for f in futs]
 
     assert call_count == 1, f"Expected single CV run across 4 parallel callers, got {call_count}"

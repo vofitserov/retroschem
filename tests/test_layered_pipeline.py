@@ -37,12 +37,11 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests" / "fixtures"
 PIONEER_TILES = FIXTURES / "pioneer_sx550_tiles"
 PIONEER_VAL = ROOT / "training" / "pioneer_val_tiles"
-YAMAHA_VAL = ROOT / "training" / "yamaha_tiles" / "images"
 TOSHIBA_VAL = ROOT / "training" / "toshiba_tiles" / "images"
 
 
 def _find_fixture(name: str) -> Optional[Path]:
-    for base in (ROOT / "schematics", FIXTURES, PIONEER_TILES, PIONEER_VAL, YAMAHA_VAL, TOSHIBA_VAL, ROOT / "tests"):
+    for base in (ROOT / "schematics", FIXTURES, PIONEER_TILES, PIONEER_VAL, TOSHIBA_VAL, ROOT / "tests"):
         cand = base / name
         if cand.is_file():
             return cand

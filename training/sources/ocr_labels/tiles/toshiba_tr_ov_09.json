@@ -1,0 +1,497 @@
+{
+  "tile_id": "toshiba_tr_ov_09",
+  "brand": "toshiba",
+  "split": "train",
+  "stage": "overlap_grid",
+  "is_non_circuit": false,
+  "notes": "Auto-selected overlapping grid tile (score=0.0363)",
+  "image_path": "training/multi_brand_tiles/images/toshiba_tr_ov_09.png",
+  "img_w": 1360,
+  "img_h": 1360,
+  "model": "gemini-4-neon",
+  "tile_summary": "Schematic tile showing horizontal bus lines in the upper half and a moderate density of power supply filtering components, muting switch S101, and a red-boxed 20V callout in the lower half.",
+  "audit_summary": "Verified all 17 Pass-1 detections against the clean tile; no readable interior tokens were missed and all border fragments on the right/bottom edges are severely cut-off. Updated categories of #4 ('220') and #9 ('220') from 'number' to 'value' as they are resistor values for R421 and R422.",
+  "pass1_count": 17,
+  "pass2_added": 0,
+  "pass2_updated": 2,
+  "pass2_removed": 0,
+  "final_count": 17,
+  "boxes": [
+    {
+      "idx": 0,
+      "text": "-Bp",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        800,
+        548,
+        125,
+        77
+      ],
+      "bbox_xyxy": [
+        800,
+        548,
+        925,
+        625
+      ],
+      "raw_norm_box": [
+        401,
+        589,
+        455,
+        676
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_ov_09_000.png",
+      "crop_w": 125,
+      "crop_h": 77
+    },
+    {
+      "idx": 1,
+      "text": "+Bp",
+      "orientation": "H",
+      "category": "net_label",
+      "has_subscript": false,
+      "bbox": [
+        1207,
+        543,
+        126,
+        80
+      ],
+      "bbox_xyxy": [
+        1207,
+        543,
+        1333,
+        623
+      ],
+      "raw_norm_box": [
+        400,
+        889,
+        454,
+        976
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_ov_09_001.png",
+      "crop_w": 126,
+      "crop_h": 80
+    },
+    {
+      "idx": 2,
+      "text": "R421",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1031,
+        882,
+        122,
+        61
+      ],
+      "bbox_xyxy": [
+        1031,
+        882,
+        1153,
+        943
+      ],
+      "raw_norm_box": [
+        649,
+        759,
+        692,
+        847
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_ov_09_002.png",
+      "crop_w": 122,
+      "crop_h": 61
+    },
+    {
+      "idx": 3,
+      "text": "20V",
+      "orientation": "H",
+      "category": "voltage",
+      "has_subscript": false,
+      "bbox": [
+        809,
+        921,
+        121,
+        63
+      ],
+      "bbox_xyxy": [
+        809,
+        921,
+        930,
+        984
+      ],
+      "raw_norm_box": [
+        678,
+        596,
+        722,
+        685
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_ov_09_003.png",
+      "crop_w": 121,
+      "crop_h": 63
+    },
+    {
+      "idx": 4,
+      "text": "220",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        1037,
+        945,
+        116,
+        63
+      ],
+      "bbox_xyxy": [
+        1037,
+        945,
+        1153,
+        1008
+      ],
+      "raw_norm_box": [
+        696,
+        763,
+        740,
+        847
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_ov_09_004.png",
+      "crop_w": 116,
+      "crop_h": 63
+    },
+    {
+      "idx": 5,
+      "text": "R223",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        0,
+        1052,
+        137,
+        62
+      ],
+      "bbox_xyxy": [
+        0,
+        1052,
+        137,
+        1114
+      ],
+      "raw_norm_box": [
+        774,
+        0,
+        818,
+        100
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_ov_09_005.png",
+      "crop_w": 137,
+      "crop_h": 62
+    },
+    {
+      "idx": 6,
+      "text": "R422",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        588,
+        1040,
+        150,
+        63
+      ],
+      "bbox_xyxy": [
+        588,
+        1040,
+        738,
+        1103
+      ],
+      "raw_norm_box": [
+        766,
+        433,
+        809,
+        542
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_ov_09_006.png",
+      "crop_w": 150,
+      "crop_h": 63
+    },
+    {
+      "idx": 7,
+      "text": "C408",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        831,
+        1048,
+        137,
+        63
+      ],
+      "bbox_xyxy": [
+        831,
+        1048,
+        968,
+        1111
+      ],
+      "raw_norm_box": [
+        771,
+        611,
+        816,
+        711
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_ov_09_007.png",
+      "crop_w": 137,
+      "crop_h": 63
+    },
+    {
+      "idx": 8,
+      "text": "C407",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1006,
+        1047,
+        144,
+        64
+      ],
+      "bbox_xyxy": [
+        1006,
+        1047,
+        1150,
+        1111
+      ],
+      "raw_norm_box": [
+        771,
+        740,
+        816,
+        844
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_ov_09_008.png",
+      "crop_w": 144,
+      "crop_h": 64
+    },
+    {
+      "idx": 9,
+      "text": "220",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        601,
+        1106,
+        118,
+        63
+      ],
+      "bbox_xyxy": [
+        601,
+        1106,
+        719,
+        1169
+      ],
+      "raw_norm_box": [
+        815,
+        442,
+        859,
+        528
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_ov_09_009.png",
+      "crop_w": 118,
+      "crop_h": 63
+    },
+    {
+      "idx": 10,
+      "text": "100K",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        0,
+        1127,
+        130,
+        62
+      ],
+      "bbox_xyxy": [
+        0,
+        1127,
+        130,
+        1189
+      ],
+      "raw_norm_box": [
+        830,
+        0,
+        874,
+        94
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_ov_09_010.png",
+      "crop_w": 130,
+      "crop_h": 62
+    },
+    {
+      "idx": 11,
+      "text": "100/25",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        784,
+        1116,
+        191,
+        64
+      ],
+      "bbox_xyxy": [
+        784,
+        1116,
+        975,
+        1180
+      ],
+      "raw_norm_box": [
+        821,
+        577,
+        866,
+        715
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_ov_09_011.png",
+      "crop_w": 191,
+      "crop_h": 64
+    },
+    {
+      "idx": 12,
+      "text": "100/25",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        989,
+        1116,
+        181,
+        62
+      ],
+      "bbox_xyxy": [
+        989,
+        1116,
+        1170,
+        1178
+      ],
+      "raw_norm_box": [
+        821,
+        728,
+        865,
+        860
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_ov_09_012.png",
+      "crop_w": 181,
+      "crop_h": 62
+    },
+    {
+      "idx": 13,
+      "text": "S101",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        287,
+        1149,
+        157,
+        75
+      ],
+      "bbox_xyxy": [
+        287,
+        1149,
+        444,
+        1224
+      ],
+      "raw_norm_box": [
+        844,
+        211,
+        899,
+        326
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_ov_09_013.png",
+      "crop_w": 157,
+      "crop_h": 75
+    },
+    {
+      "idx": 14,
+      "text": "MUTING",
+      "orientation": "H",
+      "category": "prose",
+      "has_subscript": false,
+      "bbox": [
+        233,
+        1256,
+        289,
+        76
+      ],
+      "bbox_xyxy": [
+        233,
+        1256,
+        522,
+        1332
+      ],
+      "raw_norm_box": [
+        924,
+        172,
+        978,
+        383
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_ov_09_014.png",
+      "crop_w": 289,
+      "crop_h": 76
+    },
+    {
+      "idx": 15,
+      "text": "R423",
+      "orientation": "H",
+      "category": "refdes",
+      "has_subscript": false,
+      "bbox": [
+        1146,
+        1249,
+        133,
+        72
+      ],
+      "bbox_xyxy": [
+        1146,
+        1249,
+        1279,
+        1321
+      ],
+      "raw_norm_box": [
+        923,
+        843,
+        967,
+        940
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_ov_09_015.png",
+      "crop_w": 133,
+      "crop_h": 72
+    },
+    {
+      "idx": 16,
+      "text": "15K",
+      "orientation": "H",
+      "category": "value",
+      "has_subscript": false,
+      "bbox": [
+        1167,
+        1316,
+        95,
+        44
+      ],
+      "bbox_xyxy": [
+        1167,
+        1316,
+        1262,
+        1360
+      ],
+      "raw_norm_box": [
+        972,
+        858,
+        1000,
+        929
+      ],
+      "crop_path": "training/sources/ocr_labels/crops/train/toshiba_tr_ov_09_016.png",
+      "crop_w": 95,
+      "crop_h": 44
+    }
+  ]
+}

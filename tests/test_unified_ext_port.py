@@ -50,7 +50,7 @@ from backend.vision_model.schema import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-EXT_PORT_DIR = REPO_ROOT / "training" / "external_port_examples"
+EXT_PORT_DIR = REPO_ROOT / "training" / "benchmarks" / "external_ports"
 
 
 def test_unified_ext_port_symbol_spice_ltspice_and_erc():

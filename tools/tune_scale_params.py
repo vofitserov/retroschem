@@ -8,7 +8,7 @@ Subcommands
                  median_text_height) and print the medians (`--write` updates ref_* in
                  scale_params.json).
   resample       Write 0.6x / 2.0x resampled copies of the check-set tiles + manifests under
-                 training/check_set_v1/resampled/ (GT uses normalized coordinates, so the
+                 training/benchmarks/regression/resampled/ (GT uses normalized coordinates, so the
                  annotations are reused unchanged). 2.0x copies whose long side would exceed
                  the large-sheet threshold (2200 px) are skipped so every copy stays on the
                  same layered path as its native tile.
@@ -49,9 +49,9 @@ from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-GOLDEN_MANIFEST = REPO / "training/golden_eval/manifest.json"
-CHECK_MANIFEST = REPO / "training/check_set_v1/manifest.json"
-RESAMPLED_DIR = REPO / "training/check_set_v1/resampled"
+GOLDEN_MANIFEST = REPO / "training/benchmarks/golden/manifest.json"
+CHECK_MANIFEST = REPO / "training/benchmarks/regression/manifest.json"
+RESAMPLED_DIR = REPO / "training/benchmarks/regression/resampled"
 SCALES = (0.6, 2.0)
 LARGE_SHEET_MIN_PX = 2200
 LOG_PATH = REPO / "tools/ablation_results/scale_tuning.jsonl"
@@ -75,7 +75,7 @@ def _ensure_data() -> None:
     root = os.environ.get("RETROSCHEM_DATA_ROOT")
     if not root:
         return
-    for rel in ("training/tiles_1000/images", "training/multi_brand_tiles/images"):
+    for rel in ("training/sources/tiles/images", "training/multi_brand_tiles/images"):
         dst, src = REPO / rel, Path(root) / rel
         if not dst.exists() and src.exists():
             dst.parent.mkdir(parents=True, exist_ok=True)

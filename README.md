@@ -50,13 +50,13 @@ Reference full-resolution receiver service-manual scans (`pioneer_sx550.png`, `p
 ./.venv/bin/python -m tests.tile_benchmark.validator
 ```
 
-## Retraining the YOLOv11n-Pose ONNX Model
+## Training Data & Retraining the ONNX Models
 
-Training scripts live in `training/` (isolated from the lightweight runtime environment):
+Training-data generation code lives under `training/datagen/`, unified with trainers and benchmarks behind `training/cli.py` (isolated from the lightweight runtime environment). See [training/README.md](training/README.md) and [training/DATA_GENERATION.md](training/DATA_GENERATION.md) for full instructions covering all four ONNX models (`pose`, `text`, `ocr`, `wire_field`).
 
 ```bash
 python3 -m venv .venv-train
 ./.venv-train/bin/pip install torch torchvision ultralytics onnx onnxslim onnxruntime opencv-python-headless pillow pyyaml
-./.venv/bin/python training/synth_dataset.py
-./.venv-train/bin/python training/train_yolo_pose.py
+./.venv/bin/python training/cli.py build-dataset --model all
+./.venv/bin/python training/cli.py train --model pose
 ```
