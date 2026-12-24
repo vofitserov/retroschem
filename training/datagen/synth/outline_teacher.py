@@ -14,6 +14,7 @@ Public API:
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 import math
 from typing import Dict, List, Optional, Sequence, Set, Tuple, Union
 
@@ -235,6 +236,752 @@ def _collect_candidate_tracks(
     return tracks_by_orient, labels, stats, centroids, stipple_ids
 
 
+@dataclass(frozen=True)
+class _TrackSlice:
+    """Extracted 1D profile arrays and context for one candidate H/V track."""
+
+    orient: str
+    coord: int
+    dash_t: float
+    axis_len: int
+    perp_len: int
+    p_lo: int
+    p_hi: int
+    clear_off: int
+    core_ink: np.ndarray
+    core_thick: np.ndarray
+    side_a: np.ndarray
+    side_b: np.ndarray
+    perp_any: np.ndarray
+    runs: List[Tuple[bool, int, int, int]]
+    bin_u8: np.ndarray
+    bin_work: np.ndarray
+    excl: Optional[np.ndarray]
+    cc_labels: np.ndarray
+    cc_stats: np.ndarray
+    stipple_ids: Set[int]
+    sw: float
+    w: int
+    h: int
+
+
+@dataclass
+class _DetectionAccum:
+    """Mutable output accumulators shared across the three track detectors."""
+
+    mask: np.ndarray
+    border_segments: List[VecSegment] = field(default_factory=list)
+    confirmed_tracks: List[Tuple[str, float, float, float]] = field(default_factory=list)
+    confirmed_dashed_tracks: List[Tuple[str, float, float, float, float]] = field(default_factory=list)
+    counts_by_kind: Dict[str, int] = field(
+        default_factory=lambda: {"dotted": 0, "dashed": 0, "dash_dot": 0}
+    )
+
+
+def _build_track_slice(
+    orient: str,
+    coord: int,
+    est_t: float,
+    *,
+    bin_u8: np.ndarray,
+    bin_work: np.ndarray,
+    excl: Optional[np.ndarray],
+    cc_labels: np.ndarray,
+    cc_stats: np.ndarray,
+    stipple_ids: Set[int],
+    sw: float,
+    w: int,
+    h: int,
+) -> Optional[_TrackSlice]:
+    """Slice core and flanking bands for a candidate H/V track; None if too few runs."""
+    axis_len = w if orient == "H" else h
+    perp_len = h if orient == "H" else w
+    dash_t = max(1.5, min(float(max(20, int(round(sw * 4.4)))), est_t))
+    half_t = max(2, int(math.ceil(dash_t * 0.58)))
+    clear_off = max(half_t + 3, int(round(dash_t * 0.85)) + 3)
+    clear_band = 2
+
+    p_lo = max(0, coord - half_t)
+    p_hi = min(perp_len, coord + half_t + 1)
+    sa_lo = max(0, coord - clear_off - clear_band)
+    sa_hi = max(0, coord - clear_off + 1)
+    sb_lo = min(perp_len, coord + clear_off)
+    sb_hi = min(perp_len, coord + clear_off + clear_band + 1)
+
+    if orient == "H":
+        band_core = bin_work[p_lo:p_hi, :] > 0
+        core_ink = np.any(band_core, axis=0)
+        core_thick = np.sum(band_core, axis=0)
+        side_a = np.any(bin_work[sa_lo:sa_hi, :] > 0, axis=0) if sa_hi > sa_lo else np.zeros(axis_len, dtype=np.bool_)
+        side_b = np.any(bin_work[sb_lo:sb_hi, :] > 0, axis=0) if sb_hi > sb_lo else np.zeros(axis_len, dtype=np.bool_)
+    else:
+        band_core = bin_work[:, p_lo:p_hi] > 0
+        core_ink = np.any(band_core, axis=1)
+        core_thick = np.sum(band_core, axis=1)
+        side_a = np.any(bin_work[:, sa_lo:sa_hi] > 0, axis=1) if sa_hi > sa_lo else np.zeros(axis_len, dtype=np.bool_)
+        side_b = np.any(bin_work[:, sb_lo:sb_hi] > 0, axis=1) if sb_hi > sb_lo else np.zeros(axis_len, dtype=np.bool_)
+
+    runs = _rle_bool(core_ink)
+    if len(runs) < 5:
+        return None
+    return _TrackSlice(
+        orient=orient,
+        coord=coord,
+        dash_t=dash_t,
+        axis_len=axis_len,
+        perp_len=perp_len,
+        p_lo=p_lo,
+        p_hi=p_hi,
+        clear_off=clear_off,
+        core_ink=core_ink,
+        core_thick=core_thick,
+        side_a=side_a,
+        side_b=side_b,
+        perp_any=side_a | side_b,
+        runs=runs,
+        bin_u8=bin_u8,
+        bin_work=bin_work,
+        excl=excl,
+        cc_labels=cc_labels,
+        cc_stats=cc_stats,
+        stipple_ids=stipple_ids,
+        sw=sw,
+        w=w,
+        h=h,
+    )
+
+
+def _run_excluded(ts: _TrackSlice, r0: int, r1: int) -> bool:
+    if ts.excl is None or r1 <= r0:
+        return False
+    mid = (r0 + r1) // 2
+    if ts.orient == "H":
+        if ts.excl[ts.coord, max(0, min(ts.w - 1, mid))]:
+            return True
+        sub_e = ts.excl[ts.p_lo:ts.p_hi, max(0, r0):min(ts.w, r1)]
+    else:
+        if ts.excl[max(0, min(ts.h - 1, mid)), ts.coord]:
+            return True
+        sub_e = ts.excl[max(0, r0):min(ts.h, r1), ts.p_lo:ts.p_hi]
+    if sub_e.size == 0:
+        return False
+    col_e = np.any(sub_e, axis=0) if ts.orient == "H" else np.any(sub_e, axis=1)
+    if (r1 - r0) <= 12:
+        return bool(np.any(col_e))
+    return float(np.mean(col_e)) >= 0.25
+
+
+def _is_floating_dot_run(ts: _TrackSlice, r0: int, r1: int, max_dot_dim: int) -> bool:
+    """Verify short dot run is strictly floating (no perpendicular bar/wire/letter)."""
+    rlen = r1 - r0
+    if rlen < 1 or rlen > max_dot_dim or _run_excluded(ts, r0, r1):
+        return False
+    a0 = max(0, r0 - 1)
+    a1 = min(ts.axis_len, r1 + 1)
+    if np.any(ts.perp_any[a0:a1]):
+        if float(np.mean(ts.perp_any[a0:a1])) > 0.15:
+            return False
+    if ts.orient == "H":
+        patch_lbl = ts.cc_labels[ts.p_lo:ts.p_hi, max(0, r0):min(ts.w, r1)]
+    else:
+        patch_lbl = ts.cc_labels[max(0, r0):min(ts.h, r1), ts.p_lo:ts.p_hi]
+    nz_l = patch_lbl[patch_lbl > 0]
+    if nz_l.size == 0:
+        return False
+    cid = int(nz_l[0])
+    if cid in ts.stipple_ids:
+        return False
+    cbw = int(ts.cc_stats[cid, cv2.CC_STAT_WIDTH])
+    cbh = int(ts.cc_stats[cid, cv2.CC_STAT_HEIGHT])
+    c_perp = cbh if ts.orient == "H" else cbw
+    c_para = cbw if ts.orient == "H" else cbh
+    return not (c_perp > max_dot_dim or c_para > max_dot_dim)
+
+
+def _dash_run_metrics(
+    ts: _TrackSlice, r0: int, r1: int, max_dash_len: int
+) -> Tuple[bool, float, bool, bool]:
+    """
+    Evaluate whether run [r0, r1) is a valid thin floating dash.
+    Returns (is_valid_dash, est_thickness, left_tip_free, right_tip_free).
+    """
+    rlen = r1 - r0
+    if rlen < 6 or rlen > max_dash_len or _run_excluded(ts, r0, r1):
+        return False, 0.0, False, False
+
+    if float(np.mean(ts.perp_any[r0:r1])) > 0.40:
+        return False, 0.0, False, False
+
+    clean_mask = ~ts.perp_any[r0:r1]
+    if int(np.sum(clean_mask)) < max(4, int(round(rlen * 0.52))):
+        return False, 0.0, False, False
+    clean_thicks = ts.core_thick[r0:r1][clean_mask]
+    med_t = float(np.median(clean_thicks))
+    if med_t <= 0.0 or med_t > max(20.0, ts.sw * 4.4):
+        return False, 0.0, False, False
+
+    min_aspect = 1.40 if rlen < 12 else (1.90 if med_t >= 6.0 else 1.55)
+    if rlen < max(min_aspect * med_t, med_t + 2.0):
+        return False, 0.0, False, False
+    if float(np.percentile(clean_thicks, 90)) > max(med_t * 2.2, med_t + 4.0):
+        return False, 0.0, False, False
+
+    # 2D glyph guard for compact/tall isolated CCs (digits, banner letters)
+    patch_l = ts.cc_labels[ts.p_lo:ts.p_hi, r0:r1] if ts.orient == "H" else ts.cc_labels[r0:r1, ts.p_lo:ts.p_hi]
+    nz_l = patch_l[patch_l > 0]
+    if nz_l.size > 0:
+        cid = int(nz_l[len(nz_l) // 2])
+        cbx = int(ts.cc_stats[cid, cv2.CC_STAT_LEFT])
+        cby = int(ts.cc_stats[cid, cv2.CC_STAT_TOP])
+        cbw = int(ts.cc_stats[cid, cv2.CC_STAT_WIDTH])
+        cbh = int(ts.cc_stats[cid, cv2.CC_STAT_HEIGHT])
+        c_para = cbw if ts.orient == "H" else cbh
+        c_perp = cbh if ts.orient == "H" else cbw
+        if max(cbw, cbh) <= max(48, rlen + 12) and c_para <= rlen + 6:
+            c_area = int(ts.cc_stats[cid, cv2.CC_STAT_AREA])
+            c_fill = c_area / float(max(1, cbw * cbh))
+            if (
+                c_perp > max(med_t * 1.65, med_t + 4.0)
+                and (c_para / float(max(1, c_perp))) < 1.60
+                and c_fill >= 0.48
+            ):
+                return False, 0.0, False, False
+        if max(cbw, cbh) <= max(72, rlen + 24) and c_para <= rlen + 8:
+            cc_p0 = cby if ts.orient == "H" else cbx
+            cc_p1 = (cby + cbh) if ts.orient == "H" else (cbx + cbw)
+            if (
+                c_perp > max(med_t * 2.5, med_t + 8.0)
+                and cc_p0 <= ts.coord - ts.clear_off
+                and cc_p1 >= ts.coord + ts.clear_off
+            ):
+                return False, 0.0, False, False
+
+    l0, l1 = max(0, r0 - 2), min(ts.axis_len, r0 + 3)
+    e0, e1 = max(0, r1 - 3), min(ts.axis_len, r1 + 2)
+    left_free = not bool(np.any(ts.perp_any[l0:l1]))
+    right_free = not bool(np.any(ts.perp_any[e0:e1]))
+    return True, med_t, left_free, right_free
+
+
+def _gap_box_is_clean(ts: _TrackSlice, g0: int, g1: int) -> bool:
+    """Verify gap between two dashes/dots has no dense symbol body sitting inside it."""
+    if g1 - g0 < 3:
+        return False
+    ga, gb = g0 + 1, g1 - 1
+    if gb <= ga:
+        return True
+    y0_g = max(0, ts.coord - ts.clear_off)
+    y1_g = min(ts.perp_len, ts.coord + ts.clear_off + 1)
+    patch = ts.bin_work[y0_g:y1_g, ga:gb] if ts.orient == "H" else ts.bin_work[ga:gb, y0_g:y1_g]
+    if patch.size == 0:
+        return True
+    return float(np.mean(patch > 0)) <= 0.18
+
+
+def _paint_run_preserving_crossings(
+    ts: _TrackSlice, mask: np.ndarray, r0: int, r1: int, local_half: int
+) -> None:
+    """Paint dash/dot ink in [r0, r1) into `mask` while strictly preserving crossing wires."""
+    pa = max(0, ts.coord - local_half)
+    pb = min(ts.perp_len, ts.coord + local_half + 1)
+    cross_pad = max(2, int(round(ts.sw * 0.90)))
+
+    ext_off = ts.clear_off + 2
+    ea_lo = max(0, ts.coord - ext_off - 2)
+    ea_hi = max(0, ts.coord - ts.clear_off + 1)
+    eb_lo = min(ts.perp_len, ts.coord + ts.clear_off)
+    eb_hi = min(ts.perp_len, ts.coord + ext_off + 3)
+
+    if ts.orient == "H":
+        ca = np.any(ts.bin_work[ea_lo:ea_hi, r0:r1] > 0, axis=0) if ea_hi > ea_lo else np.zeros(r1 - r0, dtype=np.bool_)
+        cb = np.any(ts.bin_work[eb_lo:eb_hi, r0:r1] > 0, axis=0) if eb_hi > eb_lo else np.zeros(r1 - r0, dtype=np.bool_)
+    else:
+        ca = np.any(ts.bin_work[r0:r1, ea_lo:ea_hi] > 0, axis=1) if ea_hi > ea_lo else np.zeros(r1 - r0, dtype=np.bool_)
+        cb = np.any(ts.bin_work[r0:r1, eb_lo:eb_hi] > 0, axis=1) if eb_hi > eb_lo else np.zeros(r1 - r0, dtype=np.bool_)
+
+    crossing = ca & cb
+    keep_col = np.zeros(r1 - r0, dtype=np.bool_)
+    if np.any(crossing):
+        for ci in np.flatnonzero(crossing):
+            k0 = max(0, int(ci) - cross_pad)
+            k1 = min(r1 - r0, int(ci) + cross_pad + 1)
+            keep_col[k0:k1] = True
+
+    paint_cols = ~keep_col
+    if not np.any(paint_cols):
+        return
+    if ts.orient == "H":
+        sub_bin = ts.bin_u8[pa:pb, r0:r1] > 0
+        paint_2d = sub_bin & paint_cols[np.newaxis, :]
+        if ts.excl is not None:
+            paint_2d &= ~ts.excl[pa:pb, r0:r1]
+        mask[pa:pb, r0:r1][paint_2d] = 255
+    else:
+        sub_bin = ts.bin_u8[r0:r1, pa:pb] > 0
+        paint_2d = sub_bin & paint_cols[:, np.newaxis]
+        if ts.excl is not None:
+            paint_2d &= ~ts.excl[r0:r1, pa:pb]
+        mask[r0:r1, pa:pb][paint_2d] = 255
+
+
+def _record_track(
+    ts: _TrackSlice,
+    acc: _DetectionAccum,
+    claimed_runs: Set[int],
+    kind: str,
+    span_lo: int,
+    span_hi: int,
+    run_indices: Sequence[int],
+    local_t: float,
+) -> None:
+    acc.counts_by_kind[kind] += 1
+    acc.confirmed_tracks.append((ts.orient, float(ts.coord), float(span_lo), float(span_hi)))
+    if kind in ("dashed", "dotted"):
+        acc.confirmed_dashed_tracks.append(
+            (ts.orient, float(ts.coord), float(span_lo), float(span_hi), local_t)
+        )
+    if ts.orient == "H":
+        seg = VecSegment(
+            id=0,
+            x1=float(span_lo),
+            y1=float(ts.coord),
+            x2=float(span_hi),
+            y2=float(ts.coord),
+            length=round(float(span_hi - span_lo), 2),
+            angle_deg=0.0,
+            width=round(local_t, 2),
+            orient="H",
+            role="border",
+        )
+    else:
+        seg = VecSegment(
+            id=0,
+            x1=float(ts.coord),
+            y1=float(span_lo),
+            x2=float(ts.coord),
+            y2=float(span_hi),
+            length=round(float(span_hi - span_lo), 2),
+            angle_deg=90.0,
+            width=round(local_t, 2),
+            orient="V",
+            role="border",
+        )
+    acc.border_segments.append(seg)
+    local_half = max(2, int(math.ceil(local_t * 0.65)) + 1)
+    for ri in run_indices:
+        claimed_runs.add(ri)
+        r_ink, r0, r1, _ = ts.runs[ri]
+        if r_ink:
+            _paint_run_preserving_crossings(ts, acc.mask, r0, r1, local_half)
+
+
+def _validate_single_edge_dash_dot(
+    ts: _TrackSlice,
+    motif: Tuple[int, int, int, int, int],
+    thicks: Tuple[float, float, float],
+) -> bool:
+    """Strict guard for an edge-clipped single dash-dot-dash motif."""
+    r1_i, d_i, r2_i = motif[0], motif[1], motif[2]
+    _, r1_0, r1_1, r1_l = ts.runs[r1_i]
+    _, _, _, d_l = ts.runs[d_i]
+    _, r2_0, r2_1, r2_l = ts.runs[r2_i]
+    if min(r1_l, r2_l) < 32 or d_l < max(4, int(round(ts.sw * 1.2))):
+        return False
+    t1_m, td_m, t2_m = thicks
+    if min(t1_m, td_m, t2_m) < 0.72 * max(t1_m, td_m, t2_m):
+        return False
+    p1_any = float(np.mean(ts.perp_any[r1_0:r1_1]))
+    p2_any = float(np.mean(ts.perp_any[r2_0:r2_1]))
+    if p1_any > 0.25 or p2_any > 0.25:
+        return False
+    sa1, sb1 = float(np.mean(ts.side_a[r1_0:r1_1])), float(np.mean(ts.side_b[r1_0:r1_1]))
+    sa2, sb2 = float(np.mean(ts.side_a[r2_0:r2_1])), float(np.mean(ts.side_b[r2_0:r2_1]))
+    if (
+        (sa1 > 0.20 and sb1 < 0.05)
+        or (sb1 > 0.20 and sa1 < 0.05)
+        or (sa2 > 0.20 and sb2 < 0.05)
+        or (sb2 > 0.20 and sa2 < 0.05)
+    ):
+        return False
+    ct1 = ts.core_thick[r1_0:r1_1][~ts.perp_any[r1_0:r1_1]]
+    ct2 = ts.core_thick[r2_0:r2_1][~ts.perp_any[r2_0:r2_1]]
+    if (
+        float(np.percentile(ct1, 90)) > max(t1_m * 1.65, t1_m + 3.0)
+        or float(np.percentile(ct2, 90)) > max(t2_m * 1.65, t2_m + 3.0)
+    ):
+        return False
+    is_bold_divider = min(t1_m, t2_m) >= max(ts.sw * 1.30, ts.sw + 1.2)
+    g1_l = ts.runs[d_i - 1][3]
+    g2_l = ts.runs[d_i + 1][3]
+    is_crisp_edge_dd = (
+        d_l <= 14
+        and p1_any <= 0.12
+        and p2_any <= 0.12
+        and min(r1_l, r2_l) >= 48
+        and abs(g1_l - g2_l) <= max(6, int(round(0.45 * max(g1_l, g2_l))))
+    )
+    return is_bold_divider or is_crisp_edge_dd
+
+
+def _detect_dash_dot_chains(
+    ts: _TrackSlice,
+    acc: _DetectionAccum,
+    claimed_runs: Set[int],
+    *,
+    max_dash_len: int,
+) -> None:
+    """Detector 1: Dash-Dot-Dash (`— · — · —` and `━━ ━ ━━`) border chains."""
+    runs = ts.runs
+    motifs: List[Tuple[int, int, int, int, int]] = []
+    motif_thicks: Dict[int, Tuple[float, float, float]] = {}
+    max_dd_short = max(28, int(round(max(ts.sw, ts.dash_t * 0.5) * 6.0)))
+    max_dd_gap = max(44, int(round(max(ts.sw, ts.dash_t * 0.5) * 9.0)))
+
+    for k in range(2, len(runs) - 2):
+        is_ink, d0, d1, d_len = runs[k]
+        if not is_ink or not (2 <= d_len <= max_dd_short):
+            continue
+        g1_ink, g1_0, g1_1, g1_len = runs[k - 1]
+        g2_ink, g2_0, g2_1, g2_len = runs[k + 1]
+        if g1_ink or g2_ink or not (3 <= g1_len <= max_dd_gap and 3 <= g2_len <= max_dd_gap):
+            continue
+        r1_ink, r1_0, r1_1, r1_len = runs[k - 2]
+        r2_ink, r2_0, r2_1, r2_len = runs[k + 2]
+        if not r1_ink or not r2_ink or r1_len < 18 or r2_len < 18 or d_len > 0.52 * min(r1_len, r2_len):
+            continue
+        if _run_excluded(ts, r1_0, r1_1) or _run_excluded(ts, d0, d1) or _run_excluded(ts, r2_0, r2_1):
+            continue
+        if float(np.mean(ts.perp_any[max(0, d0 - 1):min(ts.axis_len, d1 + 1)])) > 0.18:
+            continue
+        if float(np.mean(ts.perp_any[r1_0:r1_1])) > 0.42 or float(np.mean(ts.perp_any[r2_0:r2_1])) > 0.42:
+            continue
+        if not (_gap_box_is_clean(ts, g1_0, g1_1) and _gap_box_is_clean(ts, g2_0, g2_1)):
+            continue
+        c1_m, cd_m, c2_m = ~ts.perp_any[r1_0:r1_1], ~ts.perp_any[d0:d1], ~ts.perp_any[r2_0:r2_1]
+        if not (np.any(c1_m) and np.any(cd_m) and np.any(c2_m)):
+            continue
+        t1 = float(np.median(ts.core_thick[r1_0:r1_1][c1_m]))
+        td = float(np.median(ts.core_thick[d0:d1][cd_m]))
+        t2 = float(np.median(ts.core_thick[r2_0:r2_1][c2_m]))
+        if td < max(1.5, 0.58 * min(t1, t2)) or max(t1, t2) > max(1.85 * min(t1, t2), min(t1, t2) + 4.0):
+            continue
+        patch_d = ts.cc_labels[ts.p_lo:ts.p_hi, d0:d1] if ts.orient == "H" else ts.cc_labels[d0:d1, ts.p_lo:ts.p_hi]
+        nz_d = patch_d[patch_d > 0]
+        if nz_d.size == 0:
+            continue
+        cid_d = int(nz_d[len(nz_d) // 2])
+        if cid_d in ts.stipple_ids:
+            continue
+        cbw_d = int(ts.cc_stats[cid_d, cv2.CC_STAT_WIDTH])
+        cbh_d = int(ts.cc_stats[cid_d, cv2.CC_STAT_HEIGHT])
+        c_perp_d = cbh_d if ts.orient == "H" else cbw_d
+        c_para_d = cbw_d if ts.orient == "H" else cbh_d
+        if c_perp_d > max(td * 2.2, td + 6.0) or c_para_d > d_len + 8:
+            continue
+        motifs.append((k - 2, k, k + 2, r1_0, r2_1))
+        motif_thicks[k] = (t1, td, t2)
+
+    if not motifs:
+        return
+    dd_chains: List[List[Tuple[int, int, int, int, int]]] = [[motifs[0]]]
+    for mf in motifs[1:]:
+        if mf[3] <= dd_chains[-1][-1][4] + 320:
+            dd_chains[-1].append(mf)
+        else:
+            dd_chains.append([mf])
+
+    max_dd_ext_len = max(420, max_dash_len)
+    for ch in dd_chains:
+        c_lo, c_hi = ch[0][3], ch[-1][4]
+        near_edge = (c_lo <= 90) or (c_hi >= ts.axis_len - 90)
+        if len(ch) < 2 and (not near_edge or not _validate_single_edge_dash_dot(ts, ch[0], motif_thicks[ch[0][1]])):
+            continue
+
+        r_lo, r_hi = ch[0][0], ch[-1][2]
+        while r_lo >= 2:
+            g_ink, _, _, g_len = runs[r_lo - 1]
+            p_ink, p0, p1, p_len = runs[r_lo - 2]
+            if (
+                (not g_ink)
+                and 3 <= g_len <= max_dd_gap
+                and p_ink
+                and (2 <= p_len <= max_dd_ext_len)
+                and (not _run_excluded(ts, p0, p1))
+                and float(np.mean(ts.perp_any[p0:p1])) <= (0.20 if p_len <= max_dd_short else 0.42)
+            ):
+                r_lo -= 2
+            else:
+                break
+        while r_hi + 2 < len(runs):
+            g_ink, _, _, g_len = runs[r_hi + 1]
+            n_ink, n0, n1, n_len = runs[r_hi + 2]
+            if (
+                (not g_ink)
+                and 3 <= g_len <= max_dd_gap
+                and n_ink
+                and (2 <= n_len <= max_dd_ext_len)
+                and (not _run_excluded(ts, n0, n1))
+                and float(np.mean(ts.perp_any[n0:n1])) <= (0.20 if n_len <= max_dd_short else 0.42)
+            ):
+                r_hi += 2
+            else:
+                break
+
+        ink_ris = [ri for ri in range(r_lo, r_hi + 1) if runs[ri][0] and not _run_excluded(ts, runs[ri][1], runs[ri][2])]
+        if len(ink_ris) >= 3:
+            clean_ts = [
+                float(np.median(ts.core_thick[runs[ri][1]:runs[ri][2]][~ts.perp_any[runs[ri][1]:runs[ri][2]]]))
+                for ri in ink_ris
+                if np.any(~ts.perp_any[runs[ri][1]:runs[ri][2]])
+            ]
+            loc_t = float(np.median(clean_ts)) if clean_ts else ts.dash_t
+            _record_track(ts, acc, claimed_runs, "dash_dot", runs[r_lo][1], runs[r_hi][2], ink_ris, loc_t)
+
+
+def _detect_dotted_chains(
+    ts: _TrackSlice,
+    acc: _DetectionAccum,
+    claimed_runs: Set[int],
+    *,
+    max_dot_dim: int,
+    min_dot_gap: int,
+    max_dot_gap: int,
+) -> None:
+    """Detector 2: Pure dotted lines (`· · · · ·`)."""
+    runs = ts.runs
+    dot_run_idxs = [
+        ri
+        for ri, (is_ink, r0, r1, _) in enumerate(runs)
+        if is_ink and ri not in claimed_runs and _is_floating_dot_run(ts, r0, r1, max_dot_dim)
+    ]
+    if len(dot_run_idxs) < 4:
+        return
+
+    dot_groups: List[List[int]] = [[dot_run_idxs[0]]]
+    for ri in dot_run_idxs[1:]:
+        prev_ri = dot_groups[-1][-1]
+        if ri == prev_ri + 2:
+            g_ink, g0, g1, g_len = runs[prev_ri + 1]
+            if (not g_ink) and min_dot_gap <= g_len <= max_dot_gap and _gap_box_is_clean(ts, g0, g1):
+                dot_groups[-1].append(ri)
+                continue
+        dot_groups.append([ri])
+
+    flank_reach = min(24, max(12, int(round(ts.sw * 4.5))))
+    for grp in dot_groups:
+        if len(grp) < 4:
+            continue
+        dot_lens = [runs[ri][3] for ri in grp]
+        gap_lens = [runs[grp[j] + 1][3] for j in range(len(grp) - 1)]
+        med_dot = float(np.median(dot_lens))
+        med_gap = float(np.median(gap_lens))
+        if med_gap < min_dot_gap:
+            continue
+        periodic_duty = med_dot / max(1.0, med_dot + med_gap)
+        total_span = runs[grp[-1]][2] - runs[grp[0]][1]
+        total_duty = sum(dot_lens) / float(max(1, total_span))
+        if periodic_duty >= 0.78 or total_duty >= 0.78:
+            continue
+        in_band_gaps = sum(
+            1 for g in gap_lens
+            if (0.45 * med_gap <= g <= 1.85 * med_gap) or abs(g - med_gap) <= 4.0
+        )
+        if in_band_gaps / float(len(gap_lens)) < 0.70:
+            continue
+        if max(dot_lens) > max(3.0 * min(dot_lens), min(dot_lens) + 5):
+            continue
+
+        # Text-table guard: reject vertical columns of colons (`:`) or decimal points (`.`)
+        flanked_both = 0
+        d_a0, d_a1 = max(0, ts.coord - ts.clear_off - flank_reach), max(0, ts.coord - ts.clear_off)
+        d_b0, d_b1 = min(ts.perp_len, ts.coord + ts.clear_off + 1), min(ts.perp_len, ts.coord + ts.clear_off + flank_reach + 1)
+        for ri in grp:
+            _, dr0, dr1, _ = runs[ri]
+            if ts.orient == "H":
+                fa = ts.bin_u8[d_a0:d_a1, max(0, dr0 - 2):min(ts.w, dr1 + 2)]
+                fb = ts.bin_u8[d_b0:d_b1, max(0, dr0 - 2):min(ts.w, dr1 + 2)]
+            else:
+                fa = ts.bin_u8[max(0, dr0 - 2):min(ts.h, dr1 + 2), d_a0:d_a1]
+                fb = ts.bin_u8[max(0, dr0 - 2):min(ts.h, dr1 + 2), d_b0:d_b1]
+            if fa.size > 0 and fb.size > 0 and np.any(fa > 0) and np.any(fb > 0):
+                flanked_both += 1
+        if flanked_both / float(len(grp)) >= 0.65:
+            continue
+
+        dot_ts = [float(np.max(ts.core_thick[runs[ri][1]:runs[ri][2]])) for ri in grp]
+        loc_t = float(np.median(dot_ts)) if dot_ts else ts.sw
+        _record_track(ts, acc, claimed_runs, "dotted", runs[grp[0]][1], runs[grp[-1]][2], grp, loc_t)
+
+
+def _detect_dashed_chains(
+    ts: _TrackSlice,
+    acc: _DetectionAccum,
+    claimed_runs: Set[int],
+    *,
+    min_dash_gap: int,
+    max_dash_gap: int,
+    max_dash_len: int,
+) -> None:
+    """Detector 3: Short / medium / bold dashed lines (`- - - - -`, `━━ ━━ ━━`)."""
+    runs = ts.runs
+    dash_info: Dict[int, Tuple[float, bool, bool]] = {}
+    dash_run_idxs: List[int] = []
+    for ri, (is_ink, r0, r1, _) in enumerate(runs):
+        if (not is_ink) or (ri in claimed_runs):
+            continue
+        ok, loc_t, l_free, r_free = _dash_run_metrics(ts, r0, r1, max_dash_len)
+        if ok:
+            dash_info[ri] = (loc_t, l_free, r_free)
+            dash_run_idxs.append(ri)
+
+    if len(dash_run_idxs) < 3:
+        return
+
+    dash_groups: List[List[int]] = [[dash_run_idxs[0]]]
+    for ri in dash_run_idxs[1:]:
+        prev_ri = dash_groups[-1][-1]
+        if ri == prev_ri + 2:
+            g_ink, g0, g1, g_len = runs[prev_ri + 1]
+            if (not g_ink) and min_dash_gap <= g_len <= max_dash_gap and _gap_box_is_clean(ts, g0, g1):
+                dash_groups[-1].append(ri)
+                continue
+        elif ri == prev_ri + 4:
+            # Allow chaining collinear shield-can dashes across a single interrupting circle/wire
+            g1_ink, g1a, g1b, g1_len = runs[prev_ri + 1]
+            ob_ink, _, _, ob_len = runs[prev_ri + 2]
+            g2_ink, g2a, g2b, g2_len = runs[prev_ri + 3]
+            if (
+                (not g1_ink)
+                and ob_ink
+                and (not g2_ink)
+                and min_dash_gap <= g1_len <= max_dash_gap
+                and min_dash_gap <= g2_len <= max_dash_gap
+                and 4 <= ob_len <= max(46, int(round(ts.sw * 13.0)))
+                and _gap_box_is_clean(ts, g1a, g1b)
+                and _gap_box_is_clean(ts, g2a, g2b)
+            ):
+                dash_groups[-1].append(ri)
+                continue
+        dash_groups.append([ri])
+
+    for grp in dash_groups:
+        if len(grp) < 3:
+            continue
+        d_lens = [runs[ri][3] for ri in grp]
+        d_ts = [dash_info[ri][0] for ri in grp]
+        g_lens = [runs[grp[j] + 1][3] for j in range(len(grp) - 1) if grp[j + 1] == grp[j] + 2]
+        if not g_lens:
+            g_lens = [runs[grp[j] + 1][3] for j in range(len(grp) - 1)]
+
+        med_d, med_g, med_t = float(np.median(d_lens)), float(np.median(g_lens)), float(np.median(d_ts))
+        periodic_duty = med_d / max(1.0, med_d + med_g)
+        is_uniform_shield = (
+            len(grp) >= 3
+            and med_g >= 5.0
+            and max(d_lens) <= max(1.75 * min(d_lens), min(d_lens) + 14)
+            and all((0.50 * med_g <= gl <= 1.75 * med_g) or abs(gl - med_g) <= 4.0 for gl in g_lens)
+        )
+        if periodic_duty >= (0.85 if is_uniform_shield else 0.78) or periodic_duty < 0.16:
+            continue
+        if max(d_ts) / max(1.0, min(d_ts)) > 2.35:
+            continue
+
+        interior_d = d_lens[1:-1] if len(d_lens) >= 4 else d_lens
+        med_int_d = float(np.median(interior_d))
+        in_band_d = sum(1 for dl in d_lens if (0.42 * med_int_d <= dl <= 2.15 * med_int_d) or abs(dl - med_int_d) <= 6.0)
+        in_band_g = sum(1 for gl in g_lens if (0.42 * med_g <= gl <= 2.15 * med_g) or abs(gl - med_g) <= 6.0)
+        if in_band_d / float(len(d_lens)) < 0.66 or in_band_g / float(len(g_lens)) < 0.66:
+            continue
+        if med_g > max(2.2 * med_d, med_d + 20.0):
+            continue
+
+        free_tips = sum(int(dash_info[ri][1]) + int(dash_info[ri][2]) for ri in grp)
+        if free_tips / float(max(1, 2 * len(grp))) < 0.62:
+            continue
+
+        bar_flanked_gaps = adj_pairs = 0
+        for j in range(len(grp) - 1):
+            if grp[j + 1] != grp[j] + 2:
+                continue
+            adj_pairs += 1
+            if (not dash_info[grp[j]][2]) and (not dash_info[grp[j + 1]][1]):
+                bar_flanked_gaps += 1
+        if bar_flanked_gaps > 0 and adj_pairs > 0 and bar_flanked_gaps >= 0.5 * adj_pairs:
+            continue
+
+        n_clean_dashes = int_sa_only = int_sb_only = 0
+        for g_idx, ri in enumerate(grp):
+            _, dr0, dr1, _ = runs[ri]
+            has_a = bool(np.any(ts.side_a[dr0:dr1]))
+            has_b = bool(np.any(ts.side_b[dr0:dr1]))
+            if (not has_a) and (not has_b):
+                n_clean_dashes += 1
+            elif len(grp) >= 4 and 0 < g_idx < len(grp) - 1:
+                if has_a and not has_b:
+                    int_sa_only += 1
+                elif has_b and not has_a:
+                    int_sb_only += 1
+        if n_clean_dashes < 1:
+            continue
+        if len(grp) >= 4:
+            n_int = len(grp) - 2
+            if int_sa_only == n_int or int_sb_only == n_int:
+                continue
+
+        # Expand by 1 short L-corner arm at each end when clean
+        ext_grp = list(grp)
+        ext_gap_max = max(max_dash_gap, int(round(med_g * 2.0)))
+        ext_len_max = max(int(round(med_d * 1.6)), 24)
+        first_ri = ext_grp[0]
+        if first_ri >= 2 and (first_ri - 2) not in claimed_runs:
+            g_ink, g0, g1, g_len = runs[first_ri - 1]
+            p_ink, p0, p1, p_len = runs[first_ri - 2]
+            if (
+                (not g_ink)
+                and min_dash_gap <= g_len <= ext_gap_max
+                and p_ink
+                and 4 <= p_len <= ext_len_max
+                and (not _run_excluded(ts, p0, p1))
+                and _gap_box_is_clean(ts, g0, g1)
+                and float(np.mean(ts.perp_any[p0:p1])) <= 0.45
+            ):
+                ext_grp.insert(0, first_ri - 2)
+        last_ri = ext_grp[-1]
+        if last_ri + 2 < len(runs) and (last_ri + 2) not in claimed_runs:
+            g_ink, g0, g1, g_len = runs[last_ri + 1]
+            n_ink, n0, n1, n_len = runs[last_ri + 2]
+            if (
+                (not g_ink)
+                and min_dash_gap <= g_len <= ext_gap_max
+                and n_ink
+                and 4 <= n_len <= ext_len_max
+                and (not _run_excluded(ts, n0, n1))
+                and _gap_box_is_clean(ts, g0, g1)
+                and float(np.mean(ts.perp_any[n0:n1])) <= 0.45
+            ):
+                ext_grp.append(last_ri + 2)
+
+        _record_track(ts, acc, claimed_runs, "dashed", runs[ext_grp[0]][1], runs[ext_grp[-1]][2], ext_grp, med_t)
+
+
+def _strip_stipple_from_binary(
+    bin_u8: np.ndarray,
+    cc_labels: np.ndarray,
+    cc_stats: np.ndarray,
+    stipple_ids: Set[int],
+) -> np.ndarray:
+    """Return a copy of `bin_u8` with 2D halftone stipple CCs cleared for clearance checks."""
+    if not stipple_ids:
+        return bin_u8
+    stipple_lut = np.zeros(int(cc_stats.shape[0]), dtype=np.bool_)
+    for sid_st in stipple_ids:
+        if 0 < sid_st < stipple_lut.shape[0]:
+            stipple_lut[sid_st] = True
+    bin_work = bin_u8.copy()
+    bin_work[stipple_lut[cc_labels]] = 0
+    return bin_work
+
+
 def build_dotted_dashed_outline_mask(
     binary: np.ndarray,
     *,
@@ -247,816 +994,64 @@ def build_dotted_dashed_outline_mask(
     Detect ALL periodic collinear non-wire annotation outlines in white-on-black
     `binary` ink and return a binary mask (255 = dotted/dashed outline ink only)
     that STRICTLY preserves crossing perpendicular solid wires and real circuit
-    symbols (resistors, capacitors, inductors, transistors, grounds, solid wires).
-
-    Detects:
-      1. Dotted lines (`· · · · ·`): >= 4 collinear small isolated dots along H/V
-         with quasi-periodic gaps and duty cycle < 0.78.
-      2. Short/medium/bold dashed lines (`- - - - -`, `━━ ━━ ━━`): >= 3 collinear
-         floating dashes (6..130px) along H/V with uniform thickness, free dash
-         endpoints, clean gaps, and periodic duty cycle < 0.78.
-      3. Dash-dot-dash lines (`— · — · —`, `━━ ━ ━━`): alternating long dash +
-         floating short dot/dash + long dash along H/V module/PCB border tracks.
-      4. Generic stroke-width-parameterized dashed-contour collinear/endpoint
-         closure seeded by confirmed H/V dashed tracks.
-
-    When `return_details=True`, returns a `DottedDashedResult` containing `mask`,
-    `border_segments`, `tracks`, and `counts_by_kind`.
+    symbols.
     """
     if binary is None or binary.size == 0:
         empty = np.zeros((0, 0), dtype=np.uint8)
-        if return_details:
-            return DottedDashedResult(mask=empty)
-        return empty
+        return DottedDashedResult(mask=empty) if return_details else empty
 
     bin_u8 = np.where(binary > 0, 255, 0).astype(np.uint8)
     h, w = bin_u8.shape
     mask = np.zeros((h, w), dtype=np.uint8)
-
     if not np.any(bin_u8):
-        if return_details:
-            return DottedDashedResult(mask=mask)
-        return mask
+        return DottedDashedResult(mask=mask) if return_details else mask
 
-    sw = float(stroke_w) if (stroke_w is not None and stroke_w > 0) else estimate_wire_stroke_width(bin_u8)
-    sw = max(1.0, min(6.0, sw))
-
+    sw = max(1.0, min(6.0, float(stroke_w) if (stroke_w is not None and stroke_w > 0) else estimate_wire_stroke_width(bin_u8)))
     excl = (exclude_mask > 0) if (exclude_mask is not None and exclude_mask.shape == (h, w)) else None
     cand_tracks, cc_labels, cc_stats, cc_cents, stipple_ids = _collect_candidate_tracks(
         bin_u8, sw, vg, exclude_mask if excl is not None else None
     )
+    bin_work = _strip_stipple_from_binary(bin_u8, cc_labels, cc_stats, stipple_ids)
 
-    # Build a 2D-stipple-free analysis binary so halftone shading bands right beside bold
-    # module dashed borders (e.g. Toshiba `FRONT END BLOCK` pink stipple) never fool
-    # perpendicular clearance checks, while never adding stipple dots to `mask`.
-    if stipple_ids:
-        stipple_lut = np.zeros(int(cc_stats.shape[0]), dtype=np.bool_)
-        for sid_st in stipple_ids:
-            if 0 < sid_st < stipple_lut.shape[0]:
-                stipple_lut[sid_st] = True
-        bin_work = bin_u8.copy()
-        bin_work[stipple_lut[cc_labels]] = 0
-    else:
-        bin_work = bin_u8
-
-    border_segments: List[VecSegment] = []
-    confirmed_tracks: List[Tuple[str, float, float, float]] = []
-    confirmed_dashed_tracks: List[Tuple[str, float, float, float, float]] = []  # (orient, coord, lo, hi, dash_t)
-    counts_by_kind: Dict[str, int] = {"dotted": 0, "dashed": 0, "dash_dot": 0}
-
+    acc = _DetectionAccum(mask=mask)
     max_dot_dim = max(9, int(round(sw * 2.6)))
-    min_dot_gap = max(3, int(round(sw * 0.9)))
-    max_dot_gap = max(30, int(round(sw * 8.5)))
-    min_dash_gap = max(4, int(round(sw * 0.95)))
-    max_dash_gap = max(45, int(round(sw * 10.5)))
+    min_dot_gap, max_dot_gap = max(3, int(round(sw * 0.9))), max(30, int(round(sw * 8.5)))
+    min_dash_gap, max_dash_gap = max(4, int(round(sw * 0.95))), max(45, int(round(sw * 10.5)))
     max_dash_len = max(130, int(round(sw * 30.0)))
 
     for orient in ("H", "V"):
-        axis_len = w if orient == "H" else h
-        perp_len = h if orient == "H" else w
-
         for coord, est_t in cand_tracks[orient]:
-            dash_t = max(1.5, min(float(max(20, int(round(sw * 4.4)))), est_t))
-            # Core band captures the dash body; clear_off probes just outside the dash on BOTH sides
-            half_t = max(2, int(math.ceil(dash_t * 0.58)))
-            clear_off = max(half_t + 3, int(round(dash_t * 0.85)) + 3)
-            clear_band = 2
-            paint_half = max(half_t + 1, int(math.ceil(dash_t * 0.65)) + 1)
-
-            p_lo = max(0, coord - half_t)
-            p_hi = min(perp_len, coord + half_t + 1)
-            sa_lo = max(0, coord - clear_off - clear_band)
-            sa_hi = max(0, coord - clear_off + 1)
-            sb_lo = min(perp_len, coord + clear_off)
-            sb_hi = min(perp_len, coord + clear_off + clear_band + 1)
-
-            if orient == "H":
-                band_core = bin_work[p_lo:p_hi, :] > 0
-                core_ink = np.any(band_core, axis=0)
-                core_thick = np.sum(band_core, axis=0)
-                side_a = np.any(bin_work[sa_lo:sa_hi, :] > 0, axis=0) if sa_hi > sa_lo else np.zeros(axis_len, dtype=np.bool_)
-                side_b = np.any(bin_work[sb_lo:sb_hi, :] > 0, axis=0) if sb_hi > sb_lo else np.zeros(axis_len, dtype=np.bool_)
-            else:
-                band_core = bin_work[:, p_lo:p_hi] > 0
-                core_ink = np.any(band_core, axis=1)
-                core_thick = np.sum(band_core, axis=1)
-                side_a = np.any(bin_work[:, sa_lo:sa_hi] > 0, axis=1) if sa_hi > sa_lo else np.zeros(axis_len, dtype=np.bool_)
-                side_b = np.any(bin_work[:, sb_lo:sb_hi] > 0, axis=1) if sb_hi > sb_lo else np.zeros(axis_len, dtype=np.bool_)
-
-            # Crossing-wire indicator: perpendicular solid ink extends on BOTH sides of the track
-            # (or deeply on one side as a T-attached wire entering a shield box).
-            perp_both = side_a & side_b
-            perp_any = side_a | side_b
-
-            runs = _rle_bool(core_ink)
-            if len(runs) < 5:
+            ts = _build_track_slice(
+                orient, coord, est_t,
+                bin_u8=bin_u8, bin_work=bin_work, excl=excl,
+                cc_labels=cc_labels, cc_stats=cc_stats, stipple_ids=stipple_ids,
+                sw=sw, w=w, h=h,
+            )
+            if ts is None:
                 continue
-
-            # Track already-claimed run spans on this track so a line isn't double-counted
             claimed_runs: Set[int] = set()
-
-            def _run_excluded(r0: int, r1: int) -> bool:
-                if excl is None or r1 <= r0:
-                    return False
-                mid = (r0 + r1) // 2
-                if orient == "H":
-                    if excl[coord, max(0, min(w - 1, mid))]:
-                        return True
-                    sub_e = excl[p_lo:p_hi, max(0, r0):min(w, r1)]
-                else:
-                    if excl[max(0, min(h - 1, mid)), coord]:
-                        return True
-                    sub_e = excl[max(0, r0):min(h, r1), p_lo:p_hi]
-                if sub_e.size == 0:
-                    return False
-                col_e = np.any(sub_e, axis=0) if orient == "H" else np.any(sub_e, axis=1)
-                if (r1 - r0) <= 12:
-                    return bool(np.any(col_e))
-                return float(np.mean(col_e)) >= 0.25
-
-            def _is_floating_dot_run(r0: int, r1: int) -> bool:
-                """Verify short dot run is strictly floating (no perpendicular bar/wire/letter)."""
-                rlen = r1 - r0
-                if rlen < 1 or rlen > max_dot_dim or _run_excluded(r0, r1):
-                    return False
-                a0 = max(0, r0 - 1)
-                a1 = min(axis_len, r1 + 1)
-                if np.any(perp_any[a0:a1]):
-                    # Allow tiny stray 1px noise only if <= 15% of padded span
-                    if float(np.mean(perp_any[a0:a1])) > 0.15:
-                        return False
-                # Verify the 2D CC at the dot center is actually a compact dot (not a tall pin or letter!)
-                mid = (r0 + r1) // 2
-                if orient == "H":
-                    patch_lbl = cc_labels[p_lo:p_hi, max(0, r0):min(w, r1)]
-                else:
-                    patch_lbl = cc_labels[max(0, r0):min(h, r1), p_lo:p_hi]
-                nz_l = patch_lbl[patch_lbl > 0]
-                if nz_l.size == 0:
-                    return False
-                cid = int(nz_l[0])
-                if cid in stipple_ids:
-                    return False
-                cbw = int(cc_stats[cid, cv2.CC_STAT_WIDTH])
-                cbh = int(cc_stats[cid, cv2.CC_STAT_HEIGHT])
-                c_perp = cbh if orient == "H" else cbw
-                c_para = cbw if orient == "H" else cbh
-                if c_perp > max_dot_dim or c_para > max_dot_dim:
-                    return False
-                return True
-
-            def _dash_run_metrics(r0: int, r1: int) -> Tuple[bool, float, bool, bool]:
-                """
-                Evaluate whether run [r0, r1) is a valid thin floating dash.
-                Returns (is_valid_dash, est_thickness, left_tip_free, right_tip_free).
-                """
-                rlen = r1 - r0
-                if rlen < 6 or rlen > max_dash_len or _run_excluded(r0, r1):
-                    return False, 0.0, False, False
-
-                # Fraction of columns with perpendicular spill outside clear_off
-                spill_frac = float(np.mean(perp_any[r0:r1]))
-                if spill_frac > 0.40:
-                    return False, 0.0, False, False
-
-                # Measure thickness ONLY on clean (non-crossing) columns of the dash
-                clean_mask = ~perp_any[r0:r1]
-                clean_cnt = int(np.sum(clean_mask))
-                if clean_cnt < max(4, int(round(rlen * 0.52))):
-                    return False, 0.0, False, False
-                clean_thicks = core_thick[r0:r1][clean_mask]
-                med_t = float(np.median(clean_thicks))
-                if med_t <= 0.0 or med_t > max(20.0, sw * 4.4):
-                    return False, 0.0, False, False
-
-                # Enforce elongated bar geometry (rejects letters, resistor teeth, thick square pads)
-                min_aspect = 1.40 if rlen < 12 else (1.90 if med_t >= 6.0 else 1.55)
-                if rlen < max(min_aspect * med_t, med_t + 2.0):
-                    return False, 0.0, False, False
-
-                # Check dash ink continuity & low variance of thickness on clean portion
-                if float(np.percentile(clean_thicks, 90)) > max(med_t * 2.2, med_t + 4.0):
-                    return False, 0.0, False, False
-
-                # 2D glyph guard: if this run belongs to a compact isolated CC (like digits '2', '3', '5'
-                # in a vertical voltage table, or tall letters 'F', 'E', 'H', 'C', 'T' in a title banner),
-                # reject if the 2D CC itself is wide/non-elongated or spans past clear_off on BOTH sides!
-                if orient == "H":
-                    patch_l = cc_labels[p_lo:p_hi, r0:r1]
-                else:
-                    patch_l = cc_labels[r0:r1, p_lo:p_hi]
-                nz_l = patch_l[patch_l > 0]
-                if nz_l.size > 0:
-                    cid = int(nz_l[len(nz_l) // 2])
-                    cbx = int(cc_stats[cid, cv2.CC_STAT_LEFT])
-                    cby = int(cc_stats[cid, cv2.CC_STAT_TOP])
-                    cbw = int(cc_stats[cid, cv2.CC_STAT_WIDTH])
-                    cbh = int(cc_stats[cid, cv2.CC_STAT_HEIGHT])
-                    c_para = cbw if orient == "H" else cbh
-                    c_perp = cbh if orient == "H" else cbw
-                    # Only apply to small isolated CCs (not dashes fused to a long crossing wire!)
-                    # Digits ('2','3','5','6','8') have high bbox fill (>=0.48) and compact aspect (<1.60),
-                    # whereas thin L-corner shield dashes have low fill (<0.42).
-                    if max(cbw, cbh) <= max(48, rlen + 12) and c_para <= rlen + 6:
-                        c_area = int(cc_stats[cid, cv2.CC_STAT_AREA])
-                        c_fill = c_area / float(max(1, cbw * cbh))
-                        if (
-                            c_perp > max(med_t * 1.65, med_t + 4.0)
-                            and (c_para / float(max(1, c_perp))) < 1.60
-                            and c_fill >= 0.48
-                        ):
-                            return False, 0.0, False, False
-                    # Tall isolated glyph guard (e.g. 'F', 'E', 'H', 'B' middle bar): a compact
-                    # isolated CC extending past clear_off on BOTH perpendicular sides of `coord`
-                    # is never a floating dash nor an L-corner (which extends on only ONE side).
-                    if max(cbw, cbh) <= max(72, rlen + 24) and c_para <= rlen + 8:
-                        cc_p0 = cby if orient == "H" else cbx
-                        cc_p1 = (cby + cbh) if orient == "H" else (cbx + cbw)
-                        if (
-                            c_perp > max(med_t * 2.5, med_t + 8.0)
-                            and cc_p0 <= coord - clear_off
-                            and cc_p1 >= coord + clear_off
-                        ):
-                            return False, 0.0, False, False
-
-                # Free-tip check at both ends of the dash (protects series capacitor plates & wire tees!)
-                l0, l1 = max(0, r0 - 2), min(axis_len, r0 + 3)
-                e0, e1 = max(0, r1 - 3), min(axis_len, r1 + 2)
-                left_free = not bool(np.any(perp_any[l0:l1]))
-                right_free = not bool(np.any(perp_any[e0:e1]))
-                return True, med_t, left_free, right_free
-
-            def _gap_box_is_clean(g0: int, g1: int) -> bool:
-                """Verify gap between two dashes/dots has no dense symbol body sitting inside it."""
-                if g1 - g0 < 3:
-                    return False
-                ga = g0 + 1
-                gb = g1 - 1
-                if gb <= ga:
-                    return True
-                # Check wider perpendicular corridor [coord - clear_off .. coord + clear_off]
-                y0_g = max(0, coord - clear_off)
-                y1_g = min(perp_len, coord + clear_off + 1)
-                if orient == "H":
-                    patch = bin_work[y0_g:y1_g, ga:gb]
-                else:
-                    patch = bin_work[ga:gb, y0_g:y1_g]
-                if patch.size == 0:
-                    return True
-                # Genuine white gap between dashes has < 18% stray ink (allows distant unrelated label corners)
-                return float(np.mean(patch > 0)) <= 0.18
-
-            def _paint_run_preserving_crossings(r0: int, r1: int, local_half: int) -> None:
-                """
-                Paint dash/dot ink in [r0, r1) into `mask` ONLY on foreground pixels and
-                STRICTLY preserving any perpendicular crossing solid wire corridor!
-                """
-                pa = max(0, coord - local_half)
-                pb = min(perp_len, coord + local_half + 1)
-                cross_pad = max(2, int(round(sw * 0.90)))
-
-                # Identify columns inside [r0, r1) where a perpendicular stroke crosses OR enters solidly
-                # Check extended perpendicular reach (clear_off + 2) to distinguish real crossing wires from noise
-                ext_off = clear_off + 2
-                ea_lo = max(0, coord - ext_off - 2)
-                ea_hi = max(0, coord - clear_off + 1)
-                eb_lo = min(perp_len, coord + clear_off)
-                eb_hi = min(perp_len, coord + ext_off + 3)
-
-                if orient == "H":
-                    ca = np.any(bin_work[ea_lo:ea_hi, r0:r1] > 0, axis=0) if ea_hi > ea_lo else np.zeros(r1 - r0, dtype=np.bool_)
-                    cb = np.any(bin_work[eb_lo:eb_hi, r0:r1] > 0, axis=0) if eb_hi > eb_lo else np.zeros(r1 - r0, dtype=np.bool_)
-                else:
-                    ca = np.any(bin_work[r0:r1, ea_lo:ea_hi] > 0, axis=1) if ea_hi > ea_lo else np.zeros(r1 - r0, dtype=np.bool_)
-                    cb = np.any(bin_work[r0:r1, eb_lo:eb_hi] > 0, axis=1) if eb_hi > eb_lo else np.zeros(r1 - r0, dtype=np.bool_)
-
-                # Protect columns where ink continues on BOTH sides (crossing wire) OR solidly into a T-lead
-                crossing = ca & cb
-                keep_col = np.zeros(r1 - r0, dtype=np.bool_)
-                if np.any(crossing):
-                    for ci in np.flatnonzero(crossing):
-                        k0 = max(0, int(ci) - cross_pad)
-                        k1 = min(r1 - r0, int(ci) + cross_pad + 1)
-                        keep_col[k0:k1] = True
-
-                # Paint safe non-crossing sub-intervals (strictly never painting inside excl!)
-                paint_cols = ~keep_col
-                if not np.any(paint_cols):
-                    return
-                if orient == "H":
-                    sub_bin = bin_u8[pa:pb, r0:r1] > 0
-                    paint_2d = sub_bin & paint_cols[np.newaxis, :]
-                    if excl is not None:
-                        paint_2d &= ~excl[pa:pb, r0:r1]
-                    mask[pa:pb, r0:r1][paint_2d] = 255
-                else:
-                    sub_bin = bin_u8[r0:r1, pa:pb] > 0
-                    paint_2d = sub_bin & paint_cols[:, np.newaxis]
-                    if excl is not None:
-                        paint_2d &= ~excl[r0:r1, pa:pb]
-                    mask[r0:r1, pa:pb][paint_2d] = 255
-
-            def _record_track(kind: str, span_lo: int, span_hi: int, run_indices: Sequence[int], local_t: float) -> None:
-                counts_by_kind[kind] += 1
-                confirmed_tracks.append((orient, float(coord), float(span_lo), float(span_hi)))
-                if kind in ("dashed", "dotted"):
-                    confirmed_dashed_tracks.append((orient, float(coord), float(span_lo), float(span_hi), local_t))
-                if orient == "H":
-                    border_segments.append(
-                        VecSegment(
-                            id=0,
-                            x1=float(span_lo),
-                            y1=float(coord),
-                            x2=float(span_hi),
-                            y2=float(coord),
-                            length=round(float(span_hi - span_lo), 2),
-                            angle_deg=0.0,
-                            width=round(local_t, 2),
-                            orient="H",
-                            role="border",
-                        )
-                    )
-                else:
-                    border_segments.append(
-                        VecSegment(
-                            id=0,
-                            x1=float(coord),
-                            y1=float(span_lo),
-                            x2=float(coord),
-                            y2=float(span_hi),
-                            length=round(float(span_hi - span_lo), 2),
-                            angle_deg=90.0,
-                            width=round(local_t, 2),
-                            orient="V",
-                            role="border",
-                        )
-                    )
-                local_half = max(2, int(math.ceil(local_t * 0.65)) + 1)
-                for ri in run_indices:
-                    claimed_runs.add(ri)
-                    r_ink, r0, r1, _ = runs[ri]
-                    if r_ink:
-                        _paint_run_preserving_crossings(r0, r1, local_half)
-
-            # ------------------------------------------------------------------
-            # Detector 1: Dash-Dot-Dash (`— · — · —` and `━━ ━ ━━`)
-            # ------------------------------------------------------------------
-            motifs: List[Tuple[int, int, int, int, int]] = []  # (dash1_idx, dot_idx, dash2_idx, lo, hi)
-            motif_thicks: Dict[int, Tuple[float, float, float]] = {}  # dot_idx -> (t1, td, t2)
-            max_dd_short = max(28, int(round(max(sw, dash_t * 0.5) * 6.0)))
-            max_dd_gap = max(44, int(round(max(sw, dash_t * 0.5) * 9.0)))
-            for k in range(2, len(runs) - 2):
-                is_ink, d0, d1, d_len = runs[k]
-                if not is_ink or not (2 <= d_len <= max_dd_short):
-                    continue
-                g1_ink, g1_0, g1_1, g1_len = runs[k - 1]
-                g2_ink, g2_0, g2_1, g2_len = runs[k + 1]
-                if g1_ink or g2_ink:
-                    continue
-                if not (3 <= g1_len <= max_dd_gap and 3 <= g2_len <= max_dd_gap):
-                    continue
-                r1_ink, r1_0, r1_1, r1_len = runs[k - 2]
-                r2_ink, r2_0, r2_1, r2_len = runs[k + 2]
-                if not r1_ink or not r2_ink:
-                    continue
-                if r1_len < 18 or r2_len < 18:
-                    continue
-                if d_len > 0.52 * min(r1_len, r2_len):
-                    continue
-                if _run_excluded(r1_0, r1_1) or _run_excluded(d0, d1) or _run_excluded(r2_0, r2_1):
-                    continue
-                # Middle short dot/dash MUST be strictly floating (clear on both perpendicular sides)
-                a0 = max(0, d0 - 1)
-                a1 = min(axis_len, d1 + 1)
-                if float(np.mean(perp_any[a0:a1])) > 0.18:
-                    continue
-                # Flanking long dashes must not be giant solid symbol blocks
-                if float(np.mean(perp_any[r1_0:r1_1])) > 0.42 or float(np.mean(perp_any[r2_0:r2_1])) > 0.42:
-                    continue
-                if not (_gap_box_is_clean(g1_0, g1_1) and _gap_box_is_clean(g2_0, g2_1)):
-                    continue
-                # Measure clean stroke thicknesses and reject noise speckles / mismatched widths
-                c1_m = ~perp_any[r1_0:r1_1]
-                cd_m = ~perp_any[d0:d1]
-                c2_m = ~perp_any[r2_0:r2_1]
-                if not (np.any(c1_m) and np.any(cd_m) and np.any(c2_m)):
-                    continue
-                t1 = float(np.median(core_thick[r1_0:r1_1][c1_m]))
-                td = float(np.median(core_thick[d0:d1][cd_m]))
-                t2 = float(np.median(core_thick[r2_0:r2_1][c2_m]))
-                if td < max(1.5, 0.58 * min(t1, t2)):
-                    continue
-                if max(t1, t2) > max(1.85 * min(t1, t2), min(t1, t2) + 4.0):
-                    continue
-                # 2D CC guard on the middle dot/short-dash: a real dash-dot dot is a floating
-                # compact bar/dot, NEVER a curved transistor circle arc or large symbol body!
-                patch_d = cc_labels[p_lo:p_hi, d0:d1] if orient == "H" else cc_labels[d0:d1, p_lo:p_hi]
-                nz_d = patch_d[patch_d > 0]
-                if nz_d.size == 0:
-                    continue
-                cid_d = int(nz_d[len(nz_d) // 2])
-                if cid_d in stipple_ids:
-                    continue
-                cbw_d = int(cc_stats[cid_d, cv2.CC_STAT_WIDTH])
-                cbh_d = int(cc_stats[cid_d, cv2.CC_STAT_HEIGHT])
-                c_perp_d = cbh_d if orient == "H" else cbw_d
-                c_para_d = cbw_d if orient == "H" else cbh_d
-                if c_perp_d > max(td * 2.2, td + 6.0) or c_para_d > d_len + 8:
-                    continue
-                motifs.append((k - 2, k, k + 2, r1_0, r2_1))
-                motif_thicks[k] = (t1, td, t2)
-
-            if motifs:
-                dd_chains: List[List[Tuple[int, int, int, int, int]]] = [[motifs[0]]]
-                for mf in motifs[1:]:
-                    if mf[3] <= dd_chains[-1][-1][4] + 320:
-                        dd_chains[-1].append(mf)
-                    else:
-                        dd_chains.append([mf])
-
-                for ch in dd_chains:
-                    n_m = len(ch)
-                    c_lo = ch[0][3]
-                    c_hi = ch[-1][4]
-                    near_edge = (c_lo <= 90) or (c_hi >= axis_len - 90)
-                    if n_m < 2:
-                        if not near_edge:
-                            continue
-                        r1_i, d_i, r2_i = ch[0][0], ch[0][1], ch[0][2]
-                        _, r1_0, r1_1, r1_l = runs[r1_i]
-                        _, d_0, d_1, d_l = runs[d_i]
-                        _, r2_0, r2_1, r2_l = runs[r2_i]
-                        if min(r1_l, r2_l) < 32:
-                            continue
-                        if d_l < max(4, int(round(sw * 1.2))):
-                            continue
-                        t1_m, td_m, t2_m = motif_thicks[d_i]
-                        # Strict stroke-width uniformity across dash-dot-dash
-                        if min(t1_m, td_m, t2_m) < 0.72 * max(t1_m, td_m, t2_m):
-                            continue
-                        # Both flanking dashes must be clean straight strokes (never a curved circle arc!)
-                        p1_any = float(np.mean(perp_any[r1_0:r1_1]))
-                        p2_any = float(np.mean(perp_any[r2_0:r2_1]))
-                        if p1_any > 0.25 or p2_any > 0.25:
-                            continue
-                        sa1, sb1 = float(np.mean(side_a[r1_0:r1_1])), float(np.mean(side_b[r1_0:r1_1]))
-                        sa2, sb2 = float(np.mean(side_a[r2_0:r2_1])), float(np.mean(side_b[r2_0:r2_1]))
-                        if (
-                            (sa1 > 0.20 and sb1 < 0.05)
-                            or (sb1 > 0.20 and sa1 < 0.05)
-                            or (sa2 > 0.20 and sb2 < 0.05)
-                            or (sb2 > 0.20 and sa2 < 0.05)
-                        ):
-                            continue
-                        ct1 = core_thick[r1_0:r1_1][~perp_any[r1_0:r1_1]]
-                        ct2 = core_thick[r2_0:r2_1][~perp_any[r2_0:r2_1]]
-                        if (
-                            float(np.percentile(ct1, 90)) > max(t1_m * 1.65, t1_m + 3.0)
-                            or float(np.percentile(ct2, 90)) > max(t2_m * 1.65, t2_m + 3.0)
-                        ):
-                            continue
-                        # Allow single edge-clipped motif ONLY for bold board dividers
-                        # OR strictly symmetric thin dash-dot-dash (dot <= 14px, clean straight flanks).
-                        is_bold_divider = min(t1_m, t2_m) >= max(sw * 1.30, sw + 1.2)
-                        g1_l = runs[d_i - 1][3]
-                        g2_l = runs[d_i + 1][3]
-                        is_crisp_edge_dd = (
-                            d_l <= 14
-                            and p1_any <= 0.12
-                            and p2_any <= 0.12
-                            and min(r1_l, r2_l) >= 48
-                            and abs(g1_l - g2_l) <= max(6, int(round(0.45 * max(g1_l, g2_l))))
-                        )
-                        if not (is_bold_divider or is_crisp_edge_dd):
-                            continue
-
-                    # Expand chain ends by adjacent dashes/dots separated by standard dash-dot gap
-                    r_lo = ch[0][0]
-                    r_hi = ch[-1][2]
-                    max_ext_gap = max(44, int(round(max(sw, dash_t * 0.5) * 9.0)))
-                    max_dd_ext_len = max(420, max_dash_len)
-                    while r_lo >= 2:
-                        g_ink, g0, g1, g_len = runs[r_lo - 1]
-                        p_ink, p0, p1, p_len = runs[r_lo - 2]
-                        if (
-                            (not g_ink)
-                            and 3 <= g_len <= max_ext_gap
-                            and p_ink
-                            and (2 <= p_len <= max_dd_ext_len)
-                            and (not _run_excluded(p0, p1))
-                        ):
-                            if float(np.mean(perp_any[p0:p1])) > (0.20 if p_len <= max_dd_short else 0.42):
-                                break
-                            r_lo -= 2
-                        else:
-                            break
-                    while r_hi + 2 < len(runs):
-                        g_ink, g0, g1, g_len = runs[r_hi + 1]
-                        n_ink, n0, n1, n_len = runs[r_hi + 2]
-                        if (
-                            (not g_ink)
-                            and 3 <= g_len <= max_ext_gap
-                            and n_ink
-                            and (2 <= n_len <= max_dd_ext_len)
-                            and (not _run_excluded(n0, n1))
-                        ):
-                            if float(np.mean(perp_any[n0:n1])) > (0.20 if n_len <= max_dd_short else 0.42):
-                                break
-                            r_hi += 2
-                        else:
-                            break
-
-                    ink_ris = [ri for ri in range(r_lo, r_hi + 1) if runs[ri][0] and (not _run_excluded(runs[ri][1], runs[ri][2]))]
-                    if len(ink_ris) >= 3:
-                        # Measure actual dash thickness on clean portions
-                        clean_ts = [
-                            float(np.median(core_thick[runs[ri][1]:runs[ri][2]][~perp_any[runs[ri][1]:runs[ri][2]]]))
-                            for ri in ink_ris
-                            if np.any(~perp_any[runs[ri][1]:runs[ri][2]])
-                        ]
-                        loc_t = float(np.median(clean_ts)) if clean_ts else dash_t
-                        _record_track("dash_dot", runs[r_lo][1], runs[r_hi][2], ink_ris, loc_t)
-
-            # ------------------------------------------------------------------
-            # Detector 2: Pure Dotted Lines (`· · · · ·`)
-            # ------------------------------------------------------------------
-            dot_run_idxs = [
-                ri
-                for ri, (is_ink, r0, r1, _) in enumerate(runs)
-                if is_ink and ri not in claimed_runs and _is_floating_dot_run(r0, r1)
-            ]
-            if len(dot_run_idxs) >= 4:
-                # Group consecutive dot runs separated by quasi-periodic gaps (no non-dot ink in between)
-                dot_groups: List[List[int]] = [[dot_run_idxs[0]]]
-                for ri in dot_run_idxs[1:]:
-                    prev_ri = dot_groups[-1][-1]
-                    if ri == prev_ri + 2:
-                        g_ink, g0, g1, g_len = runs[prev_ri + 1]
-                        if (not g_ink) and min_dot_gap <= g_len <= max_dot_gap and _gap_box_is_clean(g0, g1):
-                            dot_groups[-1].append(ri)
-                            continue
-                    dot_groups.append([ri])
-
-                for grp in dot_groups:
-                    if len(grp) < 4:
-                        continue
-                    dot_lens = [runs[ri][3] for ri in grp]
-                    gap_lens = [runs[grp[j] + 1][3] for j in range(len(grp) - 1)]
-                    med_dot = float(np.median(dot_lens))
-                    med_gap = float(np.median(gap_lens))
-                    if med_gap < min_dot_gap:
-                        continue
-                    # Duty cycle strictly < 0.78
-                    periodic_duty = med_dot / max(1.0, med_dot + med_gap)
-                    total_span = runs[grp[-1]][2] - runs[grp[0]][1]
-                    total_duty = sum(dot_lens) / float(max(1, total_span))
-                    if periodic_duty >= 0.78 or total_duty >= 0.78:
-                        continue
-                    # Quasi-periodic spacing consistency & uniform dot size
-                    in_band_gaps = sum(
-                        1 for g in gap_lens
-                        if (0.45 * med_gap <= g <= 1.85 * med_gap) or abs(g - med_gap) <= 4.0
-                    )
-                    if in_band_gaps / float(len(gap_lens)) < 0.70:
-                        continue
-                    if max(dot_lens) > max(3.0 * min(dot_lens), min(dot_lens) + 5):
-                        continue
-                    # Text-table guard: reject vertical columns of colons (`:`) or decimal points (`.`)
-                    # flanked closely on BOTH perpendicular sides by digits/letters!
-                    flank_reach = min(24, max(12, int(round(sw * 4.5))))
-                    flanked_both = 0
-                    for ri in grp:
-                        _, dr0, dr1, _ = runs[ri]
-                        d_a0 = max(0, coord - clear_off - flank_reach)
-                        d_a1 = max(0, coord - clear_off)
-                        d_b0 = min(perp_len, coord + clear_off + 1)
-                        d_b1 = min(perp_len, coord + clear_off + flank_reach + 1)
-                        if orient == "H":
-                            fa = bin_u8[d_a0:d_a1, max(0, dr0 - 2):min(w, dr1 + 2)]
-                            fb = bin_u8[d_b0:d_b1, max(0, dr0 - 2):min(w, dr1 + 2)]
-                        else:
-                            fa = bin_u8[max(0, dr0 - 2):min(h, dr1 + 2), d_a0:d_a1]
-                            fb = bin_u8[max(0, dr0 - 2):min(h, dr1 + 2), d_b0:d_b1]
-                        if fa.size > 0 and fb.size > 0 and np.any(fa > 0) and np.any(fb > 0):
-                            flanked_both += 1
-                    if flanked_both / float(len(grp)) >= 0.65:
-                        continue
-                    # Estimate thickness on dots
-                    dot_ts = [float(np.max(core_thick[runs[ri][1]:runs[ri][2]])) for ri in grp]
-                    loc_t = float(np.median(dot_ts)) if dot_ts else sw
-                    _record_track("dotted", runs[grp[0]][1], runs[grp[-1]][2], grp, loc_t)
-
-            # ------------------------------------------------------------------
-            # Detector 3: Short / Medium / Bold Dashed Lines (`- - - - -`, `━━ ━━ ━━`)
-            # ------------------------------------------------------------------
-            dash_info: Dict[int, Tuple[float, bool, bool]] = {}
-            dash_run_idxs: List[int] = []
-            for ri, (is_ink, r0, r1, _) in enumerate(runs):
-                if (not is_ink) or (ri in claimed_runs):
-                    continue
-                ok, loc_t, l_free, r_free = _dash_run_metrics(r0, r1)
-                if ok:
-                    dash_info[ri] = (loc_t, l_free, r_free)
-                    dash_run_idxs.append(ri)
-
-            if len(dash_run_idxs) >= 3:
-                dash_groups: List[List[int]] = [[dash_run_idxs[0]]]
-                for ri in dash_run_idxs[1:]:
-                    prev_ri = dash_groups[-1][-1]
-                    if ri == prev_ri + 2:
-                        g_ink, g0, g1, g_len = runs[prev_ri + 1]
-                        if (not g_ink) and min_dash_gap <= g_len <= max_dash_gap and _gap_box_is_clean(g0, g1):
-                            dash_groups[-1].append(ri)
-                            continue
-                    elif ri == prev_ri + 4:
-                        # Allow chaining collinear shield-can dashes across a single interrupting
-                        # hollow terminal circle / crossing wire (e.g. Pioneer SX-626 T5 shield wall!)
-                        # WITHOUT adding the interrupting circle itself to `grp`!
-                        g1_ink, g1a, g1b, g1_len = runs[prev_ri + 1]
-                        ob_ink, ob_a, ob_b, ob_len = runs[prev_ri + 2]
-                        g2_ink, g2a, g2b, g2_len = runs[prev_ri + 3]
-                        if (
-                            (not g1_ink)
-                            and ob_ink
-                            and (not g2_ink)
-                            and min_dash_gap <= g1_len <= max_dash_gap
-                            and min_dash_gap <= g2_len <= max_dash_gap
-                            and 4 <= ob_len <= max(46, int(round(sw * 13.0)))
-                            and _gap_box_is_clean(g1a, g1b)
-                            and _gap_box_is_clean(g2a, g2b)
-                        ):
-                            dash_groups[-1].append(ri)
-                            continue
-                    dash_groups.append([ri])
-
-                for grp in dash_groups:
-                    if len(grp) < 3:
-                        continue
-                    d_lens = [runs[ri][3] for ri in grp]
-                    d_ts = [dash_info[ri][0] for ri in grp]
-                    # Only include true adjacent dash-to-dash gaps (skip obstacle-bridged hops)
-                    g_lens = [
-                        runs[grp[j] + 1][3]
-                        for j in range(len(grp) - 1)
-                        if grp[j + 1] == grp[j] + 2
-                    ]
-                    if not g_lens:
-                        # All hops crossed terminal circles: use flanking clean gaps adjacent to dashes
-                        g_lens = [runs[grp[j] + 1][3] for j in range(len(grp) - 1)]
-
-                    med_d = float(np.median(d_lens))
-                    med_g = float(np.median(g_lens))
-                    med_t = float(np.median(d_ts))
-
-                    # 1. Strict periodic duty cycle guard (< 0.78 normally; up to < 0.85 ONLY for
-                    #    strictly uniform periodic IF-transformer shield-can dashes with >= 3 clean
-                    #    dashes & consistent gaps >= 5px, e.g. Pioneer SX-626 T5 30px-dash / 8px-gap!)
-                    periodic_duty = med_d / max(1.0, med_d + med_g)
-                    is_uniform_shield = (
-                        len(grp) >= 3
-                        and med_g >= 5.0
-                        and max(d_lens) <= max(1.75 * min(d_lens), min(d_lens) + 14)
-                        and all((0.50 * med_g <= gl <= 1.75 * med_g) or abs(gl - med_g) <= 4.0 for gl in g_lens)
-                    )
-                    max_duty = 0.85 if is_uniform_shield else 0.78
-                    if periodic_duty >= max_duty or periodic_duty < 0.16:
-                        continue
-
-                    # 2. Uniform stroke thickness across the dashed run
-                    if max(d_ts) / max(1.0, min(d_ts)) > 2.35:
-                        continue
-
-                    # 3. Dash length & gap periodicity checks
-                    # Allow first/last dashes to be slightly shorter (corners/tile-edge clips)
-                    interior_d = d_lens[1:-1] if len(d_lens) >= 4 else d_lens
-                    med_int_d = float(np.median(interior_d))
-                    in_band_d = sum(
-                        1 for dl in d_lens
-                        if (0.42 * med_int_d <= dl <= 2.15 * med_int_d) or abs(dl - med_int_d) <= 6.0
-                    )
-                    if in_band_d / float(len(d_lens)) < 0.66:
-                        continue
-
-                    in_band_g = sum(
-                        1 for gl in g_lens
-                        if (0.42 * med_g <= gl <= 2.15 * med_g) or abs(gl - med_g) <= 6.0
-                    )
-                    if in_band_g / float(len(g_lens)) < 0.66:
-                        continue
-                    if med_g > max(2.2 * med_d, med_d + 20.0):
-                        continue
-
-                    # 4. Free-endpoint invariant (100% rejects series capacitor plates & wire T-stubs!)
-                    # Interior dashes on a real dashed line have free tips; corner dashes have >=1 free tip
-                    free_tips = 0
-                    total_tips = 2 * len(grp)
-                    for ri in grp:
-                        _, lf, rf = dash_info[ri]
-                        if lf:
-                            free_tips += 1
-                        if rf:
-                            free_tips += 1
-                    if free_tips / float(max(1, total_tips)) < 0.62:
-                        continue
-
-                    # Also check gap-boundary perpendicular bars: for series capacitors, BOTH sides
-                    # of every gap have perpendicular bars! Reject if >= 50% of gaps are flanked by bars.
-                    bar_flanked_gaps = 0
-                    adj_pairs = 0
-                    for j in range(len(grp) - 1):
-                        if grp[j + 1] != grp[j] + 2:
-                            continue
-                        adj_pairs += 1
-                        _, _, prev_rf = dash_info[grp[j]]
-                        _, next_lf, _ = dash_info[grp[j + 1]]
-                        if (not prev_rf) and (not next_lf):
-                            bar_flanked_gaps += 1
-                    if bar_flanked_gaps > 0 and adj_pairs > 0 and bar_flanked_gaps >= 0.5 * adj_pairs:
-                        continue
-
-                    # 5. Clean-floating-dash & comb/GND-bar rejection invariant:
-                    #    A genuine dashed outline MUST contain at least one strictly floating dash
-                    #    with zero perpendicular ink on either side (`side_a == 0` and `side_b == 0`).
-                    #    Rows of aligned GND bars, VFD electrode ticks, parallel capacitor plates,
-                    #    and letter tops (`CCT-IF-`) attach perpendicular stems on every single dash
-                    #    (`n_clean == 0`), or attach one-sided stems on every interior dash.
-                    n_clean_dashes = 0
-                    int_sa_only = 0
-                    int_sb_only = 0
-                    for g_idx, ri in enumerate(grp):
-                        _, dr0, dr1, _ = runs[ri]
-                        has_a = bool(np.any(side_a[dr0:dr1]))
-                        has_b = bool(np.any(side_b[dr0:dr1]))
-                        if (not has_a) and (not has_b):
-                            n_clean_dashes += 1
-                        elif len(grp) >= 4 and 0 < g_idx < len(grp) - 1:
-                            if has_a and (not has_b):
-                                int_sa_only += 1
-                            elif has_b and (not has_a):
-                                int_sb_only += 1
-                    if n_clean_dashes < 1:
-                        continue
-                    if len(grp) >= 4:
-                        n_int = len(grp) - 2
-                        if int_sa_only == n_int or int_sb_only == n_int:
-                            continue
-
-                    # Expand by 1 corner dash at each end if it's a valid short L-corner arm
-                    ext_grp = list(grp)
-                    first_ri = ext_grp[0]
-                    if first_ri >= 2 and (first_ri - 2) not in claimed_runs:
-                        g_ink, g0, g1, g_len = runs[first_ri - 1]
-                        p_ink, p0, p1, p_len = runs[first_ri - 2]
-                        if (
-                            (not g_ink)
-                            and min_dash_gap <= g_len <= max(max_dash_gap, int(round(med_g * 2.0)))
-                            and p_ink
-                            and 4 <= p_len <= max(int(round(med_d * 1.6)), 24)
-                            and (not _run_excluded(p0, p1))
-                            and _gap_box_is_clean(g0, g1)
-                            and float(np.mean(perp_any[p0:p1])) <= 0.45
-                        ):
-                            ext_grp.insert(0, first_ri - 2)
-                    last_ri = ext_grp[-1]
-                    if last_ri + 2 < len(runs) and (last_ri + 2) not in claimed_runs:
-                        g_ink, g0, g1, g_len = runs[last_ri + 1]
-                        n_ink, n0, n1, n_len = runs[last_ri + 2]
-                        if (
-                            (not g_ink)
-                            and min_dash_gap <= g_len <= max(max_dash_gap, int(round(med_g * 2.0)))
-                            and n_ink
-                            and 4 <= n_len <= max(int(round(med_d * 1.6)), 24)
-                            and (not _run_excluded(n0, n1))
-                            and _gap_box_is_clean(g0, g1)
-                            and float(np.mean(perp_any[n0:n1])) <= 0.45
-                        ):
-                            ext_grp.append(last_ri + 2)
-
-                    _record_track("dashed", runs[ext_grp[0]][1], runs[ext_grp[-1]][2], ext_grp, med_t)
+            _detect_dash_dot_chains(ts, acc, claimed_runs, max_dash_len=max_dash_len)
+            _detect_dotted_chains(
+                ts, acc, claimed_runs, max_dot_dim=max_dot_dim, min_dot_gap=min_dot_gap, max_dot_gap=max_dot_gap
+            )
+            _detect_dashed_chains(
+                ts, acc, claimed_runs, min_dash_gap=min_dash_gap, max_dash_gap=max_dash_gap, max_dash_len=max_dash_len
+            )
 
     _close_confirmed_dashed_contours(
-        mask,
-        confirmed_dashed_tracks,
-        cc_labels,
-        cc_stats,
-        cc_cents,
-        stipple_ids,
-        sw,
-        exclude_mask,
+        acc.mask, acc.confirmed_dashed_tracks, cc_labels, cc_stats, cc_cents, stipple_ids, sw, exclude_mask
     )
-
-    # Assign clean sequential IDs to border_segments
-    for idx, bs in enumerate(border_segments):
+    for idx, bs in enumerate(acc.border_segments):
         bs.id = idx
 
     if return_details:
         return DottedDashedResult(
-            mask=mask,
-            border_segments=border_segments,
-            tracks=confirmed_tracks,
-            counts_by_kind=counts_by_kind,
+            mask=acc.mask,
+            border_segments=acc.border_segments,
+            tracks=acc.confirmed_tracks,
+            counts_by_kind=acc.counts_by_kind,
         )
-    return mask
+    return acc.mask
 
 
 def _close_confirmed_dashed_contours(

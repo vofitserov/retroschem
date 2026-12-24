@@ -42,7 +42,7 @@ from pathlib import Path
 import shutil
 import sys
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 
@@ -50,12 +50,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 MAIN_CHECKOUT = Path("/Users/vofitserov/CircutConverter")
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
-
-import onnx
-import torch
-import torch.nn as nn
-from ultralytics import YOLO
-from ultralytics.nn.tasks import PoseModel
 
 from backend.vision_model.schema import (
     CAP_PLUS_CLASS_ID,
@@ -68,7 +62,7 @@ from backend.vision_model.schema import (
     NUM_KEYPOINTS,
     TRANSFORMER_CLASS_ID,
 )
-from training.train_yolo_pose import (
+from training.pipeline.onnx_utils import (
     compress_onnx_weights_fp16,
     extract_metrics,
     select_device,
@@ -97,7 +91,9 @@ DEFAULT_V65_PT = _resolve_ckpt("training/runs/symbol_pose/yolov11n_circuit_v6_5_
 DEFAULT_V7_PT = _resolve_ckpt("training/runs/symbol_pose/yolov11n_circuit_v7_iter1b/weights/best.pt")
 
 
-def _add_frozen_bn_lock(model: YOLO, freeze_n: int) -> None:
+def _add_frozen_bn_lock(model: Any, freeze_n: int) -> None:
+    import torch.nn as nn
+
     frozen_prefixes = tuple(f"model.{i}." for i in range(int(freeze_n)))
 
     def _lock(trainer: Any) -> None:
@@ -119,6 +115,9 @@ def build_warmstart_v8_26cls(
     seed: int = 808,
     new_cls_bias_offset: float = -0.35,
 ) -> Dict[str, Any]:
+    import torch
+    from ultralytics.nn.tasks import PoseModel
+
     if not v64_pt.is_file():
         raise FileNotFoundError(f"v6.4 anchor weights not found: {v64_pt}")
 
@@ -237,6 +236,9 @@ def export_candidate_onnx_v8(
     precision: str = "fp16_weights",
     sample_image: Optional[Path] = None,
 ) -> Dict[str, Any]:
+    import onnx
+    from ultralytics import YOLO
+
     if onnx_out.resolve() == PRODUCTION_WEIGHTS_PATH.resolve():
         raise RuntimeError("Refusing to overwrite production ONNX directly! Export to staging candidates.")
 
@@ -304,6 +306,8 @@ def build_channel_aware_soup_v8(
     sample_image: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Optional channel-aware soup blending v8 toward v6.4 while keeping 20..25 (varres..crystal) 100% pure v8."""
+    import torch
+
     ck64 = torch.load(str(v64_pt), map_location="cpu", weights_only=False)
     ck8 = torch.load(str(v8_pt), map_location="cpu", weights_only=False)
     sd64 = (ck64.get("ema") or ck64["model"]).float().state_dict()
@@ -368,6 +372,8 @@ def build_same_basin_v8_soup(
     sample_image: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """Build a same-basin WiSE-FT soup across v8 checkpoints with independent `cv2` box-head weights."""
+    import torch
+
     if not (len(ckpts) == len(weights) == len(cv2_weights) and len(ckpts) >= 2):
         raise ValueError("ckpts, weights, and cv2_weights must share the same length >= 2")
     loaded = [torch.load(str(p), map_location="cpu", weights_only=False) for p in ckpts]
@@ -486,6 +492,8 @@ def main() -> None:
 
     if not args.data.is_file():
         raise FileNotFoundError(f"Dataset YAML not found: {args.data}")
+
+    from ultralytics import YOLO
 
     device = select_device(args.device)
     run_dir = (args.project / args.name).resolve()

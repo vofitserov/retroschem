@@ -332,21 +332,10 @@ def load_golden_exclusions(manifest_path: Optional[Path] = None) -> Dict[str, An
       - `exclusion_rects_by_schematic`: `{schematic_path: [(x, y, w, h), ...]}`
       - `excluded_image_sha256s`: set of excluded image SHA-256 hex strings
     """
-    data = load_golden_manifest(manifest_path)
-    excl = data.get("exclusions", {})
-    by_brand: Dict[str, List[Tuple[int, int, int, int]]] = {}
-    for b, items in (excl.get("exclusion_rects_by_brand") or {}).items():
-        by_brand[b] = [tuple(int(v) for v in it["pixel_bbox"]) for it in items]
-    by_schem: Dict[str, List[Tuple[int, int, int, int]]] = {}
-    for s, items in (excl.get("exclusion_rects_by_schematic") or {}).items():
-        by_schem[s] = [tuple(int(v) for v in it["pixel_bbox"]) for it in items]
-    return {
-        "all_excluded_tile_ids": set(excl.get("all_excluded_tile_ids") or []),
-        "exclusion_rects_by_brand": by_brand,
-        "exclusion_rects_by_schematic": by_schem,
-        "excluded_image_sha256s": set((excl.get("excluded_image_sha256s") or {}).keys()),
-        "parent_schematics": data.get("parent_schematics") or {},
-    }
+    from .exclusions import load_golden_exclusions as _load_golden_exclusions
+
+    p = Path(manifest_path) if manifest_path is not None else DEFAULT_GOLDEN_MANIFEST_PATH
+    return _load_golden_exclusions(p)
 
 
 @contextlib.contextmanager

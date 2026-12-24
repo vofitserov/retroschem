@@ -7,15 +7,16 @@ Usage:
 """
 from __future__ import annotations
 
-import importlib
 import json
 import sys
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Tuple
 
-REPO = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO))
+_REPO = Path(__file__).resolve().parents[1]
+if str(_REPO) not in sys.path:
+    sys.path.insert(0, str(_REPO))
+
+from tools._common import REPO, patched
 
 CHECK_MANIFEST = REPO / "training/benchmarks/regression/manifest.json"
 KEYS = (
@@ -41,22 +42,6 @@ ABLATIONS: Dict[str, List[Tuple[str, str, Callable]]] = {
     "diag_bridge_diodes": [("backend.vision_model.fusion", "detect_diagonal_bridge_diodes", _empty)],
     "refdes_rescue": [("backend.ocr.subscript_refdes", "rescue_missing_component_refdes", _empty)],
 }
-
-
-@contextmanager
-def patched(spec: List[Tuple[str, str, Callable]]):
-    saved = []
-    for mod_name, attr, repl in spec:
-        mod = importlib.import_module(mod_name)
-        if not hasattr(mod, attr):
-            raise AttributeError(f"{mod_name}.{attr} not found")
-        saved.append((mod, attr, getattr(mod, attr)))
-        setattr(mod, attr, repl)
-    try:
-        yield
-    finally:
-        for mod, attr, orig in reversed(saved):
-            setattr(mod, attr, orig)
 
 
 def score(spec) -> Dict[str, Any]:

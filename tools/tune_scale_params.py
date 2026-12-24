@@ -37,7 +37,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import random
 import statistics
 import sys
@@ -46,8 +45,11 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
-REPO = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO))
+_REPO = Path(__file__).resolve().parents[1]
+if str(_REPO) not in sys.path:
+    sys.path.insert(0, str(_REPO))
+
+from tools._common import REPO, _ensure_data
 
 GOLDEN_MANIFEST = REPO / "training/benchmarks/golden/manifest.json"
 CHECK_MANIFEST = REPO / "training/benchmarks/regression/manifest.json"
@@ -69,17 +71,6 @@ STAGE_B_KNOBS = (
     "trace_step_out_bjt_floor", "trace_step_out_floor", "ic_perp_pad_cap", "ic_pin_dedupe_r",
     "ports_min_r_interior", "ports_min_r_edge",
 )
-
-
-def _ensure_data() -> None:
-    root = os.environ.get("RETROSCHEM_DATA_ROOT")
-    if not root:
-        return
-    for rel in ("training/sources/tiles/images", "training/multi_brand_tiles/images"):
-        dst, src = REPO / rel, Path(root) / rel
-        if not dst.exists() and src.exists():
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            dst.symlink_to(src, target_is_directory=True)
 
 
 def _sha256(p: Path) -> str:

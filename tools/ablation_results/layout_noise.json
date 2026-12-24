@@ -1,1 +1,0 @@
-{"runs": [57.85, 58.05], "mean": {"mean_overall_score": 57.95, "mean_component_score": 67.375, "mean_ic_pin_score": 67.955, "mean_routing_score": 52.125, "mean_labeling_score": 60.275, "total_errors": 390.5}, "tolerance": 2.0, "ic_pin_tolerance": 4.0}

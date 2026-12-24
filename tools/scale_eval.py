@@ -10,15 +10,17 @@ Writes tools/ablation_results/scale_eval/LABEL.json and prints a one-line summar
 from __future__ import annotations
 
 import json
-import os
 import sys
 import time
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any, Dict
 
-REPO = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO))
+_REPO = Path(__file__).resolve().parents[1]
+if str(_REPO) not in sys.path:
+    sys.path.insert(0, str(_REPO))
+
+from tools._common import REPO, _ensure_data
 
 SETS = {
     "golden": REPO / "training/benchmarks/golden/manifest.json",
@@ -77,13 +79,7 @@ def main() -> int:
     for a in sys.argv[1:]:
         if a.startswith("--sets="):
             sets = a.split("=", 1)[1].split(",")
-    root = os.environ.get("RETROSCHEM_DATA_ROOT")
-    if root:
-        for rel in ("training/sources/tiles/images", "training/multi_brand_tiles/images"):
-            dst, src = REPO / rel, Path(root) / rel
-            if not dst.exists() and src.exists():
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                dst.symlink_to(src, target_is_directory=True)
+    _ensure_data()
     with ProcessPoolExecutor(max_workers=len(sets)) as ex:
         futs = {s: ex.submit(_run_set, s, params) for s in sets}
         out = {s: f.result() for s, f in futs.items()}

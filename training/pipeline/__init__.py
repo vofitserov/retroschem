@@ -30,6 +30,7 @@ from .config import (
     load_all_exclusions,
     resolve_data_path,
 )
+from .exclusions import load_exclusions
 
 __all__ = [
     "BRAND_ORDER",
@@ -44,5 +45,6 @@ __all__ = [
     "WEIGHTS_DIR",
     "infer_brand_and_model",
     "load_all_exclusions",
+    "load_exclusions",
     "resolve_data_path",
 ]

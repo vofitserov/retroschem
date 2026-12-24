@@ -57,8 +57,8 @@ All scripts that generate, label, verify, or assemble training data live under `
 | [training/datagen/labeling/build_check_set.py](datagen/labeling/build_check_set.py) | 2. Bench GT | Builds 3-way adjudicated GT for held-out `training/benchmarks/regression/` | Active |
 | [training/datagen/synth/synth_circuits.py](datagen/synth/synth_circuits.py) | 3a. Synth | Procedural 26-class circuit scenes, coil specialists & pixel-exact wire-field masks (library + standalone CLI) | Active library / standalone CLI |
 | [training/datagen/synth/outline_teacher.py](datagen/synth/outline_teacher.py) | 3a. Teacher | Offline 1D heuristic dotted/dashed/dash-dot outline teacher for 6-ch wire-field distillation | Active library |
-| [training/datagen/synth/text_det_synth.py](datagen/synth/text_det_synth.py) | 3a. Synth | Shared 5-class text-detection synth/crop helpers (+ legacy v1 builder CLI → `dataset_text/`) | Shared library / legacy CLI |
-| [training/datagen/synth/ocr_synth.py](datagen/synth/ocr_synth.py) | 3a. Synth | Shared OCR vocab, rendering, augmentation & `.npz` packing helpers (+ legacy harvester CLI → `scratch/ocr_crops_legacy/`) | Shared library / legacy CLI |
+| [training/datagen/synth/text_det_synth.py](datagen/synth/text_det_synth.py) | 3a. Synth | Shared 5-class text-detection synth/crop helpers | Shared library |
+| [training/datagen/synth/ocr_synth.py](datagen/synth/ocr_synth.py) | 3a. Synth | Shared OCR vocab, sampling & `.npz` packing helpers (`ocr_glyphs.py`, `ocr_augment.py`) | Shared library |
 | [training/datagen/build_symbol_pose.py](datagen/build_symbol_pose.py) | 3b. Build | Builds leak-free 26-class YOLOv11n-Pose dataset | Active (`--model pose`) |
 | [training/datagen/build_text_boxes.py](datagen/build_text_boxes.py) | 3b. Build | Builds leak-free 5-class YOLOv11n-Text dataset | Active (`--model text`) |
 | [training/datagen/build_ocr_crops.py](datagen/build_ocr_crops.py) | 3b. Build | Builds leak-free 47-token ElectronicsCRNN packed crop dataset | Active (`--model ocr`) |
@@ -293,19 +293,13 @@ Builds a leak-free **6-channel** dense wire/junction/crossing/outline dataset (`
 
 ---
 
-### 5.7 Standalone Synthetic & Legacy v1 Builders
+### 5.7 Standalone Synthetic Builders
 
-These live under [training/datagen/synth/](datagen/synth/) and are primarily imported as shared libraries by the active builders above, but still expose standalone CLIs:
+Procedural scene generators live under [training/datagen/synth/](datagen/synth/). `text_det_synth.py` and `ocr_synth.py` (with `ocr_glyphs.py` / `ocr_augment.py`) are shared libraries imported by `build_text_boxes.py` and `build_ocr_crops.py`:
 
 ```bash
 # Pure synthetic 26-class pose scenes -> training/scratch/synth_scenes/ (also supports --coil-specialist N)
 ./.venv/bin/python training/datagen/synth/synth_circuits.py --train 2800 --val 300 --out training/scratch/synth_scenes --clean
-
-# Legacy v1 5-class text-detection dataset -> training/dataset_text/ (superseded by --model text)
-./.venv/bin/python training/datagen/synth/text_det_synth.py --out-dir training/dataset_text
-
-# Legacy v1 OCR crop dataset -> training/scratch/ocr_crops_legacy/ (superseded by --model ocr)
-./.venv/bin/python training/datagen/synth/ocr_synth.py
 ```
 
 ---
