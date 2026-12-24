@@ -66,14 +66,16 @@ import statistics
 import sys
 import time
 from collections import defaultdict
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-REPO = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO))
+_REPO = Path(__file__).resolve().parents[1]
+if str(_REPO) not in sys.path:
+    sys.path.insert(0, str(_REPO))
 
-MAIN_CHECKOUT = Path("/Users/vofitserov/CircutConverter")
+from tools._common import MAIN_CHECKOUT, REPO, data_roots, patched, resolve
+
 DEFAULT_MANIFEST = "training/sources/tile_labels/manifest.json"
 RESULTS = REPO / "tools/ablation_results"
 VAL_SAMPLE = 150
@@ -92,28 +94,6 @@ ROLE_MAP: Dict[str, Dict[str, str]] = {
 POLARIZED = ("polcap", "diode", "zener", "voltage")
 GT_IGNORE_REGION = {"other", "switch", "gnd", "ext_port", "junction", "crossing", "cap_plus", "ic_pin"}
 SIDE_VEC = {"L": (-1, 0), "R": (1, 0), "U": (0, -1), "D": (0, 1)}
-
-
-# =============================================================================== data paths
-def data_roots() -> List[Path]:
-    roots = [REPO]
-    env = os.environ.get("RETROSCHEM_DATA_ROOT")
-    if env:
-        roots.append(Path(env))
-    if MAIN_CHECKOUT.exists() and MAIN_CHECKOUT.resolve() != REPO.resolve():
-        roots.append(MAIN_CHECKOUT)
-    return roots
-
-
-def resolve(rel: str | Path, base: Optional[Path] = None) -> Path:
-    p = Path(rel)
-    if p.is_absolute():
-        return p
-    cands = ([base / p] if base else []) + [r / p for r in data_roots()]
-    for c in cands:
-        if c.exists():
-            return c
-    return cands[0]
 
 
 # =============================================================================== GT loading
@@ -488,48 +468,21 @@ def nearest_pin(pred: Pred, comp: Any, x: float, y: float) -> Optional[Tuple[str
     return best
 
 
-def score_tile(tile: Dict[str, Any], manifest_dir: str, cv: Dict[str, Any]) -> Dict[str, Any]:
-    from backend.recognition.pipeline import recognize
-    from backend.models import CVOptions
-    from training.pipeline import golden_eval as ge
-
-    tid = tile["tile_id"]
-    img_p = resolve(tile.get("image_path") or tile.get("repo_image_path"), Path(manifest_dir))
-    t0 = time.perf_counter()
-    c0 = time.process_time()
-    try:
-        cv_res = recognize(img_p.read_bytes(), filename=img_p.name, options=CVOptions(**(cv or {})))
-    except Exception as e:  # keep going; a crash is a result
-        return {"tile_id": tid, "error": f"{type(e).__name__}: {e}", "latency_s": round(time.perf_counter() - t0, 3)}
-    lat = time.perf_counter() - t0
-    cpu = time.process_time() - c0
-    pred = Pred(cv_res)
-    w, h = pred.w, pred.h
-    gt = load_gt(tile, Path(manifest_dir), w, h)
-    kind = gt["kind"]
-    golden_rule = kind == "oracle"
-    rep: Dict[str, Any] = {"tile_id": tid, "brand": tile.get("brand"), "split": tile.get("split"), "kind": kind,
-                           "latency_s": round(lat, 3), "cpu_s": round(cpu, 3), "w": w, "h": h}
-
-    all_comps = list(pred.sch.components)
-    comps = [c for c in all_comps if c.type != "ext_port"]
-    if kind == "hard_negative":
-        rep["hard_negative_fps"] = len(comps)
-        return rep
-
-    gts: List[GTComp] = gt["comps"]
-    geom = [pred_geom(c) for c in comps]
-    matches = match_components(gts, comps, geom, w, h, golden_rule)
-    mg = {i: j for i, j in matches}
-    mp = {j: i for i, j in matches}
-
-    # ---------------------------------------------------------------- components
+def _score_components(
+    gts: List[GTComp],
+    comps: List[Any],
+    mg: Dict[int, int],
+    mp: Dict[int, int],
+    w: int,
+    h: int,
+    ge: Any,
+) -> Tuple[Dict[str, Any], List[int]]:
     scored_gt = [i for i, g in enumerate(gts) if not g.ignore]
     ignored_pred = {j for j, i in mp.items() if gts[i].ignore}
     interior = [j for j in range(len(comps)) if j not in ignored_pred and (j in mp or not touches_border(comps[j], w, h))]
     fam_m = exact_m = 0
-    cls = defaultdict(lambda: {"tp": 0, "fp": 0, "fn": 0})
-    conf = defaultdict(int)
+    cls: Dict[str, Dict[str, int]] = defaultdict(lambda: {"tp": 0, "fp": 0, "fn": 0})
+    conf: Dict[str, int] = defaultdict(int)
     for i in scored_gt:
         g = gts[i]
         j = mg.get(i)
@@ -554,10 +507,7 @@ def score_tile(tile: Dict[str, Any], manifest_dir: str, cv: Dict[str, Any]) -> D
             pt = ge._canonical_comp_type(comps[j].type)
             cls[pt]["fp"] += 1
             conf[f"FP->{pt}"] += 1
-    rep.update({"gt": len(scored_gt), "pred": len(interior), "fam_tp": fam_m, "exact_tp": exact_m,
-                "per_class": {k: dict(v) for k, v in cls.items()}, "confusions": dict(conf)})
 
-    # rare classes (golden definition)
     rare = {rc: {"tp": 0, "fp": 0, "fn": 0} for rc in ge.RARE_CLASSES}
     for i in scored_gt:
         g = gts[i]
@@ -575,9 +525,28 @@ def score_tile(tile: Dict[str, Any], manifest_dir: str, cv: Dict[str, Any]) -> D
             pt = ge._canonical_comp_type(comps[j].type)
             if pt in rare:
                 rare[pt]["fp"] += 1
-    rep["rare"] = rare
 
-    # ---------------------------------------------------------------- attributes
+    return (
+        {
+            "gt": len(scored_gt),
+            "pred": len(interior),
+            "fam_tp": fam_m,
+            "exact_tp": exact_m,
+            "per_class": {k: dict(v) for k, v in cls.items()},
+            "confusions": dict(conf),
+            "rare": rare,
+        },
+        scored_gt,
+    )
+
+
+def _score_attributes(
+    gts: List[GTComp],
+    comps: List[Any],
+    scored_gt: List[int],
+    mg: Dict[int, int],
+    ge: Any,
+) -> Dict[str, int]:
     att = {"refdes_gt": 0, "refdes_ok": 0, "value_gt": 0, "value_ok": 0, "value_exact": 0, "pn_gt": 0, "pn_ok": 0}
     for i in scored_gt:
         g = gts[i]
@@ -597,36 +566,91 @@ def score_tile(tile: Dict[str, Any], manifest_dir: str, cv: Dict[str, Any]) -> D
             att["pn_gt"] += 1
             if pc is not None and norm_pn(pc.part_number) == norm_pn(g.part_number):
                 att["pn_ok"] += 1
-    rep["attr"] = att
+    return att
 
-    # ---------------------------------------------------------------- component-level connection F1 (golden rule)
+
+def _score_connections(
+    gt: Dict[str, Any],
+    gts: List[GTComp],
+    comps: List[Any],
+    matches: List[Tuple[int, int]],
+    pred: Pred,
+    kind: str,
+    tile: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
     has_conn = bool(gt["conns"]) and (kind != "oracle" or bool(tile.get("has_connection_gt")))
-    if has_conn:
-        id2pred = {gts[i].id: comps[j] for i, j in matches if not gts[i].ignore}
-        o_pairs = set()
-        for mem in gt["conns"]:
-            v = sorted({m for m in mem if m in id2pred})
-            o_pairs.update((v[a], v[b]) for a in range(len(v)) for b in range(a + 1, len(v)))
-        nets = {oid: set(pred.topo.component_pin_nets.get(pc.id, {}).values()) for oid, pc in id2pred.items()}
-        ids = sorted(id2pred)
-        e_pairs = {(ids[a], ids[b]) for a in range(len(ids)) for b in range(a + 1, len(ids)) if nets[ids[a]] & nets[ids[b]]}
-        m = len(o_pairs & e_pairs)
-        cp = m / len(e_pairs) if e_pairs else (1.0 if not o_pairs else 0.0)
-        cr = m / len(o_pairs) if o_pairs else 1.0
-        rep["conn"] = {"oracle": len(o_pairs), "ext": len(e_pairs), "matched": m,
-                       "f1": round(2 * cp * cr / (cp + cr), 4) if (cp + cr) > 0 else 0.0}
+    if not has_conn:
+        return None
+    id2pred = {gts[i].id: comps[j] for i, j in matches if not gts[i].ignore}
+    o_pairs = set()
+    for mem in gt["conns"]:
+        v = sorted({m for m in mem if m in id2pred})
+        o_pairs.update((v[a], v[b]) for a in range(len(v)) for b in range(a + 1, len(v)))
+    nets = {oid: set(pred.topo.component_pin_nets.get(pc.id, {}).values()) for oid, pc in id2pred.items()}
+    ids = sorted(id2pred)
+    e_pairs = {(ids[a], ids[b]) for a in range(len(ids)) for b in range(a + 1, len(ids)) if nets[ids[a]] & nets[ids[b]]}
+    m = len(o_pairs & e_pairs)
+    cp = m / len(e_pairs) if e_pairs else (1.0 if not o_pairs else 0.0)
+    cr = m / len(o_pairs) if o_pairs else 1.0
+    return {
+        "oracle": len(o_pairs),
+        "ext": len(e_pairs),
+        "matched": m,
+        "f1": round(2 * cp * cr / (cp + cr), 4) if (cp + cr) > 0 else 0.0,
+    }
 
-    if kind != "native":
-        return rep
 
-    # ---------------------------------------------------------------- pin mapping (native labels only)
-    # GT pin "<cid>.<name>" -> (pred comp, pred pin name) or None
+def _compute_pin_tol(g: GTComp, half: float) -> float:
+    pts = list(g.pins.values())
+    nn = []
+    for a in range(len(pts)):
+        ds = [math.hypot(pts[a][0] - pts[b][0], pts[a][1] - pts[b][1]) for b in range(len(pts)) if b != a]
+        if ds:
+            nn.append(min(ds))
+    return max(10.0, 0.5 * statistics.median(nn)) if nn else max(12.0, 0.6 * half)
+
+
+def _score_transistor_role_nets(
+    g: GTComp,
+    pc: Any,
+    pred: Pred,
+    half: float,
+    tx: Dict[str, int],
+) -> None:
+    tp = tn = 0
+    for gname, (gx, gy) in g.pins.items():
+        role = TX_ROLE.get(gname.upper())
+        if role is None:
+            continue
+        probe = pred.probe_net(gx, gy, gt_pin_side(g, gx, gy), half)
+        rp = pred_pin_by_role(g.eff, pred, pc, role)
+        if rp is not None and pred.pin_net(pc, rp[0]) is not None:
+            tx["pins_wired"] += 1
+        if probe is None:
+            continue
+        tn += 1
+        tp += int(rp is not None and pred.pin_net(pc, rp[0]) == probe)
+    tx["net_probed"] += tn
+    tx["net_ok"] += tp
+    if tn == 3:
+        tx["net3_n"] += 1
+        tx["net3_ok"] += int(tp == 3)
+
+
+def _score_native_pins(
+    gts: List[GTComp],
+    comps: List[Any],
+    mg: Dict[int, int],
+    pred: Pred,
+    ge: Any,
+) -> Tuple[Dict[str, Optional[Tuple[Any, str]]], Dict[str, int], Dict[str, int], Dict[str, int], Dict[str, int]]:
     pin_map: Dict[str, Optional[Tuple[Any, str]]] = {}
     tx = {"gt": 0, "det": 0, "type_ok": 0, "role_ok": 0, "role_n": 0, "net_probed": 0, "net_ok": 0, "net3_n": 0, "net3_ok": 0,
           "pins_wired": 0}
     pol = {"n": 0, "det": 0, "role_ok": 0}
     icp = {"ics": 0, "ics_det": 0, "pins": 0, "num_found": 0, "pos_ok": 0, "net_probed": 0, "net_ok": 0}
     gen = {"pins": 0, "mapped": 0, "net_probed": 0, "net_ok": 0}
+
     for i, g in enumerate(gts):
         if g.ignore and g.type not in ("gnd", "ext_port"):
             continue
@@ -646,25 +670,20 @@ def score_tile(tile: Dict[str, Any], manifest_dir: str, cv: Dict[str, Any]) -> D
             for n in g.pins:
                 pin_map[f"{g.id}.{n}"] = None
             continue
+
         ptype = ge._canonical_comp_type(pc.type)
         if is_tx and not g.partial:
             tx["det"] += int(ptype in TX_TYPES)
             tx["type_ok"] += int(ptype == g.eff)
         if is_ic and not g.partial:
             icp["ics_det"] += int(ptype in ("ic", "opamp"))
+
         role_ok_all = True
-        n_probe = n_ok = 0
-        # pin spacing tolerance for IC pins
-        pts = list(g.pins.values())
-        nn = []
-        for a in range(len(pts)):
-            ds = [math.hypot(pts[a][0] - pts[b][0], pts[a][1] - pts[b][1]) for b in range(len(pts)) if b != a]
-            if ds:
-                nn.append(min(ds))
-        pin_tol = max(10.0, 0.5 * statistics.median(nn)) if nn else max(12.0, 0.6 * half)
+        pin_tol = _compute_pin_tol(g, half)
         for gname, (gx, gy) in g.pins.items():
             key = f"{g.id}.{gname}"
-            role = role_name(g.eff, gname) if ptype in TX_TYPES or ptype == g.eff or (g.eff in ("ic", "opamp") and ptype in ("ic", "opamp")) else None
+            same_role_space = ptype in TX_TYPES or ptype == g.eff or (g.eff in ("ic", "opamp") and ptype in ("ic", "opamp"))
+            role = role_name(g.eff, gname) if same_role_space else None
             near = nearest_pin(pred, pc, gx, gy)
             chosen = None
             if role is not None:
@@ -684,14 +703,11 @@ def score_tile(tile: Dict[str, Any], manifest_dir: str, cv: Dict[str, Any]) -> D
             pin_map[key] = (pc, chosen) if chosen is not None else None
             gen["pins"] += 1
             gen["mapped"] += int(chosen is not None)
-            side = gt_pin_side(g, gx, gy)
-            probe = pred.probe_net(gx, gy, side, half)
+            probe = pred.probe_net(gx, gy, gt_pin_side(g, gx, gy), half)
             pnet = pred.pin_net(pc, chosen) if chosen is not None else None
             if probe is not None:
                 gen["net_probed"] += 1
                 gen["net_ok"] += int(pnet == probe)
-                n_probe += 1
-                n_ok += int(pnet == probe)
             if is_ic and not g.partial and re.fullmatch(r"\d+", gname):
                 rp = pred_pin_by_role(ptype, pred, pc, gname) if ptype in ("ic", "opamp") else None
                 if rp is not None:
@@ -701,42 +717,30 @@ def score_tile(tile: Dict[str, Any], manifest_dir: str, cv: Dict[str, Any]) -> D
                 if probe is not None:
                     icp["net_probed"] += 1
                     icp["net_ok"] += int(rp is not None and pred.pin_net(pc, rp[0]) == probe)
+
         if is_tx and not g.partial and ptype in TX_TYPES:
-            # role-mapped pin-net correctness (transistor_bench): pred pin of the GT role carries the probed net
-            tp = tn = 0
-            for gname, (gx, gy) in g.pins.items():
-                role = TX_ROLE.get(gname.upper())
-                if role is None:
-                    continue
-                probe = pred.probe_net(gx, gy, gt_pin_side(g, gx, gy), half)
-                rp = pred_pin_by_role(g.eff, pred, pc, role)
-                if rp is not None and pred.pin_net(pc, rp[0]) is not None:
-                    tx["pins_wired"] += 1
-                if probe is None:
-                    continue
-                tn += 1
-                tp += int(rp is not None and pred.pin_net(pc, rp[0]) == probe)
-            tx["net_probed"] += tn
-            tx["net_ok"] += tp
-            if tn == 3:
-                tx["net3_n"] += 1
-                tx["net3_ok"] += int(tp == 3)
+            _score_transistor_role_nets(g, pc, pred, half, tx)
         if g.eff in POLARIZED and not g.partial and g.pins:
             pol["det"] += 1
             pol["role_ok"] += int(role_ok_all and ptype == g.eff)
-    rep.update({"tx": tx, "polar": pol, "ic_pins": icp, "pin_net": gen})
 
-    # ---------------------------------------------------------------- pin-level net F1
+    return pin_map, tx, pol, icp, gen
+
+
+def _score_pin_nets(
+    gt: Dict[str, Any],
+    gts: List[GTComp],
+    mg: Dict[int, int],
+    pin_map: Dict[str, Optional[Tuple[Any, str]]],
+    pred: Pred,
+) -> Dict[str, int]:
     gt_pin_net: Dict[str, int] = {}
     for k, mem in enumerate(gt["nets"]):
         for m in mem:
             gt_pin_net.setdefault(m, k)
     scored_ids = {gts[i].id for i in mg if not gts[i].ignore}
     keys = sorted(k for k in gt_pin_net if k.split(".", 1)[0] in scored_ids)
-    pnet = {}
-    for k in keys:
-        m = pin_map.get(k)
-        pnet[k] = pred.pin_net(m[0], m[1]) if m else None
+    pnet = {k: (pred.pin_net(m[0], m[1]) if (m := pin_map.get(k)) else None) for k in keys}
     o = e = both = 0
     for a in range(len(keys)):
         for b in range(a + 1, len(keys)):
@@ -745,23 +749,26 @@ def score_tile(tile: Dict[str, Any], manifest_dir: str, cv: Dict[str, Any]) -> D
             o += same_gt
             e += same_pr
             both += same_gt and same_pr
-    rep["pin_nets"] = {"oracle": o, "ext": e, "matched": both, "pins": len(keys)}
+    return {"oracle": o, "ext": e, "matched": both, "pins": len(keys)}
 
-    # ---------------------------------------------------------------- ext ports
-    meta = cv_res.meta or {}
-    work_w = float(meta.get("work_width") or w)
-    work_h = float(meta.get("work_height") or h)
-    sx = w / work_w if work_w > 0 else 1.0
-    sy = h / work_h if work_h > 0 else 1.0
 
+def _score_ext_ports(
+    gts: List[GTComp],
+    all_comps: List[Any],
+    meta: Dict[str, Any],
+    pred: Pred,
+    w: int,
+    h: int,
+    sx: float,
+    sy: float,
+) -> Dict[str, int]:
     ports: List[Tuple[float, float, str]] = []
     for c in all_comps:
         if c.type == "ext_port" and c.source_bbox:
             x, y, bw, bh = c.source_bbox
             ports.append((x + bw / 2, y + bh / 2, c.refdes or c.value or ""))
     for p in meta.get("external_ports") or []:
-        px = p.get("x")
-        py = p.get("y")
+        px, py = p.get("x"), p.get("y")
         if px is not None and py is not None:
             ports.append((float(px) * sx, float(py) * sy, str(p.get("name") or "")))
     for lb in getattr(pred.sch, "labels", None) or []:
@@ -779,9 +786,15 @@ def score_tile(tile: Dict[str, Any], manifest_dir: str, cv: Dict[str, Any]) -> D
         if g.refdes:
             ep["label_gt"] += 1
             ep["label_ok"] += int(any(norm_port(p[2]) == norm_port(g.refdes) for p in near))
-    rep["ext_ports"] = ep
+    return ep
 
-    # ---------------------------------------------------------------- text
+
+def _score_texts(
+    gt: Dict[str, Any],
+    cv_res: Any,
+    sx: float,
+    sy: float,
+) -> Tuple[Dict[str, Dict[str, int]], int, int]:
     toks = []
     for t in cv_res.ocr_tokens or []:
         bb = t.get("bbox")
@@ -789,31 +802,97 @@ def score_tile(tile: Dict[str, Any], manifest_dir: str, cv: Dict[str, Any]) -> D
             continue
         x, y, bw, bh = [float(v) for v in bb]
         toks.append({"text": str(t["text"]), "bbox": (x * sx, y * sy, (x + bw) * sx, (y + bh) * sy), "dir": t.get("direction")})
-    tx_rep = defaultdict(lambda: {"gt": 0, "det": 0, "exact": 0})
+    tx_rep: Dict[str, Dict[str, int]] = defaultdict(lambda: {"gt": 0, "det": 0, "exact": 0})
     used = set()
     for gtxt in gt["texts"]:
         cat = gtxt["category"]
         gb = gtxt["bbox"]
         hits = [k for k, t in enumerate(toks) if iou(t["bbox"], gb) >= 0.3 or inter_frac(t["bbox"], gb) >= 0.6]
         used.update(hits)
-        det = False
-        exact = False
+        det = exact = False
         if hits:
-            ub = (min(toks[k]["bbox"][0] for k in hits), min(toks[k]["bbox"][1] for k in hits),
-                  max(toks[k]["bbox"][2] for k in hits), max(toks[k]["bbox"][3] for k in hits))
+            ub = (
+                min(toks[k]["bbox"][0] for k in hits),
+                min(toks[k]["bbox"][1] for k in hits),
+                max(toks[k]["bbox"][2] for k in hits),
+                max(toks[k]["bbox"][3] for k in hits),
+            )
             det = iou(ub, gb) >= 0.3 or inter_frac(gb, ub) >= 0.7
             vertical = (gb[3] - gb[1]) > 1.5 * (gb[2] - gb[0])
-            order = sorted(hits, key=lambda k: (toks[k]["bbox"][1], toks[k]["bbox"][0]) if vertical else (toks[k]["bbox"][0], toks[k]["bbox"][1]))
+            order = sorted(
+                hits,
+                key=lambda k: (toks[k]["bbox"][1], toks[k]["bbox"][0]) if vertical else (toks[k]["bbox"][0], toks[k]["bbox"][1]),
+            )
             gn = norm_text(gtxt["text"])
             exact = any(norm_text(toks[k]["text"]) == gn for k in hits) or norm_text("".join(toks[k]["text"] for k in order)) == gn
         for c in (cat, "_all"):
             tx_rep[c]["gt"] += 1
             tx_rep[c]["det"] += int(det)
             tx_rep[c]["exact"] += int(exact)
-    rep["text"] = {k: dict(v) for k, v in tx_rep.items()}
-    rep["text_pred"] = len(toks)
-    rep["text_pred_unmatched"] = sum(1 for k, t in enumerate(toks)
-                                     if k not in used and not any(inter_frac(t["bbox"], g["bbox"]) >= 0.3 for g in gt["texts"]))
+    unmatched = sum(
+        1 for k, t in enumerate(toks)
+        if k not in used and not any(inter_frac(t["bbox"], g["bbox"]) >= 0.3 for g in gt["texts"])
+    )
+    return {k: dict(v) for k, v in tx_rep.items()}, len(toks), unmatched
+
+
+def score_tile(tile: Dict[str, Any], manifest_dir: str, cv: Dict[str, Any]) -> Dict[str, Any]:
+    from backend.models import CVOptions
+    from backend.recognition.pipeline import recognize
+    from training.pipeline import golden_eval as ge
+
+    tid = tile["tile_id"]
+    img_p = resolve(tile.get("image_path") or tile.get("repo_image_path"), Path(manifest_dir))
+    t0 = time.perf_counter()
+    c0 = time.process_time()
+    try:
+        cv_res = recognize(img_p.read_bytes(), filename=img_p.name, options=CVOptions(**(cv or {})))
+    except Exception as e:  # keep going; a crash is a result
+        return {"tile_id": tid, "error": f"{type(e).__name__}: {e}", "latency_s": round(time.perf_counter() - t0, 3)}
+    lat = time.perf_counter() - t0
+    cpu = time.process_time() - c0
+    pred = Pred(cv_res)
+    w, h = pred.w, pred.h
+    gt = load_gt(tile, Path(manifest_dir), w, h)
+    kind = gt["kind"]
+    rep: Dict[str, Any] = {
+        "tile_id": tid, "brand": tile.get("brand"), "split": tile.get("split"), "kind": kind,
+        "latency_s": round(lat, 3), "cpu_s": round(cpu, 3), "w": w, "h": h,
+    }
+
+    all_comps = list(pred.sch.components)
+    comps = [c for c in all_comps if c.type != "ext_port"]
+    if kind == "hard_negative":
+        rep["hard_negative_fps"] = len(comps)
+        return rep
+
+    gts: List[GTComp] = gt["comps"]
+    geom = [pred_geom(c) for c in comps]
+    matches = match_components(gts, comps, geom, w, h, kind == "oracle")
+    mg = {i: j for i, j in matches}
+    mp = {j: i for i, j in matches}
+
+    comp_metrics, scored_gt = _score_components(gts, comps, mg, mp, w, h, ge)
+    rep.update(comp_metrics)
+    rep["attr"] = _score_attributes(gts, comps, scored_gt, mg, ge)
+    conn = _score_connections(gt, gts, comps, matches, pred, kind, tile)
+    if conn is not None:
+        rep["conn"] = conn
+    if kind != "native":
+        return rep
+
+    pin_map, tx, pol, icp, gen = _score_native_pins(gts, comps, mg, pred, ge)
+    rep.update({"tx": tx, "polar": pol, "ic_pins": icp, "pin_net": gen})
+    rep["pin_nets"] = _score_pin_nets(gt, gts, mg, pin_map, pred)
+
+    meta = cv_res.meta or {}
+    work_w = float(meta.get("work_width") or w)
+    work_h = float(meta.get("work_height") or h)
+    sx = w / work_w if work_w > 0 else 1.0
+    sy = h / work_h if work_h > 0 else 1.0
+
+    rep["ext_ports"] = _score_ext_ports(gts, all_comps, meta, pred, w, h, sx, sy)
+    rep["text"], rep["text_pred"], rep["text_pred_unmatched"] = _score_texts(gt, cv_res, sx, sy)
     return rep
 
 
@@ -952,22 +1031,6 @@ def _import_attr(path: str) -> Any:
     for part in attr.split("."):
         obj = getattr(obj, part)
     return obj
-
-
-@contextmanager
-def patched(spec: Iterable[Tuple[str, str, Any]]):
-    saved = []
-    for mod_name, attr, repl in spec:
-        mod = importlib.import_module(mod_name)
-        if not hasattr(mod, attr):
-            raise AttributeError(f"{mod_name}.{attr} not found")
-        saved.append((mod, attr, getattr(mod, attr)))
-        setattr(mod, attr, repl)
-    try:
-        yield
-    finally:
-        for mod, attr, orig in reversed(saved):
-            setattr(mod, attr, orig)
 
 
 def build_patches(cfg: Dict[str, Any]) -> List[Tuple[str, str, Any]]:

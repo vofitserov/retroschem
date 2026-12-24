@@ -42,8 +42,11 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-# Must stay 100% aligned with `training/datagen/synth/ocr_synth.py` and `backend/ocr/electronics_ocr.py`
-VOCAB_CHARS: str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ/.+- μΩ(),"
+try:
+    from backend.ocr.electronics_ocr import DEFAULT_VOCAB_CHARS as VOCAB_CHARS
+except ImportError:  # `.venv-train` omits runtime-only `pydantic` imported transitively by `backend.ocr`
+    from training.datagen.synth.ocr_synth import VOCAB_CHARS
+
 VOCAB_LIST: List[str] = ["<blank>"] + list(VOCAB_CHARS)
 CHAR_TO_IDX: Dict[str, int] = {ch: idx for idx, ch in enumerate(VOCAB_LIST)}
 INPUT_HEIGHT: int = 48

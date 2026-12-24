@@ -47,11 +47,12 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 import cv2
 import numpy as np
 
-REPO = Path(__file__).resolve().parents[1]
-if str(REPO) not in sys.path:
-    sys.path.insert(0, str(REPO))
+_REPO = Path(__file__).resolve().parents[1]
+if str(_REPO) not in sys.path:
+    sys.path.insert(0, str(_REPO))
 
-MAIN_CHECKOUT = Path("/Users/vofitserov/CircutConverter")
+from tools._common import MAIN_CHECKOUT, REPO, data_roots, resolve as resolve_path
+
 DEFAULT_MANIFEST = "training/sources/tile_labels/manifest.json"
 BORDER_MARGIN_PX = 25.0
 SHIFT_TILE_NAMES: Tuple[str, ...] = (
@@ -67,31 +68,8 @@ _SYMMETRIC_2PIN_TYPES: frozenset[str] = frozenset({"res", "cap", "varcap", "ind"
 
 
 # ============================================================================
-# Data-root path resolution & suite discovery
+# Suite discovery
 # ============================================================================
-
-def data_roots() -> List[Path]:
-    roots = [REPO]
-    env = os.environ.get("RETROSCHEM_DATA_ROOT")
-    if env:
-        p = Path(env)
-        if p.resolve() != REPO.resolve():
-            roots.append(p)
-    if MAIN_CHECKOUT.exists() and all(MAIN_CHECKOUT.resolve() != r.resolve() for r in roots):
-        roots.append(MAIN_CHECKOUT)
-    return roots
-
-
-def resolve_path(rel: str | Path, base: Optional[Path] = None) -> Path:
-    p = Path(rel)
-    if p.is_absolute():
-        return p
-    cands = ([base / p] if base else []) + [r / p for r in data_roots()]
-    for c in cands:
-        if c.exists():
-            return c
-    return cands[0]
-
 
 def discover_suite_tiles(suite: str, tile_filter: Optional[Sequence[str]] = None) -> List[Dict[str, Any]]:
     """Return ordered tile specs: ``{suite, tile_id, image_path}``."""
@@ -418,6 +396,215 @@ def _is_multi_or_anchored_net(
     return bool(comps is not None and len(set(comps)) >= 2)
 
 
+def _index_schematic_pins_and_labels(
+    components: Sequence[Any],
+    labels: Sequence[Any],
+) -> Tuple[
+    Dict[Tuple[int, int], int],
+    Dict[str, List[Dict[str, Any]]],
+    Dict[Tuple[int, int], List[str]],
+    int,
+    Set[str],
+]:
+    """Index world pin coordinates per component and net labels in schematic grid space."""
+    from backend.vintage_library import get_component_world_pins
+
+    pin_coord_counts: Dict[Tuple[int, int], int] = defaultdict(int)
+    comp_wpins: Dict[str, List[Dict[str, Any]]] = {}
+    for comp in components:
+        wps = get_component_world_pins(comp)
+        comp_wpins[comp.id] = wps
+        for wp in wps:
+            if wp.get("connected") is False:
+                continue
+            pin_coord_counts[(int(wp["x"]), int(wp["y"]))] += 1
+
+    labels_by_pt: Dict[Tuple[int, int], List[str]] = defaultdict(list)
+    netxxx_labels_count = 0
+    netxxx_unique: Set[str] = set()
+    for lbl in labels:
+        lname = str(lbl.name or "").strip()
+        labels_by_pt[(int(lbl.x), int(lbl.y))].append(lname)
+        if is_synthetic_netxxx_label(lname):
+            netxxx_labels_count += 1
+            netxxx_unique.add(lname)
+    return pin_coord_counts, comp_wpins, labels_by_pt, netxxx_labels_count, netxxx_unique
+
+
+def _resolve_traced_pin_net(
+    wname: str,
+    el_port_name: Optional[str],
+    epn: Dict[str, Any],
+    apn: Dict[str, Any],
+    net_to_comp_indices: Dict[str, Any],
+    flag_nets: Set[str],
+) -> Optional[str]:
+    """Resolve traced net for a pin from element_pin_nets and rim-touch assignment."""
+    tnet_epn: Optional[str] = None
+    if el_port_name and el_port_name in epn:
+        tnet_epn = epn[el_port_name]
+    elif wname in epn:
+        tnet_epn = epn[wname]
+    elif f"pin{wname}" in epn:
+        tnet_epn = epn[f"pin{wname}"]
+
+    tnet_assigned = apn.get(wname)
+    if tnet_assigned and _is_multi_or_anchored_net(tnet_assigned, net_to_comp_indices, flag_nets):
+        return tnet_assigned
+    return tnet_epn or tnet_assigned
+
+
+def _classify_unwired_pin(
+    *,
+    comp: Any,
+    el: Any,
+    ctype: str,
+    wname: str,
+    pt: Tuple[int, int],
+    pin_status: str,
+    netxxx_lbls: List[str],
+    pinfo: Dict[str, Any],
+    epn: Dict[str, Any],
+    apn: Dict[str, Any],
+    net_to_comp_indices: Dict[str, Any],
+    flag_nets: Set[str],
+    no_text_binary: Optional[np.ndarray],
+    img_w: int,
+    img_h: int,
+    grid_scale: float,
+    offset_x: float,
+    offset_y: float,
+    border_margin_px: float,
+) -> Tuple[str, Optional[bool], Dict[str, Any]]:
+    """Classify one unwired pin into border_clipped or interior bucket A/B/C."""
+    px = float(pinfo.get("px", (pt[0] - offset_x) / max(1e-6, grid_scale)))
+    py = float(pinfo.get("py", (pt[1] - offset_y) / max(1e-6, grid_scale)))
+    pside = pinfo.get("side")
+    el_port_name = pinfo.get("port_name")
+
+    is_border = (
+        px <= border_margin_px
+        or py <= border_margin_px
+        or px >= (float(img_w) - 1.0) - border_margin_px
+        or py >= (float(img_h) - 1.0) - border_margin_px
+    )
+    tnet = _resolve_traced_pin_net(wname, el_port_name, epn, apn, net_to_comp_indices, flag_nets)
+
+    has_exit_ink: Optional[bool] = None
+    if is_border:
+        bucket = "border_clipped"
+    elif not tnet:
+        bucket = "bucket_c_prober_miss"
+        has_exit_ink = _has_exiting_ink(
+            no_text_binary,
+            px,
+            py,
+            getattr(el, "bbox", None),
+            pside,
+            float(getattr(el, "cx", px)),
+            float(getattr(el, "cy", py)),
+        )
+    elif _is_multi_or_anchored_net(tnet, net_to_comp_indices, flag_nets):
+        bucket = "bucket_b_grid_dropped"
+    else:
+        bucket = "bucket_a_broken_stub"
+
+    record = {
+        "comp_id": comp.id,
+        "refdes": comp.refdes or "",
+        "comp_type": ctype,
+        "value": comp.value or "",
+        "part_number": comp.part_number or "",
+        "pin": wname,
+        "pin_status": pin_status,
+        "bucket": bucket,
+        "traced_net": tnet,
+        "traced_net_comps": len(set(net_to_comp_indices.get(tnet, ()))) if tnet else 0,
+        "netxxx_labels_at_pin": netxxx_lbls,
+        "has_exit_ink": has_exit_ink,
+        "px": round(px, 1),
+        "py": round(py, 1),
+        "sch_x": pt[0],
+        "sch_y": pt[1],
+    }
+    return bucket, has_exit_ink, record
+
+
+_OPEN_BUCKET_KEYS: Dict[str, str] = {
+    "bucket_a_broken_stub": "open_bucket_a",
+    "bucket_b_grid_dropped": "open_bucket_b",
+    "bucket_c_prober_miss": "open_bucket_c",
+}
+
+
+def _tally_unwired_bucket(
+    counts: Dict[str, int],
+    bucket: str,
+    pin_status: str,
+    has_exit_ink: Optional[bool],
+) -> None:
+    counts[bucket] += 1
+    if bucket == "border_clipped":
+        return
+    counts["open_interior" if pin_status == "open" else "netxxx_only_interior"] += 1
+    if bucket == "bucket_c_prober_miss":
+        counts["bucket_c_with_exit_ink" if has_exit_ink else "bucket_c_no_exit_ink"] += 1
+    if pin_status == "open":
+        counts[_OPEN_BUCKET_KEYS[bucket]] += 1
+
+
+def _audit_component_pins(
+    comp: Any,
+    el: Any,
+    *,
+    wpins: Sequence[Dict[str, Any]],
+    wires: Sequence[Any],
+    pin_coord_counts: Dict[Tuple[int, int], int],
+    labels_by_pt: Dict[Tuple[int, int], List[str]],
+    epn: Dict[str, Any],
+    apn: Dict[str, Any],
+    net_to_comp_indices: Dict[str, Any],
+    flag_nets: Set[str],
+    no_text_binary: Optional[np.ndarray],
+    px_to_sch: Any,
+    img_w: int,
+    img_h: int,
+    grid_scale: float,
+    offset_x: float,
+    offset_y: float,
+    border_margin_px: float,
+    counts: Dict[str, int],
+    pin_records: List[Dict[str, Any]],
+) -> None:
+    ctype = str(getattr(comp, "type", "") or "").lower()
+    port_map = _match_world_pins_to_element_ports(comp, el, wpins, px_to_sch, grid_scale, offset_x, offset_y)
+    for wp in wpins:
+        wname = str(wp["name"])
+        if wp.get("connected") is False:
+            counts["nc_pins"] += 1
+            continue
+        counts["total_audited_pins"] += 1
+        pt = (int(wp["x"]), int(wp["y"]))
+        lbls_here = labels_by_pt.get(pt, [])
+        real_lbls = [ln for ln in lbls_here if not is_synthetic_netxxx_label(ln)]
+        netxxx_lbls = [ln for ln in lbls_here if is_synthetic_netxxx_label(ln)]
+        if _point_touches_wire_grid(pt, wires, tol=2) or pin_coord_counts.get(pt, 0) > 1 or real_lbls:
+            counts["wired_pins"] += 1
+            continue
+
+        pin_status = "netxxx_only" if netxxx_lbls else "open"
+        bucket, has_exit_ink, rec = _classify_unwired_pin(
+            comp=comp, el=el, ctype=ctype, wname=wname, pt=pt, pin_status=pin_status,
+            netxxx_lbls=netxxx_lbls, pinfo=port_map.get(wname, {}), epn=epn, apn=apn,
+            net_to_comp_indices=net_to_comp_indices, flag_nets=flag_nets,
+            no_text_binary=no_text_binary, img_w=img_w, img_h=img_h,
+            grid_scale=grid_scale, offset_x=offset_x, offset_y=offset_y,
+            border_margin_px=border_margin_px,
+        )
+        _tally_unwired_bucket(counts, bucket, pin_status, has_exit_ink)
+        pin_records.append(rec)
+
+
 def audit_decomposition(
     *,
     tile_id: str,
@@ -441,227 +628,67 @@ def audit_decomposition(
     """Audit all pins on one tile and classify every unwired pin into exact buckets."""
     from backend.models import SchematicModel
     from backend.netlist import extract_topology
-    from backend.vintage_library import get_component_world_pins
     from backend.recognition.layout.placement import _assign_component_pin_nets
 
     schematic = SchematicModel(
-        components=list(components),
-        wires=list(wires),
-        junctions=list(junctions),
-        labels=list(labels),
+        components=list(components), wires=list(wires), junctions=list(junctions), labels=list(labels)
     )
     topo = extract_topology(schematic)
-
-    # Spatial pin-count & label maps in schematic grid space
-    pin_coord_counts: Dict[Tuple[int, int], int] = defaultdict(int)
-    comp_wpins: Dict[str, List[Dict[str, Any]]] = {}
-    for comp in components:
-        wps = get_component_world_pins(comp)
-        comp_wpins[comp.id] = wps
-        for wp in wps:
-            if wp.get("connected") is False:
-                continue
-            pin_coord_counts[(int(wp["x"]), int(wp["y"]))] += 1
-
-    labels_by_pt: Dict[Tuple[int, int], List[str]] = defaultdict(list)
-    netxxx_labels_count = 0
-    netxxx_unique: Set[str] = set()
-    for lbl in labels:
-        lname = str(lbl.name or "").strip()
-        labels_by_pt[(int(lbl.x), int(lbl.y))].append(lname)
-        if is_synthetic_netxxx_label(lname):
-            netxxx_labels_count += 1
-            netxxx_unique.add(lname)
+    pin_coord_counts, comp_wpins, labels_by_pt, netxxx_labels_count, netxxx_unique = (
+        _index_schematic_pins_and_labels(components, labels)
+    )
 
     elem_pin_nets = getattr(trace_result, "element_pin_nets", None) or {}
     net_to_comp_indices = getattr(trace_result, "net_to_comp_indices", None) or {}
     flag_nets: Set[str] = set((getattr(trace_result, "flag_to_net", None) or {}).values())
-
-    # Cross-check with grid_placement's touch-to-world-pin assignment (captures unnamed rim touches)
     try:
         assigned_comp_pin_nets = _assign_component_pin_nets(trace_result, comp_elements, components)
     except Exception:
         assigned_comp_pin_nets = {}
 
-    total_audited_pins = 0
-    wired_pins = 0
-    nc_pins = 0
-
-    bucket_a = 0
-    bucket_b = 0
-    bucket_c = 0
-    bucket_c_with_ink = 0
-    bucket_c_no_ink = 0
-    border_clipped = 0
-
-    open_interior = 0
-    netxxx_only_interior = 0
-    open_bucket_a = 0
-    open_bucket_b = 0
-    open_bucket_c = 0
-
+    counts: Dict[str, int] = defaultdict(int)
     pin_records: List[Dict[str, Any]] = []
-
     for comp, el in zip(components, comp_elements):
         ctype = str(getattr(comp, "type", "") or "").lower()
         el_type = str(getattr(el, "comp_type", "") or "").lower()
-        if ctype in _SKIP_COMP_TYPES or el_type in _SKIP_COMP_TYPES:
-            continue
-
         wpins = comp_wpins.get(comp.id, [])
-        if not wpins:
+        if ctype in _SKIP_COMP_TYPES or el_type in _SKIP_COMP_TYPES or not wpins:
             continue
-
-        port_map = _match_world_pins_to_element_ports(
-            comp, el, wpins, px_to_sch, grid_scale, offset_x, offset_y
+        _audit_component_pins(
+            comp, el, wpins=wpins, wires=wires, pin_coord_counts=pin_coord_counts,
+            labels_by_pt=labels_by_pt, epn=elem_pin_nets.get(el.id, {}) or {},
+            apn=assigned_comp_pin_nets.get(comp.id, {}) or {},
+            net_to_comp_indices=net_to_comp_indices, flag_nets=flag_nets,
+            no_text_binary=no_text_binary, px_to_sch=px_to_sch, img_w=img_w, img_h=img_h,
+            grid_scale=grid_scale, offset_x=offset_x, offset_y=offset_y,
+            border_margin_px=border_margin_px, counts=counts, pin_records=pin_records,
         )
-        epn = elem_pin_nets.get(el.id, {}) or {}
-        apn = assigned_comp_pin_nets.get(comp.id, {}) or {}
 
-        for wp in wpins:
-            wname = str(wp["name"])
-            if wp.get("connected") is False:
-                nc_pins += 1
-                continue
-
-            total_audited_pins += 1
-            pt = (int(wp["x"]), int(wp["y"]))
-            touches_wire = _point_touches_wire_grid(pt, wires, tol=2)
-            shared_pin = pin_coord_counts.get(pt, 0) > 1
-            lbls_here = labels_by_pt.get(pt, [])
-            real_lbls = [ln for ln in lbls_here if not is_synthetic_netxxx_label(ln)]
-            netxxx_lbls = [ln for ln in lbls_here if is_synthetic_netxxx_label(ln)]
-
-            if touches_wire or shared_pin or real_lbls:
-                wired_pins += 1
-                continue
-
-            # Pin is unwired in final `schematic.wires` (either strictly OPEN or NET0xx-only)
-            pin_status = "netxxx_only" if netxxx_lbls else "open"
-            pinfo = port_map.get(wname, {})
-            px = float(pinfo.get("px", (pt[0] - offset_x) / max(1e-6, grid_scale)))
-            py = float(pinfo.get("py", (pt[1] - offset_y) / max(1e-6, grid_scale)))
-            pside = pinfo.get("side")
-            el_port_name = pinfo.get("port_name")
-
-            is_border = (
-                px <= border_margin_px
-                or py <= border_margin_px
-                or px >= (float(img_w) - 1.0) - border_margin_px
-                or py >= (float(img_h) - 1.0) - border_margin_px
-            )
-
-            # Resolve traced net from `trace_result.element_pin_nets` (and rim-touch assignment)
-            tnet_epn: Optional[str] = None
-            if el_port_name and el_port_name in epn:
-                tnet_epn = epn[el_port_name]
-            elif wname in epn:
-                tnet_epn = epn[wname]
-            elif f"pin{wname}" in epn:
-                tnet_epn = epn[f"pin{wname}"]
-
-            tnet_assigned = apn.get(wname)
-            if tnet_assigned and _is_multi_or_anchored_net(tnet_assigned, net_to_comp_indices, flag_nets):
-                tnet = tnet_assigned
-            else:
-                tnet = tnet_epn or tnet_assigned
-
-            has_exit_ink: Optional[bool] = None
-            if is_border:
-                bucket = "border_clipped"
-                border_clipped += 1
-            else:
-                if pin_status == "open":
-                    open_interior += 1
-                else:
-                    netxxx_only_interior += 1
-
-                if not tnet:
-                    bucket = "bucket_c_prober_miss"
-                    bucket_c += 1
-                    if pin_status == "open":
-                        open_bucket_c += 1
-                    has_exit_ink = _has_exiting_ink(
-                        no_text_binary,
-                        px,
-                        py,
-                        getattr(el, "bbox", None),
-                        pside,
-                        float(getattr(el, "cx", px)),
-                        float(getattr(el, "cy", py)),
-                    )
-                    if has_exit_ink:
-                        bucket_c_with_ink += 1
-                    else:
-                        bucket_c_no_ink += 1
-                elif _is_multi_or_anchored_net(tnet, net_to_comp_indices, flag_nets):
-                    bucket = "bucket_b_grid_dropped"
-                    bucket_b += 1
-                    if pin_status == "open":
-                        open_bucket_b += 1
-                else:
-                    bucket = "bucket_a_broken_stub"
-                    bucket_a += 1
-                    if pin_status == "open":
-                        open_bucket_a += 1
-
-            pin_records.append({
-                "comp_id": comp.id,
-                "refdes": comp.refdes or "",
-                "comp_type": ctype,
-                "value": comp.value or "",
-                "part_number": comp.part_number or "",
-                "pin": wname,
-                "pin_status": pin_status,
-                "bucket": bucket,
-                "traced_net": tnet,
-                "traced_net_comps": len(set(net_to_comp_indices.get(tnet, ()))) if tnet else 0,
-                "netxxx_labels_at_pin": netxxx_lbls,
-                "has_exit_ink": has_exit_ink,
-                "px": round(px, 1),
-                "py": round(py, 1),
-                "sch_x": pt[0],
-                "sch_y": pt[1],
-            })
-
-    # Extract shift-check snapshot (useful for shift suite tiles & diagnostics)
     shift_snapshot = _extract_shift_tile_snapshot(
-        components=components,
-        comp_elements=comp_elements,
-        wires=wires,
-        labels_by_pt=labels_by_pt,
-        pin_coord_counts=pin_coord_counts,
-        topo=topo,
-        comp_wpins=comp_wpins,
+        components=components, comp_elements=comp_elements, wires=wires,
+        labels_by_pt=labels_by_pt, pin_coord_counts=pin_coord_counts, topo=topo, comp_wpins=comp_wpins,
     )
-
     return {
-        "tile_id": tile_id,
-        "suite": suite,
-        "image_path": image_path,
-        "work_width": int(img_w),
-        "work_height": int(img_h),
-        "total_audited_pins": total_audited_pins,
-        "wired_pins": wired_pins,
-        "nc_pins": nc_pins,
-        "interior_unwired": bucket_a + bucket_b + bucket_c,
-        "open_interior": open_interior,
-        "netxxx_only_interior": netxxx_only_interior,
-        "bucket_a_broken_stub": bucket_a,
-        "bucket_b_grid_dropped": bucket_b,
-        "bucket_c_prober_miss": bucket_c,
-        "bucket_c_with_exit_ink": bucket_c_with_ink,
-        "bucket_c_no_exit_ink": bucket_c_no_ink,
-        "open_bucket_a": open_bucket_a,
-        "open_bucket_b": open_bucket_b,
-        "open_bucket_c": open_bucket_c,
-        "border_clipped": border_clipped,
+        "tile_id": tile_id, "suite": suite, "image_path": image_path,
+        "work_width": int(img_w), "work_height": int(img_h),
+        "total_audited_pins": counts["total_audited_pins"],
+        "wired_pins": counts["wired_pins"], "nc_pins": counts["nc_pins"],
+        "interior_unwired": counts["bucket_a_broken_stub"] + counts["bucket_b_grid_dropped"] + counts["bucket_c_prober_miss"],
+        "open_interior": counts["open_interior"],
+        "netxxx_only_interior": counts["netxxx_only_interior"],
+        "bucket_a_broken_stub": counts["bucket_a_broken_stub"],
+        "bucket_b_grid_dropped": counts["bucket_b_grid_dropped"],
+        "bucket_c_prober_miss": counts["bucket_c_prober_miss"],
+        "bucket_c_with_exit_ink": counts["bucket_c_with_exit_ink"],
+        "bucket_c_no_exit_ink": counts["bucket_c_no_exit_ink"],
+        "open_bucket_a": counts["open_bucket_a"],
+        "open_bucket_b": counts["open_bucket_b"],
+        "open_bucket_c": counts["open_bucket_c"],
+        "border_clipped": counts["border_clipped"],
         "netxxx_labels": netxxx_labels_count,
         "netxxx_unique_nets": len(netxxx_unique),
-        "wire_count": len(wires),
-        "component_count": len(components),
-        "unwired_pins": pin_records,
-        "shift_snapshot": shift_snapshot,
+        "wire_count": len(wires), "component_count": len(components),
+        "unwired_pins": pin_records, "shift_snapshot": shift_snapshot,
     }
 
 

@@ -181,7 +181,7 @@ def export_text_detector_onnx(
     """Export trained YOLOv11n-Text PyTorch checkpoint to ~5 MB FP16-packed ONNX (opset 17)."""
     import onnxruntime as ort
     from ultralytics import YOLO
-    from training.train_yolo_pose import compress_onnx_weights_fp16
+    from training.pipeline.onnx_utils import compress_onnx_weights_fp16
 
     print(f"\n[Export] Loading checkpoint: {best_pt}")
     model = YOLO(str(best_pt))
@@ -558,7 +558,7 @@ def main() -> None:
     # Full training mode (requires .venv-train with torch + ultralytics)
     import torch
     from ultralytics import YOLO
-    from training.train_yolo_pose import select_device
+    from training.pipeline.onnx_utils import select_device
 
     if not args.data.is_file():
         raise FileNotFoundError(f"Dataset YAML not found: {args.data}. Run `python training/cli.py build-dataset --model text` first!")

@@ -22,8 +22,11 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-REPO = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(REPO))
+_REPO = Path(__file__).resolve().parents[1]
+if str(_REPO) not in sys.path:
+    sys.path.insert(0, str(_REPO))
+
+from tools._common import REPO, _ensure_data
 
 TILES_MANIFEST = REPO / "training/sources/tiles/manifest.json"
 FULL_SHEETS = ["schematics/toshiba_sa725.jpg", "schematics/yamaha_cr620.jpg"]
@@ -42,24 +45,6 @@ GOLDEN_KEYS = (
 )
 # Metrics where lower is better
 LOWER_IS_BETTER = {"hard_negative_fps", "auto_number_violations", "false_junction_on_plus_rate"}
-
-
-# Untracked (gitignored) data the gate needs; symlinked from RETROSCHEM_DATA_ROOT when the
-# gate runs inside a separate git worktree / workspace copy.
-_UNTRACKED_DATA = ["training/sources/tiles/images", "training/multi_brand_tiles/images"]
-
-
-def _ensure_data() -> None:
-    import os
-
-    root = os.environ.get("RETROSCHEM_DATA_ROOT")
-    if not root:
-        return
-    for rel in _UNTRACKED_DATA:
-        dst, src = REPO / rel, Path(root) / rel
-        if not dst.exists() and src.exists():
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            dst.symlink_to(src, target_is_directory=True)
 
 
 def _inputs(full: bool) -> List[Path]:

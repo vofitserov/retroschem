@@ -170,82 +170,9 @@ def load_5way_exclusions() -> Dict[str, Any]:
     Build unified 5-way zero-leakage exclusion index keyed by `schematic_id`
     covering golden_eval, sx550_hires, gemini_ocr val, tiles_1000_gt val, tiles_1000_gt eval.
     """
-    golden_p = resolve_data_path("training/benchmarks/golden/manifest.json")
-    sx550_p = resolve_data_path("tests/tile_benchmark/tiles_sx550_hires/manifest.json")
-    gem_dir = resolve_data_path("training/sources/ocr_labels")
-    t1000_gt_p = resolve_data_path("training/sources/tile_labels/manifest.json")
-    check_p = resolve_data_path("training/benchmarks/regression/manifest.json")
+    from training.pipeline.exclusions import load_5way_exclusions as _load_5way_exclusions
 
-    excl_ids: Set[str] = set()
-    excl_shas: Set[str] = set()
-    excl_xyxy_by_sid: Dict[str, List[Tuple[int, int, int, int]]] = defaultdict(list)
-
-    # 1 & 2: golden_eval + sx550_hires
-    if golden_p and sx550_p:
-        g_ex = load_golden_exclusions(golden_p, sx550_p)
-        excl_ids |= set(g_ex["excluded_tile_ids"])
-        excl_shas |= set(g_ex["excluded_sha256s"])
-        for b, rects in g_ex.get("excluded_rects_by_brand", {}).items():
-            sid = _brand_to_base_sid(b)
-            for x, y, w, h in rects:
-                excl_xyxy_by_sid[sid].append((x, y, x + w, y + h))
-
-    # 3: gemini_ocr_dataset val (10 frozen tiles)
-    if gem_dir:
-        g_val_ids, g_val_shas, g_val_rects = _load_gemini_val_exclusions(gem_dir)
-        excl_ids |= g_val_ids
-        excl_shas |= g_val_shas
-        for b, rects in g_val_rects.items():
-            sid = _brand_to_base_sid(b)
-            for x, y, w, h in rects:
-                excl_xyxy_by_sid[sid].append((x, y, x + w, y + h))
-        # Also pull parent_bbox directly from gemini manifest for val tiles
-        gm_p = gem_dir / "manifest.json"
-        if gm_p.exists():
-            gm = json.loads(gm_p.read_text(encoding="utf-8"))
-            for t in gm.get("tiles", []):
-                if str(t.get("split", "")).lower() == "val":
-                    tid = str(t.get("tile_id") or "")
-                    if tid:
-                        excl_ids.add(tid)
-                    pb = t.get("parent_bbox")
-                    if pb and len(pb) == 4:
-                        sid = _brand_to_base_sid(str(t.get("brand") or ""))
-                        excl_xyxy_by_sid[sid].append((int(pb[0]), int(pb[1]), int(pb[0]) + int(pb[2]), int(pb[1]) + int(pb[3])))
-
-    # 4 & 5: tiles_1000_gt val (80) + eval (20)
-    tile_meta_by_id: Dict[str, Dict[str, Any]] = {}
-    if t1000_gt_p:
-        gt_man = json.loads(t1000_gt_p.read_text(encoding="utf-8"))
-        for t in gt_man.get("tiles", []):
-            tid = str(t["tile_id"])
-            tile_meta_by_id[tid] = t
-            if t.get("split") in ("val", "eval"):
-                excl_ids.add(tid)
-                if t.get("image_sha256"):
-                    excl_shas.add(str(t["image_sha256"]))
-                nxy = t.get("native_xyxy")
-                if nxy and len(nxy) == 4:
-                    excl_xyxy_by_sid[str(t["schematic_id"])].append(tuple(int(v) for v in nxy))
-
-    # 6: check_set_v1 (redundant safety net)
-    if check_p:
-        cm = json.loads(check_p.read_text(encoding="utf-8"))
-        for t in cm.get("tiles", []):
-            if t.get("tile_id"):
-                excl_ids.add(str(t["tile_id"]))
-            if t.get("image_sha256"):
-                excl_shas.add(str(t["image_sha256"]))
-            nxy = t.get("native_xyxy")
-            if nxy and len(nxy) == 4 and t.get("schematic_id"):
-                excl_xyxy_by_sid[str(t["schematic_id"])].append(tuple(int(v) for v in nxy))
-
-    return {
-        "excl_ids": excl_ids,
-        "excl_shas": excl_shas,
-        "excl_xyxy_by_sid": dict(excl_xyxy_by_sid),
-        "tile_meta_by_id": tile_meta_by_id,
-    }
+    return _load_5way_exclusions()
 
 
 def _has_unmapped_oov(raw_text: str) -> bool:

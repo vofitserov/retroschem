@@ -1,3 +1,0 @@
-[eval:on_db15] {"symbol_norm_enabled": true} -> gold=0.9464 chk F1=0.9346 conn=0.7447 rare=0.8070 | x0.6 F1=0.9355 conn=0.7236 | x2 F1=0.9354 conn=0.7239 | 160.7s resamp=4.8424 total=8.2751
-[eval:on_db35] {"symbol_norm_enabled": true, "symbol_norm_deadband": 0.35} -> gold=0.9585 chk F1=0.9158 conn=0.7473 rare=0.7965 | x0.6 F1=0.9272 conn=0.7305 | x2 F1=0.9340 conn=0.7051 | 160.1s resamp=4.7872 total=8.2053
-EXIT=0
