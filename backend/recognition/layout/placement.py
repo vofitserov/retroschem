@@ -121,6 +121,76 @@ def _resolve_grid_pin_collisions(
             occupied_pin_net[pt] = pin_assign.get(wp["name"], f"__NC_{comp.id}_{wp['name']}")
 
 
+def _cluster_axis_tracks(
+    segs: Sequence[TraceSegment],
+    is_h: bool,
+    seg_grid: Dict[int, Tuple[int, int, int, int]],
+    collinear_px_tol: float,
+) -> None:
+    """Merge nearly-collinear same-net pixel segments onto length-weighted dominant 16u tracks."""
+    if len(segs) < 2:
+        return
+    items = [
+        (
+            0.5 * (s.y1 + s.y2) if is_h else 0.5 * (s.x1 + s.x2),
+            max(1.0, abs(s.x2 - s.x1) if is_h else abs(s.y2 - s.y1)),
+            seg_grid[s.id][1 if is_h else 0],
+            s,
+        )
+        for s in segs
+    ]
+    items.sort(key=lambda it: it[0])
+
+    clusters: List[List[Tuple[float, float, int, TraceSegment]]] = [[items[0]]]
+    for it in items[1:]:
+        prev_c = clusters[-1]
+        if (it[0] - prev_c[-1][0]) <= collinear_px_tol and (it[0] - prev_c[0][0]) <= 11.0:
+            prev_c.append(it)
+        else:
+            clusters.append([it])
+
+    for cl in clusters:
+        if len(cl) < 2:
+            continue
+        w_by_g: Dict[int, float] = defaultdict(float)
+        tot_w = 0.0
+        w_sum = 0.0
+        for _, span, gc, _ in cl:
+            w_by_g[gc] += span
+            tot_w += span
+            w_sum += span * gc
+        mean_g = snap_to_grid(w_sum / max(1.0, tot_w))
+        best_g = max(w_by_g.keys(), key=lambda g_val: (w_by_g[g_val], -abs(g_val - mean_g)))
+        for _, _, _, s in cl:
+            gx1, gy1, gx2, gy2 = seg_grid[s.id]
+            seg_grid[s.id] = (gx1, best_g, gx2, best_g) if is_h else (best_g, gy1, best_g, gy2)
+
+
+def _snap_axis_endpoints(
+    segs: Sequence[TraceSegment],
+    perp_tracks: Sequence[Tuple[int, int, int]],
+    is_h: bool,
+    seg_grid: Dict[int, Tuple[int, int, int, int]],
+) -> None:
+    """Snap endpoints of `segs` within <= 16u onto intersecting orthogonal `perp_tracks`."""
+    for s in segs:
+        gx1, gy1, gx2, gy2 = seg_grid[s.id]
+        if (gy1 != gy2) if is_h else (gx1 != gx2):
+            continue
+        coord = gy1 if is_h else gx1
+        a, b = (gx1, gx2) if is_h else (gy1, gy2)
+        lo, hi = (a, b) if a <= b else (b, a)
+        new_lo, new_hi = lo, hi
+        for p_coord, p_lo, p_hi in perp_tracks:
+            if p_lo - 16 <= coord <= p_hi + 16:
+                if 0 < abs(p_coord - lo) <= 16 and p_coord < hi:
+                    new_lo = p_coord
+                if 0 < abs(p_coord - hi) <= 16 and p_coord > new_lo:
+                    new_hi = p_coord
+        if new_lo != lo or new_hi != hi:
+            seg_grid[s.id] = (new_lo, coord, new_hi, coord) if is_h else (coord, new_lo, coord, new_hi)
+
+
 def _build_snapped_wire_tracks(
     traced_segments: Sequence[TraceSegment],
     px_to_sch: Callable[[float, float], Tuple[int, int]],
@@ -140,9 +210,10 @@ def _build_snapped_wire_tracks(
     if not traced_segments:
         return seg_grid
 
-    by_net_h: Dict[str, List[TraceSegment]] = defaultdict(list)
-    by_net_v: Dict[str, List[TraceSegment]] = defaultdict(list)
-
+    by_net: Tuple[Dict[str, List[TraceSegment]], Dict[str, List[TraceSegment]]] = (
+        defaultdict(list),
+        defaultdict(list),
+    )
     for s in traced_segments:
         gx1, gy1 = px_to_sch(s.x1, s.y1)
         gx2, gy2 = px_to_sch(s.x2, s.y2)
@@ -150,101 +221,32 @@ def _build_snapped_wire_tracks(
         if not s.net_name:
             continue
         if s.orient == "H" or (gy1 == gy2 and gx1 != gx2):
-            by_net_h[s.net_name].append(s)
+            by_net[0][s.net_name].append(s)
         elif s.orient == "V" or (gx1 == gx2 and gy1 != gy2):
-            by_net_v[s.net_name].append(s)
+            by_net[1][s.net_name].append(s)
 
-    def _cluster_axis(segs: List[TraceSegment], is_h: bool) -> None:
-        if len(segs) < 2:
-            return
-        items = []
-        for s in segs:
-            coord = 0.5 * (s.y1 + s.y2) if is_h else 0.5 * (s.x1 + s.x2)
-            span = max(1.0, abs(s.x2 - s.x1) if is_h else abs(s.y2 - s.y1))
-            g = seg_grid[s.id]
-            g_coord = g[1] if is_h else g[0]
-            items.append((coord, span, g_coord, s))
-        items.sort(key=lambda it: it[0])
+    for net_nm in set(by_net[0].keys()) | set(by_net[1].keys()):
+        h_segs = by_net[0].get(net_nm, [])
+        v_segs = by_net[1].get(net_nm, [])
+        _cluster_axis_tracks(h_segs, True, seg_grid, collinear_px_tol)
+        _cluster_axis_tracks(v_segs, False, seg_grid, collinear_px_tol)
 
-        clusters: List[List[Tuple[float, float, int, TraceSegment]]] = [[items[0]]]
-        for it in items[1:]:
-            prev_c = clusters[-1]
-            # Merge into cluster if raw pixel coordinate is within collinear_px_tol of the
-            # previous segment AND total cluster pixel spread stays bounded (<= 11px).
-            if (it[0] - prev_c[-1][0]) <= collinear_px_tol and (it[0] - prev_c[0][0]) <= 11.0:
-                prev_c.append(it)
-            else:
-                clusters.append([it])
-
-        for cl in clusters:
-            if len(cl) < 2:
-                continue
-            # Pick length-weighted dominant 16u grid coordinate (tie-break to length-weighted mean)
-            w_by_g: Dict[int, float] = defaultdict(float)
-            tot_w = 0.0
-            w_sum = 0.0
-            for coord, span, gc, _ in cl:
-                w_by_g[gc] += span
-                tot_w += span
-                w_sum += span * gc
-            mean_g = snap_to_grid(w_sum / max(1.0, tot_w))
-            best_g = max(w_by_g.keys(), key=lambda g_val: (w_by_g[g_val], -abs(g_val - mean_g)))
-            for _, _, _, s in cl:
-                gx1, gy1, gx2, gy2 = seg_grid[s.id]
-                if is_h:
-                    seg_grid[s.id] = (gx1, best_g, gx2, best_g)
-                else:
-                    seg_grid[s.id] = (best_g, gy1, best_g, gy2)
-
-    all_nets = set(by_net_h.keys()) | set(by_net_v.keys())
-    for net_nm in all_nets:
-        h_segs = by_net_h.get(net_nm, [])
-        v_segs = by_net_v.get(net_nm, [])
-        _cluster_axis(h_segs, True)
-        _cluster_axis(v_segs, False)
-
-        # Snap H/V corner endpoints within <= 16u onto intersecting same-net orthogonal tracks
+        # Snapshot both orthogonal track sets before snapping either axis's endpoints
         if h_segs and v_segs:
-            v_tracks = []
-            for vs in v_segs:
-                vx1, vy1, vx2, vy2 = seg_grid[vs.id]
-                if vx1 == vx2:
-                    v_tracks.append((vx1, min(vy1, vy2), max(vy1, vy2)))
-            h_tracks = []
-            for hs in h_segs:
-                hx1, hy1, hx2, hy2 = seg_grid[hs.id]
-                if hy1 == hy2:
-                    h_tracks.append((hy1, min(hx1, hx2), max(hx1, hx2)))
-
-            for hs in h_segs:
-                hx1, hy1, hx2, hy2 = seg_grid[hs.id]
-                if hy1 != hy2:
-                    continue
-                lo_x, hi_x = (hx1, hx2) if hx1 <= hx2 else (hx2, hx1)
-                new_lo, new_hi = lo_x, hi_x
-                for vx, vlo, vhi in v_tracks:
-                    if vlo - 16 <= hy1 <= vhi + 16:
-                        if 0 < abs(vx - lo_x) <= 16 and vx < hi_x:
-                            new_lo = vx
-                        if 0 < abs(vx - hi_x) <= 16 and vx > new_lo:
-                            new_hi = vx
-                if new_lo != lo_x or new_hi != hi_x:
-                    seg_grid[hs.id] = (new_lo, hy1, new_hi, hy1)
-
-            for vs in v_segs:
-                vx1, vy1, vx2, vy2 = seg_grid[vs.id]
-                if vx1 != vx2:
-                    continue
-                lo_y, hi_y = (vy1, vy2) if vy1 <= vy2 else (vy2, vy1)
-                new_lo, new_hi = lo_y, hi_y
-                for hy, hlo, hhi in h_tracks:
-                    if hlo - 16 <= vx1 <= hhi + 16:
-                        if 0 < abs(hy - lo_y) <= 16 and hy < hi_y:
-                            new_lo = hy
-                        if 0 < abs(hy - hi_y) <= 16 and hy > new_lo:
-                            new_hi = hy
-                if new_lo != lo_y or new_hi != hi_y:
-                    seg_grid[vs.id] = (vx1, new_lo, vx1, new_hi)
+            v_tracks = [
+                (g[0], min(g[1], g[3]), max(g[1], g[3]))
+                for vs in v_segs
+                for g in (seg_grid[vs.id],)
+                if g[0] == g[2]
+            ]
+            h_tracks = [
+                (g[1], min(g[0], g[2]), max(g[0], g[2]))
+                for hs in h_segs
+                for g in (seg_grid[hs.id],)
+                if g[1] == g[3]
+            ]
+            _snap_axis_endpoints(h_segs, v_tracks, True, seg_grid)
+            _snap_axis_endpoints(v_segs, h_tracks, False, seg_grid)
 
     return seg_grid
 
@@ -576,8 +578,8 @@ def _align_transistors_to_tracks(
         if is_inl:
             # Inline-pin transistor: each pin's transformed `side` directly gives its wire track axis!
             dx, dy = 0, 0
-            best_dx_score = -1.0
-            best_dy_score = -1.0
+            best_dx_score = float("inf")
+            best_dy_score = float("inf")
             for wp in wpins:
                 pnm = str(wp["name"])
                 tn = pa.get(pnm)
@@ -588,11 +590,11 @@ def _align_transistors_to_tracks(
                 ix, iy = al.pin_img_pos(c_idx, el, comp, pnm, tn)
                 if sd in ("T", "B"):
                     hit = al.best_track_for_pin(tn, ix, iy, px, want_v=True, max_img_d=46.0, max_grid_shift=32)
-                    if hit is not None and hit[1] > best_dx_score:
+                    if hit is not None and hit[1] < best_dx_score:
                         dx, best_dx_score = hit[0] - px, hit[1]
                 elif sd in ("L", "R"):
                     hit = al.best_track_for_pin(tn, ix, iy, py, want_v=False, max_img_d=46.0, max_grid_shift=32)
-                    if hit is not None and hit[1] > best_dy_score:
+                    if hit is not None and hit[1] < best_dy_score:
                         dy, best_dy_score = hit[0] - py, hit[1]
             al.apply_best_shift(comp, dx, dy, pa)
             al.lock_comp_pins(comp)
@@ -868,31 +870,125 @@ def _separate_overlapping_2pin_bodies(
 
 @dataclass
 class _ProjectedPinIndex:
-    """Grid-space pin lookups built once components are placed."""
+    """Grid-space pin lookups, outward exit sides/axes, and body obstacles built once after placement."""
     pin_coord_to_tnet: Dict[Tuple[int, int], str] = field(default_factory=dict)
     tnet_to_pin_coords: Dict[str, List[Tuple[int, int]]] = field(default_factory=lambda: defaultdict(list))
     pins_by_y: Dict[int, List[Tuple[int, str]]] = field(default_factory=lambda: defaultdict(list))
     pins_by_x: Dict[int, List[Tuple[int, str]]] = field(default_factory=lambda: defaultdict(list))
     pin_coord_to_side: Dict[Tuple[int, int], str] = field(default_factory=dict)
+    pin_out_axis: Dict[Tuple[int, int], str] = field(default_factory=dict)
     custom_connected_pin_coords: Dict[Tuple[int, int], str] = field(default_factory=dict)
-    outward_pin_coords: Set[Tuple[int, int]] = field(default_factory=set)
+    ic_pin_pts: Set[Tuple[int, int]] = field(default_factory=set)
+    soft_interior_pts: Set[Tuple[int, int]] = field(default_factory=set)
+    comp_by_pin: Dict[Tuple[int, int], List[ComponentModel]] = field(default_factory=lambda: defaultdict(list))
+    ext_port_comps: List[ComponentModel] = field(default_factory=list)
     pin_coord_counts: Dict[Tuple[int, int], int] = field(default_factory=lambda: defaultdict(int))
     two_pin_bodies: List[Tuple[Tuple[int, int], Tuple[int, int]]] = field(default_factory=list)
     h_bodies_by_y: Dict[int, List[Tuple[int, int]]] = field(default_factory=lambda: defaultdict(list))
     v_bodies_by_x: Dict[int, List[Tuple[int, int]]] = field(default_factory=lambda: defaultdict(list))
 
 
+def _record_pair_outward_sides(
+    p0: SchPt,
+    p1: SchPt,
+    pin_coord_to_side: Dict[SchPt, str],
+    pin_out_axis: Optional[Dict[SchPt, str]],
+) -> None:
+    """Assign natural outward sides (`L/R` or `T/B`) and optional outward axis for an axial 2-pin pair."""
+    if p0[1] == p1[1] and p0[0] != p1[0]:
+        lo, hi = (p0, p1) if p0[0] < p1[0] else (p1, p0)
+        pin_coord_to_side.setdefault(lo, "L")
+        pin_coord_to_side.setdefault(hi, "R")
+        if pin_out_axis is not None:
+            pin_out_axis[lo] = "H"
+            pin_out_axis[hi] = "H"
+    elif p0[0] == p1[0] and p0[1] != p1[1]:
+        lo, hi = (p0, p1) if p0[1] < p1[1] else (p1, p0)
+        pin_coord_to_side.setdefault(lo, "T")
+        pin_coord_to_side.setdefault(hi, "B")
+        if pin_out_axis is not None:
+            pin_out_axis[lo] = "V"
+            pin_out_axis[hi] = "V"
+
+
+def _index_comp_outward_sides_and_tr_box(
+    comp: ComponentModel,
+    wpins: Sequence[Dict[str, Any]],
+    ix: _ProjectedPinIndex,
+) -> Optional[Tuple[int, int, int, int]]:
+    """Populate `pin_coord_to_side`, `pin_out_axis`, `ic_pin_pts`, and optional transistor pin bbox."""
+    if len(wpins) == 2:
+        p0 = (int(wpins[0]["x"]), int(wpins[0]["y"]))
+        p1 = (int(wpins[1]["x"]), int(wpins[1]["y"]))
+        _record_pair_outward_sides(p0, p1, ix.pin_coord_to_side, ix.pin_out_axis)
+        if p0 == p1:
+            ix.pin_out_axis[p0] = "H"
+        return None
+    if comp.custom_pins:
+        for wp in wpins:
+            pt = (int(wp["x"]), int(wp["y"]))
+            if wp.get("connected", True) is not False:
+                ix.ic_pin_pts.add(pt)
+            sd = str(wp.get("side") or "").upper()
+            if sd in ("T", "B"):
+                ix.pin_out_axis[pt] = "V"
+            elif sd in ("L", "R"):
+                ix.pin_out_axis[pt] = "H"
+        return None
+    if comp.type in _TRANSISTOR_TYPES and len(wpins) == 3:
+        wmap = {str(wp["name"]): (int(wp["x"]), int(wp["y"])) for wp in wpins}
+        ctrl_nm = "B" if comp.type in ("npn", "pnp") else "G"
+        pair_nms = ("C", "E") if comp.type in ("npn", "pnp") else ("D", "S")
+        if ctrl_nm in wmap and pair_nms[0] in wmap and pair_nms[1] in wmap:
+            pa, pb, pc = wmap[pair_nms[0]], wmap[pair_nms[1]], wmap[ctrl_nm]
+            if pa[0] == pb[0] and pa[1] != pb[1]:
+                top_p, bot_p = (pa, pb) if pa[1] < pb[1] else (pb, pa)
+                ix.pin_coord_to_side[top_p] = "T"
+                ix.pin_coord_to_side[bot_p] = "B"
+                ix.pin_coord_to_side[pc] = "L" if pc[0] < pa[0] else "R"
+                ix.pin_out_axis[pa] = ix.pin_out_axis[pb] = "V"
+                ix.pin_out_axis[pc] = "H"
+            elif pa[1] == pb[1] and pa[0] != pb[0]:
+                lft_p, rgt_p = (pa, pb) if pa[0] < pb[0] else (pb, pa)
+                ix.pin_coord_to_side[lft_p] = "L"
+                ix.pin_coord_to_side[rgt_p] = "R"
+                ix.pin_coord_to_side[pc] = "T" if pc[1] < pa[1] else "B"
+                ix.pin_out_axis[pa] = ix.pin_out_axis[pb] = "H"
+                ix.pin_out_axis[pc] = "V"
+            xs = (pa[0], pb[0], pc[0])
+            ys = (pa[1], pb[1], pc[1])
+            return min(xs), min(ys), max(xs), max(ys)
+        return None
+    if comp.type == "varres" and len(wpins) >= 3:
+        wmap = {str(wp["name"]): (int(wp["x"]), int(wp["y"])) for wp in wpins}
+        if "1" in wmap and "2" in wmap:
+            p1, p2 = wmap["1"], wmap["2"]
+            _record_pair_outward_sides(p1, p2, ix.pin_coord_to_side, None)
+            if "W" in wmap:
+                pw = wmap["W"]
+                mx, my = 0.5 * (p1[0] + p2[0]), 0.5 * (p1[1] + p2[1])
+                if abs(pw[0] - mx) >= abs(pw[1] - my):
+                    ix.pin_coord_to_side.setdefault(pw, "R" if pw[0] >= mx else "L")
+                else:
+                    ix.pin_coord_to_side.setdefault(pw, "B" if pw[1] >= my else "T")
+    return None
+
+
 def _index_projected_pins(
     components: Sequence[ComponentModel],
     comp_pin_tnet: Dict[str, Dict[str, str]],
+    *,
+    step: int = GRID_SIZE,
 ) -> _ProjectedPinIndex:
-    """Index world pins by coordinate / traced net / side and collect 2-pin body spans."""
+    """Index world pins by coordinate / traced net / outward side & axis plus body spans and soft interiors."""
     ix = _ProjectedPinIndex()
+    tr_boxes: List[Tuple[int, int, int, int]] = []
     for comp in components:
         pin_assign = comp_pin_tnet.get(comp.id, {})
         has_custom = bool(comp.custom_pins)
-        is_tr = comp.type in _TRANSISTOR_TYPES
         wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins)
+        if comp.type == "ext_port":
+            ix.ext_port_comps.append(comp)
         if len(wpins) == 2 or (comp.type in ("ind", "ind_tapped") and len(wpins) >= 2):
             p1_w = next((p for p in wpins if str(p.get("name")) == "1"), wpins[0])
             p2_w = next((p for p in wpins if str(p.get("name")) == "2"), wpins[1])
@@ -904,33 +1000,38 @@ def _index_projected_pins(
             elif px1 == px2:
                 ix.v_bodies_by_x[px1].append((min(py1, py2), max(py1, py2)))
 
-        tr_mx = sum(int(p["x"]) for p in wpins) / float(len(wpins)) if (is_tr and wpins) else 0.0
-        tr_my = sum(int(p["y"]) for p in wpins) / float(len(wpins)) if (is_tr and wpins) else 0.0
-
         for wp in wpins:
             pt = (int(wp["x"]), int(wp["y"]))
             pname = wp["name"]
+            ix.comp_by_pin[pt].append(comp)
             if wp.get("connected", True) is not False:
                 ix.pin_coord_counts[pt] += 1
             if wp.get("side") in ("T", "B", "L", "R"):
                 ix.pin_coord_to_side[pt] = str(wp["side"])
-                if is_tr:
-                    ix.outward_pin_coords.add(pt)
-            elif is_tr:
-                dx_p, dy_p = pt[0] - tr_mx, pt[1] - tr_my
-                tr_side = ("R" if dx_p >= 0 else "L") if abs(dx_p) >= abs(dy_p) else ("B" if dy_p >= 0 else "T")
-                ix.pin_coord_to_side.setdefault(pt, tr_side)
-                ix.outward_pin_coords.add(pt)
             if pname in pin_assign:
                 tn = pin_assign[pname]
                 ix.pin_coord_to_tnet[pt] = tn
                 ix.tnet_to_pin_coords[tn].append(pt)
                 if has_custom and wp.get("connected", True) is not False:
                     ix.custom_connected_pin_coords[pt] = tn
+                    ix.ic_pin_pts.add(pt)
             else:
                 tn = ix.pin_coord_to_tnet.setdefault(pt, f"__NC_{comp.id}_{pname}")
             ix.pins_by_y[pt[1]].append((pt[0], tn))
             ix.pins_by_x[pt[0]].append((pt[1], tn))
+
+        if wpins:
+            tr_box = _index_comp_outward_sides_and_tr_box(comp, wpins, ix)
+            if tr_box is not None:
+                tr_boxes.append(tr_box)
+
+    if tr_boxes:
+        all_pin_pts = set(ix.pin_coord_to_tnet.keys())
+        for x0, y0, x1, y1 in tr_boxes:
+            for sx in range(x0 + step, x1, step):
+                for sy in range(y0 + step, y1, step):
+                    if (sx, sy) not in all_pin_pts:
+                        ix.soft_interior_pts.add((sx, sy))
     return ix
 
 

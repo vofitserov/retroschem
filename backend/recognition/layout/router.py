@@ -1,16 +1,21 @@
 """
 Top-Level CAD Schematic Router Orchestrator.
 
-Layer 3 (top) of ``backend.recognition.layout``: orchestrates ``placement``, ``astar``,
-``planar``, and ``labels`` cleanly with zero behavioral change and full symbol re-exports:
-  - ``astar``: ``CorridorDistanceField``, 2-layer H/V obstacle-aware Steiner A* router,
-    bounded PathFinder rip-up-and-reroute, and spatial global-rail clustering.
-  - ``planar``: planar wire coalescing, ``_GridWireIndex``, ``_ElbowStraightener``,
+Layer 3 (top) of ``backend.recognition.layout``: orchestrates ``placement``, ``grid_index``,
+``astar``, ``planar``, ``cleanup``, and ``labels`` cleanly with zero behavioral change and
+full symbol re-exports:
+  - ``grid_index``: ``CorridorDistanceField``, ``_ObstacleMap``, and axis-unified 2-layer
+    (H/V) ``_RouterOccupancy``.
+  - ``astar``: 2-layer H/V obstacle-aware Steiner A* router and bounded PathFinder
+    rip-up-and-reroute.
+  - ``planar``: planar wire coalescing, axis-unified ``_GridWireIndex``,
     ``enforce_strictly_connected_wires``, and ``_emit_clean_same_net_junctions``.
+  - ``cleanup``: conflict-free post-routing micro-elbow & Z-dogleg ``_ElbowStraightener``.
   - ``labels``: ``_LabelEmitter``, ground/flag/split-cluster/custom-pin label emission,
-    and topology-safe net-merging label cleanup.
-  - ``router``: net route-spec assembly, zero-short verification, wire-only fallback,
-    ``route_placed_components``, and ``project_trace_to_schematic_grid``.
+    shared external-port flag matching, and topology-safe net-merging label cleanup.
+  - ``router``: global-rail spatial clustering, anchor obstacle nudging, net route-spec
+    assembly, zero-short verification, wire-only fallback, ``route_placed_components``,
+    and ``project_trace_to_schematic_grid``.
 """
 
 from __future__ import annotations
@@ -19,20 +24,35 @@ from collections import defaultdict
 import math
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
+from backend.common.geometry import UnionFind
 from backend.models import ComponentModel, JunctionModel, NetLabelModel, WireModel
 from backend.netlist import extract_point_to_net
 from backend.recognition.core.types import Element
-from backend.recognition.wires.net_naming import _is_global_rail_flag_name
-from backend.recognition.wires.schema import GraphTraceResult, _TRANSISTOR_TYPES
-from backend.recognition.ic.geometry import IcObstacle
 from backend.recognition.core.vector_graph import AnnotatedTextToken
-from backend.vintage_library import GRID_SIZE, get_world_pins
+from backend.recognition.ic.geometry import IcObstacle, _pt_in_ic_interior
+from backend.recognition.wires.net_naming import _is_global_rail_flag_name
+from backend.recognition.wires.schema import GraphTraceResult
+from backend.vintage_library import GRID_SIZE
 
 from .astar import (
     AStarRouteResult,
+    NetRouteSpec,
+    _astar_connect_to_terminal,
+    _compute_net_bbox_g,
+    _pin_exit_penalty,
+    _route_single_net_steiner,
+    _step_dir_label,
+    route_schematic_nets_astar,
+)
+from .cleanup import (
+    _ElbowStraightener,
+    _axis_of,
+    _index_pin_outward_axes,
+    _pt_on_same_net_adj,
+)
+from .grid_index import (
     CorridorDistanceField,
     GridPt,
-    NetRouteSpec,
     _AXIS_H,
     _AXIS_V,
     _CorridorField,
@@ -40,52 +60,224 @@ from .astar import (
     _OPPOSITE_DIR,
     _ObstacleMap,
     _RouterOccupancy,
-    _astar_connect_to_terminal,
-    _compute_net_bbox_g,
-    _nudge_anchor_off_obstacles,
-    _pin_exit_penalty,
-    _pt_to_orth_seg_dist,
-    _route_single_net_steiner,
-    _split_global_rail_into_spatial_clusters,
-    _step_dir_label,
     _to_grid,
     _to_sch,
-    route_schematic_nets_astar,
 )
 from .labels import (
     _LabelEmitter,
     _choose_emit_net_names,
+    _collect_ext_port_pin_locs,
     _drop_net_merging_labels,
     _emit_ground_labels,
     _emit_net_flag_labels,
     _fast_indexed_point_to_net,
     _label_floating_custom_pins,
     _label_split_net_clusters,
+    _match_flag_to_ext_port,
     _snap_flag_label_point,
 )
 from .placement import (
     GridPlacementResult,
     SchPt,
     _ProjectedPinIndex,
+    _index_projected_pins,
     place_components_on_grid,
 )
 from .planar import (
-    _ElbowStraightener,
     _GridWireIndex,
-    _axis_of,
     _emit_clean_same_net_junctions,
-    _index_pin_outward_axes,
     _merge_1d_intervals,
     _planarize_net_segments,
-    _pt_on_same_net_adj,
     _reconstruct_maximal_wires,
     enforce_strictly_connected_wires,
 )
 
 
 # ---------------------------------------------------------------------------
+# Spec-Preparation Helpers (Obstacle-Free Anchor Nudging & Global Rail Clustering)
+# ---------------------------------------------------------------------------
+
+
+def _nudge_anchor_off_obstacles(
+    pt: SchPt,
+    net_name: str,
+    pin_coord_to_tnet: Dict[SchPt, str],
+    ic_world_boxes: Sequence[IcObstacle],
+    corridor_segs: Sequence[Tuple[int, int, int, int]],
+    *,
+    step: int = GRID_SIZE,
+) -> Optional[SchPt]:
+    """Ensure a non-pin anchor (GND / flag / seam) is not inside an IC box or on a foreign pin."""
+    def _is_clear(cand: SchPt) -> bool:
+        if _pt_in_ic_interior(cand[0], cand[1], ic_world_boxes):
+            return False
+        own = pin_coord_to_tnet.get(cand)
+        return own is None or own == net_name
+
+    if _is_clear(pt):
+        return pt
+
+    best_ep: Optional[SchPt] = None
+    best_d = 64.0
+    for x1, y1, x2, y2 in corridor_segs:
+        for ep in ((x1, y1), (x2, y2)):
+            if _is_clear(ep):
+                d = math.hypot(ep[0] - pt[0], ep[1] - pt[1])
+                if d < best_d:
+                    best_d = d
+                    best_ep = ep
+    if best_ep is not None:
+        return best_ep
+
+    for rad in (step, 2 * step):
+        for dx, dy in (
+            (rad, 0), (-rad, 0), (0, rad), (0, -rad),
+            (rad, rad), (-rad, rad), (rad, -rad), (-rad, -rad),
+        ):
+            cand = (pt[0] + dx, pt[1] + dy)
+            if _is_clear(cand):
+                return cand
+    return None
+
+
+def _pt_to_orth_seg_dist(px: int, py: int, seg: Tuple[int, int, int, int]) -> float:
+    x1, y1, x2, y2 = seg
+    lo_x, hi_x = (x1, x2) if x1 <= x2 else (x2, x1)
+    lo_y, hi_y = (y1, y2) if y1 <= y2 else (y2, y1)
+    dx = (lo_x - px) if px < lo_x else ((px - hi_x) if px > hi_x else 0)
+    dy = (lo_y - py) if py < lo_y else ((py - hi_y) if py > hi_y else 0)
+    return math.hypot(dx, dy)
+
+
+def _build_global_rail_clusters_uf(
+    all_pts: Sequence[SchPt],
+    anchor_set: Set[SchPt],
+    corridor_segs: Sequence[Tuple[int, int, int, int]],
+) -> UnionFind[int]:
+    """Union-Find grouping touching corridor segments and nearby pins/anchors of a global rail."""
+    n_s, n_p = len(corridor_segs), len(all_pts)
+    uf: UnionFind[int] = UnionFind(prefer_min=True)
+    for k in range(n_s + n_p):
+        uf.add(k)
+
+    # 1. Connect corridor segments whose bounding boxes touch or lie within <= 32u
+    for i in range(n_s):
+        ax0, ay0, ax1, ay1 = corridor_segs[i]
+        alo_x, ahi_x = (ax0, ax1) if ax0 <= ax1 else (ax1, ax0)
+        alo_y, ahi_y = (ay0, ay1) if ay0 <= ay1 else (ay1, ay0)
+        for j in range(i + 1, n_s):
+            bx0, by0, bx1, by1 = corridor_segs[j]
+            blo_x, bhi_x = (bx0, bx1) if bx0 <= bx1 else (bx1, bx0)
+            blo_y, bhi_y = (by0, by1) if by0 <= by1 else (by1, by0)
+            if ahi_x + 32 >= blo_x and bhi_x + 32 >= alo_x and ahi_y + 32 >= blo_y and bhi_y + 32 >= alo_y:
+                uf.union(i, j)
+
+    # 2. Attach each pin / anchor to all nearby corridor segments (<= 64u)
+    for p_i, (px, py) in enumerate(all_pts):
+        p_node = n_s + p_i
+        best_s, best_d = -1, 96.0
+        for s_i, seg in enumerate(corridor_segs):
+            d = _pt_to_orth_seg_dist(px, py, seg)
+            if d <= 48.0:
+                uf.union(p_node, s_i)
+            if d < best_d:
+                best_d, best_s = d, s_i
+        if best_s >= 0 and best_d <= 80.0:
+            uf.union(p_node, best_s)
+
+    # 3. Also connect pins/anchors directly within <= 96u of an anchor (or <= 64u pin-to-pin)
+    for i in range(n_p):
+        px1, py1 = all_pts[i]
+        for j in range(i + 1, n_p):
+            px2, py2 = all_pts[j]
+            thr = 96 if (all_pts[i] in anchor_set or all_pts[j] in anchor_set) else 64
+            if abs(px1 - px2) + abs(py1 - py2) <= thr:
+                uf.union(n_s + i, n_s + j)
+    return uf
+
+
+def _merge_lone_comp_pin_clusters(
+    cl_pts: Dict[int, List[SchPt]],
+    cl_segs: Dict[int, List[Tuple[int, int, int, int]]],
+    comp_pin_set: Set[SchPt],
+    anchor_set: Set[SchPt],
+) -> None:
+    """Merge lone anchorless 1-pin clusters within <= 160u of another cluster for a physical wire."""
+    roots = [r for r in cl_pts if cl_pts[r]]
+    if len(roots) < 2:
+        return
+    for r in list(roots):
+        pts_r = cl_pts.get(r, [])
+        if len(pts_r) == 1 and pts_r[0] in comp_pin_set and pts_r[0] not in anchor_set:
+            px, py = pts_r[0]
+            best_other = None
+            best_md = 160
+            for o in roots:
+                if o == r or not cl_pts.get(o):
+                    continue
+                md = min(abs(px - qx) + abs(py - qy) for qx, qy in cl_pts[o])
+                if md <= best_md:
+                    best_md, best_other = md, o
+            if best_other is not None:
+                cl_pts[best_other].extend(pts_r)
+                cl_segs[best_other].extend(cl_segs.get(r, []))
+                cl_pts[r] = []
+
+
+def _split_global_rail_into_spatial_clusters(
+    net_name: str,
+    comp_pins: Sequence[SchPt],
+    anchors: Sequence[SchPt],
+    corridor_segs: Sequence[Tuple[int, int, int, int]],
+    pin_sides: Dict[SchPt, str],
+    ic_pin_pts: Set[SchPt],
+) -> List[NetRouteSpec]:
+    """
+    Partition a global rail (`"0"` / GND or multi-flag power rail) into natural local
+    wire-connected clusters so separate local GND symbols never spawn spider-web cross-sheet
+    wires, while every physically connected GND bus or nearby grounded pin routes cleanly.
+    """
+    all_pts = list(dict.fromkeys(list(comp_pins) + list(anchors)))
+    if not all_pts:
+        return []
+    anchor_set = set(anchors)
+    comp_pin_set = set(comp_pins)
+    n_s = len(corridor_segs)
+    uf = _build_global_rail_clusters_uf(all_pts, anchor_set, corridor_segs)
+
+    cl_pts: Dict[int, List[SchPt]] = defaultdict(list)
+    cl_segs: Dict[int, List[Tuple[int, int, int, int]]] = defaultdict(list)
+    for s_i, seg in enumerate(corridor_segs):
+        cl_segs[uf.find(s_i)].append(seg)
+    for p_i, pt in enumerate(all_pts):
+        cl_pts[uf.find(n_s + p_i)].append(pt)
+
+    _merge_lone_comp_pin_clusters(cl_pts, cl_segs, comp_pin_set, anchor_set)
+
+    specs: List[NetRouteSpec] = []
+    for r in sorted(cl_pts.keys()):
+        pts_r = list(dict.fromkeys(cl_pts[r]))
+        if len(pts_r) < 2:
+            continue
+        if comp_pin_set and not any(p in comp_pin_set for p in pts_r):
+            continue
+        specs.append(
+            NetRouteSpec(
+                net_name=net_name,
+                terminals=pts_r,
+                corridor_segs=cl_segs.get(r, []),
+                pin_sides={p: pin_sides[p] for p in pts_r if p in pin_sides},
+                ic_pin_pts={p for p in pts_r if p in ic_pin_pts},
+                is_global_rail=True,
+            )
+        )
+    return specs
+
+
+# ---------------------------------------------------------------------------
 # Net Spec Assembly, Zero-Short Verification & Wire-Only Fallback
 # ---------------------------------------------------------------------------
+
 
 def _collect_pin_outward_sides_and_soft_interiors(
     components: Sequence[ComponentModel],
@@ -94,82 +286,12 @@ def _collect_pin_outward_sides_and_soft_interiors(
     step: int = GRID_SIZE,
 ) -> Tuple[Dict[SchPt, str], Set[SchPt], Set[SchPt]]:
     """
-    Build exact natural outward exit directions (`L/R/T/B`) for every component pin (ICs,
-    op-amps, 2-pin passives, varres, transistors) plus soft interior points inside transistor
-    bodies so routed wires avoid slashing through transistor circles.
+    Return `(pin_sides, ic_pin_pts, soft_interiors)` precomputed once in
+    `placement._index_projected_pins` (falling back to indexing only if `pins` is empty).
     """
-    pin_sides: Dict[SchPt, str] = dict(pins.pin_coord_to_side)
-    ic_pin_pts: Set[SchPt] = set(pins.custom_connected_pin_coords.keys())
-    soft_interiors: Set[SchPt] = set()
-    all_pin_pts: Set[SchPt] = set(pins.pin_coord_to_tnet.keys())
-
-    for comp in components:
-        wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins)
-        if not wpins:
-            continue
-        if len(wpins) == 2:
-            p0 = (int(wpins[0]["x"]), int(wpins[0]["y"]))
-            p1 = (int(wpins[1]["x"]), int(wpins[1]["y"]))
-            if p0[1] == p1[1] and p0[0] != p1[0]:
-                lo, hi = (p0, p1) if p0[0] < p1[0] else (p1, p0)
-                pin_sides.setdefault(lo, "L")
-                pin_sides.setdefault(hi, "R")
-            elif p0[0] == p1[0] and p0[1] != p1[1]:
-                lo, hi = (p0, p1) if p0[1] < p1[1] else (p1, p0)
-                pin_sides.setdefault(lo, "T")
-                pin_sides.setdefault(hi, "B")
-        elif comp.type in _TRANSISTOR_TYPES and len(wpins) == 3 and not comp.custom_pins:
-            wmap = {str(wp["name"]): (int(wp["x"]), int(wp["y"])) for wp in wpins}
-            ctrl_nm = "B" if comp.type in ("npn", "pnp") else "G"
-            pair_nms = ("C", "E") if comp.type in ("npn", "pnp") else ("D", "S")
-            if ctrl_nm in wmap and pair_nms[0] in wmap and pair_nms[1] in wmap:
-                pa, pb, pc = wmap[pair_nms[0]], wmap[pair_nms[1]], wmap[ctrl_nm]
-                if pa[0] == pb[0] and pa[1] != pb[1]:
-                    top_p, bot_p = (pa, pb) if pa[1] < pb[1] else (pb, pa)
-                    pin_sides[top_p] = "T"
-                    pin_sides[bot_p] = "B"
-                    pin_sides[pc] = "L" if pc[0] < pa[0] else "R"
-                elif pa[1] == pb[1] and pa[0] != pb[0]:
-                    lft_p, rgt_p = (pa, pb) if pa[0] < pb[0] else (pb, pa)
-                    pin_sides[lft_p] = "L"
-                    pin_sides[rgt_p] = "R"
-                    pin_sides[pc] = "T" if pc[1] < pa[1] else "B"
-                # Add strict interior points of the transistor pin bounding box as soft avoidance cells
-                xs = [pa[0], pb[0], pc[0]]
-                ys = [pa[1], pb[1], pc[1]]
-                x0, x1 = min(xs), max(xs)
-                y0, y1 = min(ys), max(ys)
-                for sx in range(x0 + step, x1, step):
-                    for sy in range(y0 + step, y1, step):
-                        if (sx, sy) not in all_pin_pts:
-                            soft_interiors.add((sx, sy))
-        elif comp.type == "varres" and len(wpins) >= 3:
-            wmap = {str(wp["name"]): (int(wp["x"]), int(wp["y"])) for wp in wpins}
-            if "1" in wmap and "2" in wmap:
-                p1, p2 = wmap["1"], wmap["2"]
-                if p1[1] == p2[1] and p1[0] != p2[0]:
-                    lo, hi = (p1, p2) if p1[0] < p2[0] else (p2, p1)
-                    pin_sides.setdefault(lo, "L")
-                    pin_sides.setdefault(hi, "R")
-                elif p1[0] == p2[0] and p1[1] != p2[1]:
-                    lo, hi = (p1, p2) if p1[1] < p2[1] else (p2, p1)
-                    pin_sides.setdefault(lo, "T")
-                    pin_sides.setdefault(hi, "B")
-                if "W" in wmap:
-                    pw = wmap["W"]
-                    mx = 0.5 * (p1[0] + p2[0])
-                    my = 0.5 * (p1[1] + p2[1])
-                    if abs(pw[0] - mx) >= abs(pw[1] - my):
-                        pin_sides.setdefault(pw, "R" if pw[0] >= mx else "L")
-                    else:
-                        pin_sides.setdefault(pw, "B" if pw[1] >= my else "T")
-        elif comp.custom_pins:
-            for wp in wpins:
-                pt = (int(wp["x"]), int(wp["y"]))
-                if wp.get("connected", True) is not False:
-                    ic_pin_pts.add(pt)
-
-    return pin_sides, ic_pin_pts, soft_interiors
+    if components and not pins.comp_by_pin:
+        pins = _index_projected_pins(components, {}, step=step)
+    return dict(pins.pin_coord_to_side), set(pins.ic_pin_pts), set(pins.soft_interior_pts)
 
 
 def _nearest_corridor_endpoint(
@@ -264,11 +386,7 @@ def _collect_flag_anchors(
     corridor_by_net: Dict[str, List[Tuple[int, int, int, int]]],
 ) -> Tuple[Dict[str, List[SchPt]], Set[str]]:
     """Collect external-port & flag anchors while avoiding spurs to floating OCR centroids."""
-    ext_port_pin_locs: List[Tuple[int, int, str]] = [
-        (int(c.x), int(c.y), comp_pin_tnet.get(c.id, {}).get("1", ""))
-        for c in components
-        if c.type == "ext_port"
-    ]
+    ext_port_pin_locs = _collect_ext_port_pin_locs(components, comp_pin_tnet)
     flag_anchors_by_net: Dict[str, List[SchPt]] = defaultdict(list)
     global_flag_nets: Set[str] = {"0"}
 
@@ -280,19 +398,10 @@ def _collect_flag_anchors(
         is_ext = bool(nf.get("is_external_port"))
 
         snapped_to_ext_comp = False
-        if is_ext and ext_port_pin_locs:
-            near_eps = [
-                (math.hypot(ex - lx, ey - ly), ex, ey, enet)
-                for ex, ey, enet in ext_port_pin_locs
-                if (target_tnet is None or not enet or enet == target_tnet)
-                and math.hypot(ex - lx, ey - ly) <= 64.0
-            ]
-            if near_eps:
-                near_eps.sort(key=lambda it: it[0])
-                lx, ly = near_eps[0][1], near_eps[0][2]
-                if target_tnet is None and near_eps[0][3]:
-                    target_tnet = near_eps[0][3]
-                snapped_to_ext_comp = True
+        if is_ext:
+            lx, ly, target_tnet, snapped_to_ext_comp = _match_flag_to_ext_port(
+                lx, ly, target_tnet, ext_port_pin_locs
+            )
 
         if target_tnet is None or (components and target_tnet not in valid_proj_nets):
             continue
@@ -454,6 +563,7 @@ def _project_wire_only_fallback(
 # Placement -> Routing Orchestrator (`project_trace_to_schematic_grid`)
 # ---------------------------------------------------------------------------
 
+
 def _cleanup_and_coalesce_routed_wires(
     accepted_wires: List[Tuple[int, int, int, int, str]],
     labels: List[NetLabelModel],
@@ -463,7 +573,7 @@ def _cleanup_and_coalesce_routed_wires(
     ic_world_boxes: Sequence[IcObstacle],
     seam_anchors: Set[SchPt],
 ) -> Tuple[List[Tuple[int, int, int, int, str]], List[NetLabelModel]]:
-    """Prune floating wires, collapse micro-elbows, and planar-coalesce maximal net segments."""
+    """Prune floating wires, collapse micro-elbows, and keep maximally coalesced net segments."""
     real_comp_pins: Set[SchPt] = {
         pt for pt, tn in pins.pin_coord_to_tnet.items() if not tn.startswith("__NC_")
     }
@@ -476,7 +586,13 @@ def _cleanup_and_coalesce_routed_wires(
     )
     if accepted_wires and components:
         st = _ElbowStraightener(
-            accepted_wires, components, labels, ic_world_boxes, pins.two_pin_bodies, pins.pin_coord_to_tnet
+            accepted_wires,
+            components,
+            labels,
+            ic_world_boxes,
+            pins.two_pin_bodies,
+            pins.pin_coord_to_tnet,
+            pins=pins,
         )
         changed = st.snap_ext_ports_to_corners(comp_pin_tnet, pins.tnet_to_pin_coords, labels)
         changed = st.collapse_pin_elbows() or changed
@@ -492,22 +608,7 @@ def _cleanup_and_coalesce_routed_wires(
                 require_component_anchor=True,
                 extra_anchors=seam_anchors or None,
             )
-
-    by_net_final: Dict[str, List[Tuple[int, int, int, int]]] = defaultdict(list)
-    for x1, y1, x2, y2, wn in accepted_wires:
-        if (x1, y1) != (x2, y2):
-            by_net_final[wn].append((x1, y1, x2, y2))
-    anc_by_y: Dict[int, List[int]] = defaultdict(list)
-    anc_by_x: Dict[int, List[int]] = defaultdict(list)
-    for pt in set(pins.pin_coord_to_tnet.keys()) | {(int(l.x), int(l.y)) for l in labels} | seam_anchors:
-        anc_by_y[pt[1]].append(pt[0])
-        anc_by_x[pt[0]].append(pt[1])
-
-    coalesced: List[Tuple[int, int, int, int, str]] = []
-    for net_nm, segs in sorted(by_net_final.items()):
-        adj, _ = _planarize_net_segments(segs, anc_by_y, anc_by_x, anchor_tol=0)
-        coalesced.extend(_reconstruct_maximal_wires(adj, net_nm))
-    return coalesced, labels
+    return accepted_wires, labels
 
 
 def _finalize_routed_labels_and_verify(
@@ -661,8 +762,10 @@ __all__ = [
     "_RouterOccupancy",
     "_astar_connect_to_terminal",
     "_axis_of",
+    "_build_global_rail_clusters_uf",
     "_build_net_route_specs",
     "_choose_emit_net_names",
+    "_collect_ext_port_pin_locs",
     "_collect_pin_outward_sides_and_soft_interiors",
     "_compute_net_bbox_g",
     "_drop_net_merging_labels",
@@ -673,7 +776,9 @@ __all__ = [
     "_index_pin_outward_axes",
     "_label_floating_custom_pins",
     "_label_split_net_clusters",
+    "_match_flag_to_ext_port",
     "_merge_1d_intervals",
+    "_merge_lone_comp_pin_clusters",
     "_nudge_anchor_off_obstacles",
     "_pin_exit_penalty",
     "_planarize_net_segments",

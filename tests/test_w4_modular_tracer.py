@@ -29,7 +29,7 @@ from backend.recognition.stages import s5_wires
 from backend.recognition.wires import body_masks as wire_body_masks
 from backend.recognition.wires import schema as wire_schema
 from backend.recognition.wires import tracer as wire_tracer
-from backend.recognition.coils import grouping as magnetic_grouping
+from backend.recognition.coils import layout as magnetic_layout
 from backend.recognition.core import Element, VectorGraph
 from backend.recognition.ic import geometry as ic_geometry
 
@@ -58,7 +58,7 @@ def test_recognition_submodules_have_canonical_homes():
     assert hasattr(layout_router, "_GridWireIndex")
     assert hasattr(layout_router, "_ElbowStraightener")
     assert callable(layout_router.enforce_strictly_connected_wires)
-    assert callable(magnetic_grouping.attach_extra_ind_spine_taps)
+    assert callable(magnetic_layout.attach_extra_ind_spine_taps)
     assert rec_report.encode_png_b64 is encode_png_b64
 
 
