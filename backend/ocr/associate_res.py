@@ -268,6 +268,120 @@ def _find_res_refdes_value_pairs(
     return ref_to_val, val_to_ref
 
 
+class _ResSeriesIndex:
+    """Indexed local resistor RefDes numbering series shared by RKM sub-ohm
+    disambiguation and clipped-RefDes recovery."""
+
+    def __init__(
+        self,
+        elements: Sequence[Element],
+        tokens: Sequence[AnnotatedTextToken],
+        *,
+        stage_context: Optional[Sequence[Tuple[float, float, int, str]]] = None,
+        med_span: Optional[float] = None,
+    ) -> None:
+        self.series_radius = _res_series_neighborhood_radius(elements, med_span=med_span)
+        self.has_stage_ctx = bool(stage_context)
+        self.token_refs: List[Tuple[float, float, int, AnnotatedTextToken]] = []
+        self.el_refs: List[Tuple[float, float, int]] = []
+        self.stage_refs: List[Tuple[float, float, int]] = (
+            [(cx_s, cy_s, cn) for cx_s, cy_s, cn, _ in stage_context] if stage_context else []
+        )
+        self.used_nums: Set[int] = set()
+
+        for el in elements:
+            if el.comp_type in ("res", "varres") and el.refdes:
+                rn = _extract_res_refdes_num(el.refdes)
+                if rn is not None:
+                    self.el_refs.append((el.cx, el.cy, rn))
+                    self.used_nums.add(rn)
+        for t in tokens:
+            if t.role == "refdes" and t.comp_hint in ("res", "varres"):
+                rn = _extract_res_refdes_num(t.text)
+                if rn is not None:
+                    self.token_refs.append((t.cx, t.cy, rn, t))
+                    self.used_nums.add(rn)
+        self._all_recs: List[Tuple[float, float, int]] = [
+            *self.el_refs,
+            *((x, y, rn) for x, y, rn, _ in self.token_refs),
+            *self.stage_refs,
+        ]
+
+    @property
+    def record_count(self) -> int:
+        return len(self._all_recs)
+
+    def _in_radius(self, x1: float, y1: float, x2: float, y2: float) -> bool:
+        return math.hypot(x1 - x2, y1 - y2) <= self.series_radius
+
+    def bands_near(self, cx: float, cy: float) -> List[Tuple[int, int, int]]:
+        near = [
+            rn for rx, ry, rn in self._all_recs
+            if (not self.has_stage_ctx) or self._in_radius(rx, ry, cx, cy)
+        ]
+        return _build_res_series_bands(near, max_gap=40)
+
+    def stage_has_num_near(self, n_val: int, cx: float, cy: float) -> bool:
+        return self.has_stage_ctx and any(
+            cn == n_val and self._in_radius(sx, sy, cx, cy)
+            for sx, sy, cn in self.stage_refs
+        )
+
+    def other_nums_for_subohm(self, tok: AnnotatedTextToken, sub_int: int) -> List[int]:
+        nums = [
+            rn for x, y, rn, t in self.token_refs
+            if t is not tok and self._in_radius(x, y, tok.cx, tok.cy)
+        ]
+        nums.extend(
+            cn for sx, sy, cn in self.stage_refs
+            if cn != sub_int and self._in_radius(sx, sy, tok.cx, tok.cy)
+        )
+        nums.extend(rn for _, _, rn in self.el_refs if rn != sub_int)
+        return nums
+
+    def high_series_token_refs(
+        self, tok: AnnotatedTextToken, sub_int: int, pair_radius: float
+    ) -> List[AnnotatedTextToken]:
+        return [
+            ot for ox, oy, on, ot in self.token_refs
+            if ot is not tok
+            and on >= 100
+            and abs(on - sub_int) >= 40
+            and math.hypot(tok.cx - ox, tok.cy - oy) <= pair_radius
+        ]
+
+
+def _has_high_series_subohm_context(
+    tok: AnnotatedTextToken,
+    sub_int: int,
+    res_els: Sequence[Element],
+    idx: _ResSeriesIndex,
+    *,
+    search_radius: float,
+    pair_radius: float,
+    after_pass1: bool,
+) -> bool:
+    if after_pass1:
+        for el in res_els:
+            if el.value is not None or not el.refdes:
+                continue
+            en = _extract_res_refdes_num(el.refdes)
+            if en is not None and en >= 100 and abs(en - sub_int) >= 40:
+                if _token_element_distance(tok, el)[0] <= search_radius:
+                    return True
+        return False
+
+    high_refs = idx.high_series_token_refs(tok, sub_int, pair_radius)
+    if not high_refs:
+        return False
+    near_els = [el for el in res_els if _token_element_distance(tok, el)[0] <= search_radius]
+    return any(
+        _token_element_distance(ot, el)[0] <= search_radius
+        for ot in high_refs
+        for el in near_els
+    )
+
+
 def _resolve_contextual_rkm_subohm(
     elements: Sequence[Element],
     tokens: Sequence[AnnotatedTextToken],
@@ -287,25 +401,8 @@ def _resolve_contextual_rkm_subohm(
     res_els = [el for el in elements if el.comp_type in ("res", "varres")]
     if not res_els:
         return
-    series_radius = _res_series_neighborhood_radius(elements, med_span=med_span)
+    idx = _ResSeriesIndex(elements, tokens, stage_context=stage_context, med_span=med_span)
     pair_radius = max(85.0, 0.90 * search_radius)
-
-    # Collect all local resistor RefDes numbers (excluding candidate 2-digit sub-ohm tokens themselves when checking bands)
-    all_res_refs: List[Tuple[float, float, int, AnnotatedTextToken]] = []
-    for t in tokens:
-        if t.role == "refdes" and t.comp_hint in ("res", "varres"):
-            rn = _extract_res_refdes_num(t.text)
-            if rn is not None:
-                all_res_refs.append((t.cx, t.cy, rn, t))
-
-    context_nums: List[int] = [rn for _, _, rn, _ in all_res_refs]
-    for el in res_els:
-        en = _extract_res_refdes_num(el.refdes)
-        if en is not None:
-            context_nums.append(en)
-    if stage_context:
-        for _, _, cn, _ in stage_context:
-            context_nums.append(cn)
 
     for tok in tokens:
         if tok.role != "refdes" or tok.comp_hint != "res" or tok.assigned_element_id is not None:
@@ -317,62 +414,68 @@ def _resolve_contextual_rkm_subohm(
         if sub_int not in _SUBOHM_RKM_VALS:
             continue
 
-        # Check whether sub_int is part of any nearby low-numbered R series (e.g. R1..R99)
-        other_nums = [
-            rn for x, y, rn, t in all_res_refs
-            if t is not tok and math.hypot(x - tok.cx, y - tok.cy) <= series_radius
-        ]
-        if stage_context:
-            for cx_s, cy_s, cn, _ in stage_context:
-                if cn != sub_int and math.hypot(cx_s - tok.cx, cy_s - tok.cy) <= series_radius:
-                    other_nums.append(cn)
-        for el in res_els:
-            en = _extract_res_refdes_num(el.refdes)
-            if en is not None and en != sub_int:
-                other_nums.append(en)
-
+        other_nums = idx.other_nums_for_subohm(tok, sub_int)
         if any(abs(on - sub_int) <= 15 for on in other_nums):
             continue
-        bands = _build_res_series_bands(other_nums, max_gap=40)
-        if _is_in_res_series(sub_int, bands, margin=15):
+        if _is_in_res_series(sub_int, _build_res_series_bands(other_nums, max_gap=40), margin=15):
+            continue
+        if not _has_high_series_subohm_context(
+            tok, sub_int, res_els, idx, search_radius=search_radius, pair_radius=pair_radius, after_pass1=after_pass1
+        ):
             continue
 
-        matched_high_series = False
-        if not after_pass1:
-            # Pre-Pass-1: tightly paired with a high-series R/VR RefDes (`>= 100`, diff >= 40) beside the same resistor
-            for ox, oy, on, ot in all_res_refs:
-                if ot is tok or on < 100 or abs(on - sub_int) < 40:
-                    continue
-                if math.hypot(tok.cx - ox, tok.cy - oy) > pair_radius:
-                    continue
-                for el in res_els:
-                    d_sub, _, _ = _token_element_distance(tok, el)
-                    d_oth, _, _ = _token_element_distance(ot, el)
-                    if d_sub <= search_radius and d_oth <= search_radius:
-                        matched_high_series = True
-                        break
-                if matched_high_series:
-                    break
-        else:
-            # Post-Pass-1 fallback: sits adjacent to a resistor already holding a high-series RefDes (`>= 100`, diff >= 40)
-            for el in res_els:
-                if el.value is not None or not el.refdes:
-                    continue
-                en = _extract_res_refdes_num(el.refdes)
-                if en is None or en < 100 or abs(en - sub_int) < 40:
-                    continue
-                d_sub, _, _ = _token_element_distance(tok, el)
-                if d_sub <= search_radius:
-                    matched_high_series = True
-                    break
+        sub_val = sub_int / 100.0
+        tok.role = "value"
+        tok.text = f"{sub_val:g}"
+        tok.comp_hint = "res"
+        tok.parsed_value = sub_val
+        _set_token_extra(tok, {"rkm_subohm": True, "explicit_unit": True})
 
-        if matched_high_series:
-            sub_val = sub_int / 100.0
-            tok.role = "value"
-            tok.text = f"{sub_val:g}"
-            tok.comp_hint = "res"
-            tok.parsed_value = sub_val
-            _set_token_extra(tok, {"rkm_subohm": True, "explicit_unit": True})
+
+def _has_supporting_resistor_value(
+    el: Element,
+    exclude_tok: AnnotatedTextToken,
+    unassigned_vals: Sequence[AnnotatedTextToken],
+    bands: Sequence[Tuple[int, int, int]],
+    search_radius: float,
+) -> bool:
+    """True when `el` has another explicit resistor value or non-series bare E24 value in reach."""
+    for vt in unassigned_vals:
+        if vt is exclude_tok or _token_element_distance(vt, el)[0] > search_radius:
+            continue
+        if vt.comp_hint == "res":
+            return True
+        if vt.comp_hint is None and (vt.text or "").strip().isdigit():
+            v_int = int(vt.text.strip())
+            if v_int in _E24_BARE_RES_VALS and not _is_in_res_series(v_int, bands, margin=8):
+                return True
+    return False
+
+
+def _apply_recovered_clipped_refdes(
+    el: Element,
+    tok: AnnotatedTextToken,
+    n_val: int,
+    refdes_anchor: Dict[str, AnnotatedTextToken],
+    assigned_scores: Dict[str, List[float]],
+) -> None:
+    rec_ref = f"R{n_val}"
+    tok.role = "refdes"
+    tok.text = rec_ref
+    tok.comp_hint = "res"
+    tok.parsed_value = None
+    tok.assigned_element_id = el.id
+    _set_token_extra(tok, {"recovered_clipped_refdes": True})
+
+    el.refdes = rec_ref
+    lbl = el.ensure_labels()
+    lbl.recovered_clipped_refdes = True
+    refdes_anchor[el.id] = tok
+    assigned_scores[el.id].append(tok.score)
+    if lbl.token_roles is None:
+        lbl.token_roles = []
+    if "refdes" not in lbl.token_roles:
+        lbl.token_roles.append("refdes")
 
 
 def _recover_clipped_resistor_refdes(
@@ -403,29 +506,11 @@ def _recover_clipped_resistor_refdes(
     if not unlabeled_res:
         return
 
-    # Collect local observed R/VR RefDes numbers & already-used IDs
-    local_ref_records: List[Tuple[float, float, int]] = []
-    used_res_nums: Set[int] = set()
-    for el in elements:
-        if el.comp_type in ("res", "varres") and el.refdes:
-            rn = _extract_res_refdes_num(el.refdes)
-            if rn is not None:
-                local_ref_records.append((el.cx, el.cy, rn))
-                used_res_nums.add(rn)
-    for t in tokens:
-        if t.role == "refdes" and t.comp_hint in ("res", "varres"):
-            rn = _extract_res_refdes_num(t.text)
-            if rn is not None:
-                local_ref_records.append((t.cx, t.cy, rn))
-                used_res_nums.add(rn)
-    if stage_context:
-        for cx_s, cy_s, cn, _ in stage_context:
-            local_ref_records.append((cx_s, cy_s, cn))
-
-    if len(local_ref_records) < 2:
+    span = float(med_span) if (med_span is not None and med_span > 0.0) else _median_element_span(elements)
+    idx = _ResSeriesIndex(elements, tokens, stage_context=stage_context, med_span=span)
+    if idx.record_count < 2:
         return
 
-    # Lone non-R prefix tokens ('C', 'L', 'Q', 'D') that indicate 'C 707' -> C707, NOT R707
     lone_non_r_prefs = [
         t for t in tokens
         if t.assigned_element_id is None
@@ -435,105 +520,48 @@ def _recover_clipped_resistor_refdes(
         el for el in elements
         if el.comp_type not in ("res", "varres", "gnd") and el.refdes is None
     ]
-
-    # Collect candidate promotions: (priority_tier, d_ce, el, tok, n_val)
-    cands: List[Tuple[int, float, Element, AnnotatedTextToken, int]] = []
-    span = float(med_span) if (med_span is not None and med_span > 0.0) else _median_element_span(elements)
-    series_radius = _res_series_neighborhood_radius(elements, med_span=span)
+    unassigned_vals = [
+        t for t in tokens if t.assigned_element_id is None and t.role == "value"
+    ]
     max_d = min(search_radius, max(95.0, 2.0 * span))
+    cands: List[Tuple[int, float, Element, AnnotatedTextToken, int]] = []
 
     for tok in tokens:
         if tok.assigned_element_id is not None or id(tok) in blk_toks:
             continue
         n_val = _extract_clipped_refdes_candidate_int(tok)
-        if n_val is None or n_val in used_res_nums:
+        if n_val is None or n_val in idx.used_nums or idx.stage_has_num_near(n_val, tok.cx, tok.cy):
             continue
-
-        # Guard against split non-resistor RefDes like lone 'C' + '707'
-        tx0, ty0, tw, th = tok.bbox
-        has_left_non_r_pref = any(
+        tx0, _, _, th = tok.bbox
+        if any(
             abs(tok.cy - lt.cy) <= max(16.0, 0.7 * th)
             and -6.0 <= (tx0 - (lt.bbox[0] + lt.bbox[2])) <= 20.0
             for lt in lone_non_r_prefs
-        )
-        if has_left_non_r_pref:
-            continue
-
-        # Build local stage bands within scale-relative neighborhood of this token (or all records in single-stage)
-        near_nums = [
-            rn for rx, ry, rn in local_ref_records
-            if (not stage_context) or math.hypot(rx - tok.cx, ry - tok.cy) <= series_radius
-        ]
-        # Also block reusing any R{n_val} already observed within this stage neighborhood
-        if stage_context and any(
-            cn == n_val and math.hypot(cx_s - tok.cx, cy_s - tok.cy) <= series_radius
-            for cx_s, cy_s, cn, _ in stage_context
         ):
             continue
-
-        bands = _build_res_series_bands(near_nums, max_gap=40)
+        bands = idx.bands_near(tok.cx, tok.cy)
         if not _is_in_res_series(n_val, bands, margin=8, min_band_count=2):
             continue
 
-        is_non_e24 = (n_val not in _E24_BARE_RES_VALS)
-
+        is_non_e24 = n_val not in _E24_BARE_RES_VALS
+        tier = 0 if is_non_e24 else 1
         for el in unlabeled_res:
-            d_ce, _, _ = _token_element_distance(tok, el)
+            d_ce = _token_element_distance(tok, el)[0]
             if d_ce > max_d:
                 continue
-
-            # Guard: don't steal a clipped cap/diode/inductor number sitting right on a non-resistor!
             if any(_token_element_distance(tok, nr)[0] < 0.70 * d_ce for nr in unlabeled_non_res):
                 continue
-
-            if not is_non_e24:
-                # E24-colliding bare integer (e.g. '100', '120', '220', '330', '470'):
-                # ONLY promote to RefDes when the resistor already has a clear explicit-unit
-                # value ('10K', '4.7K', '10KB', '2P390') OR another non-series bare E24 value nearby!
-                has_other_val = False
-                for vt in tokens:
-                    if vt is tok or vt.assigned_element_id is not None or vt.role != "value":
-                        continue
-                    vd, _, _ = _token_element_distance(vt, el)
-                    if vd > search_radius:
-                        continue
-                    if vt.comp_hint == "res":
-                        has_other_val = True
-                        break
-                    if vt.comp_hint is None and (vt.text or "").strip().isdigit():
-                        v_int = int(vt.text.strip())
-                        if v_int in _E24_BARE_RES_VALS and not _is_in_res_series(v_int, bands, margin=8):
-                            has_other_val = True
-                            break
-                if not has_other_val:
-                    continue
-
-            cands.append((0 if is_non_e24 else 1, d_ce, el, tok, n_val))
+            if not is_non_e24 and not _has_supporting_resistor_value(el, tok, unassigned_vals, bands, search_radius):
+                continue
+            cands.append((tier, d_ce, el, tok, n_val))
 
     cands.sort(key=lambda item: (item[0], item[1]))
     claimed_el_ids: Set[str] = set()
     claimed_tok_ids: Set[int] = set()
     for _, _, el, tok, n_val in cands:
-        if el.id in claimed_el_ids or id(tok) in claimed_tok_ids or n_val in used_res_nums:
+        if el.id in claimed_el_ids or id(tok) in claimed_tok_ids or n_val in idx.used_nums:
             continue
         claimed_el_ids.add(el.id)
         claimed_tok_ids.add(id(tok))
-        used_res_nums.add(n_val)
-
-        rec_ref = f"R{n_val}"
-        tok.role = "refdes"
-        tok.text = rec_ref
-        tok.comp_hint = "res"
-        tok.parsed_value = None
-        tok.assigned_element_id = el.id
-        _set_token_extra(tok, {"recovered_clipped_refdes": True})
-
-        el.refdes = rec_ref
-        lbl = el.ensure_labels()
-        lbl.recovered_clipped_refdes = True
-        refdes_anchor[el.id] = tok
-        assigned_scores[el.id].append(tok.score)
-        if lbl.token_roles is None:
-            lbl.token_roles = []
-        if "refdes" not in lbl.token_roles:
-            lbl.token_roles.append("refdes")
+        idx.used_nums.add(n_val)
+        _apply_recovered_clipped_refdes(el, tok, n_val, refdes_anchor, assigned_scores)

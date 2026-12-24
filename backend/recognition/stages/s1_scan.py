@@ -183,7 +183,6 @@ def _collect_orientation_axis_boxes(
             small,
             conf_thresh=0.22,
             include_prose=True,
-            snap_boxes=False,
         )
     except Exception as exc:
         if ctx is not None:
@@ -319,7 +318,7 @@ def _load_orientation_ocr_deps(
 ) -> Optional[Tuple[Any, Callable[..., Any], Callable[[str], float]]]:
     """Lazily resolve OCR engine, crop recognizer, and domain-bonus helper for page orientation."""
     try:
-        from backend.ocr.classify import _quick_domain_bonus
+        from backend.ocr.classify import electronics_domain_bonus
         from backend.ocr.electronics_ocr import (
             is_electronics_ocr_available,
             recognize_general_ocr_crops,
@@ -329,7 +328,7 @@ def _load_orientation_ocr_deps(
         ocr = _get_ocr_engine()
         if ocr is None or not hasattr(ocr, "detect_boxes") or not is_electronics_ocr_available():
             return None
-        return ocr, recognize_general_ocr_crops, _quick_domain_bonus
+        return ocr, recognize_general_ocr_crops, electronics_domain_bonus
     except Exception as exc:
         if ctx is not None:
             ctx.degrade("s1_scan", "page orientation OCR unavailable", exc=exc)

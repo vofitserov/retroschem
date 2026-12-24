@@ -38,7 +38,6 @@ def _pad_crop_for_native_ocr(
     img_bgr: np.ndarray,
     *,
     min_side: int = 64,
-    limit_side_len: int = 736,
 ) -> np.ndarray:
     """
     Right/bottom-pad compact crops with crisp white (255, 255, 255) to at least

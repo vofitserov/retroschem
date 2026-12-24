@@ -23,7 +23,6 @@ from backend.models import (
 )
 from backend.netlist import extract_topology, generate_spice_netlist
 from backend.ocr import common as ocr_common
-from backend.ocr import parts as ocr_parts
 from backend.simulator import _MNACircuit, run_simulation
 from backend.recognition.report import modules as vd_modules
 from backend.recognition.core import CoilInfo, Element
@@ -88,10 +87,10 @@ def test_parts_json_location_and_hygiene():
 
 
 # ---------------------------------------------------------------------------
-# 2. Canonical Registry Exports & Backwards-Compatible ocr/parts.py Facade
+# 2. Canonical Registry Exports & Retired ocr/parts.py Facade
 # ---------------------------------------------------------------------------
 
-def test_canonical_tables_and_ocr_facade_backwards_compatibility():
+def test_canonical_tables_and_retired_ocr_parts_facade():
     # Required RefDes prefixes all present and consistent with ocr/common.py
     required_prefixes = (
         "R", "VR", "RV", "C", "VC", "TC", "L", "T", "D", "ZD", "CR",
@@ -111,14 +110,8 @@ def test_canonical_tables_and_ocr_facade_backwards_compatibility():
     assert reg.E24_BARE_RES_VALS == ocr_common._E24_BARE_RES_VALS
     assert reg.E24_RES_INT_VALS == ocr_common._E24_RES_INT_VALS
 
-    # backend/ocr/parts.py re-exports identical objects (zero breakage for w3-ocr-generic)
-    assert ocr_parts._PARTS_JSON == reg.PARTS_JSON
-    assert ocr_parts._KNOWN_PART_HINTS is reg.KNOWN_PART_HINTS
-    assert ocr_parts._DUAL_TRANSISTOR_PARTS is reg.DUAL_TRANSISTOR_PARTS
-    assert ocr_parts._DISPLAY_CASE_PARTS is reg.DISPLAY_CASE_PARTS
-    assert ocr_parts._PART_FAMILY_RULES is reg.PART_FAMILY_RULES
-    assert ocr_parts.KNOWN_PART_HINTS is reg.KNOWN_PART_HINTS
-    assert ocr_parts.PART_FAMILY_RULES is reg.PART_FAMILY_RULES
+    # Compatibility shim backend/ocr/parts.py has been retired in favor of backend.common.part_registry
+    assert not (REPO_ROOT / "backend" / "ocr" / "parts.py").exists()
 
 
 # ---------------------------------------------------------------------------

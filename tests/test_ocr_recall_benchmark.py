@@ -234,14 +234,12 @@ def test_ocr_recall_config_and_tuned_json_loads_cleanly():
     assert 0.15 <= active.det_text_score <= 0.30
     assert active.det_text_score < LEGACY_BASELINE_CONFIG.det_text_score
     assert active.enable_cc_residual_pass is True
-    assert active.enable_merged_box_split is True
 
     # Layer 3/4 `no_text_bin` safety guards stay strictly protected
     assert active.erase_single_char_in_no_text_bin is False
     assert active.erase_cc_residual_in_no_text_bin is False
     # Native YOLOv11n-Text detector config fields
     assert 0.15 <= active.yolo_text_conf_thresh <= 0.40
-    assert active.yolo_text_snap_boxes is True
 
     # Round-trip serialization & context-manager override
     assert OCRRecallConfig.from_dict(active.to_dict()) == active

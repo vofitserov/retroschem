@@ -7,10 +7,13 @@ import re
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from ..common.part_registry import E24_BARE_RES_VALS, E24_TWO_DIGIT
+from ..common.part_registry import (
+    E24_BARE_RES_VALS,
+    E24_TWO_DIGIT,
+    KNOWN_PART_HINTS as _KNOWN_PART_HINTS,
+)
 from backend.recognition.core.vector_graph import AnnotatedTextToken
 from .ocr_recall_config import OCRRecallConfig
-from .parts import _KNOWN_PART_HINTS
 from .common import (
     _RE_ANT_BARE,
     _RE_REFDES,

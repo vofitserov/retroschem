@@ -20,85 +20,18 @@ from ..vision_model import detector as _vision_detector
 # ---------------------------------------------------------------------------
 
 
-def _score_plus_cross_patch(patch: np.ndarray) -> Optional[Tuple[float, float, float]]:
-    """
-    Score a compact binary CC patch `(ch, cw)` as a genuine `+` polarity cross.
-    Returns `(confidence, rel_cx, rel_cy)` or `None` if it fails `+` cross geometry.
-    """
-    ch, cw = patch.shape[:2]
-    if cw < 6 or ch < 6:
-        return None
-    aspect = float(cw) / float(max(1, ch))
-    if not (0.62 <= aspect <= 1.62):
-        return None
-
-    area = int(np.count_nonzero(patch))
-    fill = float(area) / float(max(1, cw * ch))
-    if not (0.16 <= fill <= 0.65):
-        return None
-
-    row_sums = np.sum(patch, axis=1)
-    col_sums = np.sum(patch, axis=0)
-    r_lo = max(1, int(round(0.22 * ch)))
-    r_hi = min(ch - 1, int(round(0.78 * ch)))
-    c_lo = max(1, int(round(0.22 * cw)))
-    c_hi = min(cw - 1, int(round(0.78 * cw)))
-    if r_hi <= r_lo or c_hi <= c_lo:
-        return None
-
-    best_r = r_lo + int(np.argmax(row_sums[r_lo:r_hi]))
-    best_c = c_lo + int(np.argmax(col_sums[c_lo:c_hi]))
-
-    h_band = patch[max(0, best_r - 1) : min(ch, best_r + 2), :]
-    v_band = patch[:, max(0, best_c - 1) : min(cw, best_c + 2)]
-    h_span = float(np.count_nonzero(np.any(h_band, axis=0))) / float(cw)
-    v_span = float(np.count_nonzero(np.any(v_band, axis=1))) / float(ch)
-    if h_span < 0.78 or v_span < 0.78:
-        return None
-
-    if not np.any(patch[max(0, best_r - 1) : min(ch, best_r + 2), max(0, best_c - 1) : min(cw, best_c + 2)]):
-        return None
-
-    h_thick = int(np.count_nonzero(row_sums >= 0.55 * cw))
-    v_thick = int(np.count_nonzero(col_sums >= 0.55 * ch))
-    if h_thick > max(2, int(round(0.46 * ch))) or v_thick > max(2, int(round(0.46 * cw))):
-        return None
-
-    hr_half = max(1, (h_thick + 1) // 2)
-    vc_half = max(1, (v_thick + 1) // 2)
-    q_top_end = max(1, best_r - hr_half)
-    q_bot_beg = min(ch - 1, best_r + hr_half + 1)
-    q_lft_end = max(1, best_c - vc_half)
-    q_rgt_beg = min(cw - 1, best_c + vc_half + 1)
-    if q_top_end < 1 or q_bot_beg >= ch or q_lft_end < 1 or q_rgt_beg >= cw:
-        return None
-
-    q_tl = patch[:q_top_end, :q_lft_end]
-    q_tr = patch[:q_top_end, q_rgt_beg:]
-    q_bl = patch[q_bot_beg:, :q_lft_end]
-    q_br = patch[q_bot_beg:, q_rgt_beg:]
-    q_dens = [
-        float(np.mean(q_tl)) if q_tl.size > 0 else 1.0,
-        float(np.mean(q_tr)) if q_tr.size > 0 else 1.0,
-        float(np.mean(q_bl)) if q_bl.size > 0 else 1.0,
-        float(np.mean(q_br)) if q_br.size > 0 else 1.0,
-    ]
-    if max(q_dens) > 0.16 or float(np.mean(q_dens)) > 0.08:
-        return None
-
-    arm_up = int(np.count_nonzero(np.any(v_band[: max(1, best_r), :], axis=1)))
-    arm_dn = int(np.count_nonzero(np.any(v_band[min(ch - 1, best_r + 1) :, :], axis=1)))
-    arm_lt = int(np.count_nonzero(np.any(h_band[:, : max(1, best_c)], axis=0)))
-    arm_rt = int(np.count_nonzero(np.any(h_band[:, min(cw - 1, best_c + 1) :], axis=0)))
-    min_arm = max(2, int(round(0.20 * min(cw, ch))))
-    if min(arm_up, arm_dn, arm_lt, arm_rt) < min_arm:
-        return None
-
-    sym_ratio = min(aspect, 1.0 / aspect)
-    bar_score = 0.5 * (h_span + v_span)
-    quad_clean = 1.0 - float(np.mean(q_dens)) / 0.16
-    conf = 0.45 + 0.25 * bar_score + 0.16 * sym_ratio + 0.13 * quad_clean
-    return min(0.99, round(conf, 3)), float(best_c), float(best_r)
+def _quadrant_densities(
+    patch_01: np.ndarray, y_top: int, y_bot: int, x_lft: int, x_rgt: int
+) -> Tuple[float, float]:
+    """Return `(max_dens, mean_dens)` across the 4 corner quadrants outside `[y_top..y_bot, x_lft..x_rgt]`."""
+    quads = (
+        patch_01[:y_top, :x_lft],
+        patch_01[:y_top, x_rgt:],
+        patch_01[y_bot:, :x_lft],
+        patch_01[y_bot:, x_rgt:],
+    )
+    dens = [float(np.mean(q)) if q.size > 0 else 1.0 for q in quads]
+    return max(dens), float(np.mean(dens))
 
 
 def is_plus_cross_cc(patch_bool: np.ndarray) -> bool:
@@ -117,57 +50,67 @@ def is_plus_cross_cc(patch_bool: np.ndarray) -> bool:
         return False
 
     patch_01 = (patch_bool > 0).astype(np.uint8)
-    scored = _score_plus_cross_patch(patch_01)
-    if scored is not None and float(scored[0]) >= 0.65:
-        return True
-
-    # Explicit 4-white-corner-quadrant + 4-protruding-arm cross check for bold-bar '+'
-    area = int(np.count_nonzero(patch_01))
-    fill = float(area) / float(max(1, cw * ch))
+    fill = float(np.count_nonzero(patch_01)) / float(max(1, cw * ch))
     if not (0.16 <= fill <= 0.68):
         return False
 
     row_sums = np.sum(patch_01, axis=1)
     col_sums = np.sum(patch_01, axis=0)
-    r_lo, r_hi = max(1, int(round(0.20 * ch))), min(ch - 1, int(round(0.80 * ch)))
-    c_lo, c_hi = max(1, int(round(0.20 * cw))), min(cw - 1, int(round(0.80 * cw)))
-    if r_hi <= r_lo or c_hi <= c_lo:
-        return False
-
-    best_r = r_lo + int(np.argmax(row_sums[r_lo:r_hi]))
-    best_c = c_lo + int(np.argmax(col_sums[c_lo:c_hi]))
-
-    h_band = patch_01[max(0, best_r - 1) : min(ch, best_r + 2), :]
-    v_band = patch_01[:, max(0, best_c - 1) : min(cw, best_c + 2)]
-    h_span = float(np.count_nonzero(np.any(h_band, axis=0))) / float(cw)
-    v_span = float(np.count_nonzero(np.any(v_band, axis=1))) / float(ch)
-    if h_span < 0.78 or v_span < 0.78:
-        return False
-
     h_rows = np.nonzero(row_sums >= 0.55 * cw)[0]
     v_cols = np.nonzero(col_sums >= 0.55 * ch)[0]
-    if h_rows.size == 0 or v_cols.size == 0:
-        return False
-    h_top, h_bot = int(h_rows[0]), int(h_rows[-1])
-    v_lft, v_rgt = int(v_cols[0]), int(v_cols[-1])
-    if (h_bot - h_top + 1) > max(2, int(round(0.52 * ch))) or (v_rgt - v_lft + 1) > max(2, int(round(0.52 * cw))):
-        return False
 
-    min_arm = max(2, int(round(0.18 * min(cw, ch))))
-    if h_top < min_arm or (ch - 1 - h_bot) < min_arm or v_lft < min_arm or (cw - 1 - v_rgt) < min_arm:
-        return False
+    def _check_profile(
+        win_frac: float, min_asp: float, max_asp: float, max_fill: float, *, bold: bool
+    ) -> bool:
+        if not (min_asp <= aspect <= max_asp) or fill > max_fill:
+            return False
+        r_lo, r_hi = max(1, int(round(win_frac * ch))), min(ch - 1, int(round((1.0 - win_frac) * ch)))
+        c_lo, c_hi = max(1, int(round(win_frac * cw))), min(cw - 1, int(round((1.0 - win_frac) * cw)))
+        if r_hi <= r_lo or c_hi <= c_lo:
+            return False
+        best_r = r_lo + int(np.argmax(row_sums[r_lo:r_hi]))
+        best_c = c_lo + int(np.argmax(col_sums[c_lo:c_hi]))
+        h_band = patch_01[max(0, best_r - 1) : min(ch, best_r + 2), :]
+        v_band = patch_01[:, max(0, best_c - 1) : min(cw, best_c + 2)]
+        if (
+            float(np.count_nonzero(np.any(h_band, axis=0))) / float(cw) < 0.78
+            or float(np.count_nonzero(np.any(v_band, axis=1))) / float(ch) < 0.78
+        ):
+            return False
+        if not bold:
+            if not np.any(patch_01[max(0, best_r - 1) : min(ch, best_r + 2), max(0, best_c - 1) : min(cw, best_c + 2)]):
+                return False
+            h_thick, v_thick = int(h_rows.size), int(v_cols.size)
+            if h_thick > max(2, int(round(0.46 * ch))) or v_thick > max(2, int(round(0.46 * cw))):
+                return False
+            hr_h, vc_h = max(1, (h_thick + 1) // 2), max(1, (v_thick + 1) // 2)
+            yt, yb = max(1, best_r - hr_h), min(ch - 1, best_r + hr_h + 1)
+            xl, xr = max(1, best_c - vc_h), min(cw - 1, best_c + vc_h + 1)
+            if yt < 1 or yb >= ch or xl < 1 or xr >= cw:
+                return False
+            q_max, q_mean = _quadrant_densities(patch_01, yt, yb, xl, xr)
+            if q_max > 0.16 or q_mean > 0.08:
+                return False
+            min_arm = max(2, int(round(0.20 * min(cw, ch))))
+            return min(
+                int(np.count_nonzero(np.any(v_band[: max(1, best_r), :], axis=1))),
+                int(np.count_nonzero(np.any(v_band[min(ch - 1, best_r + 1) :, :], axis=1))),
+                int(np.count_nonzero(np.any(h_band[:, : max(1, best_c)], axis=0))),
+                int(np.count_nonzero(np.any(h_band[:, min(cw - 1, best_c + 1) :], axis=0))),
+            ) >= min_arm
+        if h_rows.size == 0 or v_cols.size == 0:
+            return False
+        h_top, h_bot, v_lft, v_rgt = int(h_rows[0]), int(h_rows[-1]), int(v_cols[0]), int(v_cols[-1])
+        if (h_bot - h_top + 1) > max(2, int(round(0.52 * ch))) or (v_rgt - v_lft + 1) > max(2, int(round(0.52 * cw))):
+            return False
+        if min(h_top, ch - 1 - h_bot, v_lft, cw - 1 - v_rgt) < max(2, int(round(0.18 * min(cw, ch)))):
+            return False
+        q_max, q_mean = _quadrant_densities(patch_01, h_top, h_bot + 1, v_lft, v_rgt + 1)
+        return q_max <= 0.14 and q_mean <= 0.06
 
-    q_tl = patch_01[:h_top, :v_lft]
-    q_tr = patch_01[:h_top, v_rgt + 1 :]
-    q_bl = patch_01[h_bot + 1 :, :v_lft]
-    q_br = patch_01[h_bot + 1 :, v_rgt + 1 :]
-    q_dens = [
-        float(np.mean(q_tl)) if q_tl.size > 0 else 1.0,
-        float(np.mean(q_tr)) if q_tr.size > 0 else 1.0,
-        float(np.mean(q_bl)) if q_bl.size > 0 else 1.0,
-        float(np.mean(q_br)) if q_br.size > 0 else 1.0,
-    ]
-    return max(q_dens) <= 0.14 and float(np.mean(q_dens)) <= 0.06
+    return _check_profile(0.22, 0.62, 1.62, 0.65, bold=False) or _check_profile(
+        0.20, 0.58, 1.72, 0.68, bold=True
+    )
 
 
 # ---------------------------------------------------------------------------

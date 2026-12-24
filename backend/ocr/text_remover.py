@@ -35,13 +35,13 @@ from ..common.geometry import iou_cover_xywh, stroke_width
 from ..common.scale import param as _sp, px as _spx
 from . import engine as _ocr_engine_mod
 from .classify import classify_text_token
+from .common import _has_ascii_alnum, _is_coil_loop_gibberish
 from .ocr_recall_config import OCRRecallConfig
 from .preprocess import _is_red_ink_bbox
 from .text_remover_masks import (
     _build_coarse_yolo_symbol_protection,
     _build_local_external_wire_masks,
     _make_diag_kernel,
-    _score_plus_cross_patch,
     is_plus_cross_cc,
 )
 
@@ -102,8 +102,6 @@ class TextRemovalResult:
 # Text / Symbol Gibberish & Polarity Patterns
 # ---------------------------------------------------------------------------
 
-_RE_ASCII_ALNUM = re.compile(r"[A-Za-z0-9]")
-_RE_COIL_LOOP_GIBBERISH = re.compile(r"^(?:0[0Oo8Qq1Il]+|[0Oo8Qq]{2,}|[1Il][0Oo8Qq]{4,})$")
 _RE_ZIGZAG_OR_WIRE_GIBBERISH = re.compile(
     r"^(?:[Aa]{2,}|[Vv]{2,}|[Ww]{2,}|[Mm]{2,}|[Nn]{3,}|[Zz]{3,}|[Hh]{3,}|[Il1]{4,}|[4]{4,})$"
 )
@@ -117,10 +115,6 @@ _SAFE_SINGLE_LETTERS: Set[str] = {
 }
 _AMBIGUOUS_SINGLE_CHARS: Set[str] = {"I", "L", "T", "O", "H", "1", "0"}
 _RE_REPEAT_DASH_NOISE = re.compile(r"^[\-_=.|~:;]+$")
-
-
-def has_ascii_alnum(s: str) -> bool:
-    return bool(_RE_ASCII_ALNUM.search(s or ""))
 
 
 def is_symbol_gibberish(raw_txt: str) -> bool:
@@ -142,10 +136,7 @@ def is_symbol_gibberish(raw_txt: str) -> bool:
     if ("." in s or "/" in s) and re.search(r"[1-9]", compact):
         return False
 
-    if "." not in s and "/" not in s and len(compact) >= 2:
-        if _RE_COIL_LOOP_GIBBERISH.fullmatch(compact):
-            return True
-    if _RE_ZIGZAG_OR_WIRE_GIBBERISH.fullmatch(compact):
+    if _is_coil_loop_gibberish(s) or _RE_ZIGZAG_OR_WIRE_GIBBERISH.fullmatch(compact):
         return True
 
     if len(compact) >= 5:
@@ -322,7 +313,7 @@ def should_erase_box(
             box, raw_s, img_w, img_h, cfg, stroke_w=stroke_w, is_pass2=is_pass2, gray=gray
         ), False
 
-    if not raw_s or not has_ascii_alnum(raw_s) or is_symbol_gibberish(raw_s):
+    if not raw_s or not _has_ascii_alnum(raw_s) or is_symbol_gibberish(raw_s):
         return False, False
     if box.source == "upscale" and not cfg.text_remover_erase_upscale:
         return False, False
@@ -1088,7 +1079,7 @@ def verify_and_clean_residual_text_pass2(
 ) -> Tuple[TextRemovalResult, Dict[str, Any]]:
     """
     Lightweight closed-loop Pass-2 text verifier & surgical cleaner:
-      1. Runs a SINGLE fast `YOLOv11n-Text` detection pass (`snap_boxes=False`) on `no_text_gray`.
+      1. Runs a SINGLE fast `YOLOv11n-Text` detection pass on `no_text_gray`.
       2. If zero residual boxes are found -> exits immediately.
       3. Batch-recognizes surviving residual boxes with `electronics_ocr`, tags Pass-1
          overlap, and surgically removes verified residual text.
@@ -1125,7 +1116,6 @@ def verify_and_clean_residual_text_pass2(
             conf_thresh=float(eff_cfg.text_remover_pass2_conf_thresh),
             iou_thresh=float(eff_cfg.yolo_text_iou_thresh),
             include_prose=bool(eff_cfg.yolo_text_include_prose),
-            snap_boxes=False,
         )
     except Exception:
         return empty_res, telem
@@ -1157,8 +1147,6 @@ __all__ = [
     "TextRemovalResult",
     "_build_local_external_wire_masks",
     "_make_diag_kernel",
-    "_score_plus_cross_patch",
-    "has_ascii_alnum",
     "is_plus_cross_cc",
     "is_symbol_gibberish",
     "remove_text_from_schematic",

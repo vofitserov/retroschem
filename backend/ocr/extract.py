@@ -10,7 +10,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 import cv2
 import numpy as np
 
-from ..common.part_registry import E24_MANTISSAS
+from ..common.part_registry import E24_MANTISSAS, KNOWN_PART_HINTS as _KNOWN_PART_HINTS
 from ..common.scale import param as _sp
 from backend.recognition.core.vector_graph import AnnotatedTextToken
 from . import electronics_ocr as _electronics_ocr
@@ -21,6 +21,7 @@ from .classify import (
     _match_part_number,
     classify_text_token,
     classify_token_category,
+    electronics_domain_bonus,
     parse_shared_legend,
 )
 from .common import (
@@ -31,7 +32,6 @@ from .common import (
     _strip_edge_noise,
 )
 from .ocr_recall_config import OCRRecallConfig, get_ocr_recall_config
-from .parts import _KNOWN_PART_HINTS
 from .preprocess import (
     _apply_red_ink_dc_voltage_filter,
     _clean_stipple_for_ocr,
@@ -40,7 +40,6 @@ from .preprocess import (
 )
 from .primitives import (
     direction_to_angle,
-    electronics_domain_bonus,
     recover_missing_decimal_dot,
 )
 from .raw_box import (
@@ -198,7 +197,6 @@ def _run_native_schematic_ocr_pass(
         conf_thresh=eff_conf,
         iou_thresh=float(cfg.yolo_text_iou_thresh),
         include_prose=bool(cfg.yolo_text_include_prose),
-        snap_boxes=False,
         strip_borders=True,
     )
     if not recognized:
@@ -710,7 +708,6 @@ def _rescue_subscript_refdes(
             src_g_sub,
             tokens,
             bgr=color_bgr,
-            eng=_ocr_engine_mod._get_ocr_engine(),
             classify_fn=classify_text_token,
             classify_cat_fn=classify_token_category,
         )

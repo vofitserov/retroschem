@@ -21,7 +21,7 @@ import numpy as np
 
 from backend.common.geometry import iou_cover_xywh
 from backend.common.scale import median_symbol_span, median_text_height, update_scale
-from backend.ocr.parts import _KNOWN_PART_HINTS
+from backend.common.part_registry import KNOWN_PART_HINTS as _KNOWN_PART_HINTS
 from backend.recognition.core import (
     CoordFrames,
     Element,

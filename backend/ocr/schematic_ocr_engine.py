@@ -31,10 +31,9 @@ except ImportError:  # pragma: no cover - runtime .venv always includes onnxrunt
     ort = None  # type: ignore[assignment]
 
 from . import electronics_ocr as _electronics_ocr
+from .classify import electronics_domain_bonus
 from .primitives import (
     RE_CLEAN_REFDES as _RE_CLEAN_REFDES,
-    electronics_domain_bonus,
-    extract_wire_erased_roi_mask as _extract_wire_erased_roi_mask,
     to_gray_uint8 as _to_gray_uint8,
 )
 
@@ -714,10 +713,8 @@ class YoloTextDetector:
         conf_thresh: Optional[float] = None,
         iou_thresh: Optional[float] = None,
         include_prose: bool = True,
-        snap_boxes: bool = True,
     ) -> List[TextBoxDet]:
-        """Run native-scale tiled YOLO-Text detection (`snap_boxes` kept for API compatibility)."""
-        del snap_boxes
+        """Run native-scale tiled YOLO-Text detection."""
         if image is None or not isinstance(image, np.ndarray) or image.size == 0:
             return []
         loaded = _get_or_create_yolo_text_session(
@@ -865,7 +862,6 @@ class SchematicOCREngine:
         conf_thresh: Optional[float] = None,
         iou_thresh: Optional[float] = None,
         include_prose: bool = True,
-        snap_boxes: bool = True,
     ) -> List[TextBoxDet]:
         """Detect schematic text boxes at native pixel resolution (zero downscaling)."""
         return self.detector.detect(
@@ -873,7 +869,6 @@ class SchematicOCREngine:
             conf_thresh=conf_thresh,
             iou_thresh=iou_thresh,
             include_prose=include_prose,
-            snap_boxes=snap_boxes,
         )
 
     def _extract_oriented_crops(
@@ -989,17 +984,15 @@ class SchematicOCREngine:
         conf_thresh: Optional[float] = None,
         iou_thresh: Optional[float] = None,
         include_prose: bool = True,
-        snap_boxes: bool = True,
         strip_borders: bool = True,
     ) -> Tuple[List[Tuple[TextBoxDet, str, float, str]], Dict[str, float]]:
-        """Run full detection + snapping + batched recognition and return rich results + timings."""
+        """Run full detection + batched recognition and return rich results + timings."""
         t0 = time.perf_counter()
         boxes = self.detect_boxes(
             img_bgr_or_gray,
             conf_thresh=conf_thresh,
             iou_thresh=iou_thresh,
             include_prose=include_prose,
-            snap_boxes=snap_boxes,
         )
         t1 = time.perf_counter()
         recognized = self.recognize_boxes(
@@ -1062,7 +1055,6 @@ class SchematicOCREngine:
         conf_thresh: Optional[float] = None,
         iou_thresh: Optional[float] = None,
         include_prose: bool = True,
-        snap_boxes: bool = True,
         strip_borders: bool = True,
         box_thresh: Optional[float] = None,
         text_score: Optional[float] = None,
@@ -1094,7 +1086,6 @@ class SchematicOCREngine:
             conf_thresh=eff_conf,
             iou_thresh=iou_thresh,
             include_prose=include_prose,
-            snap_boxes=snap_boxes,
         )
         t1 = time.perf_counter()
         det_ms = (t1 - t0) * 1000.0

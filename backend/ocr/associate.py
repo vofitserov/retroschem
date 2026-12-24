@@ -5,11 +5,13 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 
 from backend.recognition.core.types import Element
+from backend.recognition.verifiers.diode import sync_diode_zener_rotation
+from backend.recognition.verifiers.transistor_pins import rotation_preserving_roles
 from ..vintage_library import format_frequency_hz, format_si_value, parse_crystal_frequency_hz
 from backend.recognition.core.vector_graph import AnnotatedTextToken
 from ..vision_model.polarity_tta import part_number_overrides_polarity
@@ -28,7 +30,6 @@ from .associate_cost import (
     _build_assignment_row,
     _compatibility_weight,
     _cross_family_compatibility_weight,
-    _detect_association_ghost_tokens,
     _detect_ic_pin_tokens,
     _header_label_reach,
     _is_same_number_as_res_refdes,
@@ -59,29 +60,8 @@ from .common import (
 from .repair import _repair_noisy_refdes_pair
 
 
-_DIODE_FLIP_180_MAP: Dict[str, str] = {
-    "R0": "R180",
-    "R180": "R0",
-    "R90": "R270",
-    "R270": "R90",
-    "M0": "M180",
-    "M180": "M0",
-    "M90": "M270",
-    "M270": "M90",
-}
-
 _BJT_FET_TYPES = ("npn", "pnp", "njf", "pjf", "nmos", "pmos")
 _RE_MULT_SUFFIX = r"(?i)[x×]\s*[2-6]\s*$"
-
-
-def _sync_diode_zener_rotation(el: Element, new_type: str) -> None:
-    """Switch `el.comp_type` between 'diode' and 'zener' while preserving anode->cathode direction."""
-    old_type = el.comp_type
-    if old_type == new_type:
-        return
-    if old_type in ("diode", "zener") and new_type in ("diode", "zener"):
-        el.rotation = _DIODE_FLIP_180_MAP.get(str(el.rotation or "R0").upper(), "R180")
-    el.comp_type = new_type
 
 
 def _merge_detached_multiplicity_suffixes(tokens: List[AnnotatedTextToken]) -> None:
@@ -169,6 +149,25 @@ def _link_clean_multi_refdes_headers(tokens: List[AnnotatedTextToken]) -> None:
                 mt.comp_hint = best_pt.comp_hint
 
 
+def _best_noisy_pair_match(
+    pt: AnnotatedTextToken,
+    candidates: Sequence[Tuple[float, float, str]],
+    *,
+    max_dist: float = 140.0,
+) -> List[str]:
+    best_refs: List[str] = []
+    best_d = max_dist
+    for cx, cy, raw in candidates:
+        d = math.hypot(pt.cx - cx, pt.cy - cy)
+        if d >= best_d:
+            continue
+        refs, rhint = _repair_noisy_refdes_pair(raw)
+        if len(refs) >= 2 and _hints_same_family(rhint, pt.comp_hint):
+            best_d = d
+            best_refs = refs
+    return best_refs
+
+
 def _link_noisy_pair_headers(tokens: List[AnnotatedTextToken]) -> None:
     """Link noisy vintage subscript pair/range headers (single box like 'Qs, Q6' / 'Dr~ D10' /
     'Q14, Qt5', or two side-by-side fragments like 'Qn,' + 'Q12') sitting above/left of a part_number."""
@@ -189,33 +188,23 @@ def _link_noisy_pair_headers(tokens: List[AnnotatedTextToken]) -> None:
         if not above_left:
             continue
 
-        best_refs: List[str] = []
-        best_d = 140.0
-        for ht in above_left:
-            refs, rhint = _repair_noisy_refdes_pair(ht.raw_text or ht.text)
-            if len(refs) >= 2 and _hints_same_family(rhint, pt.comp_hint):
-                d = math.hypot(pt.cx - ht.cx, pt.cy - ht.cy)
-                if d < best_d:
-                    best_d = d
-                    best_refs = refs
-
+        best_refs = _best_noisy_pair_match(
+            pt, [(ht.cx, ht.cy, ht.raw_text or ht.text) for ht in above_left]
+        )
         if not best_refs and len(above_left) >= 2:
-            above_left.sort(key=lambda t: t.cx)
-            for i in range(len(above_left)):
-                ta = above_left[i]
-                for j in range(i + 1, len(above_left)):
-                    tb = above_left[j]
-                    if abs(ta.cy - tb.cy) > 22.0:
-                        continue
-                    gap = tb.bbox[0] - (ta.bbox[0] + ta.bbox[2])
-                    if -10.0 <= gap <= 65.0:
-                        combined = f"{(ta.raw_text or ta.text).strip()} {(tb.raw_text or tb.text).strip()}"
-                        refs, rhint = _repair_noisy_refdes_pair(combined)
-                        if len(refs) >= 2 and _hints_same_family(rhint, pt.comp_hint):
-                            d = math.hypot(pt.cx - 0.5 * (ta.cx + tb.cx), pt.cy - 0.5 * (ta.cy + tb.cy))
-                            if d < best_d:
-                                best_d = d
-                                best_refs = refs
+            ordered = sorted(above_left, key=lambda t: t.cx)
+            pairs = [
+                (
+                    0.5 * (ta.cx + tb.cx),
+                    0.5 * (ta.cy + tb.cy),
+                    f"{(ta.raw_text or ta.text).strip()} {(tb.raw_text or tb.text).strip()}",
+                )
+                for i, ta in enumerate(ordered)
+                for tb in ordered[i + 1 :]
+                if abs(ta.cy - tb.cy) <= 22.0
+                and -10.0 <= tb.bbox[0] - (ta.bbox[0] + ta.bbox[2]) <= 65.0
+            ]
+            best_refs = _best_noisy_pair_match(pt, pairs)
 
         if best_refs:
             pt.refdes_list = best_refs
@@ -276,77 +265,100 @@ def _link_stacked_multi_refdes(tokens: List[AnnotatedTextToken]) -> None:
     _link_single_refdes_callout_headers(tokens)
 
 
-def _refine_comp_type_from_evidence(el: Element, hint: Optional[str], source: str) -> None:
+_TransitionGuard = Callable[[Element, str, str], bool]
+
+
+def _guard_always(_el: Element, _old: str, _hint: str) -> bool:
+    return True
+
+
+def _guard_bjt_polarity(el: Element, old: str, hint: str) -> bool:
+    return part_number_overrides_polarity(el.polarity, old, hint)
+
+
+def _guard_non_triangle_ic(el: Element, _old: str, _hint: str) -> bool:
+    shape = (el.ic.ic_shape if el.ic is not None else None) or (el.vector_evidence or {}).get("ic_shape") or ""
+    return str(shape).lower() != "triangle"
+
+
+_COMP_TYPE_TRANSITIONS: Dict[Tuple[str, str, str], _TransitionGuard] = {
+    **{
+        ("part_number", old, hint): (_guard_bjt_polarity if {old, hint} == {"npn", "pnp"} else _guard_always)
+        for old in _TRANSISTOR_TYPES
+        for hint in _TRANSISTOR_TYPES
+        if old != hint
+    },
+    ("part_number", "diode", "zener"): _guard_always,
+    ("part_number", "zener", "diode"): _guard_always,
+    ("part_number", "opamp", "opamp2"): _guard_always,
+    ("part_number", "ic", "opamp2"): _guard_always,
+    ("part_number", "ic", "opamp"): _guard_always,
+    ("part_number", "opamp2", "opamp"): _guard_always,
+    ("part_number", "opamp", "ic"): _guard_non_triangle_ic,
+    ("part_number", "opamp2", "ic"): _guard_non_triangle_ic,
+    ("refdes", "res", "varres"): _guard_always,
+    ("refdes", "cap", "varcap"): _guard_always,
+    ("refdes", "diode", "zener"): _guard_always,
+    ("refdes", "ind", "antenna"): _guard_always,
+    ("refdes", "npn", "njf"): _guard_always,
+    ("refdes", "pnp", "njf"): _guard_always,
+    ("refdes", "npn", "nmos"): _guard_always,
+    ("refdes", "pnp", "nmos"): _guard_always,
+    ("value", "diode", "zener"): _guard_always,
+    ("value", "cap", "polcap"): _guard_always,
+    ("value", "voltage", "polcap"): _guard_always,
+}
+
+_CROSS_FAMILY_TARGET_TYPES: FrozenSet[str] = frozenset({
+    "polcap", "cap", "varcap", "res", "varres", "diode", "zener",
+    "ind", "npn", "pnp", "njf", "pjf", "opamp",
+})
+
+
+def apply_comp_type_transition(
+    el: Element,
+    new_type: str,
+    *,
+    preserve_transistor_roles: bool = False,
+) -> bool:
+    """Apply a component-type transition to `el`, recording `type_refined_from` and
+    preserving diode/zener (and optionally transistor) pin rotations."""
+    old = el.comp_type
+    if not new_type or new_type == old:
+        return False
+    lbl = el.ensure_labels()
+    if lbl.type_refined_from is None:
+        lbl.type_refined_from = old
+    if old in _DIODE_TYPES and new_type in _DIODE_TYPES:
+        sync_diode_zener_rotation(el, new_type)
+    elif preserve_transistor_roles and old in _TRANSISTOR_TYPES and new_type in _TRANSISTOR_TYPES:
+        el.rotation = rotation_preserving_roles(old, el.rotation, new_type)
+        el.comp_type = new_type
+    else:
+        el.comp_type = new_type
+    return True
+
+
+def _refine_comp_type_from_evidence(
+    el: Element,
+    hint: Optional[str],
+    source: str,
+    *,
+    preserve_transistor_roles: bool = False,
+) -> bool:
     """
     Refine `el.comp_type` when OCR provides strong, unambiguous domain evidence.
     Records `el.labels.type_refined_from` whenever `comp_type` changes.
     """
-    if not hint or hint == el.comp_type or el.comp_type in ("gnd", "ext_port"):
-        return
-
     old = el.comp_type
-    new_type: Optional[str] = None
-
-    if source == "part_number":
-        if hint in _TRANSISTOR_TYPES and old in _TRANSISTOR_TYPES:
-            new_type = hint
-            if {old, hint} == {"npn", "pnp"}:
-                if not part_number_overrides_polarity(el.polarity, old, hint):
-                    new_type = None
-        elif hint in _DIODE_TYPES and old in _DIODE_TYPES:
-            new_type = hint
-        elif hint == "opamp2" and old in ("opamp", "ic"):
-            new_type = "opamp2"
-        elif hint == "opamp" and old in ("ic", "opamp2"):
-            new_type = "opamp"
-        elif (
-            hint == "ic"
-            and old in ("opamp", "opamp2")
-            and str(
-                (el.ic.ic_shape if el.ic is not None else None)
-                or (el.vector_evidence or {}).get("ic_shape")
-                or ""
-            ).lower()
-            != "triangle"
-        ):
-            new_type = "ic"
-    elif source == "refdes":
-        if hint == "varres" and old == "res":
-            new_type = "varres"
-        elif hint == "varcap" and old == "cap":
-            new_type = "varcap"
-        elif hint == "zener" and old == "diode":
-            new_type = "zener"
-        elif hint == "antenna" and old in ("ind", "antenna"):
-            new_type = "antenna"
-        elif hint == "ic" and old == "ic":
-            new_type = "ic"
-        elif hint == "njf" and old in ("npn", "pnp"):
-            new_type = "njf"
-        elif hint == "nmos" and old in ("npn", "pnp"):
-            new_type = "nmos"
-    elif source == "value":
-        if hint == "zener" and old == "diode":
-            new_type = "zener"
-        elif hint == "polcap" and old in ("cap", "voltage"):
-            new_type = "polcap"
-        elif hint == "antenna" and old == "antenna":
-            new_type = "antenna"
-    elif source == "cross_family":
-        if hint in (
-            "polcap", "cap", "varcap", "res", "varres", "diode", "zener",
-            "ind", "npn", "pnp", "njf", "pjf", "opamp",
-        ):
-            new_type = hint
-
-    if new_type and new_type != old:
-        lbl = el.ensure_labels()
-        if lbl.type_refined_from is None:
-            lbl.type_refined_from = old
-        if old in _DIODE_TYPES and new_type in _DIODE_TYPES:
-            _sync_diode_zener_rotation(el, new_type)
-        else:
-            el.comp_type = new_type
+    if not hint or hint == old or old in ("gnd", "ext_port"):
+        return False
+    if source == "cross_family":
+        allowed = hint in _CROSS_FAMILY_TARGET_TYPES
+    else:
+        guard = _COMP_TYPE_TRANSITIONS.get((source, old, hint))
+        allowed = guard is not None and guard(el, old, hint)
+    return apply_comp_type_transition(el, hint, preserve_transistor_roles=preserve_transistor_roles) if allowed else False
 
 
 def _apply_part_number_to_element(
@@ -1414,7 +1426,6 @@ __all__ = [
     "_collect_net_flags",
     "_compatibility_weight",
     "_cross_family_compatibility_weight",
-    "_detect_association_ghost_tokens",
     "_detect_ic_pin_tokens",
     "_header_label_reach",
     "_is_same_number_as_res_refdes",
@@ -1425,6 +1436,6 @@ __all__ = [
     "_same_family_compatibility_weight",
     "_solve_global_assignment",
     "_stacked_pn_near_anchor_geom",
-    "_sync_diode_zener_rotation",
     "annotate_elements_with_ocr",
+    "apply_comp_type_transition",
 ]

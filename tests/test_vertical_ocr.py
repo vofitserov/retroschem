@@ -20,15 +20,14 @@ from backend.models import CVOptions
 from backend.recognition.pipeline import recognize
 from backend.ocr.associate import annotate_elements_with_ocr
 from backend.ocr.classify import classify_text_token
+from backend.ocr.primitives import strip_colored_highlights_for_ocr
 from backend.ocr.raw_box import _extract_tokens_from_raw_box
 from backend.recognition.core import Element
 from backend.recognition.core.vector_graph import AnnotatedTextToken
 from backend.ocr.vertical_ocr import (
-    align_lowered_subscript_crop,
     clean_vertical_text_crop,
     recognize_vertical_crops_dual_orientation,
     recover_missing_decimal_dot,
-    strip_red_highlights_for_ocr,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -46,7 +45,7 @@ def test_strip_red_highlights_preserves_black_text():
     cv2.line(bgr, (0, 30), (120, 30), (135, 140, 240), 20)
     # Crisp black text on top of red ribbon
     cv2.putText(bgr, "8.2K", (16, 40), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (15, 15, 15), 2)
-    cleaned = strip_red_highlights_for_ocr(bgr, bgr)
+    cleaned = strip_colored_highlights_for_ocr(bgr, bgr)
     # Red ribbon background pixels became white while black text stays dark
     assert int(cleaned[30, 5, 0]) == 255
     assert int(cleaned[30, 5, 2]) == 255
@@ -75,7 +74,7 @@ def test_dual_orientation_prefers_domain_zener_over_upside_down_gibberish(monkey
         "backend.ocr.electronics_ocr.recognize_general_ocr_crops",
         lambda imgs, **kwargs: [("WZ 061", 0.72), ("190ZM", 0.76)],
     )
-    out = recognize_vertical_crops_dual_orientation(None, [dummy_crop], classify_text_token)
+    out = recognize_vertical_crops_dual_orientation([dummy_crop], classify_text_token)
     assert len(out) == 1
     assert out[0][0] == "WZ 061"
 
@@ -85,7 +84,7 @@ def test_dual_orientation_prefers_domain_zener_over_upside_down_gibberish(monkey
         "backend.ocr.electronics_ocr.recognize_general_ocr_crops",
         lambda imgs, **kwargs: [("190ZM", 0.76), ("WZ 061", 0.72)],
     )
-    out2 = recognize_vertical_crops_dual_orientation(None, [dummy_crop], classify_text_token)
+    out2 = recognize_vertical_crops_dual_orientation([dummy_crop], classify_text_token)
     assert out2[0][0] == "WZ 061"
 
 
@@ -109,16 +108,6 @@ def test_pixel_decimal_dot_recovery_true_vs_false_controls():
     img_no_dot = np.full((44, 80, 3), 255, dtype=np.uint8)
     cv2.putText(img_no_dot, "47K", (8, 34), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (10, 10, 10), 2)
     assert recover_missing_decimal_dot("47K", img_no_dot) == "47K"
-
-
-def test_align_lowered_subscript_crop_detects_lowered_digit():
-    img = np.full((52, 60, 3), 255, dtype=np.uint8)
-    # Tall capital 'R' at y=6..36, small lowered subscript '2' at y=28..46
-    cv2.putText(img, "R", (6, 36), cv2.FONT_HERSHEY_SIMPLEX, 1.0, (10, 10, 10), 2)
-    cv2.putText(img, "2", (34, 46), cv2.FONT_HERSHEY_SIMPLEX, 0.52, (10, 10, 10), 2)
-    aligned = align_lowered_subscript_crop(img)
-    assert aligned is not None
-    assert aligned.shape[0] >= 36
 
 
 # ---------------------------------------------------------------------------

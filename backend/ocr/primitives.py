@@ -2,14 +2,13 @@
 
 Consolidates:
   - Canonical RefDes prefix sets & regexes derived from ``backend.common.part_registry``.
-  - Single electronics domain-grammar bonus scorer (``electronics_domain_bonus``).
   - Single batched dual-orientation (``"V"`` vs ``"V_DOWN"``) vertical OCR runner
     (``recognize_dual_orientation_batch``).
   - Pixel-level decimal-dot recovery (``recover_missing_decimal_dot``).
   - Single colored-highlight stripping helper delegating to ``backend.common.color``
     (``strip_colored_highlights_for_ocr``).
-  - Shared morphological long-wire erasure, wire-erased ROI masking, CC text-line
-    extraction, and smooth/vertical crop border-stripping utilities.
+  - Shared morphological long-wire erasure, CC text-line extraction, and
+    smooth/vertical crop border-stripping utilities.
 """
 
 from __future__ import annotations
@@ -23,7 +22,7 @@ import numpy as np
 from backend.recognition.core.types import Element
 from ..common.color import chromatic_mask, dark_ink_mask
 from ..common.part_registry import E24_TWO_DIGIT, REFDES_PREFIX_TO_TYPE
-from .classify import electronics_domain_bonus
+from .classify import electronics_domain_bonus as _electronics_domain_bonus
 from .common import (
     REFDES_TWO_LETTER_PREFIXES,
     RE_CLEAN_REFDES,
@@ -304,7 +303,7 @@ def recognize_dual_orientation_batch(
     if n == 0:
         return []
 
-    score_bonus = bonus_fn or (lambda t: electronics_domain_bonus(t, compact=True))
+    score_bonus = bonus_fn or (lambda t: _electronics_domain_bonus(t, compact=True))
     crops_180 = [
         crop if (crop is None or not isinstance(crop, np.ndarray) or crop.size == 0)
         else cv2.rotate(crop, cv2.ROTATE_180)
@@ -388,37 +387,6 @@ def erase_long_wires(
     wire_mask = cv2.bitwise_or(h_wires, v_wires)
     erased = np.where(wire_mask > 0, np.uint8(0), ink)
     return (erased, wire_mask, h_wires, v_wires) if return_hv else (erased, wire_mask)
-
-
-def extract_wire_erased_roi_mask(roi_gray: np.ndarray, char_h: float) -> np.ndarray:
-    """Build a ``{0, 1}`` uint8 text-ink mask for a local grayscale ROI with wires & border blobs removed."""
-    rh, rw = roi_gray.shape[:2]
-    if rh < 4 or rw < 4:
-        return np.zeros((rh, rw), dtype=np.uint8)
-    thr = min(215, max(120, int(round(float(np.percentile(roi_gray, 90)) - 32.0))))
-    bw = (roi_gray < thr).astype(np.uint8)
-    if int(bw.sum()) < 4:
-        return bw
-
-    wire_len = max(24, int(round(1.65 * max(10.0, char_h))))
-    bw, _ = erase_long_wires(bw, h_len=wire_len, v_len=wire_len, require_fit=True)
-    n_lbl, labels, stats, _ = cv2.connectedComponentsWithStats(bw, connectivity=8)
-    if n_lbl <= 1:
-        return bw
-    cleaned = bw.copy()
-    max_blob_side = max(32, int(1.6 * char_h))
-    max_blob_area = int(2.6 * max(16.0, char_h) ** 2)
-    for cid in range(1, n_lbl):
-        cx, cy, cw, ch = (int(stats[cid, k]) for k in (cv2.CC_STAT_LEFT, cv2.CC_STAT_TOP, cv2.CC_STAT_WIDTH, cv2.CC_STAT_HEIGHT))
-        touch_h = (cx <= 0) or (cx + cw >= rw)
-        touch_v = (cy <= 0) or (cy + ch >= rh)
-        if (
-            (touch_h and cw >= max(16, int(0.75 * rw)) and ch <= max(4, int(0.20 * char_h)))
-            or (touch_v and ch >= max(16, int(0.75 * rh)) and cw <= max(4, int(0.20 * char_h)))
-            or ((touch_h or touch_v) and (cw > max_blob_side or ch > max_blob_side) and cw * ch > max_blob_area)
-        ):
-            cleaned[labels == cid] = 0
-    return cleaned
 
 
 def extract_cc_text_boxes(
@@ -628,11 +596,9 @@ __all__ = [
     "direction_to_angle",
     "is_vertical_element",
     "to_gray_uint8",
-    "electronics_domain_bonus",
     "recognize_dual_orientation_batch",
     "strip_colored_highlights_for_ocr",
     "erase_long_wires",
-    "extract_wire_erased_roi_mask",
     "extract_cc_text_boxes",
     "strip_crop_borders_smooth",
     "clean_vertical_text_crop",
