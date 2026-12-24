@@ -1,0 +1,984 @@
+"""NN-primary external port detection, exclusion geometry, wire probing, and orchestration.
+
+Rank-3 module in the ``backend/recognition/ports/`` DAG:
+  - Defines ``ExternalPort`` and all geometric exclusion / solid-dot / wire-probing primitives.
+  - Runs YOLOv11n-Pose ``ext_port`` (class 23) detections as the primary source, fusing tight
+    hollow-ring geometry when available and isolating legacy pixel fallbacks in ``legacy_ports.py``.
+  - When NN ``vision_ext_ports`` is active, prunes unconfirmed legacy square-pad, near-edge,
+    rotary-switch column, and non-TP interior contours *before* collinear grouping and OCR,
+    retaining only ablation-proven border hollow-ring, explicit 1-wire ``TP`` test-point, and
+    circled-number post rescues.
+  - Lazily resolves neural outline tracks via ``backend.vision_model.wire_field`` only when
+    the caller omits ``dotted_mask`` or ``border_tracks`` (removing the legacy
+    ``vector_decomp -> vision_model`` edge).
+"""
+
+from __future__ import annotations
+
+import logging
+import math
+from collections import defaultdict
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+
+import numpy as np
+
+from backend.common.geometry import stroke_width as _geom_stroke_width
+from backend.common.scale import current_scale, param, px as _spx
+from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
+
+from .legacy_ports import (
+    _detect_circled_number_posts,
+    _detect_terminal_post_candidates,
+    _verify_circled_number_ring,
+    _verify_hollow_ring,
+)
+from .port_labels import (
+    _BARE_PIN_NUM_RE,
+    _CORE_IO_TAGS,
+    _POWER_RAIL_RE,
+    _TERMINAL_ID_RE,
+    _is_global_port_name,
+    _is_tp_token_text,
+    _match_label_for_terminal,
+)
+
+_log = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Data Model
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class ExternalPort:
+    """Detected board-edge terminal post or partial-schematic boundary wire port."""
+
+    x: float  # Exact wire attachment x in working image coordinates
+    y: float  # Exact wire attachment y in working image coordinates
+    pin_number: Optional[str]  # Parsed pin number if present ("25", "14", "37", "300", "N901")
+    label_name: str  # Clean LTspice/SPICE-safe port label ("PIN_25", "26_MUT", "N901", "IN")
+    edge_side: str = "PORT"  # Optional legacy metadata ("L" | "R" | "T" | "B" | "BOARD" | "PORT")
+    wire_dir: str = "R"  # Direction wire enters the circuit from port: "L" | "R" | "T" | "B"
+    confidence: float = 0.85  # Detection + OCR confidence in [0.0, 1.0]
+    kind: str = "terminal_post"  # "terminal_post" | "square_pad" | "boundary_wire"
+    raw_text: str = ""
+    center_x: float = 0.0
+    center_y: float = 0.0
+    radius: float = 0.0
+    source: str = "deterministic"  # "deterministic" | "vision" | "fused"
+    base_label: str = ""  # Printed port label prior to unique SPICE suffix disambiguation (_1/_2)
+
+    def to_detected_element(self, idx: int = 1) -> DetectedElement:
+        """Convert this external port into a unified 1-pin ``DetectedElement`` (``comp_type="ext_port"``)."""
+        cx = float(self.center_x) if self.center_x > 0.0 else float(self.x)
+        cy = float(self.center_y) if self.center_y > 0.0 else float(self.y)
+        rad = max(6.0, float(self.radius) if self.radius > 0.0 else 10.0)
+        bx = int(round(cx - rad))
+        by = int(round(cy - rad))
+        bsz = max(8, int(round(2.0 * rad)))
+        disp_label = (self.base_label or self.label_name or "").strip()
+        has_ocr_label = bool(
+            self.pin_number
+            or (self.raw_text or "").strip()
+            or (disp_label and not disp_label.upper().startswith("EXT_"))
+        )
+        return DetectedElement(
+            id=f"ext_port_{idx}",
+            comp_type="ext_port",
+            bbox=(bx, by, bsz, bsz),
+            cx=cx,
+            cy=cy,
+            rotation="R0",
+            confidence=float(self.confidence),
+            ports=[
+                {
+                    "name": "1",
+                    "x": float(self.x),
+                    "y": float(self.y),
+                    "side": "C",
+                    "source": self.source,
+                }
+            ],
+            refdes=(disp_label if has_ocr_label else None),
+            value=(self.pin_number or disp_label or self.label_name),
+            annotations={
+                "port_label": self.label_name,
+                "pin_number": self.pin_number,
+                "port_kind": self.kind,
+                "edge_side": self.edge_side,
+                "raw_text": self.raw_text,
+                "radius": float(self.radius),
+                "source": self.source,
+                "refdes_source": ("ocr" if has_ocr_label else "none"),
+            },
+            vector_evidence={
+                "source": self.source,
+                "port_kind": self.kind,
+                "radius": float(self.radius),
+            },
+        )
+
+    def to_net_flag_dict(self) -> Dict[str, Any]:
+        """Convert into the ``net_flags`` dict format consumed by wire tracing."""
+        return {
+            "name": self.label_name,
+            "cx": float(self.x),
+            "cy": float(self.y),
+            "is_ground": self.label_name.upper() in ("GND", "0", "EARTH"),
+            "is_external_port": True,
+            "pin_number": self.pin_number,
+            "edge_side": self.edge_side,
+            "wire_dir": self.wire_dir,
+            "kind": self.kind,
+            "confidence": float(self.confidence),
+            "raw_text": self.raw_text,
+            "source": self.source,
+        }
+
+
+# ---------------------------------------------------------------------------
+# Scale, Exclusion Geometry, Solid-Dot Guard & Wire Probing
+# ---------------------------------------------------------------------------
+
+
+def _resolve_symbol_px(elements: Sequence[DetectedElement]) -> float:
+    """Resolve current drawing symbol scale (``symbol_px``) from ScaleContext, elements, or default."""
+    spx = current_scale().symbol_px
+    if spx is not None and spx > 0.0:
+        return float(spx)
+    spans = [
+        float(max(el.bbox[2], el.bbox[3]))
+        for el in elements
+        if el.comp_type not in ("gnd", "ic", "opamp", "opamp2", "ext_port")
+        and max(el.bbox[2], el.bbox[3]) > 0
+    ]
+    if spans:
+        return float(np.median(spans))
+    return float(param("ref_symbol_px"))
+
+
+def _element_exclusion_boxes(
+    elements: Sequence[DetectedElement],
+    *,
+    symbol_px: float = 67.5,
+) -> Tuple[
+    List[Tuple[int, int, int, int]],
+    List[Tuple[int, int, int, int]],
+    List[Tuple[int, int, int, int]],
+    List[Tuple[float, float, float]],
+]:
+    """Return ``(comp_boxes, mag_boxes, ic_boxes, ic_badges)`` for geometric exclusion."""
+    comp_boxes: List[Tuple[int, int, int, int]] = []
+    mag_boxes: List[Tuple[int, int, int, int]] = []
+    ic_boxes: List[Tuple[int, int, int, int]] = []
+    ic_badges: List[Tuple[float, float, float]] = []
+    shield_min_dim = max(36.0, 0.72 * symbol_px)
+    for el in elements:
+        if el.comp_type == "gnd":
+            continue
+        bx, by, bw, bh = el.bbox
+        if el.comp_type in ("crystal", "ind"):
+            comp_boxes.append((bx, by, bw, bh))
+            if min(bw, bh) >= shield_min_dim:
+                mag_boxes.append((bx, by, bw, bh))
+        elif el.comp_type in ("ic", "opamp", "opamp2"):
+            ic_boxes.append((bx, by, bw, bh))
+            comp_boxes.append((bx, by, bw, bh))
+            for pin_d in ((el.annotations or {}).get("ic_pins") or ()):
+                br = float(pin_d.get("badge_radius", 0.0) or 0.0)
+                if br > 0.0 and "x" in pin_d and "y" in pin_d:
+                    ic_badges.append((float(pin_d["x"]), float(pin_d["y"]), br))
+        else:
+            comp_boxes.append((bx, by, bw, bh))
+    return comp_boxes, mag_boxes, ic_boxes, ic_badges
+
+
+def _near_ic_perimeter_or_badge(
+    x: float,
+    y: float,
+    ic_boxes: Sequence[Tuple[int, int, int, int]],
+    ic_badges: Sequence[Tuple[float, float, float]],
+    *,
+    symbol_px: float = 67.5,
+) -> bool:
+    badge_pad = max(12.0, 0.24 * symbol_px)
+    for bcx, bcy, br in ic_badges:
+        if math.hypot(x - bcx, y - bcy) <= max(0.40 * symbol_px, br + badge_pad):
+            return True
+    large_ic_min = max(120.0, 1.75 * symbol_px)
+    large_ic_pad = max(16.0, 0.33 * symbol_px)
+    small_ic_pad = max(8.0, min(10.0, 0.15 * symbol_px))
+    for bx, by, bw, bh in ic_boxes:
+        pad = large_ic_pad if min(bw, bh) >= large_ic_min else small_ic_pad
+        if (bx - pad) <= x <= (bx + bw + pad) and (by - pad) <= y <= (by + bh + pad):
+            return True
+    return False
+
+
+def _is_solid_dot_not_hollow_post(
+    gray: np.ndarray,
+    bin_u8: np.ndarray,
+    cx: float,
+    cy: float,
+    r: float,
+) -> bool:
+    """Return True if ``(cx, cy, r)`` is a solid black wire junction dot rather than a hollow post.
+
+    Inspects ``gray`` directly because adaptive thresholding hollows out large 25-35px solid
+    black junction dots into fake white rings in ``bin_u8``.
+    """
+    h, w = gray.shape[:2]
+    r_core = max(2.0, min(8.0, r * 0.45))
+    ri = int(math.ceil(r_core))
+    ix, iy = int(round(cx)), int(round(cy))
+    x0, x1 = max(0, ix - ri), min(w, ix + ri + 1)
+    y0, y1 = max(0, iy - ri), min(h, iy + ri + 1)
+    if x1 <= x0 or y1 <= y0:
+        return False
+    yy, xx = np.ogrid[y0:y1, x0:x1]
+    disk = ((xx - cx) ** 2 + (yy - cy) ** 2) <= (r_core * r_core)
+    if int(np.sum(disk)) < 4:
+        return False
+    disk_g = gray[y0:y1, x0:x1][disk]
+    mean_g = float(np.mean(disk_g))
+    p75_g = float(np.percentile(disk_g, 75))
+    max_g = float(np.max(disk_g))
+    if mean_g < 130.0 and p75_g < 155.0:
+        return True
+    if max_g < 145.0:
+        return True
+    c5 = gray[max(0, iy - 2) : min(h, iy + 3), max(0, ix - 2) : min(w, ix + 3)]
+    if c5.size >= 4 and float(np.mean(c5)) < 95.0 and float(np.max(c5)) < 135.0:
+        return True
+    return False
+
+
+def _gnd_exclusion_boxes(elements: Sequence[DetectedElement]) -> List[Tuple[int, int, int, int]]:
+    """Return bboxes of detected GND symbols for scale-relative geometric exclusion."""
+    out: List[Tuple[int, int, int, int]] = []
+    for el in elements:
+        if el.comp_type == "gnd":
+            bx, by, bw, bh = el.bbox
+            if bw > 0 and bh > 0:
+                out.append((int(bx), int(by), int(bw), int(bh)))
+    return out
+
+
+def _point_near_gnd_box(
+    x: float,
+    y: float,
+    gnd_boxes: Sequence[Tuple[int, int, int, int]],
+    *,
+    margin_frac: float = 0.30,
+) -> bool:
+    """Return True if ``(x, y)`` lies on or within ``margin_frac * max(gw, gh)`` of a GND box."""
+    for gx, gy, gw, gh in gnd_boxes:
+        pad = max(6.0, margin_frac * float(max(gw, gh)))
+        if (gx - pad) <= x <= (gx + gw + pad) and (gy - pad) <= y <= (gy + gh + pad):
+            return True
+    return False
+
+
+def _point_in_boxes(x: float, y: float, boxes: Sequence[Tuple[int, int, int, int]], pad: float = 2.0) -> bool:
+    for bx, by, bw, bh in boxes:
+        if (bx - pad) <= x <= (bx + bw + pad) and (by - pad) <= y <= (by + bh + pad):
+            return True
+    return False
+
+
+def _probe_terminal_wires(
+    wire_bin: np.ndarray,
+    cx: float,
+    cy: float,
+    r: float,
+    stroke_w: float,
+) -> List[Tuple[str, float, float, float]]:
+    """Probe cardinal directions (``L``, ``R``, ``T``, ``B``) outward from ``(cx, cy, r)`` on ``wire_bin``.
+
+    Returns list of ``(dir_name, attach_x, attach_y, wire_run_len)``.
+    """
+    h, w = wire_bin.shape[:2]
+    min_run = max(10, int(round(max(r * 1.15, stroke_w * 3.5))))
+    max_probe = max(min_run + 16, int(round(max(r * 3.5, stroke_w * 10.0))))
+    band_half = max(3, int(round(max(stroke_w * 1.35, r * 0.38))))
+    perp_check = max(band_half + 4, int(round(stroke_w * 2.5)) + 3)
+
+    dirs = (("L", -1, 0), ("R", 1, 0), ("T", 0, -1), ("B", 0, 1))
+    found: List[Tuple[str, float, float, float]] = []
+
+    for dname, dx, dy in dirs:
+        start_d = max(2, int(math.floor(r)) + 1)
+        end_d = int(math.ceil(r)) + max_probe
+        hits = 0
+        max_cont = 0
+        cur_cont = 0
+        gap_allow = 0
+        perp_wide = 0
+        last_hit_d = start_d
+
+        for step in range(start_d, end_d + 1):
+            px = int(round(cx + dx * step))
+            py = int(round(cy + dy * step))
+            if px < 0 or px >= w or py < 0 or py >= h:
+                if cur_cont >= max(5, int(round(r * 0.6))):
+                    max_cont = max(max_cont, min_run)
+                break
+
+            if dx != 0:
+                y0, y1 = max(0, py - band_half), min(h, py + band_half + 1)
+                has_ink = bool(np.any(wire_bin[y0:y1, px] > 0))
+                ya, yb = max(0, py - perp_check), min(h, py + perp_check + 1)
+                col_sum = int(np.sum(wire_bin[ya:yb, px] > 0))
+            else:
+                x0, x1 = max(0, px - band_half), min(w, px + band_half + 1)
+                has_ink = bool(np.any(wire_bin[py, x0:x1] > 0))
+                xa, xb = max(0, px - perp_check), min(w, px + perp_check + 1)
+                col_sum = int(np.sum(wire_bin[py, xa:xb] > 0))
+
+            if has_ink:
+                hits += 1
+                cur_cont += 1
+                gap_allow = 0
+                last_hit_d = step
+                if cur_cont > max_cont:
+                    max_cont = cur_cont
+                if col_sum > max(14, int(round(stroke_w * 4.2))):
+                    perp_wide += 1
+            else:
+                gap_allow += 1
+                if gap_allow > 3:
+                    if cur_cont >= min_run:
+                        break
+                    cur_cont = 0
+                    if step > start_d + max(8, int(round(r * 0.8))) and hits < 4:
+                        break
+
+        if max_cont >= min_run and (perp_wide / float(max(1, hits))) < 0.72:
+            attach_x = cx + dx * (r + 1.0)
+            attach_y = cy + dy * (r + 1.0)
+            found.append((dname, attach_x, attach_y, float(last_hit_d - start_d + 1)))
+
+    return found
+
+
+def _dist_to_border_tracks(
+    x: float, y: float, border_tracks: Sequence[Tuple[str, float, float, float]]
+) -> Tuple[float, Optional[str]]:
+    """Return ``(min_dist, track_orient)`` from ``(x, y)`` to any dotted/dashed border track."""
+    best_d = 1e9
+    best_o: Optional[str] = None
+    for bo, bc, ba, bb in border_tracks:
+        if bo == "H":
+            px = min(max(x, ba), bb)
+            d = math.hypot(x - px, y - bc)
+        else:
+            py = min(max(y, ba), bb)
+            d = math.hypot(x - bc, y - py)
+        if d < best_d:
+            best_d = d
+            best_o = bo
+    return best_d, best_o
+
+
+# ---------------------------------------------------------------------------
+# Neural Outlines Fallback & NN ext_port Primary Extraction / Fusion
+# ---------------------------------------------------------------------------
+
+
+def _resolve_outline_tracks(
+    gray: np.ndarray,
+    bin_u8: np.ndarray,
+    sw: float,
+    vg: Optional[VectorGraph],
+    dotted_mask: Optional[np.ndarray],
+    border_tracks: Optional[Sequence[Tuple[str, float, float, float]]],
+) -> Tuple[np.ndarray, List[Tuple[str, float, float, float]]]:
+    """Resolve dotted/dashed outline mask and border tracks (lazy neural fallback if omitted)."""
+    h, w = bin_u8.shape[:2]
+    tracks_list: List[Tuple[str, float, float, float]] = list(border_tracks) if border_tracks is not None else []
+    if dotted_mask is None or border_tracks is None:
+        dd = None
+        try:
+            from backend.vision_model.wire_field import detect_neural_outlines
+
+            dd = detect_neural_outlines(bin_u8, gray=gray, stroke_w=sw)
+        except Exception:
+            _log.warning("nn_ports._resolve_outline_tracks: neural outline detection failed", exc_info=True)
+            dd = None
+        if dotted_mask is None:
+            dotted_mask = dd.mask if dd is not None else np.zeros((h, w), dtype=np.uint8)
+        if border_tracks is None:
+            tracks_list = list(dd.tracks) if dd is not None else []
+    if vg is not None:
+        for bs in getattr(vg, "border_segments", []) or []:
+            if bs.orient == "H":
+                tracks_list.append(("H", 0.5 * (bs.y1 + bs.y2), min(bs.x1, bs.x2), max(bs.x1, bs.x2)))
+            elif bs.orient == "V":
+                tracks_list.append(("V", 0.5 * (bs.x1 + bs.x2), min(bs.y1, bs.y2), max(bs.y1, bs.y2)))
+    return dotted_mask, tracks_list
+
+
+def _fuse_nn_ext_ports(
+    cands: List[Dict[str, Any]],
+    vision_ext_ports: Sequence[Any],
+    gray: np.ndarray,
+    bin_u8: np.ndarray,
+    wire_bin: np.ndarray,
+    sw: float,
+    tracks_list: Sequence[Tuple[str, float, float, float]],
+    clean_ocr_tokens: Sequence[AnnotatedTextToken],
+    comp_boxes: Sequence[Tuple[int, int, int, int]],
+    mag_boxes: Sequence[Tuple[int, int, int, int]],
+    ic_boxes: Sequence[Tuple[int, int, int, int]],
+    ic_badges: Sequence[Tuple[float, float, float]],
+    gnd_boxes: Sequence[Tuple[int, int, int, int]],
+    *,
+    sym_px: float,
+) -> None:
+    """Fuse native YOLOv11n-Pose class-23 ``ext_port`` detections into ``cands`` in place."""
+    max_vis_r = max(28.0, 0.48 * sym_px)
+    for vdet in vision_ext_ports:
+        vconf = float(getattr(vdet, "confidence", 0.0) or 0.0)
+        if vconf < 0.35:
+            continue
+        vbx, vby, vbw, vbh = getattr(vdet, "bbox", (0, 0, 0, 0))
+        if vbw <= 2 or vbh <= 2:
+            continue
+        vcx = float(getattr(vdet, "cx", vbx + 0.5 * vbw))
+        vcy = float(getattr(vdet, "cy", vby + 0.5 * vbh))
+        vr = max(5.0, min(max_vis_r, 0.5 * max(float(vbw), float(vbh))))
+
+        vpx, vpy = vcx, vcy
+        vkpts = getattr(vdet, "keypoints", None) or []
+        if vkpts:
+            kp0 = vkpts[0]
+            kconf = float(getattr(kp0, "conf", 0.0) or 0.0)
+            kx = float(getattr(kp0, "x", vcx))
+            ky = float(getattr(kp0, "y", vcy))
+            if kconf >= 0.30 and math.hypot(kx - vcx, ky - vcy) <= max(12.0, vr * 1.4):
+                vpx, vpy = kx, ky
+
+        if (
+            _point_in_boxes(vcx, vcy, comp_boxes, pad=4.0)
+            or _point_in_boxes(vcx, vcy, mag_boxes, pad=max(14.0, vr * 1.4))
+            or (gnd_boxes and _point_near_gnd_box(vcx, vcy, gnd_boxes, margin_frac=0.30))
+            or _near_ic_perimeter_or_badge(vcx, vcy, ic_boxes, ic_badges, symbol_px=sym_px)
+        ):
+            continue
+
+        matched_c = None
+        best_d = max(18.0, vr * 1.55)
+        for existing_c in cands:
+            d_ex = math.hypot(existing_c["cx"] - vcx, existing_c["cy"] - vcy)
+            if d_ex <= best_d:
+                best_d = d_ex
+                matched_c = existing_c
+        if matched_c is not None:
+            matched_c["geom_score"] = max(float(matched_c.get("geom_score", 0.7)), vconf)
+            matched_c["source"] = "fused"
+            matched_c["vision_pin"] = (vpx, vpy)
+            continue
+
+        if _is_solid_dot_not_hollow_post(gray, bin_u8, vpx, vpy, vr) or _is_solid_dot_not_hollow_post(
+            gray, bin_u8, vcx, vcy, vr
+        ):
+            continue
+
+        vwires = _probe_terminal_wires(wire_bin, vpx, vpy, vr, sw)
+        if not vwires:
+            vwires = _probe_terminal_wires(wire_bin, vcx, vcy, vr, sw)
+        if not vwires:
+            continue
+
+        d_vb, _ = _dist_to_border_tracks(vcx, vcy, tracks_list)
+        in_num_tok = next(
+            (
+                tk
+                for tk in clean_ocr_tokens
+                if tk.assigned_element_id is None
+                and _BARE_PIN_NUM_RE.match((tk.text or "").strip())
+                and not (len((tk.text or "").strip()) > 1 and (tk.text or "").strip().startswith("0"))
+                and 1 <= int((tk.text or "").strip()) <= 99
+                and math.hypot(tk.cx - vcx, tk.cy - vcy) <= max(8.0, 0.55 * vr)
+            ),
+            None,
+        )
+        is_circled_v = False
+        if in_num_tok is not None:
+            for r_try in (vr * 0.72, vr * 0.86, vr):
+                if r_try < 8.5:
+                    continue
+                ok_cv, _, _ = _verify_circled_number_ring(gray, bin_u8, vcx, vcy, r_try, sw)
+                if ok_cv:
+                    is_circled_v = True
+                    break
+        if len(vwires) >= 3 and d_vb > max(18.0, vr * 2.0) and not is_circled_v:
+            continue
+        if d_vb > max(18.0, vr * 1.85) and not is_circled_v:
+            has_ring = False
+            for r_try in (vr * 0.65, vr * 0.80, vr):
+                if r_try < 4.5:
+                    continue
+                ok_vr, rcov_vr, ifill_vr = _verify_hollow_ring(bin_u8, vcx, vcy, r_try, sw)
+                if ok_vr or (rcov_vr >= 0.76 and ifill_vr <= 0.22):
+                    has_ring = True
+                    break
+            if not has_ring:
+                continue
+
+        v_entry: Dict[str, Any] = {
+            "cx": vcx,
+            "cy": vcy,
+            "r": vr,
+            "kind": "terminal_post",
+            "wires": vwires,
+            "geom_score": max(0.72, vconf),
+            "source": "vision",
+            "vision_pin": (vpx, vpy),
+        }
+        if is_circled_v and in_num_tok is not None:
+            v_entry["circled_num"] = (in_num_tok.text or "").strip()
+        cands.append(v_entry)
+
+
+def _prune_unconfirmed_legacy_in_nn_mode(
+    cands: List[Dict[str, Any]],
+    bin_u8: np.ndarray,
+    sw: float,
+    tracks_list: Sequence[Tuple[str, float, float, float]],
+    clean_ocr_tokens: Sequence[AnnotatedTextToken],
+    *,
+    sym_px: float,
+) -> List[Dict[str, Any]]:
+    """Prune unconfirmed legacy contour candidates when NN ``vision_ext_ports`` is active.
+
+    Retains:
+      - All NN-detected (``vision`` / ``fused``) candidates,
+      - Circled-number candidates (``circled_num``; proven essential by ``eval20`` ablation),
+      - Legacy hollow-ring posts sitting directly on a detected module border (``on_border``),
+      - Legacy 1-wire hollow-ring test points with a crisp ring and an adjacent ``TP`` OCR token.
+
+    Deletes all other unmatched deterministic candidates (rotary-switch columns, fuse rings,
+    un-bordered near-edge/interior circles, and square pads) before grouping and OCR.
+    """
+    tp_tokens = [
+        tok for tok in clean_ocr_tokens if tok.assigned_element_id is None and _is_tp_token_text(tok.text)
+    ]
+    kept: List[Dict[str, Any]] = []
+    for c in cands:
+        if c.get("source") in ("vision", "fused") or c.get("circled_num"):
+            kept.append(c)
+            continue
+        if c.get("kind") == "square_pad":
+            continue
+        cx, cy, r = float(c["cx"]), float(c["cy"]), float(c["r"])
+        d_b, _ = _dist_to_border_tracks(cx, cy, tracks_list)
+        if d_b <= max(16.0, r * 1.85):
+            kept.append(c)
+            continue
+        wires = c.get("wires") or ()
+        if len(wires) == 1 and r >= 7.0 and tp_tokens:
+            search_r = max(1.15 * sym_px, r * 6.5)
+            if any(math.hypot(tk.cx - cx, tk.cy - cy) <= search_r for tk in tp_tokens):
+                ok_ir, rcov_ir, ifill_ir = _verify_hollow_ring(bin_u8, cx, cy, r, sw)
+                if ok_ir and rcov_ir >= 0.82 and ifill_ir <= 0.14:
+                    kept.append(c)
+    return kept
+
+
+def _find_single_wire_strip_indices(
+    cands: Sequence[Dict[str, Any]], *, min_col_r: float
+) -> Set[int]:
+    """Identify collinear 1-wire terminal strips (>=2 same-radius posts sharing one wire direction)."""
+    strip_indices: Set[int] = set()
+    for i, ci in enumerate(cands):
+        ri = float(ci["r"])
+        if ri < min_col_r or len(ci["wires"]) != 1:
+            continue
+        wd_i = ci["wires"][0][0]
+        is_horiz_wire = wd_i in ("L", "R")
+        align_tol = max(14.0, ri * 1.15)
+        for j, cj in enumerate(cands):
+            if j == i or len(cj["wires"]) != 1 or cj["wires"][0][0] != wd_i:
+                continue
+            rj = float(cj["r"])
+            if rj < min_col_r:
+                continue
+            rmax = max(ri, rj)
+            if abs(ri - rj) > max(4.0, 0.28 * rmax):
+                continue
+            dist_ij = math.hypot(float(ci["cx"]) - float(cj["cx"]), float(ci["cy"]) - float(cj["cy"]))
+            if not (2.5 * rmax <= dist_ij <= max(480.0, 32.0 * rmax)):
+                continue
+            if (is_horiz_wire and abs(ci["cx"] - cj["cx"]) <= align_tol) or (
+                (not is_horiz_wire) and abs(ci["cy"] - cj["cy"]) <= align_tol
+            ):
+                strip_indices.add(i)
+                break
+    return strip_indices
+
+
+# ---------------------------------------------------------------------------
+# Public Top-Level API
+# ---------------------------------------------------------------------------
+
+
+def detect_external_edge_ports(
+    gray: np.ndarray,
+    binary: np.ndarray,
+    elements: Sequence[DetectedElement],
+    ocr_tokens: Sequence[AnnotatedTextToken],
+    *,
+    vg: Optional[VectorGraph] = None,
+    dotted_mask: Optional[np.ndarray] = None,
+    border_tracks: Optional[Sequence[Tuple[str, float, float, float]]] = None,
+    traced_segments: Optional[Sequence[Any]] = None,
+    vision_ext_ports: Optional[Sequence[Any]] = None,
+    enable_local_ocr: bool = True,
+    max_local_ocr_crops: int = 32,
+    seam_edges: Optional[Tuple[bool, bool, bool, bool]] = None,
+) -> List[ExternalPort]:
+    """Detect external edge-pin / board-terminal posts, OCR their labels, and return ``ExternalPort`` specs."""
+    if binary is None or binary.size == 0 or gray is None or gray.size == 0:
+        return []
+
+    bin_u8 = np.where(binary > 0, 255, 0).astype(np.uint8)
+    h, w = bin_u8.shape[:2]
+    if not np.any(bin_u8):
+        return []
+
+    sw = float(getattr(vg, "avg_stroke_width", 0.0) or 0.0) if vg is not None else 0.0
+    if sw <= 0.0:
+        sw = _geom_stroke_width(bin_u8, percentile=65, offset=-0.6, lo=1.0, hi=6.0, default=1.8, mask_size=5)
+
+    dotted_mask, tracks_list = _resolve_outline_tracks(gray, bin_u8, sw, vg, dotted_mask, border_tracks)
+
+    wire_bin = bin_u8.copy()
+    if dotted_mask is not None and dotted_mask.shape[:2] == (h, w):
+        wire_bin[dotted_mask > 0] = 0
+
+    sym_px = _resolve_symbol_px(elements)
+    comp_boxes, mag_boxes, ic_boxes, ic_badges = _element_exclusion_boxes(elements, symbol_px=sym_px)
+    gnd_boxes = _gnd_exclusion_boxes(elements)
+
+    clean_ocr_tokens = [
+        t
+        for t in ocr_tokens
+        if not (getattr(t, "extra", None) or {}).get("gnd_hatch_artifact")
+        and not (getattr(t, "extra", None) or {}).get("dc_voltage_note")
+        and not (getattr(t, "extra", None) or {}).get("dc_voltage_callout")
+        and not (
+            gnd_boxes
+            and (t.text or "").strip().upper() not in ("GND", "EARTH", "0V")
+            and _point_near_gnd_box(float(t.cx), float(t.cy), gnd_boxes, margin_frac=0.35)
+        )
+    ]
+
+    has_vision = bool(vision_ext_ports)
+
+    # 1. Legacy contour candidates (square pads disabled when NN vision_ext_ports is active)
+    cands = _detect_terminal_post_candidates(
+        bin_u8,
+        wire_bin,
+        sw,
+        comp_boxes,
+        mag_boxes,
+        clean_ocr_tokens,
+        symbol_px=sym_px,
+        include_square_pads=not has_vision,
+        probe_wires_fn=_probe_terminal_wires,
+    )
+    cands = [
+        c
+        for c in cands
+        if not _is_solid_dot_not_hollow_post(gray, bin_u8, float(c["cx"]), float(c["cy"]), float(c["r"]))
+        and not (gnd_boxes and _point_near_gnd_box(float(c["cx"]), float(c["cy"]), gnd_boxes, margin_frac=0.30))
+    ]
+    if ic_boxes or ic_badges:
+        cands = [
+            c
+            for c in cands
+            if not _near_ic_perimeter_or_badge(float(c["cx"]), float(c["cy"]), ic_boxes, ic_badges, symbol_px=sym_px)
+        ]
+
+    # 2. Ablation-proven circled-number posts (⑦, ⑧, 52)
+    mag_pad = max(12.0, 0.24 * sym_px)
+
+    def _is_circled_excluded(x: float, y: float) -> bool:
+        return (
+            _point_in_boxes(x, y, comp_boxes, pad=4.0)
+            or _point_in_boxes(x, y, mag_boxes, pad=mag_pad)
+            or (bool(gnd_boxes) and _point_near_gnd_box(x, y, gnd_boxes, margin_frac=0.30))
+            or _near_ic_perimeter_or_badge(x, y, ic_boxes, ic_badges, symbol_px=sym_px)
+        )
+
+    circled_cands = _detect_circled_number_posts(
+        gray,
+        bin_u8,
+        wire_bin,
+        sw,
+        clean_ocr_tokens,
+        comp_boxes,
+        mag_boxes,
+        ic_boxes,
+        ic_badges,
+        gnd_boxes,
+        cands,
+        symbol_px=sym_px,
+        probe_wires_fn=_probe_terminal_wires,
+        is_excluded_fn=_is_circled_excluded,
+    )
+    if circled_cands:
+        cands.extend(circled_cands)
+
+    # 3. NN-primary fusion & extraction + pre-OCR pruning of unconfirmed legacy candidates
+    if has_vision:
+        _fuse_nn_ext_ports(
+            cands,
+            vision_ext_ports or (),
+            gray,
+            bin_u8,
+            wire_bin,
+            sw,
+            tracks_list,
+            clean_ocr_tokens,
+            comp_boxes,
+            mag_boxes,
+            ic_boxes,
+            ic_badges,
+            gnd_boxes,
+            sym_px=sym_px,
+        )
+        cands = _prune_unconfirmed_legacy_in_nn_mode(
+            cands, bin_u8, sw, tracks_list, clean_ocr_tokens, sym_px=sym_px
+        )
+
+    # 4. Collinear 1-wire terminal-strip grouping (e.g. high-DPI antenna strips)
+    edge_margin_x = max(56.0, w * 0.14)
+    edge_margin_y = max(56.0, h * 0.14)
+    min_col_r = max(6.5, min(8.5, 0.14 * sym_px))
+    strip_indices = _find_single_wire_strip_indices(cands, min_col_r=min_col_r)
+
+    # 5. Voronoi label matching, local OCR fallback & ExternalPort emission
+    ocr_budget = [max(0, int(max_local_ocr_crops))]
+    claimed_tok_idxs: Set[int] = set()
+    claimed_tok_pts: List[Tuple[float, float]] = []
+    ports: List[ExternalPort] = []
+    unlabeled_idx = 1
+
+    plausible_centers: List[Tuple[float, float]] = []
+    for idx, c in enumerate(cands):
+        cx_i, cy_i, r_i = float(c["cx"]), float(c["cy"]), float(c["r"])
+        d_b_i, _ = _dist_to_border_tracks(cx_i, cy_i, tracks_list)
+        if (
+            d_b_i <= max(16.0, r_i * 1.85)
+            or idx in strip_indices
+            or bool(c.get("circled_num"))
+            or str(c.get("source") or "") == "fused"
+            or cx_i <= edge_margin_x
+            or cx_i >= w - edge_margin_x
+            or cy_i <= edge_margin_y
+            or cy_i >= h - edge_margin_y
+        ):
+            plausible_centers.append((cx_i, cy_i))
+
+    ordered_cands = sorted(enumerate(cands), key=lambda it: (int(it[1]["cy"] // 32), int(it[1]["cx"])))
+    min_r_interior = _spx("ports_min_r_interior")
+    min_r_edge = _spx("ports_min_r_edge")
+
+    for idx, c in ordered_cands:
+        cx, cy, r = float(c["cx"]), float(c["cy"]), float(c["r"])
+        wires = c["wires"]
+        wire_dirs = [w_item[0] for w_item in wires]
+        cand_source = str(c.get("source") or "deterministic")
+        is_circled_num = bool(c.get("circled_num"))
+        is_fused_post = cand_source == "fused" and float(c.get("geom_score", 0.0)) >= 0.55
+
+        d_border, border_o = _dist_to_border_tracks(cx, cy, tracks_list)
+        on_border = d_border <= max(16.0, r * 1.85)
+        is_strip = idx in strip_indices
+        near_l = cx <= edge_margin_x
+        near_r = cx >= w - edge_margin_x
+        near_t = cy <= edge_margin_y
+        near_b = cy >= h - edge_margin_y
+        near_edge = near_l or near_r or near_t or near_b
+        edge_frac = min(
+            cx / max(1.0, float(w)),
+            (w - cx) / max(1.0, float(w)),
+            cy / max(1.0, float(h)),
+            (h - cy) / max(1.0, float(h)),
+        )
+        is_interior = (edge_frac > 0.12) and (not on_border)
+
+        eff_min_r_int = min_col_r if (is_strip or (len(wires) == 1 and r >= 7.0)) else min_r_interior
+        if is_interior and r < eff_min_r_int:
+            continue
+        if (
+            (not on_border)
+            and (not is_strip)
+            and (not is_circled_num)
+            and not (len(wires) == 1 and r >= 7.0)
+        ):
+            if r < min_r_edge:
+                continue
+
+        if on_border and border_o == "H":
+            elec_dirs = [d for d in wire_dirs if d in ("T", "B")] or wire_dirs
+        elif on_border and border_o == "V":
+            elec_dirs = [d for d in wire_dirs if d in ("L", "R")] or wire_dirs
+        else:
+            elec_dirs = wire_dirs
+
+        if is_strip and len(wire_dirs) == 1:
+            opp = {"R": "L", "L": "R", "B": "T", "T": "B"}
+            edge_side = opp[wire_dirs[0]]
+            wire_dir = wire_dirs[0]
+        elif on_border:
+            if border_o == "V" and near_l:
+                edge_side = "L"
+            elif border_o == "V" and near_r:
+                edge_side = "R"
+            elif border_o == "H" and near_t:
+                edge_side = "T"
+            elif border_o == "H" and near_b:
+                edge_side = "B"
+            else:
+                edge_side = "BOARD"
+            wire_dir = elec_dirs[0]
+        elif near_edge:
+            dists_e = [("L", cx), ("R", w - cx), ("T", cy), ("B", h - cy)]
+            edge_side = min(dists_e, key=lambda t: t[1])[0]
+            wire_dir = elec_dirs[0]
+        else:
+            edge_side = "BOARD"
+            wire_dir = elec_dirs[0]
+
+        standalone_interior = is_interior and (not is_strip) and (not is_circled_num)
+        if standalone_interior and not is_fused_post:
+            is_small_1w_tp = len(wires) == 1 and r >= 7.0
+            if (r < 10.0 and not is_small_1w_tp) or len(wires) > 2:
+                continue
+            ok_ir, rcov_ir, ifill_ir = _verify_hollow_ring(bin_u8, cx, cy, r, sw)
+            if not (ok_ir and rcov_ir >= 0.82 and ifill_ir <= 0.14):
+                continue
+
+        is_plausible_external = (
+            on_border
+            or is_strip
+            or near_edge
+            or is_circled_num
+            or is_fused_post
+            or (standalone_interior and len(wires) == 1)
+        )
+        if not is_plausible_external:
+            continue
+
+        pnum, lname, raw_t, ocr_sc = _match_label_for_terminal(
+            cx,
+            cy,
+            r,
+            elec_dirs,
+            plausible_centers,
+            clean_ocr_tokens,
+            claimed_tok_idxs,
+            gray,
+            bin_u8,
+            dotted_mask,
+            sw,
+            is_strip_terminal=is_strip,
+            enable_local_ocr=enable_local_ocr,
+            ocr_budget=ocr_budget,
+            claimed_tok_pts=claimed_tok_pts,
+            symbol_px=sym_px,
+        )
+
+        if is_circled_num and lname is None:
+            cnum = str(c["circled_num"]).strip()
+            pnum, lname, raw_t, ocr_sc = cnum, f"PIN_{cnum}", cnum, 0.88
+
+        # In NN-primary mode, non-border deterministic rescues must resolve to an explicit TP label
+        if has_vision and cand_source == "deterministic" and not on_border and not is_circled_num:
+            if not (lname and (lname.upper() == "TP" or lname.upper().startswith("TP_"))):
+                continue
+
+        if standalone_interior and not is_fused_post:
+            if lname is None:
+                continue
+            is_bare_1digit = pnum is not None and len(pnum) == 1 and lname == f"PIN_{pnum}"
+            is_bare_1letter = len(lname) == 1 and r < 12.0
+            if is_bare_1digit or is_bare_1letter:
+                continue
+            if r < 10.0 and (
+                lname not in _CORE_IO_TAGS
+                and not _POWER_RAIL_RE.fullmatch(lname)
+                and not _TERMINAL_ID_RE.fullmatch(lname)
+            ):
+                continue
+
+        is_vision_confirmed = (
+            cand_source in ("vision", "fused")
+            and float(c.get("geom_score", 0.0)) >= 0.55
+            and (on_border or near_edge or is_strip or is_fused_post)
+        )
+        if lname is None:
+            if not (on_border or is_strip or is_vision_confirmed):
+                continue
+            lname = f"EXT_{unlabeled_idx}"
+            unlabeled_idx += 1
+            conf = round(min(0.82, 0.50 + 0.30 * float(c["geom_score"])), 3)
+        else:
+            conf = round(min(0.98, 0.55 + 0.25 * float(c["geom_score"]) + 0.20 * ocr_sc), 3)
+
+        vpin = c.get("vision_pin")
+        if vpin is not None and len(wires) != 1:
+            ax, ay = float(vpin[0]), float(vpin[1])
+        elif len(wires) == 1:
+            ax, ay = float(wires[0][1]), float(wires[0][2])
+        else:
+            ax, ay = cx, cy
+
+        ports.append(
+            ExternalPort(
+                x=round(ax, 1),
+                y=round(ay, 1),
+                pin_number=pnum,
+                label_name=lname,
+                edge_side=edge_side,
+                wire_dir=wire_dir,
+                confidence=conf,
+                kind=str(c["kind"]),
+                raw_text=raw_t,
+                center_x=round(cx, 1),
+                center_y=round(cy, 1),
+                radius=round(r, 1),
+                source=cand_source,
+            )
+        )
+
+    ports.sort(key=lambda p: (int(p.y // 32), int(p.x)))
+
+    dedup_r = max(16.0, 0.30 * sym_px)
+    if len(ports) >= 2:
+        dedup_ports: List[ExternalPort] = []
+        for p in sorted(ports, key=lambda ep: (1 if ep.kind == "terminal_post" else 0, ep.confidence), reverse=True):
+            if any(math.hypot(p.center_x - q.center_x, p.center_y - q.center_y) <= dedup_r for q in dedup_ports):
+                continue
+            dedup_ports.append(p)
+        ports = sorted(dedup_ports, key=lambda p: (int(p.y // 32), int(p.x)))
+
+    # Guarantee unique LTspice/SPICE label names for distinct non-global external ports
+    counts: Dict[str, int] = defaultdict(int)
+    for p in ports:
+        p.base_label = p.label_name
+        if not _is_global_port_name(p.label_name):
+            counts[p.label_name.upper()] += 1
+    seen_idx: Dict[str, int] = defaultdict(int)
+    for p in ports:
+        key = p.label_name.upper()
+        if not _is_global_port_name(p.label_name) and counts[key] > 1:
+            seen_idx[key] += 1
+            p.label_name = f"{p.label_name}_{seen_idx[key]}"
+
+    return ports
