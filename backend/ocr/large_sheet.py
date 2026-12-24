@@ -13,7 +13,7 @@ from scipy.optimize import linear_sum_assignment
 from scipy.spatial import cKDTree
 
 from backend.recognition.core.types import Element
-from ..vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 from .parts import _DUAL_TRANSISTOR_PARTS
 from .common import (
     _TRANSISTOR_TYPES,

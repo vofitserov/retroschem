@@ -11,7 +11,7 @@ import numpy as np
 
 from backend.recognition.core.types import Element
 from ..vintage_library import format_frequency_hz, format_si_value, parse_crystal_frequency_hz
-from ..vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 from ..vision_model.polarity_tta import part_number_overrides_polarity
 from .associate_cost import (
     _AssignParams,

@@ -21,7 +21,7 @@ from backend.recognition.pipeline import recognize
 from backend.ocr.associate import _compatibility_weight, annotate_elements_with_ocr
 from backend.ocr.classify import classify_text_token
 from backend.recognition.core import Element
-from backend.vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 from backend.ocr.subscript_refdes import (
     _extract_nonblank_runs,
     assign_collision_free_refdes,

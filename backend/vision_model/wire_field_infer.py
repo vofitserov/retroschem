@@ -1012,7 +1012,7 @@ def extract_neural_outline_tracks_and_mask(
     prob_thr: float = 0.50,
 ) -> Tuple[np.ndarray, List[Tuple[str, float, float, float]], List[Any]]:
     """Extract wire-preserving pixel outline mask, H/V `dotted_tracks`, and `VecSegment` borders."""
-    from backend.vector_decomp.schema import VecSegment
+    from backend.recognition.core.vector_graph import VecSegment
 
     if orig_binary is None or orig_binary.size == 0 or p_outline_lat is None or np.asarray(p_outline_lat).size == 0:
         empty = np.zeros((0, 0), dtype=np.uint8) if (orig_binary is None or orig_binary.size == 0) else np.zeros(orig_binary.shape[:2], dtype=np.uint8)
@@ -1084,7 +1084,7 @@ def detect_neural_outlines(
     prob_thr: float = 0.50,
 ) -> Optional[Any]:
     """Run the 6-channel `wire_field` model to return a `DottedDashedResult` (or `None` if unavailable)."""
-    from backend.vector_decomp.wire_repair import (
+    from backend.recognition.wires.repair import (
         DottedDashedResult,
         empty_dotted_dashed_result,
         estimate_wire_stroke_width,

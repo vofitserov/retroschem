@@ -23,7 +23,7 @@ from backend.ocr.large_sheet import (
 )
 from backend.ocr.repair import _repair_noisy_refdes_pair, _repair_part_number_ocr
 from backend.recognition.core import Element, IcInfo
-from backend.vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 from backend.ocr.schematic_ocr_engine import (
     DEFAULT_COARSE_MIN_BOX_RATIO,
     DEFAULT_COARSE_MIN_IMAGE_RATIO,

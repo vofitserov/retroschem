@@ -1,11 +1,11 @@
 """Unit & architecture tests for ``backend.recognition.ic`` (Phase 3).
 
 Covers:
-  1. Strict acyclic intra-package DAG (`frame_snap, pin_binding < pin_ocr < legacy_pins < nn_pins < __init__`),
+  1. Strict acyclic intra-package DAG (`frame_snap, geometry, pin_binding < pin_ocr < legacy_pins < nn_pins < __init__`),
      zero forbidden imports, zero deferred in-function imports, and clean fresh-subprocess
      import isolation.
-  2. Thin backward-compatible facade (`backend/vector_decomp/ic_pin_extractor.py`) symbol
-     identity, slimness, and verification that ablated legacy paths stay deleted.
+  2. Canonical ``backend.recognition.ic`` exports and verification that legacy facades and
+     ablated legacy paths stay deleted.
   3. Per-module unit tests for `frame_snap`, `pin_binding`, `pin_ocr`, `nn_pins` (NN-primary
      DIP, circled badges, zero-NN rect IC deletion, port synthesis, net binding), and
      `legacy_pins` isolation.
@@ -28,10 +28,13 @@ import pytest
 
 from backend.recognition import ic as ic_pkg
 from backend.recognition.ic import (
+    IcObstacle,
     bind_traced_nets_to_ic_pins,
+    build_grid_aligned_ic_geometry,
     enrich_ic_elements_with_pins,
     extract_ic_pins_and_numbers,
     frame_snap,
+    geometry,
     has_valid_ic_frame,
     legacy_pins,
     measure_ic_frame_walls,
@@ -40,8 +43,7 @@ from backend.recognition.ic import (
     pin_ocr,
     snap_ic_bbox_to_frame,
 )
-from backend.recognition.core import Element, Pin
-from backend.vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core import AnnotatedTextToken, Element, Pin
 from backend.vision_model.schema import IC_PIN_CLASS_ID, VisionDetection, VisionKeypoint
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -108,7 +110,7 @@ def _collect_ic_import_graph() -> Tuple[Dict[str, Set[str]], List[Tuple[str, str
 
 
 def test_ic_package_has_expected_modules_and_strict_acyclic_dag() -> None:
-    expected = {"__init__", "frame_snap", "pin_binding", "pin_ocr", "legacy_pins", "nn_pins"}
+    expected = {"__init__", "frame_snap", "geometry", "pin_binding", "pin_ocr", "legacy_pins", "nn_pins"}
     actual = {p.stem for p in IC_DIR.glob("*.py")}
     assert actual == expected
 
@@ -134,8 +136,9 @@ def test_ic_package_has_expected_modules_and_strict_acyclic_dag() -> None:
                 queue.append(nxt)
     assert len(order) == len(expected), f"Cycle detected in ic DAG! Remaining: {set(expected) - set(order)}"
 
-    # Explicit strict rank boundaries: frame_snap, pin_binding < pin_ocr < legacy_pins < nn_pins < __init__
+    # Explicit strict rank boundaries: frame_snap, geometry, pin_binding < pin_ocr < legacy_pins < nn_pins < __init__
     assert deps["frame_snap"] == set()
+    assert deps["geometry"] == set()
     assert deps["pin_binding"] == set()
     assert deps["pin_ocr"] <= {"frame_snap"}
     assert deps["legacy_pins"] <= {"frame_snap", "pin_ocr"}
@@ -151,15 +154,7 @@ def test_ic_package_forbids_legacy_pipeline_imports_and_deferred_imports() -> No
     _, all_imports = _collect_ic_import_graph()
     forbidden_substrings = (
         "cv_pipeline",
-        "vector_decomp.layers",
-        "vector_decomp.tiled_layered",
-        "vector_decomp.external_ports",
-        "vector_decomp.graph_tracer",
-        "vector_decomp.grid_placement",
-        "vector_decomp.grid_router",
-        "vector_decomp.ocr_annotator",
-        "vector_decomp.electronics_ocr",
-        "vector_decomp.ic_pin_extractor",
+        "vector_decomp",
         "recognition.pipeline",
         "recognition.tiling",
         "recognition.stages",
@@ -188,11 +183,12 @@ def test_ic_package_import_is_isolated_in_fresh_subprocess() -> None:
         "import sys; "
         "import backend.recognition.ic as ic; "
         "bad = [m for m in sys.modules if any(k in m for k in ("
-        "'backend.cv_pipeline', 'backend.vector_decomp.layers', 'backend.vector_decomp.tiled_layered', "
-        "'backend.vector_decomp.external_ports', 'backend.vector_decomp.graph_tracer', "
+        "'backend.cv_pipeline', 'backend.vector_decomp', "
         "'backend.recognition.pipeline', 'backend.vision_model'))]; "
         "assert not bad, f'Unexpected loaded modules: {bad}'; "
-        "assert hasattr(ic, 'extract_ic_pins_and_numbers') and hasattr(ic, 'enrich_ic_elements_with_pins')"
+        "assert hasattr(ic, 'extract_ic_pins_and_numbers') "
+        "and hasattr(ic, 'enrich_ic_elements_with_pins') "
+        "and hasattr(ic, 'build_grid_aligned_ic_geometry')"
     )
     proc = subprocess.run(
         [sys.executable, "-c", code],
@@ -211,10 +207,13 @@ def test_ic_package_import_is_isolated_in_fresh_subprocess() -> None:
 
 
 def test_ic_exports_identity_and_deleted_legacy_paths() -> None:
-    assert not (REPO_ROOT / "backend" / "vector_decomp" / "ic_pin_extractor.py").exists()
+    assert not (REPO_ROOT / "backend" / "vector_decomp").exists()
 
     # Public + private symbol identity across backend.recognition.ic
     assert not hasattr(ic_pkg, "extract_ic_pins_and_geometry")
+    assert ic_pkg.build_grid_aligned_ic_geometry is geometry.build_grid_aligned_ic_geometry
+    assert ic_pkg.IcObstacle is IcObstacle is geometry.IcObstacle
+    assert build_grid_aligned_ic_geometry is geometry.build_grid_aligned_ic_geometry
     assert ic_pkg.extract_ic_pins_and_numbers is nn_pins.extract_ic_pins_and_numbers
     assert ic_pkg.bind_traced_nets_to_ic_pins is pin_binding.bind_traced_nets_to_ic_pins
     assert nn_pins.bind_traced_nets_to_ic_pins is pin_binding.bind_traced_nets_to_ic_pins

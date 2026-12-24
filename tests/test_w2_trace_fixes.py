@@ -21,7 +21,7 @@ from backend.recognition.wires.body_masks import (
     _build_component_body_masks,
 )
 from backend.recognition.wires.tracer import trace_pin_connectivity
-from backend.vector_decomp.schema import VectorGraph
+from backend.recognition.core.vector_graph import VectorGraph
 from backend.recognition.wires.body_masks import _line_hits_mask
 from training.datagen.synth.outline_teacher import detect_dotted_dashed_outlines
 

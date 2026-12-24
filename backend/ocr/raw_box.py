@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from ..common.part_registry import E24_BARE_RES_VALS, E24_TWO_DIGIT
-from ..vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 from .ocr_recall_config import OCRRecallConfig
 from .parts import _KNOWN_PART_HINTS
 from .common import (

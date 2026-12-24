@@ -35,7 +35,7 @@ import backend.recognition.wires as wires_pkg
 from backend.recognition.core import Element, Pin, PolarityInfo
 from backend.recognition.wires import schema as wire_schema
 from backend.recognition.wires.tracer import trace_pin_connectivity
-from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
+from backend.recognition.core.vector_graph import AnnotatedTextToken, VectorGraph
 from backend.recognition.wires.analytical_cost import build_analytical_wire_cost_field
 from backend.recognition.wires.schema import WireCostField, compute_lattice_stride, px_to_lat
 from backend.recognition.wires.tracer import trace_pin_connectivity as trace_pin_connectivity_direct

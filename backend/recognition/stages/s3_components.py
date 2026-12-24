@@ -37,9 +37,9 @@ from backend.recognition.ic import enrich_ic_elements_with_pins
 from backend.recognition.ports import ExternalPort, detect_external_edge_ports
 from backend.recognition.stages.s2_ocr import TextLayer
 from backend.recognition.stages.s4_outlines import BackgroundLayer, extract_tile_outlines
-from backend.vector_decomp.diode_verifier import sync_diode_zener_rotation
-from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
-from backend.vector_decomp.transistor_pins import TRANSISTOR_TYPES, rotation_preserving_roles
+from backend.recognition.core.vector_graph import AnnotatedTextToken, VectorGraph
+from backend.recognition.verifiers.diode import sync_diode_zener_rotation
+from backend.recognition.verifiers.transistor_pins import TRANSISTOR_TYPES, rotation_preserving_roles
 from backend.vision_model.polarity_tta import part_number_overrides_polarity
 
 _log = logging.getLogger(__name__)

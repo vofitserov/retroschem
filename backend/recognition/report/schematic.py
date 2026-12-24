@@ -18,7 +18,7 @@ from backend.models import (
     WireModel,
 )
 from backend.recognition.core.types import Element
-from backend.vector_decomp.modules import cluster_detected_modules
+from .modules import cluster_detected_modules
 from backend.vintage_library import snap_to_grid
 
 _DEFAULT_GRID_OFFSET = 48.0

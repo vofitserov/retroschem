@@ -1,7 +1,7 @@
 """
 Grid-Space Magnetic Alignment, Outward Tap Clearance, Core Obstacles & Spine Tap Fallback.
 
-Companion module to ``backend.vector_decomp.magnetic_grouping`` owning all schematic-grid
+Companion module to ``backend.recognition.coils.grouping`` owning all schematic-grid
 layout and tap-attachment stages for coupled & multi-tapped inductors:
   1. Winding orientation helper (``_ind_axis_and_bulge``) and pixel-space outward tap
      clearance (``_ensure_outward_tap_clearance_px``).

@@ -1,6 +1,6 @@
 """Stage 2 — Per-Tile OCR Token Extraction and Wire-Safe Text Masking.
 
-Imports directly from ``backend.ocr.*`` (never ``backend.vector_decomp.ocr_annotator``).
+Imports directly from ``backend.ocr.*``.
 Also owns solid wire-intersection healing (`heal_wire_intersections_across_mask`) and
 grayscale/BGR erasure painting shared with outlines and chromatic annotation stripping.
 """
@@ -20,8 +20,8 @@ from backend.ocr import extract as _ocr_extract
 from backend.ocr import ocr_recall_config as _ocr_recall_cfg
 from backend.ocr import text_remover as _ocr_text_remover
 from backend.recognition.core import StageContext
-from backend.vector_decomp.schema import AnnotatedTextToken
-from backend.vector_decomp.wire_repair import estimate_wire_stroke_width
+from backend.recognition.core.vector_graph import AnnotatedTextToken
+from backend.recognition.wires.repair import estimate_wire_stroke_width
 
 _log = logging.getLogger(__name__)
 

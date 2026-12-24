@@ -32,8 +32,8 @@ from backend.recognition.wires.body_masks import (
 )
 from backend.recognition.wires.schema import GraphTraceResult, WireCostField
 from backend.recognition.wires.tracer import trace_pin_connectivity
-from backend.vector_decomp.magnetic_grouping import MagneticGroupingResult, detect_and_annotate_magnetic_groups
-from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
+from backend.recognition.coils.grouping import MagneticGroupingResult, detect_and_annotate_magnetic_groups
+from backend.recognition.core.vector_graph import AnnotatedTextToken, VectorGraph
 
 _log = logging.getLogger(__name__)
 

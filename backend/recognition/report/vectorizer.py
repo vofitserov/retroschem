@@ -1,9 +1,9 @@
 """Diagnostic preview renderer for `VectorGraph`.
 
-Recognition is NN-first (`layers.py` + `vision_model/fusion.py` + `graph_tracer.py`);
-the legacy symbol-shape and orthogonal-wire vectorizers were removed after measurement
-showed skipping them improves connection & pin-net F1 while cutting per-tile runtime.
-This module retains:
+Recognition is NN-first (`backend.recognition.stages` + `backend.vision_model.fusion` +
+`backend.recognition.wires.tracer`); the legacy symbol-shape and orthogonal-wire
+vectorizers were removed after measurement showed skipping them improves connection &
+pin-net F1 while cutting per-tile runtime. This module retains:
   - `render_vector_preview`: dark-slate BGR OpenCV preview of a `VectorGraph`.
 """
 
@@ -12,7 +12,7 @@ from __future__ import annotations
 import cv2
 import numpy as np
 
-from .schema import VectorGraph
+from backend.recognition.core.vector_graph import VectorGraph
 
 
 def render_vector_preview(vg: VectorGraph) -> np.ndarray:

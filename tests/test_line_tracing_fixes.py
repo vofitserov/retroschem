@@ -37,14 +37,14 @@ from backend.recognition.wires.schema import (
     _SYMMETRIC_2PIN_TYPES,
     _TRANSISTOR_TYPES,
 )
-from backend.vector_decomp.ic_geometry import _clip_seg_outside_2pin_bodies
+from backend.recognition.ic.geometry import _clip_seg_outside_2pin_bodies
 from backend.recognition.stages.s2_ocr import extract_text_layer
 from backend.recognition.stages.s3_components import extract_components_layer
 from backend.recognition.stages.s4_outlines import BackgroundLayer
 from backend.recognition.stages.s6_layout import extract_line_layer
 from backend.recognition.stages.s7_values import _update_component_type_preserving_pins
 from backend.recognition.core import CoilInfo, Element, Pin
-from backend.vector_decomp.schema import VectorGraph
+from backend.recognition.core.vector_graph import VectorGraph
 from backend.vintage_library import build_tapped_ind_custom_pins, get_world_pins, snap_to_grid
 from tests.test_connected_wires_and_opamps import audit_strict_wire_connectivity
 

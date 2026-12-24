@@ -26,9 +26,9 @@ from backend.recognition.wires.body_masks import (
     _is_valid_gnd_element,
 )
 from backend.recognition.wires.schema import compute_lattice_stride
-from backend.vector_decomp.schema import AnnotatedTextToken, VecSegment, VectorGraph
-from backend.vector_decomp.transistor_pins import TRANSISTOR_TYPES
-from backend.vector_decomp.wire_repair import (
+from backend.recognition.core.vector_graph import AnnotatedTextToken, VecSegment, VectorGraph
+from backend.recognition.verifiers.transistor_pins import TRANSISTOR_TYPES
+from backend.recognition.wires.repair import (
     DottedDashedResult,
     empty_dotted_dashed_result,
     estimate_wire_stroke_width,

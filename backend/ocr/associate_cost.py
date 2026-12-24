@@ -11,7 +11,7 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 from backend.recognition.core.types import Element
-from ..vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 from .common import (
     _extract_res_refdes_num,
     _family_of,

@@ -18,9 +18,9 @@ from backend.recognition.ic.nn_pins import (
 from backend.ocr.associate import annotate_elements_with_ocr
 from backend.ocr.classify import classify_text_token
 from backend.ocr.common import _set_token_extra
-from backend.vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 from backend.recognition.core import Element
-from backend.vector_decomp.vectorizer import VectorGraph
+from backend.recognition.core.vector_graph import VectorGraph
 from backend.vision_model.fusion import _filter_and_dedup_vision_detections
 from backend.vision_model.schema import CLASS_TO_ID, VisionDetection, VisionKeypoint
 

@@ -18,7 +18,7 @@ Implements image-space coupled coil grouping and core-style classification:
        - `"air"`:         blank / negligible ink
      Also returns an isolated `core_bar_mask` so wire tracing never mistakes core
      bars for electrical wires shorting primary to secondary.
-  3. **Grid Alignment, Core Obstacles & Spine Taps (re-exported from `.magnetic_layout`)**:
+  3. **Grid Alignment, Core Obstacles & Spine Taps (re-exported from `.layout`)**:
      Re-exports `align_magnetic_groups_on_grid`, `get_magnetic_core_obstacles`, and
      `attach_extra_ind_spine_taps` so all existing callers remain backward-compatible.
 """
@@ -34,11 +34,11 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 import cv2
 import numpy as np
 
+from backend.common.color import extract_clean_black_ink
 from backend.common.geometry import UnionFind
 from backend.recognition.core.types import Element
 
-from .diode_verifier import extract_clean_black_ink
-from .magnetic_layout import (
+from .layout import (
     _attach_extra_ind_spine_taps,
     _check_outward_tap_against_trace,
     _ensure_outward_tap_clearance_px,

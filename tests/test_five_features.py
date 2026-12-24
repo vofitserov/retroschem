@@ -49,7 +49,7 @@ from backend.storage_payments import SchematicStore
 from backend.training_browser import TrainingDataCatalog
 from backend.ocr.classify import classify_text_token
 from backend.recognition.core import Element
-from backend.vector_decomp.schema import VectorGraph
+from backend.recognition.core.vector_graph import VectorGraph
 from backend.ocr.subscript_refdes import assign_collision_free_refdes
 from backend.vintage_library import GRID_SIZE, SYMBOL_LIBRARY, get_world_pins
 from backend.vision_model.fusion import (

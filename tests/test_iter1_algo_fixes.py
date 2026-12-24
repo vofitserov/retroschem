@@ -18,10 +18,10 @@ from backend.recognition.stages.s4_outlines import BackgroundLayer
 from backend.recognition.stages.s6_layout import LineLayer
 from backend.recognition.stages.s7_values import label_circuit_from_layers
 from backend.recognition.core import Element
-from backend.vector_decomp.vectorizer import VectorGraph
+from backend.recognition.core.vector_graph import VectorGraph
 from backend.ocr.associate import annotate_elements_with_ocr
 from backend.ocr.classify import classify_text_token
-from backend.vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 
 
 def test_vintage_ocr_values_and_dc_callout_filtering():

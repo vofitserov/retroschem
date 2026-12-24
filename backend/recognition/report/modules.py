@@ -9,9 +9,8 @@ from typing import Any, Dict, List, Sequence, Tuple
 import numpy as np
 from scipy.spatial import cKDTree
 
+from backend.common.geometry import UnionFind
 from backend.recognition.core.types import Element
-
-from ..common.geometry import UnionFind
 
 
 _TRANSISTOR_TYPES = ("npn", "pnp", "njf", "pjf", "nmos", "pmos")

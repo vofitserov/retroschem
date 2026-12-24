@@ -29,7 +29,7 @@ from backend.recognition.stages.s7_values import (
     label_circuit_from_layers,
 )
 from backend.ocr.classify import classify_token_category
-from backend.vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 from backend.vintage_library import get_world_pins
 
 ROOT = Path(__file__).resolve().parents[1]

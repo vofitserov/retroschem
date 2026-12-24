@@ -16,14 +16,14 @@ from backend.common.geometry import encode_png_b64
 from backend.models import ComponentModel, JunctionModel, WireModel
 from backend.recognition.core.types import Element
 from backend.recognition.wires.schema import GraphTraceResult
-from backend.vector_decomp.schema import (
+from backend.recognition.core.vector_graph import (
     AnnotatedTextToken,
     VecJunction,
     VecRect,
     VecSegment,
     VectorGraph,
 )
-from backend.vector_decomp.vectorizer import render_vector_preview
+from .vectorizer import render_vector_preview
 
 from . import overlay_draw as od
 

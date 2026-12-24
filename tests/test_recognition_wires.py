@@ -18,6 +18,7 @@ import pytest
 
 from backend.recognition import wires as wires_pkg
 from backend.recognition.wires import (
+    DottedDashedResult,
     GraphTraceResult,
     PinTouch,
     TraceSegment,
@@ -28,19 +29,22 @@ from backend.recognition.wires import (
     body_masks,
     build_analytical_wire_cost_field,
     compute_lattice_stride,
+    empty_dotted_dashed_result,
+    estimate_wire_stroke_width,
+    find_2d_stipple_dot_ids,
     hv_graph,
     lat_to_px,
     net_naming,
     path_verifier,
     px_to_lat,
+    repair,
     schema,
     terminal_seeding,
     trace_pin_connectivity,
     tracer,
     voronoi_kruskal,
 )
-from backend.recognition.core import Element, Pin
-from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
+from backend.recognition.core import AnnotatedTextToken, Element, Pin, VectorGraph
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WIRES_DIR = REPO_ROOT / "backend" / "recognition" / "wires"
@@ -153,6 +157,7 @@ def test_wires_package_has_expected_modules_and_strict_acyclic_dag() -> None:
     expected = {
         "__init__",
         "schema",
+        "repair",
         "body_masks",
         "hv_graph",
         "analytical_cost",
@@ -189,6 +194,7 @@ def test_wires_package_has_expected_modules_and_strict_acyclic_dag() -> None:
 
     # Explicit layer-boundary assertions
     assert deps["schema"] == set()
+    assert deps["repair"] == set()
     assert deps["body_masks"] <= {"schema"}
     assert deps["hv_graph"] <= {"schema"}
     assert deps["path_verifier"] <= {"schema"}
@@ -204,6 +210,7 @@ def test_wires_package_forbids_pipeline_and_legacy_imports() -> None:
     _, all_imports = _collect_wires_import_graph()
     forbidden_substrings = (
         "cv_pipeline",
+        "vector_decomp",
         "layers",
         "tiled_layered",
         "pipeline",
@@ -254,10 +261,11 @@ def test_wires_import_is_isolated_in_fresh_subprocess() -> None:
         "import sys; "
         "import backend.recognition.wires as w; "
         "bad = [m for m in sys.modules if any(k in m for k in ("
-        "'backend.cv_pipeline', 'backend.vector_decomp.layers', 'backend.vector_decomp.tiled_layered', "
+        "'backend.cv_pipeline', 'backend.vector_decomp', "
         "'backend.recognition.pipeline', 'backend.ocr', 'backend.vision_model'))]; "
         "assert not bad, f'Unexpected loaded modules: {bad}'; "
-        "assert hasattr(w, 'trace_pin_connectivity') and hasattr(w, 'WireCostField')"
+        "assert hasattr(w, 'trace_pin_connectivity') and hasattr(w, 'WireCostField') "
+        "and hasattr(w, 'estimate_wire_stroke_width')"
     )
     proc = subprocess.run(
         [sys.executable, "-c", code],
@@ -276,14 +284,16 @@ def test_wires_import_is_isolated_in_fresh_subprocess() -> None:
 
 
 def test_wires_package_schema_slimness_and_retired_facades() -> None:
-    assert not (REPO_ROOT / "backend/vector_decomp/wire_schema.py").exists()
-    assert not (REPO_ROOT / "backend/vector_decomp/wire_tracer.py").exists()
-    assert not (REPO_ROOT / "backend/vector_decomp/graph_tracer.py").exists()
+    assert not (REPO_ROOT / "backend" / "vector_decomp").exists()
     schema_loc = len((WIRES_DIR / "schema.py").read_text(encoding="utf-8").splitlines())
     assert 150 <= schema_loc <= 300, f"wires/schema.py should hold schema types only, got {schema_loc} LOC"
 
     assert wires_pkg.GraphTraceResult is schema.GraphTraceResult
     assert wires_pkg.WireCostField is schema.WireCostField
+    assert wires_pkg.DottedDashedResult is DottedDashedResult is repair.DottedDashedResult
+    assert wires_pkg.empty_dotted_dashed_result is empty_dotted_dashed_result is repair.empty_dotted_dashed_result
+    assert wires_pkg.estimate_wire_stroke_width is estimate_wire_stroke_width is repair.estimate_wire_stroke_width
+    assert wires_pkg.find_2d_stipple_dot_ids is find_2d_stipple_dot_ids is repair.find_2d_stipple_dot_ids
     assert wires_pkg.trace_pin_connectivity is tracer.trace_pin_connectivity
     assert wires_pkg.build_analytical_wire_cost_field is analytical_cost.build_analytical_wire_cost_field
     assert hasattr(body_masks, "_build_component_body_masks")

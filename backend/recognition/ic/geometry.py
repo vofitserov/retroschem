@@ -11,11 +11,11 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
 
+from backend.common.geometry import subtract_open_intervals as _subtract_open_intervals
+from backend.models import ComponentModel
+from backend.recognition.coils.layout import get_magnetic_core_obstacles
 from backend.recognition.core.types import Element, Pin
-
-from ..common.geometry import subtract_open_intervals as _subtract_open_intervals
-from ..models import ComponentModel
-from ..vintage_library import snap_to_grid, transform_point
+from backend.vintage_library import snap_to_grid, transform_point
 
 
 def _spread_edge_coords_on_grid(
@@ -560,8 +560,6 @@ def _get_ic_world_boxes(
         else:
             boxes.append((ix0, iy0, ix1, iy1, None, None))
     if include_magnetic_cores:
-        from .magnetic_grouping import get_magnetic_core_obstacles
-
         boxes.extend(get_magnetic_core_obstacles(components))
     return boxes
 

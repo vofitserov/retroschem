@@ -166,7 +166,7 @@ def resize_crop_to_height(gray: np.ndarray, target_h: int = TARGET_HEIGHT) -> np
     Resize grayscale crop preserving exact aspect ratio to height `target_h`.
     Narrow single-char crops ('1', 'I', '7', '-') are symmetrically padded with
     paper white to `MIN_WIDTH` instead of horizontally stretched (1:1 parity with
-    `backend/vector_decomp/electronics_ocr.py`).
+    `backend/ocr/electronics_ocr.py`).
     """
     if gray.ndim == 3:
         gray = cv2.cvtColor(gray, cv2.COLOR_BGR2GRAY)

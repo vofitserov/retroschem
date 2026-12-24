@@ -38,7 +38,7 @@ from backend.recognition.core import (
 from backend.recognition.stages import s3_components, s5_wires
 from backend.recognition.stages.s2_ocr import TextLayer
 from backend.recognition.stages.s4_outlines import BackgroundLayer
-from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
+from backend.recognition.core.vector_graph import AnnotatedTextToken, VectorGraph
 from backend.vision_model import fusion as fusion_mod
 from backend.vision_model.fusion import (
     VERIFIER_PIPELINE,

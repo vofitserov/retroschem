@@ -18,7 +18,7 @@ from ..common.part_registry import (
     REFDES_PREFIX_TO_TYPE as _REFDES_PREFIX_TO_HINT,
 )
 from backend.recognition.core.types import Element
-from ..vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 
 _OCR_NORMALIZATIONS_JSON = Path(__file__).with_name("ocr_normalizations.json")
 

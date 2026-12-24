@@ -25,10 +25,9 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
+from backend.common.color import extract_clean_black_ink as _extract_clean_black_ink
 from backend.recognition.core.types import Element, Pin, PolarityInfo
-
-from ..common.color import extract_clean_black_ink as _extract_clean_black_ink
-from .schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 
 BBox = Tuple[int, int, int, int]
 

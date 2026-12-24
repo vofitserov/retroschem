@@ -1,13 +1,13 @@
 """
 Offline 1D heuristic dotted/dashed/dash-dot outline teacher for dataset distillation.
 
-Moved out of production `backend/vector_decomp/wire_repair.py` once the 6-channel
+Moved out of production `backend/recognition/wires/repair.py` once the 6-channel
 neural `wire_field.onnx` model (`non_wire_outline` on channel 5) replaced runtime
 1D heuristic outline detection. Retained here strictly for reproducible offline
 distillation in `training/datagen/build_wire_masks.py` and regression tests.
 
 Public API:
-  - DottedDashedResult (re-exported from `backend.vector_decomp.wire_repair`)
+  - DottedDashedResult (re-exported from `backend.recognition.wires.repair`)
   - build_dotted_dashed_outline_mask(binary, *, stroke_w=None, vg=None, exclude_mask=None, return_details=False)
   - detect_dotted_dashed_outlines(binary, *, stroke_w=None, vg=None, exclude_mask=None) -> DottedDashedResult
 """
@@ -20,8 +20,8 @@ from typing import Dict, List, Optional, Sequence, Set, Tuple, Union
 import cv2
 import numpy as np
 
-from backend.vector_decomp.schema import VecSegment, VectorGraph
-from backend.vector_decomp.wire_repair import (
+from backend.recognition.core.vector_graph import VecSegment, VectorGraph
+from backend.recognition.wires.repair import (
     DottedDashedResult,
     estimate_wire_stroke_width,
     find_2d_stipple_dot_ids as _find_2d_stipple_dot_ids,

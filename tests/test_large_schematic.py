@@ -26,7 +26,7 @@ from backend.netlist import extract_topology, generate_spice_netlist
 from backend.recognition.layout.router import project_trace_to_schematic_grid
 from backend.ocr.large_sheet import annotate_large_sheet_elements
 from backend.recognition.core import Element, Pin
-from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
+from backend.recognition.core.vector_graph import AnnotatedTextToken, VectorGraph
 from backend.recognition.wires.tracer import trace_pin_connectivity
 from backend.vision_model import (
     CLASS_TO_ID,

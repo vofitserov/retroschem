@@ -11,7 +11,7 @@ import numpy as np
 
 from ..common.color import chromatic_mask
 from ..common.scale import param as _sp
-from ..vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 from .common import _is_numeric_or_voltage_like, _set_token_extra
 
 

@@ -35,7 +35,7 @@ from backend.recognition.wires.schema import (
     _TRANSISTOR_TYPES,
     _VISION_PIN_TO_LTSPICE,
 )
-from backend.vector_decomp.transistor_pins import (
+from backend.recognition.verifiers.transistor_pins import (
     TRANSISTOR_TYPES,
     best_rotation,
     detect_inline_transistor_pins,

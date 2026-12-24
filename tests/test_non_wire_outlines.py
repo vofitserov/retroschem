@@ -1,9 +1,9 @@
 """
 Unit and real-schematic regression tests for Phase 1 Non-Wire Outline Guardrails
 and Post-YOLO / Post-OCR Outline Refinement:
-  - `backend.vector_decomp.wire_repair` (Detector 1 dash-dot & Detector 3 dashed guards)
-  - `backend.vector_decomp.layers.build_post_component_exclude_mask`
-  - `backend.vector_decomp.layers.refine_dotted_outlines_post_components`
+  - `backend.recognition.wires.repair` (Detector 1 dash-dot & Detector 3 dashed guards)
+  - `backend.recognition.stages.s4_outlines.build_post_component_exclude_mask`
+  - `backend.recognition.stages.s4_outlines.refine_dotted_outlines_post_components`
   - Real-tile regressions: Pioneer SX-626 Q13, Toshiba SA-500 GND bars & CCT-IF-,
     Pioneer SX-3700 V1, Pioneer SX-550 PIN_30/PIN_1/PIN_8, Toshiba SA-725 T103,
     and Yamaha CR-620 PCB border.
@@ -24,7 +24,7 @@ from backend.recognition.stages.s1_scan import _preprocess_vintage_image
 from backend.models import CVOptions
 from backend.netlist import extract_topology
 from backend.recognition.stages import s2_ocr, s3_components, s4_outlines
-from backend.vector_decomp.wire_repair import estimate_wire_stroke_width
+from backend.recognition.wires.repair import estimate_wire_stroke_width
 
 
 def _run_perception_only(
@@ -64,7 +64,7 @@ from backend.recognition.stages.s4_outlines import (
     refine_dotted_outlines_post_components,
 )
 from backend.recognition.core import Element, Pin
-from backend.vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 from backend.vintage_library import get_world_pins
 from training.datagen.synth.outline_teacher import detect_dotted_dashed_outlines
 
@@ -562,7 +562,7 @@ def test_6ch_directional_soft_blocking_blocks_divider_preserves_crossing_wire(mo
       3. Pure outline pixels (`p_outline >= 0.65, p_wire_max < 0.30`) suppress
          `ink_support`, `ink_px`, `p_junc`, `p_cross`, and raise `cost_d >= 120.0`.
     """
-    from backend.vector_decomp.schema import VectorGraph
+    from backend.recognition.core.vector_graph import VectorGraph
     from backend.recognition.wires.tracer import trace_pin_connectivity
     from backend.vision_model.wire_field import build_neural_wire_cost_field
 
@@ -668,7 +668,7 @@ def test_6ch_prevents_heuristic_dotted_mask_false_positive_q13(monkeypatch):
     with `p_v=0.95, p_outline=0.05`) MUST NOT hard-block the wire!
     When `RETROSCHEM_NEURAL_OUTLINES=off`, heuristic `dotted_mask` is still honored.
     """
-    from backend.vector_decomp.schema import VectorGraph
+    from backend.recognition.core.vector_graph import VectorGraph
     from backend.recognition.wires.tracer import trace_pin_connectivity
     from backend.vision_model.wire_field import build_neural_wire_cost_field
 
@@ -734,7 +734,7 @@ def test_extract_neural_outline_tracks_and_mask_external_ports_and_shield_boxes(
     """
     import time
 
-    from backend.vector_decomp.magnetic_grouping import (
+    from backend.recognition.coils.grouping import (
         _extract_dashed_shield_boxes,
         detect_and_annotate_magnetic_groups,
     )
@@ -833,7 +833,7 @@ def test_6ch_horizontal_outline_blocks_horiz_preserves_vertical_crossing(monkeyp
     horizontal tracing across a horizontal board divider while a perpendicular
     vertical solid wire (`p_v=0.95, p_h=0.02, p_outline=0.92`) crosses straight through!
     """
-    from backend.vector_decomp.schema import VectorGraph
+    from backend.recognition.core.vector_graph import VectorGraph
     from backend.recognition.wires.tracer import trace_pin_connectivity
     from backend.vision_model.wire_field import build_neural_wire_cost_field
 

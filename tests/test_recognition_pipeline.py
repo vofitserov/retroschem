@@ -1,9 +1,8 @@
 """Unit & integration tests for the unified `backend/recognition` pipeline (Phase 1b).
 
 Covers:
-  1. Strict one-way DAG & ZERO `vector_decomp -> cv_pipeline` circular imports, plus
-     ZERO imports of `vector_decomp.ocr_annotator`, `layers`, `tiled_layered`, or
-     `cv_pipeline` inside `backend/recognition/{stages,tiling,pipeline}`.
+  1. Strict one-way DAG & retired legacy package checks, plus ZERO imports of
+     `cv_pipeline`, `ocr_annotator`, or legacy `vector_decomp` inside `backend/recognition/`.
   2. Unified `plan_tiles` (1-tile <= 2200px, multi-tile > 2200px) and zero-cost
      `stitch_tiles` passthrough.
   3. End-to-end `recognize()` & `recognize_dict()` schema, observability fields
@@ -56,13 +55,12 @@ from backend.recognition.report import (
 from backend.recognition.stages import s5_wires
 from backend.recognition.tiling import plan_tiles, stitch_tiles
 from backend.recognition.ports.nn_ports import ExternalPort
-from backend.vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 from backend.recognition.wires.schema import GraphTraceResult, PinTouch
 from backend.vision_model.schema import CLASS_TO_ID, VisionDetection, VisionKeypoint, VisionResult
 from backend.vision_model.tiler import LargeSheetTilePlan, TileWindow
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-VECTOR_DECOMP_DIR = REPO_ROOT / "backend" / "vector_decomp"
 RECOGNITION_DIR = REPO_ROOT / "backend" / "recognition"
 STAGES_DIR = RECOGNITION_DIR / "stages"
 
@@ -94,22 +92,22 @@ def _parse_imports(path: Path) -> List[str]:
 # ---------------------------------------------------------------------------
 
 
-def test_zero_vector_decomp_to_cv_pipeline_imports():
-    """No module in `backend/vector_decomp/` may import `cv_pipeline`."""
-    py_files = sorted(VECTOR_DECOMP_DIR.glob("*.py"))
+def test_zero_recognition_to_cv_pipeline_or_legacy_vector_decomp_imports():
+    """Legacy `backend/vector_decomp/` is fully retired and no module in `backend/recognition/` may import `cv_pipeline`."""
+    assert not (REPO_ROOT / "backend" / "vector_decomp").exists()
+    py_files = sorted(RECOGNITION_DIR.rglob("*.py"))
     assert py_files
     for path in py_files:
         imports = _parse_imports(path)
-        bad = [imp for imp in imports if "cv_pipeline" in imp]
-        assert not bad, f"Circular import detected in {path.relative_to(REPO_ROOT)}: {bad}"
+        bad = [imp for imp in imports if "cv_pipeline" in imp or "vector_decomp" in imp]
+        assert not bad, f"Disallowed import detected in {path.relative_to(REPO_ROOT)}: {bad}"
 
 
 def test_recognition_stages_tiling_pipeline_obey_strict_dag():
     """`stages/`, `tiling/`, and `pipeline.py` must never import legacy facades or `ocr_annotator`."""
     forbidden = (
         "cv_pipeline",
-        "vector_decomp.layers",
-        "vector_decomp.tiled_layered",
+        "vector_decomp",
         "ocr_annotator",
     )
     tiling_dir = RECOGNITION_DIR / "tiling"
@@ -180,13 +178,15 @@ def test_recognition_stages_tiling_pipeline_obey_strict_dag():
 
 
 def test_recognition_package_lazy_exports_preserve_isolation():
-    """Importing `backend.recognition.core` or `.report` stays isolated; `recognize` loads lazily."""
+    """Importing `backend.recognition.core` or `.report` stays isolated; `recognize`, `coils`, `verifiers` load lazily."""
     code = (
         "import sys; "
         "import backend.recognition as rec; "
         "loaded_before = [m for m in sys.modules if any(b in m for b in ("
-        "'backend.cv_pipeline', 'backend.ocr', 'backend.vision_model', 'backend.recognition.pipeline'))]; "
+        "'backend.cv_pipeline', 'backend.ocr', 'backend.vision_model', "
+        "'backend.recognition.pipeline', 'backend.recognition.coils', 'backend.recognition.verifiers'))]; "
         "assert not loaded_before, f'Eager imports leaked: {loaded_before}'; "
+        "assert 'coils' in rec.__all__ and 'verifiers' in rec.__all__; "
         "fn = rec.recognize; fn_bgr = rec.recognize_sheet_bgr; "
         "assert callable(fn) and callable(fn_bgr)"
     )
@@ -202,13 +202,11 @@ def test_recognition_package_lazy_exports_preserve_isolation():
 
 
 def test_legacy_facades_retired_and_recognition_exports_canonical():
-    """All legacy facade files are retired and `backend.recognition` exports canonical symbols."""
+    """All legacy facade files and `backend/vector_decomp/` are retired and `backend.recognition` exports canonical symbols."""
     for gone in (
         "backend/cv_pipeline.py",
         "backend/ocr/_compat.py",
-        "backend/vector_decomp/layers.py",
-        "backend/vector_decomp/tiled_layered.py",
-        "backend/vector_decomp/ocr_annotator.py",
+        "backend/vector_decomp",
     ):
         assert not (REPO_ROOT / gone).exists(), f"Legacy facade still exists: {gone}"
     assert recognition_pkg.recognize is recognize

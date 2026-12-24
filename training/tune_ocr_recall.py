@@ -54,7 +54,7 @@ from backend.ocr.ocr_recall_config import (
     ocr_recall_config_override,
     save_ocr_recall_config,
 )
-from backend.vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 
 DEFAULT_DATASET_DIR = ROOT / "training" / "sources" / "ocr_labels"
 
@@ -800,7 +800,7 @@ def main() -> int:
     parser.add_argument("--mode", choices=["single"], default="single")
     parser.add_argument("--weights", type=Path, default=None, help="Optional electronics_ocr ONNX weights override.")
     parser.add_argument("--max-tiles", type=int, default=0, help="Optional cap on tiles per split for quick smoke tests.")
-    parser.add_argument("--save-config", action="store_true", help="Save tuned config to backend/vector_decomp/ocr_recall_tuned.json.")
+    parser.add_argument("--save-config", action="store_true", help="Save tuned config to backend/ocr/ocr_recall_tuned.json.")
     parser.add_argument("--report-out", type=Path, default=None, help="Path to save full JSON metrics report.")
     args = parser.parse_args()
 

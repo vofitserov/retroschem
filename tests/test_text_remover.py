@@ -1,6 +1,6 @@
 """
 Comprehensive Regression Verification Suite for Production Schematic Text Removal
-(`backend/vector_decomp/text_remover.py`).
+(`backend/ocr/text_remover.py`).
 
 Covers:
   1. Zero-`rapidocr` import invariant on `text_remover.py`.

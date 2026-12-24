@@ -7,7 +7,7 @@ import re
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 from backend.recognition.core.types import Element
-from ..vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 from .common import (
     _CAP_VOLT_RATINGS,
     _E24_BARE_RES_VALS,

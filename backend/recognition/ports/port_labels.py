@@ -18,7 +18,7 @@ import cv2
 import numpy as np
 
 from backend.ocr.classify import classify_text_token
-from backend.vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 
 _log = logging.getLogger(__name__)
 

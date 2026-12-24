@@ -25,7 +25,7 @@ from backend.netlist import extract_topology, generate_spice_netlist
 from backend.ocr import common as ocr_common
 from backend.ocr import parts as ocr_parts
 from backend.simulator import _MNACircuit, run_simulation
-from backend.vector_decomp import modules as vd_modules
+from backend.recognition.report import modules as vd_modules
 from backend.recognition.core import CoilInfo, Element
 from backend.vintage_library import SYMBOL_LIBRARY, VINTAGE_MODELS
 

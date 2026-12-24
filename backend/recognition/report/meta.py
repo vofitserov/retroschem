@@ -20,7 +20,7 @@ from dataclasses import asdict, is_dataclass
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from backend.models import ComponentModel
-from backend.vector_decomp.schema import VectorGraph
+from backend.recognition.core.vector_graph import VectorGraph
 
 from .catalog import classify_token_category
 

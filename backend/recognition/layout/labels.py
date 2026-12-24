@@ -21,7 +21,7 @@ from backend.models import ComponentModel, JunctionModel, NetLabelModel, WireMod
 from backend.netlist import extract_point_to_net
 from backend.recognition.wires.net_naming import _is_global_rail_flag_name
 from backend.recognition.wires.schema import GraphTraceResult
-from backend.vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 from backend.vintage_library import snap_to_grid
 
 from .placement import _ProjectedPinIndex

@@ -29,9 +29,9 @@ from backend.recognition.stages import s5_wires
 from backend.recognition.wires import body_masks as wire_body_masks
 from backend.recognition.wires import schema as wire_schema
 from backend.recognition.wires import tracer as wire_tracer
-from backend.recognition.core import Element
-from backend.vector_decomp import ic_geometry, magnetic_grouping
-from backend.vector_decomp.schema import VectorGraph
+from backend.recognition.coils import grouping as magnetic_grouping
+from backend.recognition.core import Element, VectorGraph
+from backend.recognition.ic import geometry as ic_geometry
 
 
 # ---------------------------------------------------------------------------
@@ -43,13 +43,7 @@ def test_recognition_submodules_have_canonical_homes():
     repo_root = Path(__file__).resolve().parent.parent
     for gone in (
         "backend/cv_pipeline.py",
-        "backend/vector_decomp/graph_tracer.py",
-        "backend/vector_decomp/grid_placement.py",
-        "backend/vector_decomp/grid_router.py",
-        "backend/vector_decomp/layers.py",
-        "backend/vector_decomp/tiled_layered.py",
-        "backend/vector_decomp/wire_schema.py",
-        "backend/vector_decomp/wire_tracer.py",
+        "backend/vector_decomp",
     ):
         assert not (repo_root / gone).exists(), f"Legacy facade still exists: {gone}"
 
@@ -71,7 +65,7 @@ def test_recognition_submodules_have_canonical_homes():
 def test_tracer_and_router_injection_hooks_survive_split(monkeypatch):
     """Explicit `detect_dotted_fn` injection and `bind_transistor_fn` hook work directly
     on `wires.tracer` and `layout.router`, while retired 1D heuristic is not exposed."""
-    from backend.vector_decomp.wire_repair import empty_dotted_dashed_result
+    from backend.recognition.wires.repair import empty_dotted_dashed_result
 
     assert not hasattr(wire_tracer, "detect_dotted_dashed_outlines")
 

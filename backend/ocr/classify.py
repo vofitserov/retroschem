@@ -9,7 +9,7 @@ from typing import Any, Callable, Dict, FrozenSet, List, Optional, Tuple
 
 from ..common.part_registry import E24_BARE_RES_VALS, E24_TWO_DIGIT, match_part_number
 from ..vintage_library import format_frequency_hz, format_si_value, parse_spice_value
-from ..vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 from .common import (
     RE_CLEAN_REFDES,
     _CAP_VOLT_RATINGS,

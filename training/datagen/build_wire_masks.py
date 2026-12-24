@@ -575,7 +575,7 @@ def _gt_json_to_elements_and_tokens(
 ]:
     """Convert a `tiles_1000_gt/labels/*.json` payload into Stage 1 inputs."""
     from backend.recognition.core.types import Element, Pin
-    from backend.vector_decomp.schema import AnnotatedTextToken
+    from backend.recognition.core.vector_graph import AnnotatedTextToken
 
     elements: List[Element] = []
     comp_meta: Dict[str, Dict[str, Any]] = {}
@@ -745,8 +745,8 @@ def _distill_one_real_tile_core(
         `stroke_w`).
     """
     from backend.recognition.stages.s4_outlines import refine_dotted_outlines_post_components
-    from backend.vector_decomp.schema import VectorGraph
-    from backend.vector_decomp.wire_repair import estimate_wire_stroke_width
+    from backend.recognition.core.vector_graph import VectorGraph
+    from backend.recognition.wires.repair import estimate_wire_stroke_width
     from backend.recognition.wires.body_masks import _build_component_body_masks, _is_valid_gnd_element
     from backend.recognition.wires.tracer import trace_pin_connectivity
     from training.datagen.synth.outline_teacher import detect_dotted_dashed_outlines

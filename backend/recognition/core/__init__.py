@@ -36,8 +36,20 @@ from .types import (
     TileResult,
     TileSpec,
 )
+from .vector_graph import (
+    AnnotatedTextToken,
+    VecArc,
+    VecCircle,
+    VecJunction,
+    VecPolyline,
+    VecRect,
+    VecSegment,
+    VecTriangle,
+    VectorGraph,
+)
 
 __all__ = [
+    "AnnotatedTextToken",
     "CoilInfo",
     "CoordFrames",
     "DEFAULT_GRID_OFFSET",
@@ -63,5 +75,13 @@ __all__ = [
     "TileMasks",
     "TileResult",
     "TileSpec",
+    "VecArc",
+    "VecCircle",
+    "VecJunction",
+    "VecPolyline",
+    "VecRect",
+    "VecSegment",
+    "VecTriangle",
+    "VectorGraph",
     "VerifierFlags",
 ]

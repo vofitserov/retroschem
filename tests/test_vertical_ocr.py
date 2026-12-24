@@ -22,7 +22,7 @@ from backend.ocr.associate import annotate_elements_with_ocr
 from backend.ocr.classify import classify_text_token
 from backend.ocr.raw_box import _extract_tokens_from_raw_box
 from backend.recognition.core import Element
-from backend.vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 from backend.ocr.vertical_ocr import (
     align_lowered_subscript_crop,
     clean_vertical_text_crop,

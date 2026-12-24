@@ -2,6 +2,7 @@
 
 Acyclic intra-package DAG:
   - ``schema``: wire data structures, constants, and lattice coordinate helpers
+  - ``repair``: non-wire outline result container, stroke-width estimation, 2D stipple detection
   - ``body_masks``: component body masks, pin exclusion, GND validation, blocking masks
   - ``hv_graph``: H/V axis stroke runs and 4-way crossing vs. junction classification
   - ``analytical_cost``: isolated Stage-1 analytical ``WireCostField`` builder
@@ -14,7 +15,14 @@ Acyclic intra-package DAG:
 
 from __future__ import annotations
 
+from . import repair
 from .analytical_cost import build_analytical_wire_cost_field
+from .repair import (
+    DottedDashedResult,
+    empty_dotted_dashed_result,
+    estimate_wire_stroke_width,
+    find_2d_stipple_dot_ids,
+)
 from .schema import (
     GraphTraceResult,
     PinTouch,
@@ -29,6 +37,7 @@ from .schema import (
 from .tracer import trace_pin_connectivity
 
 __all__ = [
+    "DottedDashedResult",
     "GraphTraceResult",
     "PinTouch",
     "TraceSegment",
@@ -37,7 +46,11 @@ __all__ = [
     "WireCostField",
     "build_analytical_wire_cost_field",
     "compute_lattice_stride",
+    "empty_dotted_dashed_result",
+    "estimate_wire_stroke_width",
+    "find_2d_stipple_dot_ids",
     "lat_to_px",
     "px_to_lat",
+    "repair",
     "trace_pin_connectivity",
 ]

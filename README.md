@@ -7,7 +7,7 @@ An offline-capable **YOLOv11n-pose ONNX + deterministic crossing-aware graph tra
 - **5.5 MB Offline YOLOv11n-Pose ONNX Detector (`backend/vision_model/`)**:
   - 20-class + 4-pin-keypoint pose model (`res`, `cap`, `polcap`, `ind`, `transformer`, `antenna`, `diode`, `zener`, `npn`/`pnp`/`njf`/`pjf`/`nmos`/`pmos`, `opamp`, `ic`, `voltage`, `gnd`, plus **`junction`** and **`crossing`**).
   - Pure `onnxruntime` CPU inference (~13 ms median per tile, zero PyTorch runtime dependency) with automatic overlapping tiling on dense sheets and keypoint-derived `R0`–`R270` rotations.
-- **Deterministic Crossing-Aware Graph Tracing & OCR Fusion (`backend/vector_decomp/`)**:
+- **Deterministic Crossing-Aware Graph Tracing & OCR Fusion (`backend/recognition/`)**:
   - Combines neural component/pin/junction/crossing detections with raster-to-vector decomposition, unified multi-coil transformer detection, and offline RapidOCR RefDes / value / vintage part-number annotation (`2SC*`, `2SA*`, `2SK*`, `1S2473`, `TA7136P`, `WZ-140`, etc.).
   - Separates solid dot / T-junctions from insulated dotless 4-way `+` crossings to prevent false wire shorts.
   - Verified on 12 overlapping hi-res Pioneer SX-550 tiles against cached Gemini ground truth: **Micro Element F1 = `0.972`** (`224/226`), **Micro Connection F1 = `0.972`** (`530/558`, Precision `0.996`).

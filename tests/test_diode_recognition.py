@@ -14,7 +14,7 @@ import pytest
 
 from backend.models import CVOptions
 from backend.recognition.pipeline import recognize
-from backend.vector_decomp.diode_verifier import (
+from backend.recognition.verifiers.diode import (
     cathode_dir_to_rotation,
     classify_diode_or_polcap,
     detect_diagonal_bridge_diodes,

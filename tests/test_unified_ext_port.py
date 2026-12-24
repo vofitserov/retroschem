@@ -36,7 +36,7 @@ from backend.recognition.stages.s3_components import extract_components_layer
 from backend.recognition.stages.s4_outlines import BackgroundLayer
 from backend.recognition.stages.s6_layout import extract_line_layer
 from backend.recognition.stages.s7_values import label_circuit_from_layers
-from backend.vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 from backend.vintage_library import GRID_SIZE, SYMBOL_LIBRARY, get_world_pins
 from backend.vision_model.detector import DEFAULT_WEIGHTS_PATH, VisionDetector
 from backend.vision_model.schema import (

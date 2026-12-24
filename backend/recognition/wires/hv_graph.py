@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 
 from backend.common.scale import param as _sp, px as _spx
-from backend.vector_decomp.schema import VectorGraph
+from backend.recognition.core.vector_graph import VectorGraph
 
 from .schema import TraceSegment, px_to_lat
 

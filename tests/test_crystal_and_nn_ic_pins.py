@@ -36,7 +36,7 @@ from backend.recognition.ic.nn_pins import enrich_ic_elements_with_pins, extract
 from backend.ocr.associate import annotate_elements_with_ocr
 from backend.ocr.classify import classify_text_token
 from backend.recognition.core import Element, Pin
-from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
+from backend.recognition.core.vector_graph import AnnotatedTextToken, VectorGraph
 from backend.vintage_library import (
     SYMBOL_LIBRARY,
     build_crystal_3pin_custom_pins,

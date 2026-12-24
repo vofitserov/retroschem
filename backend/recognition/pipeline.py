@@ -42,7 +42,7 @@ from backend.recognition.report import (
 from backend.recognition.stages import s1_scan, s4_outlines, s5_wires, s6_layout, s7_values
 from backend.recognition.tiling import TilePlan, _shift_port_dict, perceive_tiles, plan_tiles, stitch_tiles
 from backend.recognition.wires.schema import GraphTraceResult
-from backend.vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 from backend.vintage_library import snap_to_grid
 
 _log = logging.getLogger(__name__)

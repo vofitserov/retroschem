@@ -20,7 +20,7 @@ import numpy as np
 
 from backend.common.scale import px as _spx
 from backend.recognition.core.types import Element, Pin
-from backend.vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 
 from .frame_snap import (
     _SnapCache,

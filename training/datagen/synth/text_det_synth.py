@@ -3,7 +3,7 @@
 Build the 5-Class Native-Scale Vintage Schematic Text Detection Dataset (`YOLOv11n-Text`)
 in `training/dataset_text/`.
 
-5 Classes (Single Source of Truth from `backend.vector_decomp.schematic_ocr_engine`):
+5 Classes (Single Source of Truth from `backend.ocr.schematic_ocr_engine`):
   0: text_H      - horizontal electronics/alphanumeric label
   1: text_V      - vertical electronics/alphanumeric label (90° rotated)
   2: text_sub_H  - horizontal lowered-subscript RefDes (`R57`, `Q13`, `C108`)

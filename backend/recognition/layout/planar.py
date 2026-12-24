@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from backend.models import ComponentModel, JunctionModel, NetLabelModel
 from backend.recognition.wires.schema import _TRANSISTOR_TYPES
-from backend.vector_decomp.ic_geometry import (
+from backend.recognition.ic.geometry import (
     _pt_in_ic_interior,
     _seg_hits_ic_interior,
 )

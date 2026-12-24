@@ -24,7 +24,7 @@ import numpy as np
 from scipy.ndimage import distance_transform_cdt
 
 from backend.common.geometry import UnionFind
-from backend.vector_decomp.ic_geometry import (
+from backend.recognition.ic.geometry import (
     IcObstacle,
     _ic_obstacle_horiz_span,
     _pt_in_ic_interior,

@@ -8,7 +8,7 @@ and text-removal pipeline.
 Runtime resolution order:
   1. Explicit `config` kwarg passed to `extract_ocr_tokens`.
   2. Active override set via `ocr_recall_config_override(cfg)` (used during parameter sweeps / tests).
-  3. Tuned JSON file at `backend/vector_decomp/ocr_recall_tuned.json` (if present on disk).
+  3. Tuned JSON file at `backend/ocr/ocr_recall_tuned.json` (if present on disk).
   4. Built-in legacy baseline defaults (`OCRRecallConfig()`).
 """
 
@@ -26,7 +26,7 @@ import logging
 _log = logging.getLogger(__name__)
 
 TUNED_CONFIG_PATH: Path = (
-    Path(__file__).resolve().parent.parent / "vector_decomp" / "ocr_recall_tuned.json"
+    Path(__file__).resolve().parent / "ocr_recall_tuned.json"
 )
 
 

@@ -38,8 +38,8 @@ from backend.recognition.stages.s5_wires import (
 from backend.recognition.ic import bind_traced_nets_to_ic_pins
 from backend.recognition.ports import ExternalPort
 from backend.recognition.wires.schema import GraphTraceResult
-from backend.vector_decomp.ic_geometry import build_grid_aligned_ic_geometry
-from backend.vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
+from backend.recognition.ic.geometry import build_grid_aligned_ic_geometry
 from backend.vintage_library import (
     SYMBOL_LIBRARY,
     build_crystal_3pin_custom_pins,

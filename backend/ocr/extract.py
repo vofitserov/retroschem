@@ -12,7 +12,7 @@ import numpy as np
 
 from ..common.part_registry import E24_MANTISSAS
 from ..common.scale import param as _sp
-from ..vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 from . import electronics_ocr as _electronics_ocr
 from . import engine as _ocr_engine_mod
 from .associate import _link_stacked_multi_refdes

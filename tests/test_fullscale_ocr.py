@@ -30,7 +30,7 @@ from backend.ocr.extract import extract_ocr_tokens
 from backend.ocr.large_sheet import annotate_large_sheet_elements
 from backend.ocr.repair import _repair_noisy_refdes_pair
 from backend.recognition.core import Element
-from backend.vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 from backend.ocr.schematic_ocr_engine import SchematicOCREngine, YoloTextDetector
 
 FULL_SX550_PATH = Path(__file__).resolve().parent.parent / "schematics" / "pioneer_sx550.png"

@@ -79,7 +79,7 @@ from backend.recognition.stages.s2_ocr import TextLayer
 from backend.recognition.stages.s3_components import ComponentsLayer, JunctionPoint
 from backend.recognition.stages.s4_outlines import BackgroundLayer
 from backend.recognition.stages.s6_layout import LineLayer
-from backend.vector_decomp.schema import (
+from backend.recognition.core.vector_graph import (
     AnnotatedTextToken,
     VecSegment,
     VectorGraph,
@@ -555,6 +555,7 @@ def test_report_package_obeys_strict_dag_ast():
     """No file in `backend/recognition/report/` may import pipeline/stage/OCR/vision algorithm modules."""
     forbidden_substrings = (
         "cv_pipeline",
+        "vector_decomp",
         "layers",
         "tiled_layered",
         "stages",
@@ -572,9 +573,11 @@ def test_report_package_obeys_strict_dag_ast():
         "__init__.py",
         "catalog.py",
         "meta.py",
+        "modules.py",
         "overlay_draw.py",
         "previews.py",
         "schematic.py",
+        "vectorizer.py",
     ]
 
     for path in py_files:
@@ -597,8 +600,8 @@ def test_report_package_obeys_strict_dag_ast():
                         f"overlay_draw.py must not depend on backend.* ({mod!r})"
                     )
 
-        # Strict report DAG: zero deferred in-function imports in overlay_draw.py & previews.py
-        if path.name in ("overlay_draw.py", "previews.py"):
+        # Strict report DAG: zero deferred in-function imports in overlay_draw, previews, modules & vectorizer
+        if path.name in ("overlay_draw.py", "previews.py", "modules.py", "vectorizer.py"):
             for fn in ast.walk(tree):
                 if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     for inner in ast.walk(fn):
@@ -635,7 +638,7 @@ def test_report_import_is_isolated_in_fresh_subprocess():
         "import sys; "
         "import backend.recognition.report as r; "
         "loaded = [m for m in sys.modules if any(b in m for b in ("
-        "'backend.cv_pipeline', 'backend.vector_decomp.layers', 'backend.vector_decomp.tiled_layered', "
+        "'backend.cv_pipeline', 'backend.vector_decomp', "
         "'backend.ocr', 'backend.vision_model'))]; "
         "assert not loaded, f'Unexpected imports loaded: {loaded}'; "
         "assert len(r.__all__) >= 20"

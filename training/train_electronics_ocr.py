@@ -42,7 +42,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-# Must stay 100% aligned with `training/datagen/synth/ocr_synth.py` and `backend/vector_decomp/electronics_ocr.py`
+# Must stay 100% aligned with `training/datagen/synth/ocr_synth.py` and `backend/ocr/electronics_ocr.py`
 VOCAB_CHARS: str = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ/.+- μΩ(),"
 VOCAB_LIST: List[str] = ["<blank>"] + list(VOCAB_CHARS)
 CHAR_TO_IDX: Dict[str, int] = {ch: idx for idx, ch in enumerate(VOCAB_LIST)}
@@ -629,7 +629,7 @@ def evaluate_onnx_on_gemini_val(
 ) -> Dict[str, Any]:
     """
     Evaluate an exported ONNX model via the exact production runtime
-    (`backend.vector_decomp.electronics_ocr.recognize_general_ocr_crops`) on
+    (`backend.ocr.electronics_ocr.recognize_general_ocr_crops`) on
     held-out `training/sources/ocr_labels/crops_val.jsonl`, reporting exact-match,
     char accuracy (1 - CER), CER, and CPU ms/crop across ALL schematic categories.
     """

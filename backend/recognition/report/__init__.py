@@ -4,7 +4,7 @@ Consolidates preview rendering, UI layers catalog construction, unified recognit
 metadata assembly, and `SchematicModel` / module assembly with zero algorithm logic.
 """
 
-from . import overlay_draw
+from . import modules, overlay_draw, vectorizer
 from .catalog import (
     PIPELINE_ORDER,
     build_background_items,
@@ -25,6 +25,7 @@ from .meta import (
     serialize_external_ports,
     serialize_ocr_tokens,
 )
+from .modules import cluster_detected_modules
 from .previews import (
     build_compact_vector_svg,
     build_diagnostic_previews,
@@ -38,8 +39,14 @@ from .schematic import (
     build_schematic_model,
     format_schematic_title,
 )
+from .vectorizer import render_vector_preview
 
 __all__ = [
+    # modules & vectorizer
+    "modules",
+    "cluster_detected_modules",
+    "vectorizer",
+    "render_vector_preview",
     # overlay_draw
     "overlay_draw",
     # previews

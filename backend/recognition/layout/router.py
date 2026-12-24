@@ -24,8 +24,8 @@ from backend.netlist import extract_point_to_net
 from backend.recognition.core.types import Element
 from backend.recognition.wires.net_naming import _is_global_rail_flag_name
 from backend.recognition.wires.schema import GraphTraceResult, _TRANSISTOR_TYPES
-from backend.vector_decomp.ic_geometry import IcObstacle
-from backend.vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.ic.geometry import IcObstacle
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 from backend.vintage_library import GRID_SIZE, get_world_pins
 
 from .astar import (

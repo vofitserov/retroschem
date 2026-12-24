@@ -14,7 +14,7 @@ import backend.recognition.ic.frame_snap as ic_frame_mod
 import backend.recognition.ic.nn_pins as ic_pin_mod
 import backend.vision_model.tiler as tiler_mod
 from backend.recognition.core import Element
-from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
+from backend.recognition.core.vector_graph import AnnotatedTextToken, VectorGraph
 from backend.vision_model.detector import (
     VisionDetector,
     compute_crystal_cross_class_suppressed,

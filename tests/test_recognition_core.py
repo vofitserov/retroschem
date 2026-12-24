@@ -17,6 +17,7 @@ import pytest
 from backend.models import CVOptions, SchematicModel
 import backend.recognition as recognition_pkg
 from backend.recognition.core import (
+    AnnotatedTextToken,
     CoilInfo,
     CoordFrames,
     DegradationEvent,
@@ -35,10 +36,10 @@ from backend.recognition.core import (
     TileMasks,
     TileResult,
     TileSpec,
+    VectorGraph,
     VerifierFlags,
 )
-import backend.vector_decomp.schema as vd_schema
-from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
+import backend.recognition.core.vector_graph as vg_mod
 
 
 # ---------------------------------------------------------------------------
@@ -687,7 +688,7 @@ class TestTypesAndModels:
     def test_legacy_element_adapters_removed(self) -> None:
         assert not hasattr(Element, "from_detected_element")
         assert not hasattr(Element, "to_detected_element")
-        assert not hasattr(vd_schema, "DetectedElement")
+        assert not hasattr(vg_mod, "DetectedElement")
 
     def test_tile_result_and_masks_release(self) -> None:
         no_text_arr = np.zeros((32, 32), dtype=np.uint8)
@@ -898,18 +899,21 @@ class TestStrictDagRule:
     def test_recognition_init_exports_core(self) -> None:
         assert hasattr(recognition_pkg, "core")
         assert recognition_pkg.core.PipelineConfig is PipelineConfig
+        assert recognition_pkg.core.VectorGraph is VectorGraph
+        assert recognition_pkg.core.AnnotatedTextToken is AnnotatedTextToken
 
     def test_core_only_imports_allowed_modules(self) -> None:
-        core_dir = Path(__file__).resolve().parents[1] / "backend" / "recognition" / "core"
+        repo_root = Path(__file__).resolve().parents[1]
+        assert not (repo_root / "backend" / "vector_decomp").exists()
+        core_dir = repo_root / "backend" / "recognition" / "core"
         py_files = sorted(core_dir.glob("*.py"))
-        assert len(py_files) == 5
+        assert len(py_files) == 6
 
         stdlib_names = set(sys.stdlib_module_names)
         allowed_third_party = {"numpy"}
         allowed_backend_exact = {
             "backend.models",
             "backend.vintage_library",
-            "backend.vector_decomp.schema",
         }
         forbidden_substrings = (
             "layers",
@@ -920,6 +924,7 @@ class TestStrictDagRule:
             "wire_schema",
             "wire_tracer",
             "external_ports",
+            "vector_decomp",
             "cv2",
         )
 

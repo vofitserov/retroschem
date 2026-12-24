@@ -18,7 +18,7 @@ from backend.models import CVOptions
 from backend.netlist import extract_topology
 from backend.recognition.core import Element, Pin
 from backend.recognition.wires.tracer import trace_pin_connectivity
-from backend.vector_decomp.schema import (
+from backend.recognition.core.vector_graph import (
     VecJunction,
     VecSegment,
     VectorGraph,

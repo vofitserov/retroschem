@@ -24,14 +24,14 @@ from backend.recognition.layout.router import project_trace_to_schematic_grid
 from backend.recognition.layout.router import project_trace_to_schematic_grid
 from backend.recognition.wires.tracer import trace_pin_connectivity
 from backend.recognition.wires.schema import GraphTraceResult, PinTouch, TraceSegment
-from backend.vector_decomp.magnetic_grouping import attach_extra_ind_spine_taps
-from backend.vector_decomp.magnetic_grouping import (
+from backend.recognition.coils.grouping import (
+    attach_extra_ind_spine_taps,
     classify_core_bar_strip,
     detect_and_annotate_magnetic_groups,
     get_magnetic_core_obstacles,
 )
 from backend.recognition.core import CoilInfo, Element, Pin
-from backend.vector_decomp.schema import VectorGraph
+from backend.recognition.core.vector_graph import VectorGraph
 from backend.vintage_library import (
     GRID_SIZE,
     build_tapped_ind_custom_pins,

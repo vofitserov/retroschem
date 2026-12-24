@@ -1,9 +1,9 @@
 """
 Comprehensive unit and real-tile tests for:
   1. Dotted, short/medium/bold dashed, and dash-dot non-wire outline suppression
-     (`backend/vector_decomp/wire_repair.py` + `layers.py` + `graph_tracer.py`),
+     (`backend/recognition/wires/repair.py` + `stages/s4_outlines.py` + `wires/tracer.py`),
   2. External edge-pin / board-terminal recognition + pin-number OCR
-     (`backend/vector_decomp/external_ports.py`), and
+     (`backend/recognition/ports/`), and
   3. V2 soft-cost faint-wire tracing & strict zero-short guards
      (`trace_pin_connectivity`).
 """
@@ -27,8 +27,8 @@ from backend.recognition.wires.schema import PinTouch, TraceSegment
 from backend.recognition.wires.tracer import trace_pin_connectivity
 from backend.ocr.extract import extract_ocr_tokens
 from backend.recognition.core import Element, Pin
-from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
-from backend.vector_decomp.wire_repair import DottedDashedResult
+from backend.recognition.core.vector_graph import AnnotatedTextToken, VectorGraph
+from backend.recognition.wires.repair import DottedDashedResult
 from training.datagen.synth.outline_teacher import (
     build_dotted_dashed_outline_mask,
     detect_dotted_dashed_outlines,

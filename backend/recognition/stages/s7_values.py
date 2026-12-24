@@ -34,8 +34,8 @@ from backend.recognition.stages.s3_components import (
 )
 from backend.recognition.stages.s4_outlines import BackgroundLayer
 from backend.recognition.stages.s6_layout import LineLayer, merge_element_annotations
-from backend.vector_decomp.schema import AnnotatedTextToken
-from backend.vector_decomp.transistor_pins import TRANSISTOR_TYPES, rotation_preserving_roles
+from backend.recognition.core.vector_graph import AnnotatedTextToken
+from backend.recognition.verifiers.transistor_pins import TRANSISTOR_TYPES, rotation_preserving_roles
 from backend.vintage_library import (
     GRID_SIZE,
     SYMBOL_LIBRARY,

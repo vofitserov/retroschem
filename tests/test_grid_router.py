@@ -1,6 +1,6 @@
 """
 Comprehensive Unit & Integration Tests for the Stage 2 Corridor-Guided Orthogonal A*
-CAD Router (`backend/vector_decomp/grid_router.py`).
+CAD Router (`backend/recognition/layout/router.py`).
 
 Covers:
   1. Multi-bend obstacle detour around rectangular DIP IC boxes, triangular op-amps,
@@ -30,7 +30,7 @@ from backend.recognition.layout.router import (
     project_trace_to_schematic_grid,
     route_schematic_nets_astar,
 )
-from backend.vector_decomp.ic_geometry import _seg_hits_ic_interior
+from backend.recognition.ic.geometry import _seg_hits_ic_interior
 from backend.recognition.core import Element, IcInfo, Pin, PolarityInfo
 from backend.recognition.wires.schema import GraphTraceResult, PinTouch, TraceSegment
 from backend.vintage_library import get_world_pins, snap_to_grid

@@ -2,10 +2,9 @@
 
 Covers:
   1. Strict acyclic intra-package DAG (``port_labels`` < ``legacy_ports`` < ``nn_ports`` < ``__init__``),
-     zero forbidden legacy/pipeline imports, zero ``vision_model`` import inside
-     ``backend/vector_decomp/external_ports.py``, and fresh-subprocess isolation (no eager
+     zero forbidden legacy/pipeline imports, and fresh-subprocess isolation (no eager
      ``onnxruntime`` / ``vision_model`` / ``pipeline`` loading).
-  2. Backward-compatible facade parity & slimness for ``backend/vector_decomp/external_ports.py``.
+  2. Canonical ``backend.recognition.ports`` exports and retired legacy package verification.
   3. NN-primary external port detection, solid-dot/body exclusions, pre-OCR pruning of
      unconfirmed legacy rotary-switch / interior square-pad / near-edge FPs when NN is active,
      and preservation of ablation-proven rescues (border hollow ring, explicit ``TP`` test point,
@@ -34,8 +33,7 @@ from backend.recognition.ports import (
     nn_ports,
     port_labels,
 )
-from backend.recognition.core import Element
-from backend.vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core import AnnotatedTextToken, Element
 from backend.vision_model.schema import EXT_PORT_CLASS_ID, VisionDetection, VisionKeypoint
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -76,12 +74,8 @@ def test_ports_package_acyclic_dag_and_forbidden_imports() -> None:
 
     forbidden_always = (
         "cv_pipeline",
-        "vector_decomp.layers",
-        "vector_decomp.tiled_layered",
-        "vector_decomp.ocr_annotator",
-        "vector_decomp.electronics_ocr",
-        "vector_decomp.external_ports",
-        "vector_decomp.wire_repair",
+        "vector_decomp",
+        "wires.repair",
         "recognition.pipeline",
         "recognition.stages",
         "recognition.tiling",
@@ -142,7 +136,7 @@ def test_ports_import_is_isolated_in_fresh_subprocess() -> None:
         "import backend.recognition.ports as p; "
         "bad = [m for m in sys.modules if any(k in m for k in ("
         "'onnxruntime', 'backend.vision_model', 'backend.cv_pipeline', "
-        "'backend.vector_decomp.layers', 'backend.vector_decomp.tiled_layered', "
+        "'backend.vector_decomp', "
         "'backend.recognition.pipeline', 'backend.ocr.engine', 'backend.ocr.electronics_ocr'))]; "
         "assert not bad, f'Unexpected eagerly loaded modules: {bad}'; "
         "assert hasattr(p, 'ExternalPort') and hasattr(p, 'detect_external_edge_ports')"
@@ -164,8 +158,8 @@ def test_ports_import_is_isolated_in_fresh_subprocess() -> None:
 
 
 def test_external_ports_package_exports_and_retired_facade() -> None:
-    """Legacy `backend/vector_decomp/external_ports.py` facade is retired; `backend.recognition.ports` exports canonical symbols."""
-    assert not (REPO_ROOT / "backend" / "vector_decomp" / "external_ports.py").exists()
+    """Legacy `backend/vector_decomp` package is retired; `backend.recognition.ports` exports canonical symbols."""
+    assert not (REPO_ROOT / "backend" / "vector_decomp").exists()
 
     # Package public re-exports
     assert ports_pkg.ExternalPort is nn_ports.ExternalPort

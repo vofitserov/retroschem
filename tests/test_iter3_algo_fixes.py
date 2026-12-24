@@ -19,9 +19,9 @@ from backend.recognition.ic.nn_pins import enrich_ic_elements_with_pins, extract
 from backend.ocr.associate import annotate_elements_with_ocr
 from backend.ocr.classify import classify_text_token
 from backend.ocr.raw_box import _extract_tokens_from_raw_box
-from backend.vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 from backend.recognition.core import Element, Pin
-from backend.vector_decomp.vectorizer import VectorGraph
+from backend.recognition.core.vector_graph import VectorGraph
 from training.datagen.synth.outline_teacher import build_dotted_dashed_outline_mask
 from backend.vintage_library import normalize_vintage_value
 from backend.vision_model.schema import CLASS_TO_ID, VisionDetection, VisionKeypoint

@@ -10,9 +10,7 @@ Covers:
          `project_trace_to_schematic_grid` and strict post-placement immutability of
          placed component `(x, y, rotation, custom_pins)` during routing.
        - Wire-only fallback when `components` is empty, plus `bind_transistor_fn` hook.
-  3. Thin backward-compatible facade symbol parity & identity across
-     `backend/vector_decomp/grid_placement.py`, `backend/vector_decomp/grid_router.py`,
-     and `backend/vector_decomp/graph_tracer.py`.
+  3. Canonical `backend.recognition.layout` exports and retired legacy facade verification.
   4. `s6_layout.py` behavior (`build_line_layer_components`, `route_schematic_grid`,
      orphan `ext_port` pruning, IC pin net binding, `sync_ic_pin_nets`).
 """
@@ -115,8 +113,7 @@ def test_layout_package_obeys_strict_dag_and_zero_deferred_imports():
     isolated from routing, netlist, and wire/junction/label models."""
     forbidden = (
         "cv_pipeline",
-        "vector_decomp.layers",
-        "vector_decomp.tiled_layered",
+        "vector_decomp",
         "recognition.pipeline",
         "recognition.tiling",
         "recognition.stages",
@@ -188,9 +185,7 @@ def test_layout_import_is_isolated_in_fresh_subprocess():
         "import sys; "
         "import backend.recognition.layout as lay; "
         "loaded = [m for m in sys.modules if any(b in m for b in ("
-        "'backend.cv_pipeline', 'backend.vector_decomp.layers', 'backend.vector_decomp.tiled_layered', "
-        "'backend.vector_decomp.graph_tracer', 'backend.vector_decomp.grid_placement', "
-        "'backend.vector_decomp.grid_router', 'backend.recognition.pipeline', "
+        "'backend.cv_pipeline', 'backend.vector_decomp', 'backend.recognition.pipeline', "
         "'backend.ocr', 'backend.vision_model'))]; "
         "assert not loaded, f'Unexpected modules pulled in: {loaded}'; "
         "assert hasattr(lay, 'place_components_on_grid') and hasattr(lay, 'route_placed_components')"
@@ -430,11 +425,9 @@ def test_wire_only_empty_components_and_bind_transistor_hook():
 
 
 def test_layout_package_exports_and_retired_facades():
-    """Legacy `grid_placement.py`, `grid_router.py`, and `graph_tracer.py` facades are removed;
+    """Legacy `vector_decomp` facades are removed;
     `backend.recognition.layout` exports canonical placement & routing symbols directly."""
-    assert not (REPO_ROOT / "backend" / "vector_decomp" / "grid_placement.py").exists()
-    assert not (REPO_ROOT / "backend" / "vector_decomp" / "grid_router.py").exists()
-    assert not (REPO_ROOT / "backend" / "vector_decomp" / "graph_tracer.py").exists()
+    assert not (REPO_ROOT / "backend" / "vector_decomp").exists()
 
     assert layout_pkg.place_components_on_grid is layout_placement.place_components_on_grid
     assert layout_pkg.route_placed_components is layout_router.route_placed_components

@@ -29,7 +29,7 @@ import cv2
 import numpy as np
 
 from backend.recognition.core.types import Element
-from ..vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 from . import electronics_ocr as _electronics_ocr
 from .classify import classify_text_token, classify_token_category
 from .primitives import (

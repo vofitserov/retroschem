@@ -23,7 +23,7 @@ from backend.recognition.wires.schema import TraceSegment
 from backend.recognition.stages.s7_values import _update_component_type_preserving_pins
 from backend.ocr.ocr_recall_config import OCRRecallConfig
 from backend.ocr.text_remover import TextRemovalBox, _box_overlaps_any_pass1, should_erase_box
-from backend.vector_decomp.transistor_pins import (
+from backend.recognition.verifiers.transistor_pins import (
     detect_inline_transistor_pins,
     rotation_preserving_roles,
 )

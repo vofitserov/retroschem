@@ -1,7 +1,7 @@
 """Ablation-proven legacy pixel external-port detectors and circular ring metrics.
 
 Rank-2 module in the ``backend/recognition/ports/`` DAG (imports only
-``.port_labels``, ``backend.common.scale``, and ``backend.vector_decomp.schema``;
+``.port_labels``, ``backend.common.scale``, and ``backend.recognition.core.vector_graph``;
 zero imports from ``nn_ports``, ``vision_model``, ``ocr``, ``layers``, or ``pipeline``).
 
 Phase-3 Ablation Summary (measured vs baseline ``54a45ab``: ``port_bench``
@@ -48,7 +48,7 @@ import cv2
 import numpy as np
 
 from backend.common.scale import param
-from backend.vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 
 from .port_labels import _BARE_PIN_NUM_RE
 

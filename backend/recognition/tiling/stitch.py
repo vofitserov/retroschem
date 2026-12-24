@@ -34,7 +34,7 @@ from backend.recognition.core import (
 )
 from backend.recognition.ports import ExternalPort
 from backend.recognition.stages import s3_components, s5_wires
-from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
+from backend.recognition.core.vector_graph import AnnotatedTextToken, VectorGraph
 from backend.vintage_library import GRID_SIZE
 from backend.vision_model import tiler as _tiler_mod
 from backend.vision_model.fusion import TYPE_FAMILY

@@ -8,7 +8,7 @@ import pytest
 
 from backend.common import color
 from backend.common.scale import ScaleContext, use_scale
-from backend.vector_decomp.diode_verifier import (
+from backend.recognition.verifiers.diode import (
     classify_diode_or_polcap,
     extract_clean_black_ink,
 )
@@ -25,7 +25,7 @@ from backend.recognition.ic.pin_ocr import (
     _match_rect_ic_pin_cands,
 )
 from backend.recognition.core import Element
-from backend.vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 
 
 # ---------------------------------------------------------------------------

@@ -81,7 +81,7 @@ class CVOptions(BaseModel):
     # `symbol_norm_target_px` before preprocessing. None -> ScaleParams `symbol_norm_enabled`.
     normalize_symbol_scale: Optional[bool] = None
     # Deprecated compatibility flag: large schematics (> LARGE_SHEET_MIN_PX) always run the
-    # unified tiled-layered pipeline (vector_decomp/tiled_layered.py).
+    # unified tiled-layered pipeline (backend.recognition.tiling).
     unified_tiling: bool = True
 
 

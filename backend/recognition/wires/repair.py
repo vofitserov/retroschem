@@ -23,8 +23,8 @@ from typing import Dict, List, Sequence, Set, Tuple
 import numpy as np
 from scipy.spatial import cKDTree
 
-from ..common.geometry import stroke_width
-from .schema import VecSegment
+from backend.common.geometry import stroke_width
+from backend.recognition.core.vector_graph import VecSegment
 
 
 @dataclass

@@ -28,13 +28,13 @@ from backend.common.geometry import iou_cover_xywh
 from backend.ocr.classify import classify_text_token
 from backend.recognition.core.config import VerifierFlags
 from backend.recognition.core.types import CoilInfo, Element, Pin
-from backend.vector_decomp import transistor_arrow as _transistor_arrow_mod
-from backend.vector_decomp.diode_verifier import (
+from backend.recognition.core.vector_graph import VectorGraph
+from backend.recognition.verifiers import transistor_arrow as _transistor_arrow_mod
+from backend.recognition.verifiers.diode import (
     detect_diagonal_bridge_diodes,
     reconcile_diodes_and_polcaps_pixel,
     sync_diode_zener_rotation,
 )
-from backend.vector_decomp.schema import VectorGraph
 from backend.vintage_library import transform_point, transform_side
 from backend.vision_model import detector as _detector_mod
 from backend.vision_model import polarity_tta as _polarity_tta_mod

@@ -445,7 +445,7 @@ def remove_halftone_stipple_bands(
         cand_ids.append(lbl_id)
         cand_pts.append((float(centroids[lbl_id][0]), float(centroids[lbl_id][1])))
 
-    from backend.vector_decomp.wire_repair import find_2d_stipple_dot_ids
+    from backend.recognition.wires.repair import find_2d_stipple_dot_ids
 
     stipple_ids = list(
         find_2d_stipple_dot_ids(

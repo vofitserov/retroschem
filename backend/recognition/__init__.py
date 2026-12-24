@@ -11,7 +11,9 @@ from typing import Any, List
 
 from . import core
 
-_LAZY_SUBMODULES = frozenset({"ic", "layout", "pipeline", "ports", "report", "stages", "tiling", "wires"})
+_LAZY_SUBMODULES = frozenset(
+    {"coils", "ic", "layout", "pipeline", "ports", "report", "stages", "tiling", "verifiers", "wires"}
+)
 _LAZY_ATTRS = {
     "recognize": ("backend.recognition.pipeline", "recognize"),
     "recognize_sheet_bgr": ("backend.recognition.pipeline", "recognize_sheet_bgr"),
@@ -37,6 +39,7 @@ def __dir__() -> List[str]:
 
 
 __all__ = [
+    "coils",
     "core",
     "ic",
     "layout",
@@ -47,5 +50,6 @@ __all__ = [
     "report",
     "stages",
     "tiling",
+    "verifiers",
     "wires",
 ]

@@ -34,7 +34,7 @@ from backend.recognition.ic.legacy_pins import _opamp_leads_horizontal, _opamp_l
 from backend.recognition.ic.nn_pins import bind_traced_nets_to_ic_pins
 from backend.recognition.core import Element, Pin
 from backend.recognition.wires.tracer import trace_pin_connectivity
-from backend.vector_decomp.schema import VectorGraph
+from backend.recognition.core.vector_graph import VectorGraph
 from backend.ocr.text_remover import (
     _AMBIGUOUS_SINGLE_CHARS,
     TextRemovalBox,
@@ -43,7 +43,7 @@ from backend.ocr.text_remover import (
     should_erase_box,
 )
 from backend.ocr.ocr_recall_config import OCRRecallConfig
-from backend.vector_decomp.wire_repair import find_2d_stipple_dot_ids
+from backend.recognition.wires.repair import find_2d_stipple_dot_ids
 from backend.vision_model.detector import _compute_tile_windows
 from backend.vision_model.fusion import _bbox_metrics
 from backend.vision_model.scale_norm import _PROBE_CLASSES, probe_symbol_span

@@ -14,7 +14,7 @@ import numpy as np
 
 from backend.common.color import non_neutral_ink_mask
 from backend.recognition.core.types import Element
-from backend.vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 
 from .body_masks import (
     _build_diag_zone_mask,

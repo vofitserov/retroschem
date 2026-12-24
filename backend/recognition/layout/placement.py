@@ -34,13 +34,13 @@ from backend.recognition.wires.schema import (
     _TRANSISTOR_TYPES,
     _VISION_PIN_TO_LTSPICE,
 )
-from backend.vector_decomp.ic_geometry import (
+from backend.recognition.ic.geometry import (
     IcObstacle,
     _build_grid_aligned_ic_geometry,
     _get_ic_world_boxes,
     _pt_in_ic_interior,
 )
-from backend.vector_decomp.magnetic_grouping import (
+from backend.recognition.coils.layout import (
     align_magnetic_groups_on_grid,
     attach_extra_ind_spine_taps,
 )

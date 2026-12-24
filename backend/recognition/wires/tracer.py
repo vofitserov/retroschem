@@ -16,7 +16,7 @@ import cv2
 import numpy as np
 
 from backend.recognition.core.types import Element
-from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
+from backend.recognition.core.vector_graph import AnnotatedTextToken, VectorGraph
 
 from .analytical_cost import build_analytical_wire_cost_field
 from .body_masks import (

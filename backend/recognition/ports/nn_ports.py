@@ -9,8 +9,7 @@ Rank-3 module in the ``backend/recognition/ports/`` DAG:
     retaining only ablation-proven border hollow-ring, explicit 1-wire ``TP`` test-point, and
     circled-number post rescues.
   - Lazily resolves neural outline tracks via ``backend.vision_model.wire_field`` only when
-    the caller omits ``dotted_mask`` or ``border_tracks`` (removing the legacy
-    ``vector_decomp -> vision_model`` edge).
+    the caller omits ``dotted_mask`` or ``border_tracks``.
 """
 
 from __future__ import annotations
@@ -26,7 +25,7 @@ import numpy as np
 from backend.common.geometry import stroke_width as _geom_stroke_width
 from backend.common.scale import current_scale, param, px as _spx
 from backend.recognition.core.types import Element, LabelInfo, Pin
-from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
+from backend.recognition.core.vector_graph import AnnotatedTextToken, VectorGraph
 
 from .legacy_ports import (
     _detect_circled_number_posts,

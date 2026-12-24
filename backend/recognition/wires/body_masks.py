@@ -13,7 +13,7 @@ import numpy as np
 
 from backend.common.color import chromatic_mask
 from backend.recognition.core.types import Element
-from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
+from backend.recognition.core.vector_graph import AnnotatedTextToken, VectorGraph
 
 from .schema import _MaskLike, _TRANSISTOR_TYPES, px_to_lat
 

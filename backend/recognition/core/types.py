@@ -16,7 +16,7 @@ from backend.models import (
     TextNoteModel,
     WireModel,
 )
-from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
+from .vector_graph import AnnotatedTextToken, VectorGraph
 
 from .frames import CoordFrames, TileFrame
 

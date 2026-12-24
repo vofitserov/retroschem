@@ -1,6 +1,6 @@
 """
 Comprehensive unit & integration test suite for Resistor OCR & E24 / Stage-Series
-Disambiguation (`backend/vector_decomp/ocr_annotator.py`):
+Disambiguation (`backend/ocr/associate.py`):
 
 1. E12/E24 standard bare resistor value prior + non-E24 clipped-RefDes guard +
    electrolytic capacitor voltage-rating adjacency guard (`16`, `25`, `35`, `50`, `63`, `/25`).
@@ -42,7 +42,7 @@ from backend.ocr.extract import extract_ocr_tokens
 from backend.ocr.large_sheet import annotate_large_sheet_elements
 from backend.ocr.raw_box import _extract_tokens_from_raw_box
 from backend.recognition.core import Element
-from backend.vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 from backend.vintage_library import parse_spice_value
 
 ROOT_DIR = Path(__file__).resolve().parent.parent

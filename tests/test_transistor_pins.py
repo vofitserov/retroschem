@@ -5,7 +5,7 @@ import pytest
 
 from backend.ocr.associate import _refine_comp_type_from_evidence
 from backend.recognition.core import Element, Pin, PolarityInfo
-from backend.vector_decomp.transistor_pins import (
+from backend.recognition.verifiers.transistor_pins import (
     best_rotation,
     resolve_transistor_pins,
     rotation_preserving_roles,

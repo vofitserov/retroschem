@@ -48,7 +48,7 @@ from backend.models import (
 )
 from backend.netlist import extract_topology, generate_spice_netlist
 from backend.storage_payments import SchematicStore
-from backend.vector_decomp.ic_geometry import build_grid_aligned_ic_geometry
+from backend.recognition.ic.geometry import build_grid_aligned_ic_geometry
 from backend.recognition.core import Element, IcInfo, Pin
 from backend.vintage_library import (
     get_component_world_bbox,

@@ -11,7 +11,7 @@ import pytest
 
 from backend.recognition.pipeline import recognize
 from backend.recognition.ports.nn_ports import _is_solid_dot_not_hollow_post
-from backend.vector_decomp.ic_geometry import (
+from backend.recognition.ic.geometry import (
     _clip_seg_outside_ic_boxes,
     _pt_in_ic_interior,
     _seg_hits_ic_interior,

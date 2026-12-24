@@ -1028,7 +1028,7 @@ def _run_pipeline_on_tile(
     )
     from backend.recognition.stages import s2_ocr, s3_components, s4_outlines, s6_layout, s7_values
     from backend.models import CVOptions
-    from backend.vector_decomp.wire_repair import estimate_wire_stroke_width
+    from backend.recognition.wires.repair import estimate_wire_stroke_width
     from backend.vision_model.scale_norm import detector_input_rescale
 
     t0 = time.perf_counter()

@@ -1,7 +1,7 @@
 """IC pin-number parsing, isolated crop/strip OCR, candidate matching, and DIP sequence fitting.
 
 Rank-1 module in ``backend.recognition.ic`` (depends only on ``.frame_snap``,
-``backend.ocr.{electronics_ocr,engine}``, ``backend.vector_decomp.schema``, and
+``backend.ocr.{electronics_ocr,engine}``, ``backend.recognition.core.vector_graph``, and
 ``scipy.optimize.linear_sum_assignment``).
 """
 
@@ -22,7 +22,7 @@ from backend.ocr.electronics_ocr import (
     recognize_general_ocr_crops,
 )
 from backend.ocr.engine import _get_ocr_engine
-from backend.vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 
 from .frame_snap import _median_pin_pitch
 

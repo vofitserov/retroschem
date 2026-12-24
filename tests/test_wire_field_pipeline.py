@@ -178,7 +178,7 @@ class TestWireFieldRuntime(unittest.TestCase):
 class TestNeuralCostFieldTracing(unittest.TestCase):
     def _make_cross_fixture(self):
         from backend.recognition.core import Element, Pin
-        from backend.vector_decomp.schema import VectorGraph
+        from backend.recognition.core.vector_graph import VectorGraph
 
         h, w = 240, 400
         bgr = np.full((h, w, 3), 255, dtype=np.uint8)
@@ -835,7 +835,7 @@ class TestWireField6ChRuntimeIntegration(unittest.TestCase):
         from backend.recognition.core import Element, Pin
         from backend.recognition.report import render_layer_previews
         from backend.recognition.stages import s2_ocr, s3_components, s4_outlines, s6_layout
-        from backend.vector_decomp.schema import VectorGraph
+        from backend.recognition.core.vector_graph import VectorGraph
         from backend.vision_model import wire_field as wf
 
         h, w = 320, 420

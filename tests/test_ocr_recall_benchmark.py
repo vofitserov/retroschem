@@ -5,7 +5,7 @@ Covers 4 core layers of the upgraded vintage-schematic OCR pipeline:
 1. Gemini Real-Schematic OCR Dataset (`training/sources/ocr_labels/manifest.json`)
    integrity, orientation/category/subscript/number coverage, and strict zero-leakage
    between `train` tiles, `val` tiles, and `training/benchmarks/golden/manifest.json`.
-2. Centralized `OCRRecallConfig` + `backend/vector_decomp/ocr_recall_tuned.json`
+2. Centralized `OCRRecallConfig` + `backend/ocr/ocr_recall_tuned.json`
    loading, tuned parameter verification, round-trip serialization, and context override.
 3. Standalone `recognize_general_ocr_crops` & `recognize_general_dual_orientation`
    accuracy across the full 570-crop held-out real schematic validation set

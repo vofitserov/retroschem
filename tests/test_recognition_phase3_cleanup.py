@@ -25,7 +25,10 @@ from backend.ocr.text_remover import (
     should_erase_box,
     verify_and_clean_residual_text_pass2,
 )
-from backend.recognition.core import Element, Pin, PolarityInfo
+from backend.recognition.core import Element, Pin, PolarityInfo, VecSegment, VectorGraph
+from backend.recognition.report import modules as modules_mod
+from backend.recognition.report import vectorizer as vectorizer_mod
+from backend.recognition.verifiers import transistor_arrow as tx_arrow_mod
 from backend.recognition.wires import (
     WireCostField,
     build_analytical_wire_cost_field,
@@ -33,13 +36,9 @@ from backend.recognition.wires import (
 )
 from backend.recognition.wires import analytical_cost as analytical_cost_mod
 from backend.recognition.wires import body_masks as body_masks_mod
+from backend.recognition.wires import repair as wire_repair_mod
 from backend.recognition.wires import tracer as tracer_mod
 from backend.recognition.wires.schema import compute_lattice_stride
-from backend.vector_decomp import modules as modules_mod
-from backend.vector_decomp import transistor_arrow as tx_arrow_mod
-from backend.vector_decomp import vectorizer as vectorizer_mod
-from backend.vector_decomp import wire_repair as wire_repair_mod
-from backend.vector_decomp.schema import VecSegment, VectorGraph
 from backend.vision_model import polarity_tta as polarity_tta_mod
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -47,10 +46,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 _ZERO_DEFERRED_MODULES: Tuple[str, ...] = (
     "backend/ocr/text_remover.py",
     "backend/recognition/wires/analytical_cost.py",
-    "backend/vector_decomp/vectorizer.py",
-    "backend/vector_decomp/transistor_arrow.py",
-    "backend/vector_decomp/wire_repair.py",
-    "backend/vector_decomp/modules.py",
+    "backend/recognition/report/vectorizer.py",
+    "backend/recognition/verifiers/transistor_arrow.py",
+    "backend/recognition/wires/repair.py",
+    "backend/recognition/report/modules.py",
     "backend/vision_model/polarity_tta.py",
 )
 
@@ -58,10 +57,10 @@ _ALL_CLEANED_IMPORT_NAMES: Tuple[str, ...] = (
     "backend.ocr.text_remover",
     "backend.recognition.wires.analytical_cost",
     "backend.recognition.wires.tracer",
-    "backend.vector_decomp.vectorizer",
-    "backend.vector_decomp.transistor_arrow",
-    "backend.vector_decomp.wire_repair",
-    "backend.vector_decomp.modules",
+    "backend.recognition.report.vectorizer",
+    "backend.recognition.verifiers.transistor_arrow",
+    "backend.recognition.wires.repair",
+    "backend.recognition.report.modules",
     "backend.vision_model.polarity_tta",
 )
 
@@ -161,7 +160,7 @@ def test_dead_duplicates_and_unused_globals_removed() -> None:
     }
     assert "logging" not in top_imports
 
-    mod_src = (REPO_ROOT / "backend/vector_decomp/modules.py").read_text(encoding="utf-8")
+    mod_src = (REPO_ROOT / "backend/recognition/report/modules.py").read_text(encoding="utf-8")
     mod_tree = ast.parse(mod_src)
     mod_classes = {n.name for n in mod_tree.body if isinstance(n, ast.ClassDef)}
     assert "_UnionFind" not in mod_classes

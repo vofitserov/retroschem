@@ -26,7 +26,7 @@ from backend.common.scale import (
 from backend.ocr.engine import _get_ocr_worker_engines, use_ocr_engine
 from backend.recognition.core import Junction, StageContext, TileMasks, TileResult, TileSpec
 from backend.recognition.stages import s1_scan, s2_ocr, s3_components, s4_outlines, s5_wires
-from backend.vector_decomp.wire_repair import estimate_wire_stroke_width
+from backend.recognition.wires.repair import estimate_wire_stroke_width
 from backend.vision_model.scale_norm import detector_input_rescale
 
 from .planner import TilePlan

@@ -1,6 +1,6 @@
 """
 Unit & regression tests for Stage 0 deliverables:
-  1. Symmetric DIP sub-pitch stray-pin guard in `backend/vector_decomp/ic_pin_extractor.py`
+  1. Symmetric DIP sub-pitch stray-pin guard in `backend/recognition/ic/nn_pins.py`
   2. `EVAL_SUITES["wires"]` registration in `training/pipeline/trainers.py`
   3. Wire audit benchmark & bucket classifier in `tools/wire_audit.py`
 """

@@ -23,7 +23,7 @@ from backend.recognition.wires.schema import (
     TracedJunction,
 )
 from backend.recognition.core.types import Element
-from backend.vector_decomp.schema import AnnotatedTextToken
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 
 PIPELINE_ORDER: Tuple[str, ...] = (
     "original",
