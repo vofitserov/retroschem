@@ -32,6 +32,7 @@ from backend.recognition.core.types import Element
 from backend.recognition.core.vector_graph import AnnotatedTextToken
 from . import electronics_ocr as _electronics_ocr
 from .classify import classify_text_token, classify_token_category
+from .common import PART_FAMILY_PREFIX_PATTERN
 from .primitives import (
     REFDES_TWO_LETTER_PREFIXES as _TWO_LETTER_PREFIXES,
     build_component_refdes_prefix_tables,
@@ -86,8 +87,7 @@ _RE_NOT_REFDES_CAND = re.compile(
     r"AC|DC|IN|OUT|GND|COM|VCC|VEE|VDD|VSS|NC|TP|CH|AM|FM|IF|RF|AF|PHONO|AUX|MIC|TAPE|"
     r"[+-]?\d+(?:\.\d+)?[VvKkMmUuPpNnΩ]|"
     r"\d+(?:\.\d+)?/\d+(?:\.\d+)?[Vv]?|"
-    r"2S[ABCDKJ]\d+|1[SN]\d{3,4}|HA\d{4}|TA\d{4}|LA\d{4}|LM\d{3,4}|NE\d{3,4}|RC\d{4}|"
-    r"BC\d{3}|BD\d{3}|2N\d{3,4}|WZ-?\d+|BZ-?\d+|ERC\d+"
+    rf"{PART_FAMILY_PREFIX_PATTERN}"
     r")$",
     re.IGNORECASE,
 )
@@ -229,73 +229,47 @@ def _collect_subscript_ccs(
     return sub_ccs_used
 
 
-def _render_subscript_views(
+def _render_orig_subscript_view(
     clean: np.ndarray,
     prefix_mask: np.ndarray,
     sub_mask: np.ndarray,
     paper: int,
-) -> Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, float]]:
-    """Synthesize `(orig_bgr, comb_bgr, pref_bgr, sub_bgr, sub_aspect)` smooth grayscale views."""
-    ch_in, cw_in = clean.shape[:2]
-    k3 = np.ones((3, 3), dtype=np.uint8)
-
-    def _extract_smooth_patch(mask_u8: np.ndarray, other_u8: np.ndarray) -> Tuple[np.ndarray, int, int]:
-        ys, xs = np.nonzero(mask_u8)
-        y0_m, y1_m = int(ys.min()), int(ys.max()) + 1
-        x0_m, x1_m = int(xs.min()), int(xs.max()) + 1
-        keep = (cv2.dilate(mask_u8, k3) > 0) & (other_u8 == 0)
-        by0, by1 = max(0, y0_m - 1), min(ch_in, y1_m + 1)
-        bx0, bx1 = max(0, x0_m - 1), min(cw_in, x1_m + 1)
-        patch = np.full((by1 - by0, bx1 - bx0), paper, dtype=np.uint8)
-        ksub = keep[by0:by1, bx0:bx1]
-        patch[ksub] = clean[by0:by1, bx0:bx1][ksub]
-        return patch, (y1_m - y0_m), (x1_m - x0_m)
-
-    p_patch, p_hc, _ = _extract_smooth_patch(prefix_mask, sub_mask)
-    s_patch, s_hc, s_wc = _extract_smooth_patch(sub_mask, prefix_mask)
-    both_mask = np.clip(prefix_mask + sub_mask, 0, 1).astype(np.uint8)
-    orig_patch, _, _ = _extract_smooth_patch(both_mask, np.zeros_like(both_mask))
+) -> Optional[np.ndarray]:
+    """Validate prefix/subscript extents and render the 48px smooth grayscale combined view."""
+    p_ys = np.nonzero(prefix_mask)[0]
+    s_ys, s_xs = np.nonzero(sub_mask)
+    if p_ys.size == 0 or s_ys.size == 0:
+        return None
+    p_hc = int(p_ys.max()) - int(p_ys.min()) + 1
+    s_hc = int(s_ys.max()) - int(s_ys.min()) + 1
+    s_wc = int(s_xs.max()) - int(s_xs.min()) + 1
     if p_hc < 8 or s_hc < 4 or s_wc < 3:
         return None
+
+    ch_in, cw_in = clean.shape[:2]
+    both_mask = np.clip(prefix_mask + sub_mask, 0, 1).astype(np.uint8)
+    ys, xs = np.nonzero(both_mask)
+    by0, by1 = max(0, int(ys.min()) - 1), min(ch_in, int(ys.max()) + 2)
+    bx0, bx1 = max(0, int(xs.min()) - 1), min(cw_in, int(xs.max()) + 2)
+    keep = cv2.dilate(both_mask, np.ones((3, 3), dtype=np.uint8)) > 0
+    orig_patch = np.full((by1 - by0, bx1 - bx0), paper, dtype=np.uint8)
+    ksub = keep[by0:by1, bx0:bx1]
+    orig_patch[ksub] = clean[by0:by1, bx0:bx1][ksub]
 
     sc_o = 34.0 / float(max(1, orig_patch.shape[0]))
     orig_res = cv2.resize(
         orig_patch, (max(8, int(round(orig_patch.shape[1] * sc_o))), 34), interpolation=cv2.INTER_CUBIC
     )
-    orig_im = cv2.copyMakeBorder(orig_res, 7, 7, 14, 14, cv2.BORDER_CONSTANT, value=paper)
-
-    t_ph, t_sh = 34, 31
-    t_pw = max(6, int(round(p_patch.shape[1] * (t_ph / float(max(1, p_patch.shape[0]))))))
-    t_sw = max(6, int(round(s_patch.shape[1] * (t_sh / float(max(1, s_patch.shape[0]))))))
-    p_res = cv2.resize(p_patch, (t_pw, t_ph), interpolation=cv2.INTER_CUBIC)
-    s_res = cv2.resize(s_patch, (t_sw, t_sh), interpolation=cv2.INTER_CUBIC)
-    gap = max(3, int(round(0.10 * t_ph)))
-    comb = np.full((t_ph + 14, t_pw + gap + t_sw + 28), paper, dtype=np.uint8)
-    comb[7 : 7 + t_ph, 14 : 14 + t_pw] = p_res
-    comb[7 + (t_ph - t_sh) : 7 + t_ph, 14 + t_pw + gap : 14 + t_pw + gap + t_sw] = s_res
-
-    pref_im = cv2.copyMakeBorder(p_res, 7, 7, 16, 16, cv2.BORDER_CONSTANT, value=paper)
-    t_sub_only = 30
-    t_sw_only = max(8, int(round(s_patch.shape[1] * (t_sub_only / float(max(1, s_patch.shape[0]))))))
-    s_only_res = cv2.resize(s_patch, (t_sw_only, t_sub_only), interpolation=cv2.INTER_CUBIC)
-    sub_im = cv2.copyMakeBorder(s_only_res, 9, 9, 16, 16, cv2.BORDER_CONSTANT, value=paper)
-
-    return (
-        cv2.cvtColor(orig_im, cv2.COLOR_GRAY2BGR),
-        cv2.cvtColor(comb, cv2.COLOR_GRAY2BGR),
-        cv2.cvtColor(pref_im, cv2.COLOR_GRAY2BGR),
-        cv2.cvtColor(sub_im, cv2.COLOR_GRAY2BGR),
-        float(s_wc) / float(max(1, s_hc)),
-    )
+    return cv2.copyMakeBorder(orig_res, 7, 7, 14, 14, cv2.BORDER_CONSTANT, value=paper)
 
 
 def segment_prefix_and_subscript(
     crop_gray: np.ndarray,
-) -> Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, float]]:
+) -> Optional[np.ndarray]:
     """
     Detect lowered-subscript RefDes geometry (`R₅₇`, `C₇₅`, `C₁₀₀`, `R₆₁`, `Q₁₆`)
-    in an upright horizontal-reading crop and synthesize 4 smooth-grayscale BGR views
-    plus `sub_aspect`. Returns `None` if the crop does NOT exhibit lowered subscript geometry.
+    in an upright horizontal-reading crop and return a 48px smooth grayscale view
+    covering prefix + subscript. Returns `None` if no lowered subscript is detected.
     """
     clean = strip_crop_borders_smooth(crop_gray)
     if clean is None or clean.size == 0:
@@ -365,7 +339,7 @@ def segment_prefix_and_subscript(
     )
     if sub_ccs_used == 0 or not np.any(sub_mask):
         return None
-    return _render_subscript_views(clean, prefix_mask, sub_mask, paper)
+    return _render_orig_subscript_view(clean, prefix_mask, sub_mask, paper)
 
 
 def prepare_plain_refdes_view(crop_gray: np.ndarray) -> Optional[np.ndarray]:
@@ -668,7 +642,7 @@ def _collect_pass_a_candidates(
             crop_u, udir, _ = cropped
             seg_r = segment_prefix_and_subscript(crop_u)
             if seg_r is not None:
-                elec_ref_verify.append((tok, udir, cv2.cvtColor(seg_r[0], cv2.COLOR_BGR2GRAY), True))
+                elec_ref_verify.append((tok, udir, seg_r, True))
             elif tok.score < 0.86:
                 pv_r = prepare_plain_refdes_view(crop_u)
                 if pv_r is not None:
@@ -784,10 +758,8 @@ def rescue_subscript_refdes_tokens(
     tokens: List[AnnotatedTextToken],
     *,
     bgr: Optional[np.ndarray] = None,
-    eng: Optional[Any] = None,
     classify_fn: Optional[Callable[[str], Dict[str, Any]]] = None,
     classify_cat_fn: Optional[Callable[[AnnotatedTextToken], str]] = None,
-    min_conf: float = 0.56,
 ) -> int:
     """
     100% RapidOCR-free in-place batched verification & rescue of RefDes tokens
@@ -797,7 +769,6 @@ def rescue_subscript_refdes_tokens(
 
     Returns the number of tokens rescued / refined.
     """
-    del eng, min_conf  # Kept in signature for API backwards compatibility
     if gray is None or gray.size == 0 or not tokens or not _electronics_ocr.is_electronics_ocr_available():
         return 0
 
@@ -1060,12 +1031,10 @@ def _decode_and_emit_missing_refdes(
 
 def rescue_missing_component_refdes(
     gray: np.ndarray,
-    binary: Optional[np.ndarray],
     elements: Sequence[Element],
     existing_tokens: Sequence[AnnotatedTextToken],
     *,
     bgr: Optional[np.ndarray] = None,
-    eng: Optional[Any] = None,
     exclude_rects: Optional[Sequence[Tuple[int, int, int, int]]] = None,
 ) -> List[AnnotatedTextToken]:
     """
@@ -1076,7 +1045,6 @@ def rescue_missing_component_refdes(
       - Runs ONE single batched `electronics_ocr` ONNX forward pass over smooth plain
         crops constrained strictly to each component's valid RefDes prefixes.
     """
-    del binary, eng  # Kept in signature for API backwards compatibility
     if not elements or gray is None or gray.size == 0 or not _electronics_ocr.is_electronics_ocr_available():
         return []
 
@@ -1121,15 +1089,3 @@ def rescue_missing_component_refdes(
     return _decode_and_emit_missing_refdes(
         plain_meta, all_probs, elec_meta["vocab"], elec_meta["c2i"], int(elec_meta.get("blank_idx", 0))
     )
-
-
-# ---------------------------------------------------------------------------
-# 5. Two-Pass Collision-Free RefDes Assignment (No Stealing + Source Tagging)
-# ---------------------------------------------------------------------------
-
-
-def assign_collision_free_refdes(
-    items: Sequence[Tuple[Element, str]],
-) -> List[Tuple[str, str, Optional[str]]]:
-    """Preserve exact OCR-recognized RefDes without inventing synthetic auto-numbers."""
-    return [(r, "ocr", None) if (r := (el.refdes or "").strip()) else ("", "none", None) for el, _ in items]

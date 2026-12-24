@@ -68,11 +68,8 @@ class OCRRecallConfig:
     # --- 5. Native YOLOv11n-Text + electronics_ocr Engine Controls ---
     yolo_text_conf_thresh: float = 0.22
     yolo_text_iou_thresh: float = 0.45
-    yolo_text_snap_boxes: bool = True
     yolo_text_include_prose: bool = True
     native_eocr_min_score: float = 0.35
-    native_eocr_erase_min_score: float = 0.50
-    enable_merged_box_split: bool = True
 
     # --- 6. Wire-Safe & Symbol-Safe Schematic Text Remover Controls ---
     text_remover_erase_upscale: bool = True

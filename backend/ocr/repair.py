@@ -4,10 +4,13 @@ from __future__ import annotations
 
 from functools import lru_cache
 import re
-from typing import List, Optional, Tuple
+from typing import AbstractSet, List, NamedTuple, Optional, Tuple
 
+from ..common.part_registry import (
+    KNOWN_PART_HINTS as _KNOWN_PART_HINTS,
+    PART_FAMILY_RULES as _PART_FAMILY_RULES,
+)
 from .fuzzy_part import FREE, PREFIX, STRICT, fuzzy_known_part
-from .parts import _KNOWN_PART_HINTS, _PART_FAMILY_RULES
 from .common import (
     _CAP_VOLT_RATINGS,
     _E24_RES_INT_VALS,
@@ -359,126 +362,88 @@ def _repair_noisy_refdes_pair(seq_str: str) -> Tuple[List[str], Optional[str]]:
     return [], None
 
 
+class _GluedSpec(NamedTuple):
+    prefixes: AbstractSet[str]
+    dec_re: re.Pattern[str]
+    int_re: re.Pattern[str]
+    valid: AbstractSet[int]
+    pre_max_len: Optional[int]
+    pure_min_d: int
+    pure_lens: Tuple[int, ...]
+    pure_max_head: int
+    pre_any: bool = False
+
+
+_GLUED_FAMILY_SPECS: Tuple[_GluedSpec, ...] = (
+    _GluedSpec(frozenset({"R", "VR"}), re.compile(r"(\d\.\d+[KkMm])$"), re.compile(r"(\d+)([KkMm])$"), _E24_RES_INT_VALS, 3, 2, (3, 2, 1), 3),
+    _GluedSpec(frozenset({"C", "VC", "TC"}), re.compile(r"(0\.\d{1,5})$"), re.compile(r"(\d+)([PpNn])$"), _STD_CAP_P_VALS, None, 3, (4, 3, 2, 1), 3),
+    _GluedSpec(frozenset({"L"}), re.compile(r"(\d+\.\d+[uµμm][Hh])$"), re.compile(r"(\d+)([uµμm][Hh])$"), _E24_RES_INT_VALS, None, 3, (2, 3, 1), 2, True),
+)
+_BARE_GLUED_RES_OHMS: AbstractSet[int] = frozenset({10, 22, 33, 47, 56, 68, 100, 120, 150, 180, 220, 270, 300, 330, 470, 510, 560, 680})
+_STD_ELEC_TRIM: AbstractSet[int] = frozenset({1, 2, 3, 4, 10, 22, 33, 47, 100, 220, 330, 470})
+
+
+def _clean_glued_ref(pref: str, head: str) -> Optional[str]:
+    return f"{pref}{head.upper()}" if re.fullmatch(r"\d{1,3}[A-Za-z]?", head) else None
+
+
+def _split_suffix_int_unit(pref: str, rest: str, spec: _GluedSpec) -> Optional[Tuple[Optional[str], str]]:
+    m = spec.int_re.search(rest)
+    if not m:
+        return None
+    digits, unit = m.group(1), m.group(2)
+    if rest[: m.start()]:
+        if spec.pre_any:
+            return (None, f"{digits}{unit}")
+        for k in range(len(digits)):
+            cand = digits[k:]
+            if (spec.pre_max_len is None or len(cand) <= spec.pre_max_len) and int(cand) in spec.valid:
+                return (None, f"{cand}{unit}")
+        return None
+    if len(digits) < spec.pure_min_d:
+        return None
+    for vlen in spec.pure_lens:
+        head_len = len(digits) - vlen
+        if 1 <= head_len <= spec.pure_max_head and int(digits[head_len:]) in spec.valid:
+            return (_clean_glued_ref(pref, digits[:head_len]), f"{digits[head_len:]}{unit}")
+    return None
+
+
+def _split_electrolytic_tail(pref: str, rest: str) -> Optional[Tuple[Optional[str], str]]:
+    m_el = re.search(r"((?:0\.\d+|\d+(?:\.\d+)?)/\d+(?:\.\d+)?[Vv]?)$", rest)
+    if not m_el or m_el.start() < 1:
+        return None
+    tail, head = m_el.group(1), rest[: m_el.start()]
+    num_part, volt_part = tail.split("/", 1)
+    if volt_part.rstrip("Vv") not in _CAP_VOLT_RATINGS:
+        return None
+    if "." not in num_part and len(num_part) >= 3 and not head.isdigit() and int(num_part) not in (_STD_ELEC_TRIM | {1000}):
+        for vlen in (3, 2, 1):
+            if len(num_part) > vlen and int(num_part[-vlen:]) in _STD_ELEC_TRIM:
+                return (None, f"{num_part[-vlen:]}/{volt_part}")
+    return (_clean_glued_ref(pref, head), tail)
+
+
 def _split_glued_refdes_value(tok_str: str) -> Optional[Tuple[Optional[str], str]]:
-    """
-    Split a vintage schematic label where RapidOCR fused RefDes and Value without whitespace,
-    e.g. 'R603.6K' -> ('R60', '3.6K'), 'R9560K' -> ('R9', '560K'), 'Rn560K' -> (None, '560K'),
-    'Cios10/25' -> (None, '10/25'), 'Cn0.0035' -> (None, '0.0035'), 'L918uH' -> (None, '18uH').
-    Returns (clean_refdes_or_None, value_str) or None.
-    """
+    """Split a fused RefDes+Value label (e.g. 'R603.6K'->('R60','3.6K'), 'Cios10/25'->(None,'10/25'))."""
     s = _strip_edge_noise(tok_str)
-    if len(s) < 4:
+    m_pref = re.match(r"^(VR|VC|TC|ZD|R|C|L)(.+)$", s, re.IGNORECASE) if len(s) >= 4 else None
+    if not m_pref or len(m_pref.group(2)) < 3:
         return None
-    m_pref = re.match(r"^(VR|VC|TC|ZD|R|C|L)(.+)$", s, re.IGNORECASE)
-    if not m_pref:
+    pref, rest = m_pref.group(1).upper(), m_pref.group(2)
+    spec = next((sp for sp in _GLUED_FAMILY_SPECS if pref in sp.prefixes), None)
+    if spec is None:
         return None
-    pref = m_pref.group(1).upper()
-    rest = m_pref.group(2)
-    if len(rest) < 3:
-        return None
-
-    def _clean_ref(head: str) -> Optional[str]:
-        if re.fullmatch(r"\d{1,3}[A-Za-z]?", head):
-            return f"{pref}{head.upper()}"
-        return None
-
-    if pref in ("R", "VR"):
-        # 1. Decimal + K/M at end: e.g. R603.6K, R554.3K, Re11.1K, Rg6.8K, Ras5.1K
-        m_dec = re.search(r"(\d\.\d+[KkMm])$", rest)
-        if m_dec and m_dec.start() >= 1:
-            head = rest[: m_dec.start()]
-            return (_clean_ref(head), m_dec.group(1))
-        # 2. Integer + K/M at end: pick longest standard E24 value leaving a plausible 1-3 char refdes suffix
-        m_km = re.search(r"(\d+)([KkMm])$", rest)
-        if m_km:
-            digits = m_km.group(1)
-            unit = m_km.group(2)
-            pre_non_digit = rest[: m_km.start()]
-            # If non-digit garbled subscript precedes digits (e.g. Rn560K, Rs22K, Rm51K)
-            if pre_non_digit:
-                # Try full digit run first, then suffix E24 (e.g. Rs147K -> head='s1', val='47K')
-                for k in range(len(digits)):
-                    cand_d = digits[k:]
-                    if not cand_d or len(cand_d) > 3:
-                        continue
-                    if int(cand_d) in _E24_RES_INT_VALS:
-                        return (None, f"{cand_d}{unit}")
-            elif len(digits) >= 2:
-                # Pure digits like R6411K, R9560K, R63910K, R128100K: leave 1..3 refdes digits + E24 value
-                for val_len in (3, 2, 1):
-                    if len(digits) - val_len < 1 or len(digits) - val_len > 3:
-                        continue
-                    head_d = digits[: len(digits) - val_len]
-                    cand_d = digits[len(digits) - val_len :]
-                    if int(cand_d) in _E24_RES_INT_VALS:
-                        return (_clean_ref(head_d), f"{cand_d}{unit}")
-        # 3. Bare resistor ohms glued to 1-2 digit refdes: e.g. R2100 -> ('R2', '100'), Ru100 -> (None, '100')
-        m_bare = re.fullmatch(r"([A-Za-z0-9]{1,3}?)(\d{2,3})", rest)
-        if m_bare:
-            head_b, tail_b = m_bare.group(1), m_bare.group(2)
-            if int(tail_b) in {10, 22, 33, 47, 56, 68, 100, 120, 150, 180, 220, 270, 300, 330, 470, 510, 560, 680}:
-                if re.fullmatch(r"\d{1,2}", head_b):
-                    return (_clean_ref(head_b), tail_b)
-                if re.fullmatch(r"[A-Za-z]{1,2}", head_b):
-                    return (None, tail_b)
-
-    elif pref in ("C", "VC", "TC"):
-        # 1. Electrolytic <num>/<volt> at end: e.g. Cios10/25, Cm47/25, Cn220/6, Cso100/25, C320.47/10
-        m_el = re.search(r"((?:0\.\d+|\d+(?:\.\d+)?)/\d+(?:\.\d+)?[Vv]?)$", rest)
-        if m_el and m_el.start() >= 1:
-            tail = m_el.group(1)
-            head = rest[: m_el.start()]
-            # If digits were fused before '/', e.g. C43100/25 -> trim leading refdes digits if needed
-            num_part, volt_part = tail.split("/", 1)
-            v_clean = volt_part.rstrip("Vv")
-            if v_clean in _CAP_VOLT_RATINGS:
-                if "." not in num_part and len(num_part) >= 3 and not head.isdigit():
-                    # e.g. Cso100/25 -> head='so', num='100' (valid!)
-                    if int(num_part) in {1, 2, 3, 4, 10, 22, 33, 47, 100, 220, 330, 470, 1000}:
-                        return (_clean_ref(head), tail)
-                    for vlen in (3, 2, 1):
-                        if len(num_part) > vlen and int(num_part[-vlen:]) in {1, 2, 3, 4, 10, 22, 33, 47, 100, 220, 330, 470}:
-                            return (None, f"{num_part[-vlen:]}/{volt_part}")
-                return (_clean_ref(head), tail)
-        # 2. Decimal-uF at end: e.g. Cn0.0035, C180.01
-        m_duf = re.search(r"(0\.\d{1,5})$", rest)
-        if m_duf and m_duf.start() >= 1:
-            return (_clean_ref(rest[: m_duf.start()]), m_duf.group(1))
-        # 3. Picofarad/Nanofarad at end: e.g. Cn147P, C1s56P, Cns15P, Co56P, C10839P
-        m_pn = re.search(r"(\d+)([PpNn])$", rest)
-        if m_pn:
-            digits = m_pn.group(1)
-            unit = m_pn.group(2)
-            pre = rest[: m_pn.start()]
-            if pre:
-                for k in range(len(digits)):
-                    cand_d = digits[k:]
-                    if cand_d and int(cand_d) in _STD_CAP_P_VALS:
-                        return (None, f"{cand_d}{unit}")
-            elif len(digits) >= 3:
-                for vlen in (4, 3, 2, 1):
-                    if 1 <= len(digits) - vlen <= 3:
-                        cand_d = digits[len(digits) - vlen :]
-                        if int(cand_d) in _STD_CAP_P_VALS:
-                            return (_clean_ref(digits[: len(digits) - vlen]), f"{cand_d}{unit}")
-
-    elif pref == "L":
-        # e.g. L918uH, L318uH, L12.2uH
-        m_ldec = re.search(r"(\d+\.\d+[uµμm][Hh])$", rest)
-        if m_ldec and m_ldec.start() >= 1:
-            return (_clean_ref(rest[: m_ldec.start()]), m_ldec.group(1))
-        m_lint = re.search(r"(\d+)([uµμm][Hh])$", rest)
-        if m_lint:
-            digits = m_lint.group(1)
-            unit = m_lint.group(2)
-            pre = rest[: m_lint.start()]
-            if pre:
-                return (None, f"{digits}{unit}")
-            if len(digits) >= 3:
-                for vlen in (2, 3, 1):
-                    if 1 <= len(digits) - vlen <= 2:
-                        cand_d = digits[len(digits) - vlen :]
-                        if int(cand_d) in _E24_RES_INT_VALS:
-                            return (_clean_ref(digits[: len(digits) - vlen]), f"{cand_d}{unit}")
-
+    if "C" in spec.prefixes and (hit := _split_electrolytic_tail(pref, rest)) is not None:
+        return hit
+    if (m_dec := spec.dec_re.search(rest)) and m_dec.start() >= 1:
+        return (_clean_glued_ref(pref, rest[: m_dec.start()]), m_dec.group(1))
+    if (hit := _split_suffix_int_unit(pref, rest, spec)) is not None:
+        return hit
+    if "R" in spec.prefixes and (m_bare := re.fullmatch(r"([A-Za-z0-9]{1,3}?)(\d{2,3})", rest)):
+        head_b, tail_b = m_bare.group(1), m_bare.group(2)
+        if int(tail_b) in _BARE_GLUED_RES_OHMS:
+            return (_clean_glued_ref(pref, head_b), tail_b) if re.fullmatch(r"\d{1,2}", head_b) else (
+                (None, tail_b) if re.fullmatch(r"[A-Za-z]{1,2}", head_b) else None
+            )
     return None

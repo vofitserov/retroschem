@@ -108,14 +108,6 @@ def _detect_ic_pin_tokens(
     return ic_pin_tok_ids
 
 
-def _detect_association_ghost_tokens(
-    elements: Sequence[Element],
-    tokens: Sequence[AnnotatedTextToken],
-) -> Tuple[Set[int], Set[int]]:
-    """Association-only token filter returning `(set(), ic_pin_tok_ids)`."""
-    return set(), _detect_ic_pin_tokens(elements, tokens)
-
-
 def _same_family_compatibility_weight(
     tok: AnnotatedTextToken, ctype: str, hint: str, e_fam: Optional[str]
 ) -> float:
@@ -638,7 +630,6 @@ __all__ = [
     "_build_assignment_row",
     "_compatibility_weight",
     "_cross_family_compatibility_weight",
-    "_detect_association_ghost_tokens",
     "_detect_ic_pin_tokens",
     "_header_label_reach",
     "_is_same_number_as_res_refdes",

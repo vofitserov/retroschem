@@ -19,7 +19,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Dict, List, Optional, Tuple
 
-from .parts import _KNOWN_PART_HINTS
+from ..common.part_registry import KNOWN_PART_HINTS as _KNOWN_PART_HINTS
 
 _CONFUSABLE_GROUPS = ("5S", "1ILJ/", "0ODQ", "0OC", "7T", "4A", "8B3", "2Z", "6G", "UV")
 _CONF_PAIRS = {(a, b) for g in _CONFUSABLE_GROUPS for a in g for b in g if a != b}

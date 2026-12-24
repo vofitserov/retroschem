@@ -24,12 +24,12 @@ from backend.models import ComponentModel, NetLabelModel, TextNoteModel, WireMod
 from backend.ocr import associate as _ocr_associate
 from backend.ocr import classify as _ocr_classify
 from backend.ocr import large_sheet as _ocr_large_sheet
-from backend.ocr import subscript_refdes as _ocr_subscript
 from backend.recognition.core import Element, StageContext
 from backend.recognition.ic import bind_traced_nets_to_ic_pins
 from backend.recognition.stages.s2_ocr import TextLayer
 from backend.recognition.stages.s3_components import (
     ComponentsLayer,
+    reconcile_polcap_diode_spatial,
     rescue_component_anchored_tokens,
 )
 from backend.recognition.stages.s4_outlines import BackgroundLayer
@@ -433,7 +433,7 @@ def _finalize_labeled_components(
     Single shared component-labeling finalizer for both 1-tile and multi-tile sheets:
       1. Pin-preserving type/rotation sync (`update_component_type_preserving_pins`)
       2. External port RefDes/value normalization
-      3. Collision-free RefDes assignment (`assign_collision_free_refdes`)
+      3. Direct OCR RefDes preservation (zero invented auto-numbers)
       4. SPICE model, vintage value normalization & `refdes_source`/`value_source` tags
       5. Unmatched `TextNoteModel` emission & summary statistics
     """
@@ -442,11 +442,12 @@ def _finalize_labeled_components(
     )
     _apply_ext_port_labels(ext_port_pairs)
 
-    resolved_refs = _ocr_subscript.assign_collision_free_refdes([(el, sym.prefix) for _, el, sym in valid_pairs])
     refdes_assigned = 0
     values_assigned = 0
     part_numbers_assigned = 0
-    for (comp, el, _sym), resolved in zip(valid_pairs, resolved_refs):
+    for comp, el, _sym in valid_pairs:
+        ocr_ref = (el.refdes or "").strip()
+        resolved = (ocr_ref, "ocr", None) if ocr_ref else ("", "none", None)
         r_inc, v_inc, p_inc = _apply_resolved_component_label(
             comp, el, resolved, preserve_existing_annotations=preserve_existing_annotations
         )
@@ -639,7 +640,7 @@ def _label_multi_tile_components(
 
     sheet_tokens_out = list(tokens)
     try:
-        _ocr_large_sheet.reconcile_polcap_diode_spatial(elements_mt, sheet_tokens_out)
+        reconcile_polcap_diode_spatial(elements_mt, sheet_tokens_out)
         elements_mt, sheet_tokens_out, _ = _ocr_large_sheet.annotate_large_sheet_elements(
             elements_mt, sheet_tokens_out
         )

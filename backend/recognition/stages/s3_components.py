@@ -14,36 +14,36 @@ ahead of wire tracing without running full multi-pass OCR association.
 
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 import logging
+import math
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
 
 from backend.common.geometry import iou_cover_xywh, stroke_width
+from backend.common.part_registry import KNOWN_PART_HINTS
 from backend.common.scale import median_symbol_span, update_scale
 from backend.ocr import classify as _ocr_classify
 from backend.ocr import common as _ocr_common
 from backend.ocr import engine as _ocr_engine
-from backend.ocr import large_sheet as _ocr_large_sheet
-from backend.ocr import parts as _ocr_parts
 from backend.ocr import raw_box as _ocr_raw_box
 from backend.ocr import subscript_refdes as _ocr_subscript
 from backend.ocr import vertical_ocr as _ocr_vertical
+from backend.ocr.associate import _refine_comp_type_from_evidence, apply_comp_type_transition
 from backend.recognition.core import Element, StageContext, VerifierFlags
 from backend.recognition.ic import enrich_ic_elements_with_pins
 from backend.recognition.ports import ExternalPort, detect_external_edge_ports
 from backend.recognition.stages.s2_ocr import TextLayer
 from backend.recognition.stages.s4_outlines import BackgroundLayer, extract_tile_outlines
 from backend.recognition.core.vector_graph import AnnotatedTextToken, VectorGraph
-from backend.recognition.verifiers.diode import sync_diode_zener_rotation
-from backend.recognition.verifiers.transistor_pins import TRANSISTOR_TYPES, rotation_preserving_roles
-from backend.vision_model.polarity_tta import part_number_overrides_polarity
+from backend.recognition.verifiers.transistor_pins import TRANSISTOR_TYPES
 
 _log = logging.getLogger(__name__)
 _DIODE_TYPES = frozenset({"diode", "zener"})
+_STRONG_PROTECTED_ROLES = frozenset({"refdes", "value", "part_number", "net", "multi_refdes"})
 
 
 @dataclass
@@ -376,7 +376,7 @@ def ocr_oversized_ic_tokens(
         return []
     h, w = gray.shape[:2]
     added: List[AnnotatedTextToken] = []
-    known_parts = _ocr_parts._KNOWN_PART_HINTS
+    known_parts = KNOWN_PART_HINTS
     for bx, by, bw, bh in ic_bboxes:
         if max(bw, bh) < 350 or min(bw, bh) < 80:
             continue
@@ -443,6 +443,79 @@ def _refresh_text_layer_counts(text_layer: TextLayer) -> None:
     text_layer.counts_by_direction = dict(dir_c)
 
 
+def _classify_rescue_overlap(
+    rtok: AnnotatedTextToken,
+    ot: AnnotatedTextToken,
+    *,
+    role_mode: str,
+) -> str:
+    """Return 'keep', 'drop', or 'skip_new' for an existing token `ot` overlapping rescued `rtok`."""
+    _, cov_r, cov_o = iou_cover_xywh(rtok.bbox, ot.bbox)
+    cov = max(cov_r, cov_o)
+    if cov <= 0.0:
+        return "keep"
+    if role_mode == "refdes":
+        if cov >= 0.45 and ot.role == "refdes":
+            return "skip_new" if ot.score >= rtok.score - 0.04 else "drop"
+        if cov >= 0.40 and ot.role in _STRONG_PROTECTED_ROLES and ot.role != "refdes" and ot.score >= 0.70:
+            return "skip_new"
+        if cov >= 0.55 and ot.role == "other":
+            return "drop"
+        return "keep"
+    if cov >= 0.40 and ot.role == rtok.role:
+        longer_ot = len(ot.text) > len(rtok.text)
+        if (
+            (longer_ot and ot.text.upper().startswith(rtok.text.upper()))
+            or ot.score >= rtok.score + 0.03
+            or (longer_ot and ot.score >= rtok.score - 0.08)
+        ):
+            return "skip_new"
+        if rtok.score > ot.score + 0.04 or len(rtok.text) > len(ot.text):
+            return "drop"
+        return "keep"
+    if cov >= 0.40 and ot.role in _STRONG_PROTECTED_ROLES and ot.score >= 0.70:
+        return "skip_new"
+    if cov >= 0.55 and ot.role == "other" and ot.score < rtok.score + 0.10:
+        return "drop"
+    return "keep"
+
+
+def _merge_rescued_tokens(
+    tokens: List[AnnotatedTextToken],
+    rescued: Sequence[AnnotatedTextToken],
+    *,
+    role_mode: str,
+) -> Tuple[List[AnnotatedTextToken], int]:
+    """Merge rescued tokens into `tokens`, dropping weak overlaps or skipping covered candidates."""
+    work = list(tokens)
+    added = 0
+    for rtok in rescued:
+        if not rtok.category:
+            rtok.category = _ocr_classify.classify_token_category(rtok)
+        actions = [_classify_rescue_overlap(rtok, ot, role_mode=role_mode) for ot in work]
+        if "skip_new" in actions:
+            continue
+        work = [ot for ot, act in zip(work, actions) if act != "drop"]
+        work.append(rtok)
+        added += 1
+    return work, added
+
+
+def _run_guarded_rescue(
+    fn: Callable[[], List[AnnotatedTextToken]],
+    label: str,
+    ctx: Optional[StageContext],
+) -> List[AnnotatedTextToken]:
+    try:
+        return fn()
+    except Exception as exc:
+        if ctx is not None:
+            ctx.degrade("s3_components", f"{label} failed", exc=exc)
+        else:
+            _log.warning("s3_components.rescue_component_anchored_tokens: %s failed", label, exc_info=True)
+        return []
+
+
 def rescue_component_anchored_tokens(
     bg_layer: BackgroundLayer,
     text_layer: TextLayer,
@@ -472,8 +545,7 @@ def rescue_component_anchored_tokens(
     if core_bbox_px is not None:
         cx0_p, cy0_p, cx1_p, cy1_p = core_bbox_px
         rescue_elements = [
-            el
-            for el in circuit_elements
+            el for el in circuit_elements
             if (cx0_p - 24) <= el.cx <= (cx1_p + 24) and (cy0_p - 24) <= el.cy <= (cy1_p + 24)
         ]
     else:
@@ -481,119 +553,44 @@ def rescue_component_anchored_tokens(
 
     # 1. Downscaled interior display OCR for oversized shaded ICs / op-amps (>=350px)
     big_ic_boxes = [
-        el.bbox
-        for el in rescue_elements
+        el.bbox for el in rescue_elements
         if el.comp_type in ("ic", "opamp", "opamp2") and max(el.bbox[2], el.bbox[3]) >= 350
     ]
     if big_ic_boxes:
-        try:
-            ic_toks = ocr_oversized_ic_tokens(
-                bg_layer.orig_gray, bg_layer.orig_bgr, big_ic_boxes, tokens_work, ctx=ctx
+        tokens_work.extend(
+            _run_guarded_rescue(
+                lambda: ocr_oversized_ic_tokens(bg_layer.orig_gray, bg_layer.orig_bgr, big_ic_boxes, tokens_work, ctx=ctx),
+                "oversized IC OCR",
+                ctx,
             )
-            if ic_toks:
-                tokens_work.extend(ic_toks)
-        except Exception as exc:
-            if ctx is not None:
-                ctx.degrade("s3_components", "oversized IC OCR failed", exc=exc)
-            else:
-                _log.warning("s3_components.rescue_component_anchored_tokens: oversized IC OCR failed", exc_info=True)
+        )
 
-    # 2. Component-anchored vertical flanking-strip OCR rescue on crisp bg_layer.orig_gray
+    # 2 & 3. Component-anchored vertical flanking-strip and subscript RefDes rescues
     if vision_active and not is_dense_sheet and tokens_work and rescue_elements:
-        try:
-            src_rgb = (
-                bg_layer.orig_gray
-                if bg_layer.orig_gray.ndim == 3
-                else cv2.cvtColor(bg_layer.orig_gray, cv2.COLOR_GRAY2BGR)
-            )
-            rescued_v = _ocr_vertical.extract_component_anchored_vertical_tokens(
-                src_rgb,
-                bg_layer.orig_binary,
-                rescue_elements,
-                tokens_work,
-                bgr=bg_layer.orig_bgr,
-                eng=_ocr_engine._get_ocr_engine(),
-            )
-            if rescued_v:
-                for rtok in rescued_v:
-                    if not rtok.category:
-                        rtok.category = _ocr_classify.classify_token_category(rtok)
-                    skip_new = False
-                    filtered_toks: List[AnnotatedTextToken] = []
-                    for ot in tokens_work:
-                        _, cov_r, cov_o = iou_cover_xywh(rtok.bbox, ot.bbox)
-                        cov = max(cov_r, cov_o)
-                        if cov > 0.0:
-                            if cov >= 0.40 and ot.role == rtok.role:
-                                if (
-                                    (len(ot.text) > len(rtok.text) and ot.text.upper().startswith(rtok.text.upper()))
-                                    or ot.score >= rtok.score + 0.03
-                                    or (len(ot.text) > len(rtok.text) and ot.score >= rtok.score - 0.08)
-                                ):
-                                    skip_new = True
-                                elif rtok.score > ot.score + 0.04 or len(rtok.text) > len(ot.text):
-                                    continue
-                            elif (
-                                cov >= 0.40
-                                and ot.role in ("refdes", "value", "part_number", "net", "multi_refdes")
-                                and ot.score >= 0.70
-                            ):
-                                skip_new = True
-                            elif cov >= 0.55 and ot.role == "other" and ot.score < rtok.score + 0.10:
-                                continue
-                        filtered_toks.append(ot)
-                    if not skip_new:
-                        filtered_toks.append(rtok)
-                        tokens_work = filtered_toks
-                        rescued_count += 1
-        except Exception as exc:
-            if ctx is not None:
-                ctx.degrade("s3_components", "vertical flanking-strip OCR rescue failed", exc=exc)
-            else:
-                _log.warning("s3_components.rescue_component_anchored_tokens: vertical OCR failed", exc_info=True)
+        src_rgb = (
+            bg_layer.orig_gray
+            if bg_layer.orig_gray.ndim == 3
+            else cv2.cvtColor(bg_layer.orig_gray, cv2.COLOR_GRAY2BGR)
+        )
+        rescued_v = _run_guarded_rescue(
+            lambda: _ocr_vertical.extract_component_anchored_vertical_tokens(
+                src_rgb, bg_layer.orig_binary, rescue_elements, tokens_work, bgr=bg_layer.orig_bgr
+            ),
+            "vertical flanking-strip OCR rescue",
+            ctx,
+        )
+        tokens_work, add_v = _merge_rescued_tokens(tokens_work, rescued_v, role_mode="vertical")
+        rescued_count += add_v
 
-        # 3. Component-anchored subscript & constrained-CTC RefDes rescue
-        try:
-            rescued_ref_toks = _ocr_subscript.rescue_missing_component_refdes(
-                bg_layer.orig_gray,
-                bg_layer.orig_binary,
-                rescue_elements,
-                tokens_work,
-                bgr=bg_layer.orig_bgr,
-                eng=_ocr_engine._get_ocr_engine(),
-            )
-            for rtok in rescued_ref_toks:
-                if not rtok.category:
-                    rtok.category = _ocr_classify.classify_token_category(rtok)
-                skip_new = False
-                filtered_toks_r: List[AnnotatedTextToken] = []
-                for ot in tokens_work:
-                    _, cov_r, cov_o = iou_cover_xywh(rtok.bbox, ot.bbox)
-                    cov = max(cov_r, cov_o)
-                    if cov > 0.0:
-                        if cov >= 0.45 and ot.role == "refdes":
-                            if ot.score >= rtok.score - 0.04:
-                                skip_new = True
-                            else:
-                                continue
-                        elif (
-                            cov >= 0.40
-                            and ot.role in ("value", "part_number", "net", "multi_refdes")
-                            and ot.score >= 0.70
-                        ):
-                            skip_new = True
-                        elif cov >= 0.55 and ot.role == "other":
-                            continue
-                    filtered_toks_r.append(ot)
-                if not skip_new:
-                    filtered_toks_r.append(rtok)
-                    tokens_work = filtered_toks_r
-                    rescued_count += 1
-        except Exception as exc:
-            if ctx is not None:
-                ctx.degrade("s3_components", "subscript RefDes OCR rescue failed", exc=exc)
-            else:
-                _log.warning("s3_components.rescue_component_anchored_tokens: subscript rescue failed", exc_info=True)
+        rescued_ref = _run_guarded_rescue(
+            lambda: _ocr_subscript.rescue_missing_component_refdes(
+                bg_layer.orig_gray, rescue_elements, tokens_work, bgr=bg_layer.orig_bgr
+            ),
+            "subscript RefDes OCR rescue",
+            ctx,
+        )
+        tokens_work, add_r = _merge_rescued_tokens(tokens_work, rescued_ref, role_mode="refdes")
+        rescued_count += add_r
 
     text_layer.tokens = tokens_work
     _refresh_text_layer_counts(text_layer)
@@ -656,10 +653,125 @@ def ocr_type_reconcile(
         return 0
 
 
-def _record_type_refined(el: Element, old_type: str) -> None:
-    lbl = el.ensure_labels()
-    if lbl.type_refined_from is None:
-        lbl.type_refined_from = old_type
+def _el_tok_bbox_dist(el: Element, tok: AnnotatedTextToken) -> float:
+    ex, ey, ew, eh = el.bbox
+    tx, ty, tw, th = tok.bbox
+    dx = max(0.0, ex - (tx + tw), tx - (ex + ew))
+    dy = max(0.0, ey - (ty + th), ty - (ey + eh))
+    return math.hypot(dx, dy)
+
+
+def _grid_nearby(grid: Dict[Tuple[int, int], List[Any]], x: float, y: float, cell: int) -> List[Any]:
+    gx, gy = int(x // cell), int(y // cell)
+    return [item for dy in (-1, 0, 1) for dx in (-1, 0, 1) for item in grid.get((gx + dx, gy + dy), ())]
+
+
+def _build_polcap_diode_grids(
+    elements: Sequence[Element],
+    ocr_tokens: Sequence[AnnotatedTextToken],
+    cell: int,
+) -> Tuple[
+    Dict[Tuple[int, int], List[AnnotatedTextToken]],
+    Dict[Tuple[int, int], List[AnnotatedTextToken]],
+    Dict[Tuple[int, int], List[int]],
+    Dict[Tuple[int, int], List[int]],
+]:
+    polcap_grid: Dict[Tuple[int, int], List[AnnotatedTextToken]] = defaultdict(list)
+    diode_grid: Dict[Tuple[int, int], List[AnnotatedTextToken]] = defaultdict(list)
+    for tok in ocr_tokens:
+        if tok.score < 0.45:
+            continue
+        extra = (_ocr_classify.classify_text_token(tok.raw_text or tok.text).get("extra") or {})
+        key = (int(tok.cx // cell), int(tok.cy // cell))
+        is_polcap_tok = (
+            tok.role == "value"
+            and (tok.comp_hint == "polcap" or extra.get("voltage_rating") or extra.get("recovered_micro_unit"))
+        ) or (tok.role == "refdes" and tok.comp_hint == "cap")
+        if is_polcap_tok:
+            polcap_grid[key].append(tok)
+        elif tok.comp_hint in _DIODE_TYPES and tok.role in ("refdes", "part_number"):
+            diode_grid[key].append(tok)
+
+    cap_grid: Dict[Tuple[int, int], List[int]] = defaultdict(list)
+    dio_el_grid: Dict[Tuple[int, int], List[int]] = defaultdict(list)
+    for idx, el in enumerate(elements):
+        k = (int(el.cx // cell), int(el.cy // cell))
+        if el.comp_type in ("cap", "polcap"):
+            cap_grid[k].append(idx)
+        elif el.comp_type in _DIODE_TYPES:
+            dio_el_grid[k].append(idx)
+    return polcap_grid, diode_grid, cap_grid, dio_el_grid
+
+
+def _reconcile_diode_as_polcap(
+    idx: int,
+    el: Element,
+    elements: Sequence[Element],
+    polcap_grid: Dict[Tuple[int, int], List[AnnotatedTextToken]],
+    diode_grid: Dict[Tuple[int, int], List[AnnotatedTextToken]],
+    cap_grid: Dict[Tuple[int, int], List[int]],
+    cell: int,
+) -> None:
+    if el.polarity is not None and el.polarity.pixel_verified_diode:
+        return
+    if min((_el_tok_bbox_dist(el, t) for t in _grid_nearby(diode_grid, el.cx, el.cy, cell)), default=1e9) <= 52.0:
+        return
+    near_caps = [ci for ci in _grid_nearby(cap_grid, el.cx, el.cy, cell) if ci != idx]
+    best_pol, best_d = None, 64.0
+    for t in _grid_nearby(polcap_grid, el.cx, el.cy, cell):
+        d = _el_tok_bbox_dist(el, t)
+        if d < best_d and d + 6.0 < min((_el_tok_bbox_dist(elements[ci], t) for ci in near_caps), default=1e9):
+            best_d, best_pol = d, t
+    if best_pol is not None and apply_comp_type_transition(el, "polcap"):
+        cap_grid[(int(el.cx // cell), int(el.cy // cell))].append(idx)
+
+
+def _reconcile_polcap_as_diode(
+    idx: int,
+    el: Element,
+    vis_conf: float,
+    elements: Sequence[Element],
+    polcap_grid: Dict[Tuple[int, int], List[AnnotatedTextToken]],
+    diode_grid: Dict[Tuple[int, int], List[AnnotatedTextToken]],
+    dio_el_grid: Dict[Tuple[int, int], List[int]],
+    cell: int,
+) -> None:
+    if el.polarity is not None and el.polarity.pixel_diode_verdict == "polcap":
+        return
+    if min((_el_tok_bbox_dist(el, t) for t in _grid_nearby(polcap_grid, el.cx, el.cy, cell)), default=1e9) <= 48.0:
+        return
+    near_dios = [di for di in _grid_nearby(dio_el_grid, el.cx, el.cy, cell) if di != idx]
+    best_dt, best_d = None, (95.0 if vis_conf < 0.72 else 88.0)
+    for t in _grid_nearby(diode_grid, el.cx, el.cy, cell):
+        d = _el_tok_bbox_dist(el, t)
+        if (t.role != "part_number" and d >= 72.0) or d >= best_d:
+            continue
+        if d + 6.0 < min((_el_tok_bbox_dist(elements[di], t) for di in near_dios), default=1e9):
+            best_d, best_dt = d, t
+    if best_dt is not None and apply_comp_type_transition(el, "zener" if best_dt.comp_hint == "zener" else "diode"):
+        dio_el_grid[(int(el.cx // cell), int(el.cy // cell))].append(idx)
+
+
+def reconcile_polcap_diode_spatial(
+    elements: List[Element],
+    ocr_tokens: Sequence[AnnotatedTextToken],
+) -> None:
+    """
+    Spatially indexed O(N) disambiguation between compact hatched polcaps and solid
+    diodes using nearby OCR tokens (e.g. electrolytic 'uF/V' vs diode '1S...'/D-RefDes).
+    """
+    if not elements or not ocr_tokens:
+        return
+    cell = 128
+    polcap_grid, diode_grid, cap_grid, dio_el_grid = _build_polcap_diode_grids(elements, ocr_tokens, cell)
+    for idx, el in enumerate(elements):
+        vis_conf = float(el.vision_conf if el.vision_conf is not None else el.confidence)
+        if vis_conf >= 0.90:
+            continue
+        if el.comp_type in _DIODE_TYPES:
+            _reconcile_diode_as_polcap(idx, el, elements, polcap_grid, diode_grid, cap_grid, cell)
+        elif el.comp_type == "polcap":
+            _reconcile_polcap_as_diode(idx, el, vis_conf, elements, polcap_grid, diode_grid, dio_el_grid, cell)
 
 
 @dataclass
@@ -747,8 +859,7 @@ def _build_reconcile_pools(
 
 def _reconcile_cap_and_var_passive(el: Element, rctx: _ReconcilePools) -> None:
     """Reconcile `cap`/`voltage -> polcap` and `res -> varres` / `cap -> varcap` on mutual-nearest tokens."""
-    ct = el.comp_type
-    if ct == "cap":
+    if el.comp_type == "cap":
         hit = _nearest_reconcile_tok(el, rctx.cap_val_toks, max_d=min(rctx.local_r, 52.0))
         if hit is not None:
             d_val, tok = hit
@@ -757,71 +868,53 @@ def _reconcile_cap_and_var_passive(el: Element, rctx: _ReconcilePools) -> None:
                 and 1e-6 <= float(tok.parsed_value) < 0.1
                 and "u" in (tok.text or "").lower()
             )
-            if is_elec:
-                nearest_other_cap = _closest_element_dist(tok, rctx.cap_pool, exclude=el)
-                nearest_polcap = _closest_element_dist(tok, rctx.polcap_pool, exclude=el)
-                if d_val + 4.0 <= nearest_other_cap and nearest_polcap > max(d_val + 35.0, 75.0):
-                    _record_type_refined(el, ct)
-                    el.comp_type = "polcap"
-                    ct = "polcap"
-                    rctx.polcap_pool.append(el)
-    elif ct == "voltage":
+            if (
+                is_elec
+                and d_val + 4.0 <= _closest_element_dist(tok, rctx.cap_pool, exclude=el)
+                and _closest_element_dist(tok, rctx.polcap_pool, exclude=el) > max(d_val + 35.0, 75.0)
+                and _refine_comp_type_from_evidence(el, "polcap", source="value")
+            ):
+                rctx.polcap_pool.append(el)
+    elif el.comp_type == "voltage":
         for tok in rctx.val_toks:
             if tok.comp_hint != "polcap" or "/" not in (tok.raw_text or ""):
                 continue
             d = _ocr_common._token_element_distance(tok, el)[0]
-            if d <= 42.0 and d + 4.0 <= _closest_element_dist(tok, rctx.cap_pool, exclude=el):
-                _record_type_refined(el, ct)
-                el.comp_type = "polcap"
-                ct = "polcap"
+            if (
+                d <= 42.0
+                and d + 4.0 <= _closest_element_dist(tok, rctx.cap_pool, exclude=el)
+                and _refine_comp_type_from_evidence(el, "polcap", source="value")
+            ):
                 rctx.cap_pool.append(el)
                 rctx.polcap_pool.append(el)
                 break
 
-    if ct == "res":
+    if el.comp_type == "res":
         hit_r = _nearest_reconcile_tok(el, rctx.res_ref_toks, max_d=rctx.local_r)
-        if (
-            hit_r is not None
-            and hit_r[1].comp_hint == "varres"
-            and hit_r[0] + 4.0 <= _closest_element_dist(hit_r[1], rctx.res_pool, exclude=el)
-        ):
-            _record_type_refined(el, ct)
-            el.comp_type = "varres"
-    elif ct == "cap":
+        if hit_r is not None and hit_r[0] + 4.0 <= _closest_element_dist(hit_r[1], rctx.res_pool, exclude=el):
+            _refine_comp_type_from_evidence(el, hit_r[1].comp_hint, source="refdes")
+    elif el.comp_type == "cap":
         hit_c = _nearest_reconcile_tok(el, rctx.cap_ref_toks, max_d=rctx.local_r)
-        if (
-            hit_c is not None
-            and hit_c[1].comp_hint == "varcap"
-            and hit_c[0] + 4.0 <= _closest_element_dist(hit_c[1], rctx.cap_pool, exclude=el)
-        ):
-            _record_type_refined(el, ct)
-            el.comp_type = "varcap"
+        if hit_c is not None and hit_c[0] + 4.0 <= _closest_element_dist(hit_c[1], rctx.cap_pool, exclude=el):
+            _refine_comp_type_from_evidence(el, hit_c[1].comp_hint, source="refdes")
 
 
 def _reconcile_diode_subtype(el: Element, rctx: _ReconcilePools) -> None:
     """Reconcile `diode <-> zener` via mutual-nearest part number, ZD* RefDes, or zener keyword."""
-    ct = el.comp_type
-    if ct not in _DIODE_TYPES:
+    if el.comp_type not in _DIODE_TYPES:
         return
-    best_hint: Optional[str] = None
-    hit_dpn = _nearest_reconcile_tok(el, rctx.diode_pn_toks, max_d=rctx.pn_r)
-    if hit_dpn is not None and hit_dpn[0] + 4.0 <= _closest_element_dist(hit_dpn[1], rctx.diode_pool, exclude=el):
-        best_hint = hit_dpn[1].comp_hint
-    if best_hint is None and ct == "diode":
-        hit_dref = _nearest_reconcile_tok(el, rctx.diode_ref_toks, max_d=rctx.local_r)
-        if (
-            hit_dref is not None
-            and hit_dref[1].comp_hint == "zener"
-            and hit_dref[0] + 4.0 <= _closest_element_dist(hit_dref[1], rctx.diode_pool, exclude=el)
-        ):
-            best_hint = "zener"
-    if best_hint is None and ct == "diode":
-        hit_zkw = _nearest_reconcile_tok(el, rctx.zener_kw_toks, max_d=55.0)
-        if hit_zkw is not None and hit_zkw[0] + 4.0 <= _closest_element_dist(hit_zkw[1], rctx.diode_pool, exclude=el):
-            best_hint = "zener"
-    if best_hint and best_hint != ct:
-        _record_type_refined(el, ct)
-        sync_diode_zener_rotation(el, best_hint)
+    for pool, max_d, source in (
+        (rctx.diode_pn_toks, rctx.pn_r, "part_number"),
+        (rctx.diode_ref_toks, rctx.local_r, "refdes"),
+        (rctx.zener_kw_toks, 55.0, "value"),
+    ):
+        hit = _nearest_reconcile_tok(el, pool, max_d=max_d)
+        if hit is None or hit[0] + 4.0 > _closest_element_dist(hit[1], rctx.diode_pool, exclude=el):
+            continue
+        if _refine_comp_type_from_evidence(el, hit[1].comp_hint, source=source):
+            return
+        if source == "part_number" and hit[1].comp_hint == el.comp_type:
+            return
 
 
 def _reconcile_cross_family_passive(el: Element, rctx: _ReconcilePools) -> None:
@@ -845,47 +938,34 @@ def _reconcile_cross_family_passive(el: Element, rctx: _ReconcilePools) -> None:
         and hit_rv is not None
         and _closest_element_dist(hit_rr[1], rctx.res_pool, exclude=el) > 55.0
         and _closest_element_dist(hit_rv[1], rctx.res_pool, exclude=el) > 55.0
+        and _refine_comp_type_from_evidence(el, hit_rr[1].comp_hint or "res", source="cross_family")
     ):
-        target_t = hit_rr[1].comp_hint or "res"
-        _record_type_refined(el, ct)
-        el.comp_type = target_t
         rctx.res_pool.append(el)
     elif ct == "cap":
         hit_lv = _nearest_reconcile_tok(el, rctx.ind_val_toks, max_d=32.0)
-        if hit_lv is not None and _closest_element_dist(hit_lv[1], rctx.ind_pool, exclude=el) > 55.0:
-            _record_type_refined(el, ct)
-            el.comp_type = "ind"
+        if (
+            hit_lv is not None
+            and _closest_element_dist(hit_lv[1], rctx.ind_pool, exclude=el) > 55.0
+            and _refine_comp_type_from_evidence(el, "ind", source="cross_family")
+        ):
             rctx.ind_pool.append(el)
 
 
 def _reconcile_transistor_subtype(el: Element, rctx: _ReconcilePools) -> None:
     """Reconcile transistor subtype / BJT polarity on mutual-nearest part number or FET RefDes."""
-    ct = el.comp_type
-    if ct not in TRANSISTOR_TYPES:
+    if el.comp_type not in TRANSISTOR_TYPES:
         return
-    best_tx_hint: Optional[str] = None
     hit_tpn = _nearest_reconcile_tok(el, rctx.tx_pn_toks, max_d=rctx.pn_r)
     if hit_tpn is not None and hit_tpn[0] + 4.0 <= _closest_element_dist(hit_tpn[1], rctx.tx_pool, exclude=el):
-        best_tx_hint = hit_tpn[1].comp_hint
-    if best_tx_hint is None and ct in ("npn", "pnp"):
-        hit_tref = _nearest_reconcile_tok(el, rctx.tx_ref_toks, max_d=rctx.local_r)
-        if (
-            hit_tref is not None
-            and hit_tref[1].comp_hint in ("njf", "nmos")
-            and hit_tref[0] + 4.0 <= _closest_element_dist(hit_tref[1], rctx.tx_pool, exclude=el)
-        ):
-            best_tx_hint = hit_tref[1].comp_hint
-    if best_tx_hint and best_tx_hint != ct:
-        allowed = (
-            part_number_overrides_polarity(el.polarity, ct, best_tx_hint)
-            if {ct, best_tx_hint} == {"npn", "pnp"}
-            else True
+        _refine_comp_type_from_evidence(
+            el, hit_tpn[1].comp_hint, source="part_number", preserve_transistor_roles=True
         )
-        if allowed:
-            old_rot = el.rotation
-            _record_type_refined(el, ct)
-            el.comp_type = best_tx_hint
-            el.rotation = rotation_preserving_roles(ct, old_rot, best_tx_hint)
+        return
+    hit_tref = _nearest_reconcile_tok(el, rctx.tx_ref_toks, max_d=rctx.local_r)
+    if hit_tref is not None and hit_tref[0] + 4.0 <= _closest_element_dist(hit_tref[1], rctx.tx_pool, exclude=el):
+        _refine_comp_type_from_evidence(
+            el, hit_tref[1].comp_hint, source="refdes", preserve_transistor_roles=True
+        )
 
 
 def _run_ocr_type_reconcile(
@@ -914,7 +994,7 @@ def _run_ocr_type_reconcile(
     pn_r = min(float(search_radius) * 1.10, max(75.0, 2.15 * med_span))
 
     before_types = [el.comp_type for el in circuit_els]
-    _ocr_large_sheet.reconcile_polcap_diode_spatial(circuit_els, tokens)
+    reconcile_polcap_diode_spatial(circuit_els, tokens)
     rctx = _build_reconcile_pools(circuit_els, tokens, local_r=local_r, pn_r=pn_r)
 
     for el in circuit_els:
@@ -978,6 +1058,7 @@ __all__ = [
     "extract_components_layer",
     "ocr_oversized_ic_tokens",
     "ocr_type_reconcile",
+    "reconcile_polcap_diode_spatial",
     "reconcile_pre_wire_ocr_types",
     "rescue_component_anchored_tokens",
 ]

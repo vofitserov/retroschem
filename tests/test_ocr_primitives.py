@@ -102,12 +102,10 @@ def test_all_ocr_modules_single_source_part_registry_tables():
     ],
 )
 def test_electronics_domain_bonus_full_and_compact(token: str, exp_full: float, exp_compact: float):
-    assert ocr_prim.electronics_domain_bonus(token) == pytest.approx(exp_full)
-    assert ocr_prim.electronics_domain_bonus(token, compact=True) == pytest.approx(exp_compact)
-    # All legacy wrappers delegate identically
-    assert ocr_classify._quick_domain_bonus(token) == pytest.approx(exp_full)
-    assert vertical_ocr._electronics_domain_bonus(token, ocr_classify.classify_text_token) == pytest.approx(exp_full)
+    assert ocr_classify.electronics_domain_bonus(token) == pytest.approx(exp_full)
+    assert ocr_classify.electronics_domain_bonus(token, compact=True) == pytest.approx(exp_compact)
     assert electronics_ocr._electronics_token_grammar_bonus(token) == pytest.approx(exp_compact)
+    assert "electronics_domain_bonus" not in ocr_prim.__all__
 
 
 # ---------------------------------------------------------------------------
@@ -162,7 +160,7 @@ def test_recognize_dual_orientation_batch_single_pass_and_scoring():
     res = ocr_prim.recognize_dual_orientation_batch(
         [c_a, c_b],
         _fake_rec,
-        bonus_fn=lambda t: ocr_prim.electronics_domain_bonus(t, compact=True),
+        bonus_fn=lambda t: ocr_classify.electronics_domain_bonus(t, compact=True),
         prefer_0deg_prior=0.03,
         strip_borders=True,
     )
@@ -175,7 +173,7 @@ def test_recognize_dual_orientation_batch_single_pass_and_scoring():
     res_prot = ocr_prim.recognize_dual_orientation_batch(
         [c_a],
         lambda imgs: [("R10", 0.85), ("2SC1815", 0.90)],
-        bonus_fn=ocr_prim.electronics_domain_bonus,
+        bonus_fn=ocr_classify.electronics_domain_bonus,
         prefer_0deg_prior=0.06,
         protect_strong_0deg=True,
         return_bonuses=True,
@@ -218,7 +216,7 @@ def test_strip_colored_highlights_for_ocr_bgr_and_gray_multi_hue(ribbon_bgr):
 # 6. Wire-Erased CC Text Extraction & Crop Border Stripping
 # ---------------------------------------------------------------------------
 
-def test_erase_long_wires_and_wire_erased_roi_mask():
+def test_erase_long_wires_preserves_glyphs():
     canvas = np.full((80, 120), 255, dtype=np.uint8)
     # Long horizontal wire at y=10 and long vertical wire at x=105
     cv2.line(canvas, (0, 10), (119, 10), 10, 2)
@@ -234,10 +232,6 @@ def test_erase_long_wires_and_wire_erased_roi_mask():
     # Wire rows/cols removed while glyph ink in the center survives
     assert int(np.count_nonzero(erased[10, :20])) == 0
     assert int(np.count_nonzero(erased[32:62, 24:80])) > 60
-
-    roi_mask = ocr_prim.extract_wire_erased_roi_mask(canvas, char_h=20.0)
-    assert int(np.count_nonzero(roi_mask[10, :20])) == 0
-    assert int(np.count_nonzero(roi_mask[32:62, 24:80])) > 60
 
 
 def test_extract_cc_text_boxes_horizontal_and_vertical():
@@ -261,7 +255,8 @@ def test_border_stripping_reexports_and_helpers():
     # Re-exports remain identical function objects
     assert subscript_refdes.strip_crop_borders_smooth is ocr_prim.strip_crop_borders_smooth
     assert vertical_ocr.clean_vertical_text_crop is ocr_prim.clean_vertical_text_crop
-    assert schematic_ocr_engine._extract_wire_erased_roi_mask is ocr_prim.extract_wire_erased_roi_mask
+    assert not hasattr(ocr_prim, "extract_wire_erased_roi_mask")
+    assert not hasattr(schematic_ocr_engine, "_extract_wire_erased_roi_mask")
 
     assert ocr_prim.direction_to_angle("H") == 0.0
     assert ocr_prim.direction_to_angle("V") == 90.0

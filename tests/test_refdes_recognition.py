@@ -16,15 +16,15 @@ import cv2
 import numpy as np
 import pytest
 
-from backend.models import CVOptions
+from backend.models import CVOptions, ComponentModel
 from backend.recognition.pipeline import recognize
+from backend.recognition.stages.s7_values import _finalize_labeled_components
 from backend.ocr.associate import _compatibility_weight, annotate_elements_with_ocr
 from backend.ocr.classify import classify_text_token
 from backend.recognition.core import Element
 from backend.recognition.core.vector_graph import AnnotatedTextToken
 from backend.ocr.subscript_refdes import (
     _extract_nonblank_runs,
-    assign_collision_free_refdes,
     decode_full_refdes_ctc,
     segment_prefix_and_subscript,
     strip_crop_borders_smooth,
@@ -108,39 +108,25 @@ def test_japanese_q_refdes_compatible_with_ic_and_opamp_without_flipping_type():
     assert by_id["op1"].comp_type == "opamp"
 
 
-def test_assign_collision_free_refdes_prevents_stealing_and_tags_source():
-    def _el(eid: str, ref: str | None) -> Element:
-        return Element(
-            id=eid, comp_type="res", bbox=(0, 0, 20, 40), cx=10.0, cy=20.0, rotation="R0", confidence=0.9, refdes=ref
+def test_finalize_labeled_components_preserves_ocr_refdes_without_auto_numbers():
+    def _pair(cid: str, ref: str | None) -> tuple[ComponentModel, Element]:
+        comp = ComponentModel(id=cid, refdes="", type="res", value="", x=0, y=0, rotation="R0")
+        el = Element(
+            id=cid, comp_type="res", bbox=(0, 0, 20, 40), cx=10.0, cy=20.0, rotation="R0", confidence=0.9, refdes=ref
         )
+        return comp, el
 
-    # 1. Unlabeled resistor appearing BEFORE real OCR R57 stays "" (no auto-number!) & never steals R57!
-    items = [
-        (_el("r_unlabeled_top", None), "R"),
-        (_el("r_ocr_1", "R1"), "R"),
-        (_el("r_ocr_57", "R57"), "R"),
-        (_el("r_ocr_1_board2", "R1"), "R"),  # multi-board duplicate printed R1 preserved verbatim
+    # Unlabeled resistor before OCR R57 stays "" (no auto-number), duplicates preserved verbatim
+    pairs = [_pair("r0", None), _pair("r1", "R1"), _pair("r57", "R57"), _pair("r1b", "R1")]
+    comps = [c for c, _ in pairs]
+    _, stats = _finalize_labeled_components(comps, pairs, [], [], None, lambda x, y: (int(x), int(y)), emit_notes=False)
+    assert [(c.refdes, c.annotations["refdes_source"]) for c in comps] == [
+        ("", "none"),
+        ("R1", "ocr"),
+        ("R57", "ocr"),
+        ("R1", "ocr"),
     ]
-    assigned = assign_collision_free_refdes(items)
-    assert assigned[0] == ("", "none", None)
-    assert assigned[1] == ("R1", "ocr", None)
-    assert assigned[2] == ("R57", "ocr", None)
-    assert assigned[3] == ("R1", "ocr", None)
-
-    # 2. Synthetic schematic with 0 OCR RefDes emits "" with refdes_source=="none" (zero invented auto-numbers)
-    synth = [(_el("r1", None), "R"), (_el("r2", None), "R"), (_el("c1", None), "C")]
-    synth_out = assign_collision_free_refdes(synth)
-    assert [r for r, _, _ in synth_out] == ["", "", ""]
-    assert all(src == "none" for _, src, _ in synth_out)
-
-    # 3. Single extreme OCR outlier (e.g. C991 among C10..C100) still leaves unlabeled component empty ""
-    outlier_items = [(_el(f"c{i}", f"C{10 * i}"), "C") for i in range(1, 11)] + [
-        (_el("c_outlier", "C991"), "C"),
-        (_el("c_auto", None), "C"),
-    ]
-    out_res = assign_collision_free_refdes(outlier_items)
-    assert out_res[-2] == ("C991", "ocr", None)
-    assert out_res[-1] == ("", "none", None)
+    assert stats["labeled_refdes"] == 3 and stats["unlabeled_refdes"] == 1
 
 
 def test_ctc_nonblank_runs_do_not_double_oscillating_alias_frames():
@@ -173,12 +159,9 @@ def test_strip_borders_and_segment_lowered_subscript_synthetic():
     cleaned = strip_crop_borders_smooth(canvas)
     # Top wire row must be stripped cleanly
     assert float(np.mean(cleaned[0, :])) > 230.0
-    seg = segment_prefix_and_subscript(canvas)
-    assert seg is not None
-    orig_bgr, comb_bgr, pref_bgr, sub_bgr, sub_aspect = seg
-    assert orig_bgr.shape[0] == 48 and comb_bgr.shape[0] == 48
-    assert pref_bgr.shape[0] == 48 and sub_bgr.shape[0] == 48
-    assert sub_aspect > 0.6
+    orig_gray = segment_prefix_and_subscript(canvas)
+    assert orig_gray is not None
+    assert orig_gray.ndim == 2 and orig_gray.shape[0] == 48
 
 
 def test_pioneer_tiles_recover_r57_and_subscript_refdes():

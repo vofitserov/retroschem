@@ -18,18 +18,15 @@
     "cc_min_wire_len": 38,
     "det_text_score": 0.24,
     "enable_cc_residual_pass": true,
-    "enable_merged_box_split": true,
     "erase_cc_residual_in_no_text_bin": false,
     "erase_prose_in_no_text_bin": true,
     "erase_single_char_in_no_text_bin": false,
-    "native_eocr_erase_min_score": 0.5,
     "native_eocr_min_score": 0.35,
     "single_char_eocr_min_score": 0.76,
     "single_char_min_score": 0.44,
     "yolo_text_conf_thresh": 0.26,
     "yolo_text_include_prose": true,
-    "yolo_text_iou_thresh": 0.45,
-    "yolo_text_snap_boxes": true
+    "yolo_text_iou_thresh": 0.45
   },
   "metadata": {
     "engine": "100% RapidOCR-free native ONNX (YOLOv11n-Text + electronics_ocr)",

@@ -26,7 +26,7 @@ import numpy as np
 from backend.recognition.core.types import Element
 from backend.recognition.core.vector_graph import AnnotatedTextToken
 from . import electronics_ocr as _electronics_ocr
-from .classify import classify_text_token
+from .classify import classify_text_token, electronics_domain_bonus
 from .primitives import (
     _E24_DECIMAL_PAIRS,
     _RE_ELEC_TWO_DIGIT,
@@ -36,7 +36,6 @@ from .primitives import (
     _has_pixel_decimal_between_pair,
     clean_vertical_text_crop,
     direction_to_angle,
-    electronics_domain_bonus,
     erase_long_wires,
     extract_cc_text_boxes,
     is_vertical_element,
@@ -55,14 +54,6 @@ _TWO_TERMINAL_TYPES: Set[str] = {"res", "cap", "polcap", "ind", "diode", "zener"
 # 1. Clean Image Preparation (Red-Highlight, Long-Wire & Symbol Body Erasure)
 # ---------------------------------------------------------------------------
 
-def strip_red_highlights_for_ocr(
-    ocr_rgb: np.ndarray,
-    bgr: Optional[np.ndarray] = None,
-) -> np.ndarray:
-    """Remove colored highlight ribbons while preserving crisp black circuit text & glyphs."""
-    return strip_colored_highlights_for_ocr(ocr_rgb, bgr)
-
-
 def clean_image_for_vertical_ocr(
     ocr_rgb: np.ndarray,
     binary: Optional[np.ndarray] = None,
@@ -79,7 +70,7 @@ def clean_image_for_vertical_ocr(
       3. Optionally masks detected component body interiors (inset 2px) so resistor
          zig-zag teeth never intrude into adjacent vertical labels.
     """
-    out = strip_red_highlights_for_ocr(ocr_rgb, bgr)
+    out = strip_colored_highlights_for_ocr(ocr_rgb, bgr)
     if out is ocr_rgb:
         out = ocr_rgb.copy()
     h, w = out.shape[:2]
@@ -113,130 +104,14 @@ def clean_image_for_vertical_ocr(
 
 
 # ---------------------------------------------------------------------------
-# 2. Subscript Baseline Alignment (`R₁`, `R₂`, `C₄`, `D₁` -> `R1`, `R2`, `C4`, `D1`)
+# 2. Domain-Scored Dual-Orientation Vertical Recognition (0° vs 180°)
 # ---------------------------------------------------------------------------
-
-def align_lowered_subscript_crop(tight_bgr: np.ndarray) -> Optional[np.ndarray]:
-    """
-    If a compact upright crop contains a tall leading RefDes letter (`R`, `C`, `L`,
-    `D`, `Q`) followed by 1–2 noticeably smaller lowered subscript digits (`R₁`,
-    `R₂`, `C₄`, `D₁`), lift and gently scale the subscript digits onto the letter's
-    baseline so CRNN reads `R2` instead of `R.` or `R`.
-
-    Returns a padded BGR crop if a lowered subscript pattern was detected, else None.
-    """
-    if tight_bgr is None or tight_bgr.size == 0:
-        return None
-    h, w = tight_bgr.shape[:2]
-    if h < 12 or w < 12 or w > 4.2 * h:
-        return None
-
-    gray = cv2.cvtColor(tight_bgr, cv2.COLOR_BGR2GRAY) if tight_bgr.ndim == 3 else tight_bgr
-    bw = (gray < 170).astype(np.uint8)
-    n_l, lbl, st, _ = cv2.connectedComponentsWithStats(bw, connectivity=8)
-
-    ccs: List[Tuple[int, int, int, int, int, int]] = []
-    for cid in range(1, n_l):
-        x = int(st[cid, cv2.CC_STAT_LEFT])
-        y = int(st[cid, cv2.CC_STAT_TOP])
-        wc = int(st[cid, cv2.CC_STAT_WIDTH])
-        hc = int(st[cid, cv2.CC_STAT_HEIGHT])
-        area = int(st[cid, cv2.CC_STAT_AREA])
-        if area < 12 or hc < 6:
-            continue
-        ccs.append((x, y, wc, hc, area, cid))
-
-    if not (2 <= len(ccs) <= 4):
-        return None
-    ccs.sort(key=lambda item: item[0])
-
-    # Leading capital letter must be noticeably taller than the following subscript(s)
-    # relative to the ink bounding height (invariant to outer white canvas padding!),
-    # and the subscript(s) must sit lower (shifted downward toward the bottom baseline).
-    ink_y0 = min(c[1] for c in ccs)
-    ink_y1 = max(c[1] + c[3] for c in ccs)
-    ink_h = max(1, ink_y1 - ink_y0)
-    lx, ly, lw, lh, _, lcid = ccs[0]
-    if lh < 0.50 * ink_h:
-        return None
-    l_ymid = ly + 0.5 * lh
-
-    sub_ccs = ccs[1:]
-    # Require every trailing glyph to look like a lowered subscript digit
-    has_lowered_sub = False
-    for sx, sy, sw, sh, _, _ in sub_ccs:
-        s_ymid = sy + 0.5 * sh
-        if sh <= 0.78 * lh and s_ymid >= l_ymid + 0.14 * lh:
-            has_lowered_sub = True
-        else:
-            # Stop if this is already a full-height value token after the subscript
-            break
-    if not has_lowered_sub:
-        return None
-
-    # Render normalized canvas with tall letter + lifted, lightly scaled subscript(s)
-    target_h = max(38, lh + 10)
-    scale_base = float(target_h - 10) / float(max(1, lh))
-    canvas_w = int(round(w * scale_base)) + 36
-    canvas = np.full((target_h + 12, max(48, canvas_w), 3), 255, dtype=np.uint8)
-
-    cursor_x = 12
-    base_y = 8
-    for idx_c, (cx0, cy0, cw_c, ch_c, _, cid) in enumerate(ccs):
-        glyph_patch = tight_bgr[cy0 : cy0 + ch_c, cx0 : cx0 + cw_c].copy()
-        glyph_mask = (lbl[cy0 : cy0 + ch_c, cx0 : cx0 + cw_c] != cid)
-        glyph_patch[glyph_mask] = (255, 255, 255)
-
-        if idx_c == 0:
-            nh = max(8, int(round(ch_c * scale_base)))
-            nw = max(4, int(round(cw_c * scale_base)))
-            y_dst = base_y
-        else:
-            is_sub = ch_c <= 0.78 * lh and (cy0 + 0.5 * ch_c) >= l_ymid + 0.14 * lh
-            if is_sub:
-                nh = max(8, int(round((target_h - 10) * 0.86)))
-                nw = max(4, int(round(cw_c * (nh / float(max(1, ch_c))))))
-                y_dst = base_y + (target_h - 10 - nh)
-            else:
-                nh = max(8, int(round(ch_c * scale_base)))
-                nw = max(4, int(round(cw_c * scale_base)))
-                y_dst = base_y + max(0, (target_h - 10) - nh)
-
-        resized = cv2.resize(glyph_patch, (nw, nh), interpolation=cv2.INTER_CUBIC)
-        if cursor_x + nw + 12 > canvas.shape[1]:
-            extra = (cursor_x + nw + 16) - canvas.shape[1]
-            canvas = cv2.copyMakeBorder(canvas, 0, 0, 0, extra, cv2.BORDER_CONSTANT, value=(255, 255, 255))
-        y_end = min(canvas.shape[0], y_dst + nh)
-        canvas[y_dst:y_end, cursor_x : cursor_x + nw] = resized[: y_end - y_dst, :]
-        cursor_x += nw + max(3, int(round(0.14 * (target_h - 10))))
-
-    return canvas[:, : min(canvas.shape[1], cursor_x + 12)]
-
-
-# ---------------------------------------------------------------------------
-# 4. Pixel-Level Decimal-Dot Recovery (defined in backend.ocr.primitives and re-exported)
-# ---------------------------------------------------------------------------
-
-
-# ---------------------------------------------------------------------------
-# 5. Domain-Scored Dual-Orientation Vertical Recognition (0° vs 180°)
-# ---------------------------------------------------------------------------
-
-def _electronics_domain_bonus(
-    txt: str,
-    classify_fn: Callable[[str], Dict[str, Any]],
-) -> float:
-    """Delegate domain-grammar scoring to ``backend.ocr.primitives.electronics_domain_bonus``."""
-    return electronics_domain_bonus(txt, classify_fn=classify_fn)
-
 
 def recognize_vertical_crops_dual_orientation(
-    eng: Any,
     raw_crops_bgr: Sequence[np.ndarray],
     classify_fn: Callable[[str], Dict[str, Any]],
     *,
     prefer_0deg_prior: float = 0.06,
-    enable_subscript_retry: bool = False,
     return_orientations: bool = False,
 ) -> List[Any]:
     """
@@ -247,7 +122,6 @@ def recognize_vertical_crops_dual_orientation(
          orientations via `recognize_dual_orientation_batch`.
       3. Apply pixel-verified decimal-dot recovery (`47M` -> `4.7M`, `8 2K` -> `8.2K`).
     """
-    del eng, enable_subscript_retry
     n = len(raw_crops_bgr)
     if n == 0:
         return []
@@ -492,7 +366,6 @@ def extract_component_anchored_vertical_tokens(
     existing_tokens: Sequence[AnnotatedTextToken],
     *,
     bgr: Optional[np.ndarray] = None,
-    eng: Optional[Any] = None,
     classify_fn: Optional[Callable[[str], Dict[str, Any]]] = None,
     extract_box_fn: Optional[Callable[[str, int, int, int, int, float], List[AnnotatedTextToken]]] = None,
 ) -> List[AnnotatedTextToken]:
@@ -535,11 +408,9 @@ def extract_component_anchored_vertical_tokens(
         return []
 
     rec_results = recognize_vertical_crops_dual_orientation(
-        eng,
         cand_crops_90,
         classify_fn,
         prefer_0deg_prior=0.06,
-        enable_subscript_retry=False,
         return_orientations=True,
     )
     return _filter_rescued_vertical_tokens(cand_boxes_global, rec_results, extract_box_fn)

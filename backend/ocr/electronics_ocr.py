@@ -35,9 +35,10 @@ try:
 except ImportError:  # pragma: no cover - runtime .venv always includes onnxruntime
     ort = None  # type: ignore[assignment]
 
+from .classify import electronics_domain_bonus
+from .common import PART_FAMILY_PREFIX_PATTERN
 from .primitives import (
     RE_VALID_REFDES as _RE_VALID_REFDES,
-    electronics_domain_bonus,
     recognize_dual_orientation_batch,
     strip_crop_borders_smooth,
     to_gray_uint8,
@@ -56,8 +57,7 @@ DEFAULT_WIDTH_STRIDE: int = 4
 _RE_DEFINITE_VALUE_OR_PART = re.compile(
     r"^(?:"
     r"[+-]?\d+(?:\.\d+)?(?:/\d+(?:\.\d+)?|[KMPUNVΩ]|PF|UF|NF|MF|μF|KHZ|MHZ|W)?|"
-    r"2S[ABCDKJ]\d+|3SK\d+|1[SN]\d{3,4}|HA\d{4,5}|TA\d{4}|LA\d{4}|UPC\d{4}|"
-    r"LM\d{3,4}|NE\d{3,4}|RC\d{4}|TL\d{3}|BC\d{3}|BD\d{3}|2N\d{3,4}|WZ-?\d+|02Z\d+"
+    rf"{PART_FAMILY_PREFIX_PATTERN}"
     r")$",
     re.IGNORECASE,
 )
@@ -395,7 +395,7 @@ def recognize_electronics_crops(
 
 
 def _electronics_token_grammar_bonus(text: str) -> float:
-    """Compact domain grammar prior delegating to ``backend.ocr.primitives.electronics_domain_bonus``."""
+    """Compact domain grammar prior delegating to ``backend.ocr.classify.electronics_domain_bonus``."""
     return electronics_domain_bonus(text, compact=True)
 
 

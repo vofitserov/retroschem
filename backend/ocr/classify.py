@@ -1138,6 +1138,3 @@ def electronics_domain_bonus(
             elif cu in _VALID_SINGLE_SCHEMATIC_LETTERS:
                 best = max(best, 0.10)
     return best
-
-
-_quick_domain_bonus = electronics_domain_bonus

@@ -15,6 +15,8 @@ from ..common.part_registry import (
     E24_BARE_RES_VALS as _E24_BARE_RES_VALS,
     E24_RES_INT_VALS as _E24_RES_INT_VALS,
     E24_TWO_DIGIT as _E24_BASE_MANTISSAS,
+    KNOWN_PART_HINTS as _KNOWN_PART_HINTS,
+    PART_FAMILY_RULES as _PART_FAMILY_RULES,
     REFDES_PREFIX_TO_TYPE as _REFDES_PREFIX_TO_HINT,
 )
 from backend.recognition.core.types import Element
@@ -58,6 +60,41 @@ RE_CLEAN_REFDES: re.Pattern[str] = re.compile(
 _RE_SPACE_DECIMAL_SI: re.Pattern[str] = re.compile(r"^([1-9])\s+([0-9])([KkMmUuPpNn])$")
 
 
+def _build_part_family_prefix_pattern() -> str:
+    """Derive a non-RefDes part-family stem alternation from ``backend.common.part_registry``."""
+    pref_min_digs: Dict[str, int] = {}
+    for key in _KNOWN_PART_HINTS:
+        m = re.match(r"^([0-9]*[A-Z]{1,4})-?(\d+)", key)
+        if not m:
+            continue
+        pref, digs = m.group(1), m.group(2)
+        if len(pref) == 1 or pref in _REFDES_PREFIX_TO_HINT:
+            continue
+        min_d = max(2, len(digs)) if (len(pref) == 2 and pref.isalpha()) else len(digs)
+        pref_min_digs[pref] = min(pref_min_digs.get(pref, 99), min_d)
+    for pat, _ in _PART_FAMILY_RULES:
+        m_rule = re.match(r"^\^([0-9]*[A-Z]{2,4})-?\\d\{(\d+)", pat.pattern)
+        if m_rule:
+            pref, dmin = m_rule.group(1), int(m_rule.group(2))
+            if pref not in _REFDES_PREFIX_TO_HINT:
+                pref_min_digs[pref] = min(pref_min_digs.get(pref, 99), dmin)
+        m_jis = re.match(r"^\^2\[S5\](?:\[([A-Z]+)\]|([A-Z]))\\d\{(\d+)", pat.pattern)
+        if m_jis:
+            chars = m_jis.group(1) or m_jis.group(2)
+            dmin = int(m_jis.group(3))
+            for ch in chars:
+                pref_min_digs[f"2S{ch}"] = min(pref_min_digs.get(f"2S{ch}", 99), dmin)
+    alts = [
+        rf"{re.escape(pref)}-?\d{{{pref_min_digs[pref]},}}"
+        for pref in sorted(pref_min_digs, key=lambda p: (-len(p), p))
+    ]
+    alts.append(r"3SK\d{2,}")
+    return "|".join(alts)
+
+
+PART_FAMILY_PREFIX_PATTERN: str = _build_part_family_prefix_pattern()
+
+
 _RE_ANT_BARE = re.compile(r"^(?:(?:FM|AM|RF)\s*)?(ANT(?:ENNA)?\.?)$", re.IGNORECASE)
 
 
@@ -96,7 +133,7 @@ _ELECTROLYTIC_VOLT_GUARD_INTS: Set[int] = {16, 25, 35, 50, 63}
 # ---------------------------------------------------------------------------
 
 def _has_ascii_alnum(s: str) -> bool:
-    return any(("0" <= c <= "9") or ("A" <= c <= "Z") or ("a" <= c <= "z") for c in s)
+    return any(("0" <= c <= "9") or ("A" <= c <= "Z") or ("a" <= c <= "z") for c in (s or ""))
 
 
 def _strip_edge_noise(s: str) -> str:
@@ -200,15 +237,6 @@ _RE_SHORT_NUM_OR_VOLT = re.compile(
 )
 
 
-def _has_cjk_chars(s: str) -> bool:
-    return any(
-        0x4E00 <= ord(c) <= 0x9FFF
-        or 0x3400 <= ord(c) <= 0x4DBF
-        or 0x3000 <= ord(c) <= 0x30FF
-        for c in s
-    )
-
-
 # ---------------------------------------------------------------------------
 # Public API 2: Component-Type-Compatible Weighted Global Annotation
 # ---------------------------------------------------------------------------
@@ -279,24 +307,11 @@ _SUBOHM_RKM_VALS: FrozenSet[int] = _E24_BASE_MANTISSAS | {25, 50}
 _RE_RES_REFDES_NUM = re.compile(r"^(?:VR|RV|R)([1-9]\d{0,2})[A-Za-z]?$", re.IGNORECASE)
 
 
-_RE_ANY_REFDES_NUM = re.compile(
-    r"^(?:XTAL|ANT|VR|RV|VC|TC|TR|ZD|CR|IC|CF|R|C|L|T|D|Q|J|M|U|V|B|I|X|Y|Z)([1-9]\d{0,2})[A-Za-z]?$",
-    re.IGNORECASE,
-)
-
-
 def _extract_res_refdes_num(ref_str: Optional[str]) -> Optional[int]:
     if not ref_str:
         return None
     m = _RE_RES_REFDES_NUM.fullmatch(ref_str.strip())
     return int(m.group(1)) if m else None
-
-
-def _extract_any_refdes_num_str(ref_str: Optional[str]) -> Optional[str]:
-    if not ref_str:
-        return None
-    m = _RE_ANY_REFDES_NUM.fullmatch(ref_str.strip())
-    return m.group(1) if m else None
 
 
 def _extract_clipped_refdes_candidate_int(tok: AnnotatedTextToken) -> Optional[int]:
@@ -368,15 +383,6 @@ def _token_element_distance(
         geom_d *= 0.55
 
     return d_ce, geom_d, is_inside
-
-
-def _point_in_any_rect(
-    x: float, y: float, rects: Sequence[Tuple[int, int, int, int]]
-) -> bool:
-    for rx0, ry0, rx1, ry1 in rects:
-        if rx0 <= x <= rx1 and ry0 <= y <= ry1:
-            return True
-    return False
 
 
 def _median_element_span(elements: Sequence[Element]) -> float:
