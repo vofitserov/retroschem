@@ -430,7 +430,13 @@ def _run_sheet_labeling(
     with ctx.stage("s7_values"):
         if cfg.enable_ocr:
             sheet_tokens, notes = s7_values.associate_sheet_ocr(
-                sheet_out.components, sheet_out.wires, sheet_tokens, grid.sch_grid_scale, offset=grid.offset, ctx=ctx
+                sheet_out.components,
+                sheet_out.wires,
+                sheet_tokens,
+                grid.sch_grid_scale,
+                comp_elements=sheet_out.comp_elements,
+                offset=grid.offset,
+                ctx=ctx,
             )
     state.components, state.labels, state.notes = sheet_out.components, sheet_out.labels, notes
     return {"sheet_tokens": sheet_tokens, "t_post0": t_post0}
