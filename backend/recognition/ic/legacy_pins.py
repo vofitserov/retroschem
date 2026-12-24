@@ -113,6 +113,135 @@ def _mask_exterior_alpha_text_for_ic(
     return lead_bin
 
 
+def _cluster_rect_wire_peaks(
+    ratios: np.ndarray,
+    near_ok: np.ndarray,
+    min_ratio: float = 0.78,
+    min_gap: int = 8,
+) -> List[float]:
+    """Cluster 1-D perimeter wire continuity peaks, rejecting wide non-wire smudges."""
+    hit = np.where((ratios >= min_ratio) & near_ok)[0]
+    if hit.size == 0:
+        return []
+    groups: List[List[int]] = [[int(hit[0])]]
+    for idx in hit[1:]:
+        if int(idx) - groups[-1][-1] <= min_gap:
+            groups[-1].append(int(idx))
+        else:
+            groups.append([int(idx)])
+    out: List[float] = []
+    n_r = len(ratios)
+    for g in groups:
+        if (g[-1] - g[0] + 1) <= 14:
+            c_cand = 0.5 * (g[0] + g[-1])
+        else:
+            g_arr = np.array(g, dtype=np.int32)
+            peak = float(ratios[g_arr].max())
+            best_cols = g_arr[ratios[g_arr] >= max(min_ratio, peak - 0.05)]
+            if best_cols.size > 0 and (best_cols[-1] - best_cols[0] + 1) <= 14:
+                c_cand = 0.5 * (float(best_cols[0]) + float(best_cols[-1]))
+            else:
+                continue
+        if (g[-1] - g[0]) <= 2:
+            ci = max(0, min(n_r - 1, int(round(c_cand))))
+            lo_b = ci
+            while lo_b > 0 and ratios[lo_b - 1] >= 0.70:
+                lo_b -= 1
+            hi_b = ci
+            while hi_b + 1 < n_r and ratios[hi_b + 1] >= 0.70:
+                hi_b += 1
+            if (hi_b - lo_b + 1) >= 8:
+                continue
+        out.append(c_cand)
+    return out
+
+
+def _probe_rect_tb_leads(
+    ink: np.ndarray,
+    x0: int,
+    y0: int,
+    bw: int,
+    bh: int,
+    probe_start: int,
+    probe_end: int,
+) -> List[Dict[str, Any]]:
+    """Probe top and bottom walls of a rectangular IC frame for exiting wire leads."""
+    ih, iw = ink.shape[:2]
+    x1, y1 = x0 + bw, y0 + bh
+    inset_x = max(6, min(10, int(bw * 0.08)))
+    x_lo, x_hi = max(0, x0 + inset_x), min(iw, x1 - inset_x)
+    if x_hi <= x_lo + 4:
+        return []
+    leads: List[Dict[str, Any]] = []
+    for side, ya, yb, border_y in (
+        ("T", max(0, y0 - probe_end), max(0, y0 - probe_start), y0),
+        ("B", min(ih, y1 + probe_start), min(ih, y1 + probe_end), y1),
+    ):
+        if yb - ya < 6:
+            continue
+        strip = ink[ya:yb, x_lo:x_hi]
+        raw_ratio = strip.mean(axis=0)
+        s_left = np.pad(strip[:, 1:], ((0, 0), (0, 1)))
+        s_right = np.pad(strip[:, :-1], ((0, 0), (1, 0)))
+        col_ratio = 0.65 * raw_ratio + 0.35 * np.maximum(strip, np.maximum(s_left, s_right)).mean(axis=0)
+        near_a = max(0, border_y - 5) if side == "T" else min(ih, border_y + 2)
+        near_b = max(0, border_y - 1) if side == "T" else min(ih, border_y + 6)
+        near_ok = ink[near_a:near_b, x_lo:x_hi].mean(axis=0) >= 0.75 if near_b > near_a else np.ones(x_hi - x_lo, dtype=bool)
+        for cx_rel in _cluster_rect_wire_peaks(col_ratio, near_ok, min_ratio=0.78, min_gap=max(9, int(bw * 0.022))):
+            gx = x_lo + cx_rel
+            leads.append({
+                "side": side,
+                "x": round(float(gx), 1),
+                "y": round(float(border_y), 1),
+                "rel_pos": round(float((gx - x0) / max(1.0, float(bw))), 4),
+                "connected": True,
+            })
+    return leads
+
+
+def _probe_rect_lr_leads(
+    ink: np.ndarray,
+    x0: int,
+    y0: int,
+    bw: int,
+    bh: int,
+    probe_start: int,
+    probe_end: int,
+) -> List[Dict[str, Any]]:
+    """Probe left and right walls of a rectangular IC frame for exiting wire leads."""
+    ih, iw = ink.shape[:2]
+    x1, y1 = x0 + bw, y0 + bh
+    inset_y = max(6, min(10, int(bh * 0.08)))
+    y_lo, y_hi = max(0, y0 + inset_y), min(ih, y1 - inset_y)
+    if y_hi <= y_lo + 4:
+        return []
+    leads: List[Dict[str, Any]] = []
+    for side, xa, xb, border_x in (
+        ("L", max(0, x0 - probe_end), max(0, x0 - probe_start), x0),
+        ("R", min(iw, x1 + probe_start), min(iw, x1 + probe_end), x1),
+    ):
+        if xb - xa < 6:
+            continue
+        strip = ink[y_lo:y_hi, xa:xb]
+        raw_ratio = strip.mean(axis=1)
+        s_up = np.pad(strip[1:, :], ((0, 1), (0, 0)))
+        s_dn = np.pad(strip[:-1, :], ((1, 0), (0, 0)))
+        row_ratio = 0.65 * raw_ratio + 0.35 * np.maximum(strip, np.maximum(s_up, s_dn)).mean(axis=1)
+        near_a = max(0, border_x - 5) if side == "L" else min(iw, border_x + 2)
+        near_b = max(0, border_x - 1) if side == "L" else min(iw, border_x + 6)
+        near_ok = ink[y_lo:y_hi, near_a:near_b].mean(axis=1) >= 0.75 if near_b > near_a else np.ones(y_hi - y_lo, dtype=bool)
+        for cy_rel in _cluster_rect_wire_peaks(row_ratio, near_ok, min_ratio=0.78, min_gap=max(9, int(bh * 0.022))):
+            gy = y_lo + cy_rel
+            leads.append({
+                "side": side,
+                "x": round(float(border_x), 1),
+                "y": round(float(gy), 1),
+                "rel_pos": round(float((gy - y0) / max(1.0, float(bh))), 4),
+                "connected": True,
+            })
+    return leads
+
+
 def _detect_rect_perimeter_leads(
     binary: np.ndarray,
     frame: Tuple[int, int, int, int],
@@ -121,132 +250,11 @@ def _detect_rect_perimeter_leads(
     Detect continuous wire leads exiting the 4 sides (T, B, L, R) of a snapped
     DIP IC rectangle frame using strict raw perpendicular ink continuity.
     """
-    ih, iw = binary.shape[:2]
     x0, y0, bw, bh = frame
-    x1, y1 = x0 + bw, y0 + bh
     ink = (binary > 0).astype(np.uint8)
-
-    leads: List[Dict[str, Any]] = []
-    probe_start = 4
-    probe_end = 26
-
-    def _cluster_wire_peaks(
-        ratios: np.ndarray,
-        near_ok: np.ndarray,
-        min_ratio: float = 0.78,
-        min_gap: int = 8,
-    ) -> List[float]:
-        hit = np.where((ratios >= min_ratio) & near_ok)[0]
-        if hit.size == 0:
-            return []
-        groups: List[List[int]] = [[int(hit[0])]]
-        for idx in hit[1:]:
-            if int(idx) - groups[-1][-1] <= min_gap:
-                groups[-1].append(int(idx))
-            else:
-                groups.append([int(idx)])
-        out: List[float] = []
-        n_r = len(ratios)
-        for g in groups:
-            if (g[-1] - g[0] + 1) <= 14:
-                c_cand = 0.5 * (g[0] + g[-1])
-            else:
-                g_arr = np.array(g, dtype=np.int32)
-                peak = float(ratios[g_arr].max())
-                best_cols = g_arr[ratios[g_arr] >= max(min_ratio, peak - 0.05)]
-                if best_cols.size > 0 and (best_cols[-1] - best_cols[0] + 1) <= 14:
-                    c_cand = 0.5 * (float(best_cols[0]) + float(best_cols[-1]))
-                else:
-                    continue
-            if (g[-1] - g[0]) <= 2:
-                ci = max(0, min(n_r - 1, int(round(c_cand))))
-                lo_b = ci
-                while lo_b > 0 and ratios[lo_b - 1] >= 0.70:
-                    lo_b -= 1
-                hi_b = ci
-                while hi_b + 1 < n_r and ratios[hi_b + 1] >= 0.70:
-                    hi_b += 1
-                if (hi_b - lo_b + 1) >= 8:
-                    continue
-            out.append(c_cand)
-        return out
-
-    inset_x = max(6, min(10, int(bw * 0.08)))
-    x_lo = max(0, x0 + inset_x)
-    x_hi = min(iw, x1 - inset_x)
-    if x_hi > x_lo + 4:
-        for side, ya, yb, border_y in [
-            ("T", max(0, y0 - probe_end), max(0, y0 - probe_start), y0),
-            ("B", min(ih, y1 + probe_start), min(ih, y1 + probe_end), y1),
-        ]:
-            if yb - ya < 6:
-                continue
-            strip = ink[ya:yb, x_lo:x_hi]
-            raw_ratio = strip.mean(axis=0)
-            s_left = np.pad(strip[:, 1:], ((0, 0), (0, 1)))
-            s_right = np.pad(strip[:, :-1], ((0, 0), (1, 0)))
-            s_1px = np.maximum(strip, np.maximum(s_left, s_right))
-            col_ratio = 0.65 * raw_ratio + 0.35 * s_1px.mean(axis=0)
-
-            near_a = max(0, border_y - 5) if side == "T" else min(ih, border_y + 2)
-            near_b = max(0, border_y - 1) if side == "T" else min(ih, border_y + 6)
-            if near_b > near_a:
-                near_ok = ink[near_a:near_b, x_lo:x_hi].mean(axis=0) >= 0.75
-            else:
-                near_ok = np.ones(x_hi - x_lo, dtype=bool)
-            for cx_rel in _cluster_wire_peaks(
-                col_ratio,
-                near_ok,
-                min_ratio=0.78,
-                min_gap=max(9, int(bw * 0.022)),
-            ):
-                gx = x_lo + cx_rel
-                leads.append({
-                    "side": side,
-                    "x": round(float(gx), 1),
-                    "y": round(float(border_y), 1),
-                    "rel_pos": round(float((gx - x0) / max(1.0, float(bw))), 4),
-                    "connected": True,
-                })
-
-    inset_y = max(6, min(10, int(bh * 0.08)))
-    y_lo = max(0, y0 + inset_y)
-    y_hi = min(ih, y1 - inset_y)
-    if y_hi > y_lo + 4:
-        for side, xa, xb, border_x in [
-            ("L", max(0, x0 - probe_end), max(0, x0 - probe_start), x0),
-            ("R", min(iw, x1 + probe_start), min(iw, x1 + probe_end), x1),
-        ]:
-            if xb - xa < 6:
-                continue
-            strip = ink[y_lo:y_hi, xa:xb]
-            raw_ratio = strip.mean(axis=1)
-            s_up = np.pad(strip[1:, :], ((0, 1), (0, 0)))
-            s_dn = np.pad(strip[:-1, :], ((1, 0), (0, 0)))
-            s_1px = np.maximum(strip, np.maximum(s_up, s_dn))
-            row_ratio = 0.65 * raw_ratio + 0.35 * s_1px.mean(axis=1)
-
-            near_a = max(0, border_x - 5) if side == "L" else min(iw, border_x + 2)
-            near_b = max(0, border_x - 1) if side == "L" else min(iw, border_x + 6)
-            if near_b > near_a:
-                near_ok = ink[y_lo:y_hi, near_a:near_b].mean(axis=1) >= 0.75
-            else:
-                near_ok = np.ones(y_hi - y_lo, dtype=bool)
-            for cy_rel in _cluster_wire_peaks(
-                row_ratio,
-                near_ok,
-                min_ratio=0.78,
-                min_gap=max(9, int(bh * 0.022)),
-            ):
-                gy = y_lo + cy_rel
-                leads.append({
-                    "side": side,
-                    "x": round(float(border_x), 1),
-                    "y": round(float(gy), 1),
-                    "rel_pos": round(float((gy - y0) / max(1.0, float(bh))), 4),
-                    "connected": True,
-                })
-
+    probe_start, probe_end = 4, 26
+    leads = _probe_rect_tb_leads(ink, x0, y0, bw, bh, probe_start, probe_end)
+    leads.extend(_probe_rect_lr_leads(ink, x0, y0, bw, bh, probe_start, probe_end))
     return leads
 
 
@@ -400,39 +408,32 @@ def _cluster_lead_indices(hit: np.ndarray, min_gap: int = 8) -> List[float]:
     return [0.5 * (g[0] + g[-1]) for g in groups if (g[-1] - g[0] + 1) <= 16]
 
 
-def _opamp_leads_horizontal(
+def _probe_opamp_base_and_apex_leads(
     ink: np.ndarray,
-    v_a: Tuple[float, float],
-    v_b: Tuple[float, float],
     v_apex: Tuple[float, float],
-    apex_dir: str,
+    points_right: bool,
+    base_x: float,
+    y_top_base: float,
+    y_bot_base: float,
+    tri_h: float,
+    tri_w: float,
 ) -> List[Dict[str, Any]]:
-    """Leads of a left/right-pointing op-amp triangle: vertical base, apex, top/bottom slanted edges."""
+    """Probe the vertical flat base and apex output of a left/right-pointing op-amp triangle."""
     ih, iw = ink.shape[:2]
     leads: List[Dict[str, Any]] = []
-    points_right = apex_dir == "R"
-    v_top, v_bot = (v_a, v_b) if v_a[1] <= v_b[1] else (v_b, v_a)
-    base_x = 0.5 * (v_top[0] + v_bot[0])
-    y_top_base = min(v_top[1], v_bot[1])
-    y_bot_base = max(v_top[1], v_bot[1])
-    tri_h = max(1.0, y_bot_base - y_top_base)
-    tri_w = max(1.0, abs(v_apex[0] - base_x))
 
     probe_b = max(9, min(17, int(round(tri_w * 0.24))))
     y_lo = max(0, int(round(y_top_base)) + max(3, int(round(tri_h * 0.05))))
     y_hi = min(ih, int(round(y_bot_base)) - max(3, int(round(tri_h * 0.05))))
     if points_right:
-        xa, xb = max(0, int(round(base_x)) - probe_b), max(0, int(round(base_x)) - 2)
-        base_side = "L"
+        xa, xb, base_side = max(0, int(round(base_x)) - probe_b), max(0, int(round(base_x)) - 2), "L"
     else:
-        xa, xb = min(iw, int(round(base_x)) + 2), min(iw, int(round(base_x)) + probe_b)
-        base_side = "R"
+        xa, xb, base_side = min(iw, int(round(base_x)) + 2), min(iw, int(round(base_x)) + probe_b), "R"
     if y_hi > y_lo + 4 and xb - xa >= 5:
         strip = ink[y_lo:y_hi, xa:xb]
-        row_r = strip.mean(axis=1)
         s_u = np.pad(strip[1:, :], ((0, 1), (0, 0)))
         s_d = np.pad(strip[:-1, :], ((1, 0), (0, 0)))
-        row_blend = 0.65 * row_r + 0.35 * np.maximum(strip, np.maximum(s_u, s_d)).mean(axis=1)
+        row_blend = 0.65 * strip.mean(axis=1) + 0.35 * np.maximum(strip, np.maximum(s_u, s_d)).mean(axis=1)
         thr_b = 0.70 if min(tri_w, tri_h) < 68.0 else 0.78
         for cy_rel in _cluster_lead_indices(np.where(row_blend >= thr_b)[0], min_gap=max(6, min(10, int(tri_h * 0.14)))):
             gy = y_lo + cy_rel
@@ -448,17 +449,14 @@ def _opamp_leads_horizontal(
     probe_a = max(10, min(19, int(round(tri_w * 0.26))))
     ay_lo, ay_hi = max(0, int(round(ay)) - 12), min(ih, int(round(ay)) + 13)
     if points_right:
-        axa, axb = min(iw, int(round(ax)) + 2), min(iw, int(round(ax)) + probe_a)
-        apex_side = "R"
+        axa, axb, apex_side = min(iw, int(round(ax)) + 2), min(iw, int(round(ax)) + probe_a), "R"
     else:
-        axa, axb = max(0, int(round(ax)) - probe_a), max(0, int(round(ax)) - 2)
-        apex_side = "L"
+        axa, axb, apex_side = max(0, int(round(ax)) - probe_a), max(0, int(round(ax)) - 2), "L"
     if ay_hi > ay_lo + 2 and axb - axa >= 5:
         strip = ink[ay_lo:ay_hi, axa:axb]
-        row_r = strip.mean(axis=1)
         s_u = np.pad(strip[1:, :], ((0, 1), (0, 0)))
         s_d = np.pad(strip[:-1, :], ((1, 0), (0, 0)))
-        row_ab = 0.65 * row_r + 0.35 * np.maximum(strip, np.maximum(s_u, s_d)).mean(axis=1)
+        row_ab = 0.65 * strip.mean(axis=1) + 0.35 * np.maximum(strip, np.maximum(s_u, s_d)).mean(axis=1)
         thr_a = 0.65 if min(tri_w, tri_h) < 68.0 else 0.72
         hit = np.where(row_ab >= thr_a)[0]
         if hit.size > 0:
@@ -470,76 +468,98 @@ def _opamp_leads_horizontal(
                 "rel_pos": round(float(max(0.0, min(1.0, (gy - y_top_base) / tri_h))), 4),
                 "connected": True,
             })
+    return leads
 
+
+def _probe_opamp_slanted_edge_leads(
+    ink: np.ndarray,
+    v_top: Tuple[float, float],
+    v_bot: Tuple[float, float],
+    v_apex: Tuple[float, float],
+    base_x: float,
+    tri_w: float,
+) -> List[Dict[str, Any]]:
+    """Probe top and bottom slanted edges of a left/right-pointing op-amp triangle."""
+    ih, iw = ink.shape[:2]
+    ax, ay = v_apex
     x_min_s = int(round(min(base_x, ax) + max(8.0, tri_w * 0.08)))
     x_max_s = int(round(max(base_x, ax) - max(8.0, tri_w * 0.05)))
-    if x_max_s > x_min_s + 4:
-        for side, v_start, direction in (("T", v_top, -1), ("B", v_bot, +1)):
-            xs_hits: List[int] = []
-            xs_ring_hits: List[int] = []
-            for x in range(max(0, x_min_s), min(iw, x_max_s + 1)):
-                denom_x = ax - v_start[0]
-                t = (x - v_start[0]) / denom_x if abs(denom_x) > 1e-6 else 0.0
-                if t < 0.04 or t > 0.95:
-                    continue
-                y_edge = v_start[1] + t * (ay - v_start[1])
-                if direction < 0:
-                    ya = max(0, int(round(y_edge)) - 26)
-                    yb = max(0, int(round(y_edge)) - 3)
-                    gap_a, gap_b = max(0, int(round(y_edge)) - 8), max(0, int(round(y_edge)) - 2)
-                    out_a, out_b = max(0, int(round(y_edge)) - 30), max(0, int(round(y_edge)) - 10)
-                    rim_a, rim_b = max(0, int(round(y_edge)) - 14), min(ih, int(round(y_edge)) + 2)
-                else:
-                    ya = min(ih, int(round(y_edge)) + 3)
-                    yb = min(ih, int(round(y_edge)) + 26)
-                    gap_a, gap_b = min(ih, int(round(y_edge)) + 2), min(ih, int(round(y_edge)) + 8)
-                    out_a, out_b = min(ih, int(round(y_edge)) + 10), min(ih, int(round(y_edge)) + 30)
-                    rim_a, rim_b = max(0, int(round(y_edge)) - 2), min(ih, int(round(y_edge)) + 14)
-                if yb - ya < 12 or gap_b - gap_a < 4:
-                    continue
-                col_raw = float(ink[ya:yb, x].mean())
-                col_3 = float(ink[ya:yb, max(0, x - 1) : min(iw, x + 2)].max(axis=1).mean())
-                gap_touch = float(ink[gap_a:gap_b, max(0, x - 1) : min(iw, x + 2)].max(axis=1).mean())
-                if 0.65 * col_raw + 0.35 * col_3 >= 0.82 and gap_touch >= 0.85:
-                    xs_hits.append(x)
-                elif (
-                    (out_b - out_a) >= 14
-                    and (rim_b - rim_a) >= 6
-                    and int(round(y_edge)) - 38 >= 0
-                    and int(round(y_edge)) + 38 < ih
-                ):
-                    long_a, long_b = (
-                        (int(round(y_edge)) - 38, int(round(y_edge)) - 10)
-                        if direction < 0
-                        else (int(round(y_edge)) + 10, int(round(y_edge)) + 38)
-                    )
-                    out_raw = float(ink[long_a:long_b, x].mean())
-                    out_3 = float(ink[long_a:long_b, max(0, x - 1) : min(iw, x + 2)].max(axis=1).mean())
-                    rim_ink = float(ink[rim_a:rim_b, max(0, x - 2) : min(iw, x + 3)].max(axis=1).mean())
-                    ry_c = max(2, min(ih - 3, int(round(y_edge + direction * 4))))
-                    flank_l = float(ink[ry_c - 2 : ry_c + 3, max(0, x - 13) : max(0, x - 4)].max()) if x >= 13 else 0.0
-                    flank_r = float(ink[ry_c - 2 : ry_c + 3, min(iw, x + 5) : min(iw, x + 14)].max()) if x + 14 <= iw else 0.0
-                    if 0.65 * out_raw + 0.35 * out_3 >= 0.90 and 0.15 <= rim_ink <= 0.80 and flank_l > 0 and flank_r > 0:
-                        xs_ring_hits.append(x)
+    if x_max_s <= x_min_s + 4:
+        return []
 
-            ring_cs = _cluster_lead_indices(np.array(xs_ring_hits, dtype=np.int32), min_gap=3)
-            direct_cs = _cluster_lead_indices(np.array(xs_hits, dtype=np.int32), min_gap=3)
-            merged_cs = list(ring_cs)
-            for dc in direct_cs:
-                if not any(abs(dc - rc) <= 18.0 for rc in ring_cs):
-                    merged_cs.append(dc)
-            merged_cs.sort()
-            for cx in merged_cs:
-                denom_x = ax - v_start[0]
-                t = (cx - v_start[0]) / denom_x if abs(denom_x) > 1e-6 else 0.0
-                y_edge = v_start[1] + t * (ay - v_start[1])
-                leads.append({
-                    "side": side,
-                    "x": round(float(cx), 1),
-                    "y": round(float(y_edge), 1),
-                    "rel_pos": round(float(max(0.0, min(1.0, (cx - min(base_x, ax)) / tri_w))), 4),
-                    "connected": True,
-                })
+    leads: List[Dict[str, Any]] = []
+    for side, v_start, direction in (("T", v_top, -1), ("B", v_bot, +1)):
+        xs_hits: List[int] = []
+        xs_ring_hits: List[int] = []
+        denom_x = ax - v_start[0]
+        for x in range(max(0, x_min_s), min(iw, x_max_s + 1)):
+            t = (x - v_start[0]) / denom_x if abs(denom_x) > 1e-6 else 0.0
+            if t < 0.04 or t > 0.95:
+                continue
+            y_edge = v_start[1] + t * (ay - v_start[1])
+            ye_i = int(round(y_edge))
+            if direction < 0:
+                ya, yb = max(0, ye_i - 26), max(0, ye_i - 3)
+                gap_a, gap_b = max(0, ye_i - 8), max(0, ye_i - 2)
+                out_a, out_b = max(0, ye_i - 30), max(0, ye_i - 10)
+                rim_a, rim_b = max(0, ye_i - 14), min(ih, ye_i + 2)
+            else:
+                ya, yb = min(ih, ye_i + 3), min(ih, ye_i + 26)
+                gap_a, gap_b = min(ih, ye_i + 2), min(ih, ye_i + 8)
+                out_a, out_b = min(ih, ye_i + 10), min(ih, ye_i + 30)
+                rim_a, rim_b = max(0, ye_i - 2), min(ih, ye_i + 14)
+            if yb - ya < 12 or gap_b - gap_a < 4:
+                continue
+            col_raw = float(ink[ya:yb, x].mean())
+            col_3 = float(ink[ya:yb, max(0, x - 1) : min(iw, x + 2)].max(axis=1).mean())
+            gap_touch = float(ink[gap_a:gap_b, max(0, x - 1) : min(iw, x + 2)].max(axis=1).mean())
+            if 0.65 * col_raw + 0.35 * col_3 >= 0.82 and gap_touch >= 0.85:
+                xs_hits.append(x)
+            elif (out_b - out_a) >= 14 and (rim_b - rim_a) >= 6 and ye_i - 38 >= 0 and ye_i + 38 < ih:
+                long_a, long_b = (ye_i - 38, ye_i - 10) if direction < 0 else (ye_i + 10, ye_i + 38)
+                out_raw = float(ink[long_a:long_b, x].mean())
+                out_3 = float(ink[long_a:long_b, max(0, x - 1) : min(iw, x + 2)].max(axis=1).mean())
+                rim_ink = float(ink[rim_a:rim_b, max(0, x - 2) : min(iw, x + 3)].max(axis=1).mean())
+                ry_c = max(2, min(ih - 3, int(round(y_edge + direction * 4))))
+                flank_l = float(ink[ry_c - 2 : ry_c + 3, max(0, x - 13) : max(0, x - 4)].max()) if x >= 13 else 0.0
+                flank_r = float(ink[ry_c - 2 : ry_c + 3, min(iw, x + 5) : min(iw, x + 14)].max()) if x + 14 <= iw else 0.0
+                if 0.65 * out_raw + 0.35 * out_3 >= 0.90 and 0.15 <= rim_ink <= 0.80 and flank_l > 0 and flank_r > 0:
+                    xs_ring_hits.append(x)
+
+        ring_cs = _cluster_lead_indices(np.array(xs_ring_hits, dtype=np.int32), min_gap=3)
+        direct_cs = _cluster_lead_indices(np.array(xs_hits, dtype=np.int32), min_gap=3)
+        merged_cs = sorted(list(ring_cs) + [dc for dc in direct_cs if not any(abs(dc - rc) <= 18.0 for rc in ring_cs)])
+        for cx in merged_cs:
+            t = (cx - v_start[0]) / denom_x if abs(denom_x) > 1e-6 else 0.0
+            y_edge = v_start[1] + t * (ay - v_start[1])
+            leads.append({
+                "side": side,
+                "x": round(float(cx), 1),
+                "y": round(float(y_edge), 1),
+                "rel_pos": round(float(max(0.0, min(1.0, (cx - min(base_x, ax)) / tri_w))), 4),
+                "connected": True,
+            })
+    return leads
+
+
+def _opamp_leads_horizontal(
+    ink: np.ndarray,
+    v_a: Tuple[float, float],
+    v_b: Tuple[float, float],
+    v_apex: Tuple[float, float],
+    apex_dir: str,
+) -> List[Dict[str, Any]]:
+    """Leads of a left/right-pointing op-amp triangle: vertical base, apex, top/bottom slanted edges."""
+    v_top, v_bot = (v_a, v_b) if v_a[1] <= v_b[1] else (v_b, v_a)
+    base_x = 0.5 * (v_top[0] + v_bot[0])
+    y_top_base = min(v_top[1], v_bot[1])
+    y_bot_base = max(v_top[1], v_bot[1])
+    tri_h = max(1.0, y_bot_base - y_top_base)
+    tri_w = max(1.0, abs(v_apex[0] - base_x))
+    leads = _probe_opamp_base_and_apex_leads(
+        ink, v_apex, apex_dir == "R", base_x, y_top_base, y_bot_base, tri_h, tri_w
+    )
+    leads.extend(_probe_opamp_slanted_edge_leads(ink, v_top, v_bot, v_apex, base_x, tri_w))
     return leads
 
 
@@ -705,22 +725,13 @@ def _extract_legacy_opamp_leads(
 # ---------------------------------------------------------------------------
 
 
-def _discover_opamp_exterior_digit_cands(
-    gray: np.ndarray,
+def _extract_opamp_exterior_glyph_blobs(
     binary: np.ndarray,
     tri_info: Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float], Any],
     leads: Sequence[Dict[str, Any]],
-    *,
-    max_pin: int = 14,
-) -> List[Tuple[int, float, float]]:
-    """
-    Erase long wires and the op-amp triangle body inside a local ROI so isolated
-    exterior pin-number glyphs (`1`..`14`) pop out cleanly as connected components,
-    then batch-recognize them with CRNN.
-    """
-    if not leads:
-        return []
-    ih, iw = gray.shape[:2]
+) -> List[Tuple[float, float, int, int, int, int]]:
+    """Erase long wires & triangle body around an op-amp and return isolated exterior digit blobs."""
+    ih, iw = binary.shape[:2]
     v_top, v_bot, v_apex, _ = tri_info
     xs_t = [v_top[0], v_bot[0], v_apex[0]]
     ys_t = [v_top[1], v_bot[1], v_apex[1]]
@@ -747,55 +758,46 @@ def _discover_opamp_exterior_digit_cands(
     n_lbl, _, stats, cents = cv2.connectedComponentsWithStats(glyph_mask, connectivity=8)
 
     blob_list: List[Tuple[float, float, int, int, int, int]] = []
+    all_cands_raw: List[Tuple[float, float, int, int]] = []
+    g_min_h, g_max_h = _spx("ic_glyph_min_h"), _spx("ic_glyph_max_h")
+    g_min_w, g_max_w = _spx("ic_glyph_min_w"), _spx("ic_glyph_max_w")
+    g_min_area = _spx("ic_glyph_min_area")
+
     for lid in range(1, n_lbl):
         cw = int(stats[lid, cv2.CC_STAT_WIDTH])
         ch = int(stats[lid, cv2.CC_STAT_HEIGHT])
         area = int(stats[lid, cv2.CC_STAT_AREA])
-        if ch < 12 or ch > 32 or cw < 3 or cw > 24 or area < 22:
-            continue
-        gx = rx0 + float(cents[lid][0])
-        gy = ry0 + float(cents[lid][1])
-        min_d = min(math.hypot(gx - ld["x"], gy - ld["y"]) for ld in leads)
-        if min_d > 42.0:
-            continue
-        lx = rx0 + int(stats[lid, cv2.CC_STAT_LEFT])
-        ly = ry0 + int(stats[lid, cv2.CC_STAT_TOP])
-        blob_list.append((gx, gy, lx, ly, cw, ch))
+        gx, gy = rx0 + float(cents[lid][0]), ry0 + float(cents[lid][1])
+        if g_min_h <= ch <= g_max_h and g_min_w <= cw <= g_max_w and area >= g_min_area:
+            all_cands_raw.append((gx, gy, cw, ch))
+        if 12 <= ch <= 32 and 3 <= cw <= 24 and area >= 22:
+            if min(math.hypot(gx - ld["x"], gy - ld["y"]) for ld in leads) <= 42.0:
+                blob_list.append((gx, gy, rx0 + int(stats[lid, cv2.CC_STAT_LEFT]), ry0 + int(stats[lid, cv2.CC_STAT_TOP]), cw, ch))
 
     if not blob_list:
         return []
 
-    all_cands_raw = []
-    g_min_h, g_max_h = _spx("ic_glyph_min_h"), _spx("ic_glyph_max_h")
-    g_min_w, g_max_w = _spx("ic_glyph_min_w"), _spx("ic_glyph_max_w")
-    g_min_area = _spx("ic_glyph_min_area")
-    for lid in range(1, n_lbl):
-        cw = int(stats[lid, cv2.CC_STAT_WIDTH])
-        ch = int(stats[lid, cv2.CC_STAT_HEIGHT])
-        area = int(stats[lid, cv2.CC_STAT_AREA])
-        if ch < g_min_h or ch > g_max_h or cw < g_min_w or cw > g_max_w or area < g_min_area:
-            continue
-        all_cands_raw.append((rx0 + float(cents[lid][0]), ry0 + float(cents[lid][1]), cw, ch))
-
     kept_single: List[Tuple[float, float, int, int, int, int]] = []
     for gx, gy, lx, ly, cw, ch in blob_list:
         h_nbrs = sum(
-            1
-            for ox, oy, _, _ in all_cands_raw
+            1 for ox, oy, _, _ in all_cands_raw
             if (ox != gx or oy != gy) and abs(oy - gy) <= 8.0 and abs(ox - gx) <= 22.0
         )
         v_nbrs = sum(
-            1
-            for ox, oy, _, _ in all_cands_raw
+            1 for ox, oy, _, _ in all_cands_raw
             if (ox != gx or oy != gy) and abs(ox - gx) <= 8.0 and abs(oy - gy) <= 22.0
         )
-        if h_nbrs >= 2 or v_nbrs >= 2:
-            continue
-        kept_single.append((gx, gy, lx, ly, cw, ch))
+        if h_nbrs < 2 and v_nbrs < 2:
+            kept_single.append((gx, gy, lx, ly, cw, ch))
+    return kept_single
 
-    if not kept_single:
-        return []
 
+def _pair_and_crop_opamp_digit_blobs(
+    gray: np.ndarray,
+    kept_single: List[Tuple[float, float, int, int, int, int]],
+) -> List[Tuple[float, float, np.ndarray, bool]]:
+    """Pair horizontally adjacent 2-digit blobs and extract padded gray crops for CRNN."""
+    ih, iw = gray.shape[:2]
     kept_single.sort(key=lambda b: (b[2], b[3]))
     used_b: Set[int] = set()
     filtered_blobs: List[Tuple[float, float, np.ndarray, bool]] = []
@@ -809,32 +811,48 @@ def _discover_opamp_exterior_digit_cands(
                 continue
             gx2, gy2, lx2, ly2, cw2, ch2 = kept_single[bj]
             max_ch = float(max(ch1, ch2))
-            if abs(gy1 - gy2) > max(6.0, 0.35 * max_ch):
-                continue
-            if min(ch1, ch2) < 0.55 * max_ch:
+            if abs(gy1 - gy2) > max(6.0, 0.35 * max_ch) or min(ch1, ch2) < 0.55 * max_ch:
                 continue
             gap_x = lx2 - (lx1 + cw1)
             if -2 <= gap_x <= max(8.0, 0.65 * max_ch):
-                comb_w = (lx2 + cw2) - lx1
-                if comb_w <= max(36.0, 2.2 * max_ch) and gap_x < best_gap:
+                if ((lx2 + cw2) - lx1) <= max(36.0, 2.2 * max_ch) and gap_x < best_gap:
                     best_gap = gap_x
                     pair_j = bj
+        used_b.add(bi)
         if pair_j is not None:
-            used_b.add(bi)
             used_b.add(pair_j)
-            gx2, gy2, lx2, ly2, cw2, ch2 = kept_single[pair_j]
+            _, _, lx2, ly2, cw2, ch2 = kept_single[pair_j]
             ux0, uy0 = min(lx1, lx2), min(ly1, ly2)
             ux1, uy1 = max(lx1 + cw1, lx2 + cw2), max(ly1 + ch1, ly2 + ch2)
             crop = gray[max(0, uy0 - 3) : min(ih, uy1 + 3), max(0, ux0 - 3) : min(iw, ux1 + 3)]
             if crop.size > 0:
-                bg_v = int(np.percentile(crop, 88))
-                crop = cv2.copyMakeBorder(crop, 4, 4, 6, 6, cv2.BORDER_CONSTANT, value=bg_v)
+                crop = cv2.copyMakeBorder(crop, 4, 4, 6, 6, cv2.BORDER_CONSTANT, value=int(np.percentile(crop, 88)))
             filtered_blobs.append((0.5 * (ux0 + ux1), 0.5 * (uy0 + uy1), crop, True))
         else:
-            used_b.add(bi)
             crop = gray[max(0, ly1 - 3) : min(ih, ly1 + ch1 + 3), max(0, lx1 - 3) : min(iw, lx1 + cw1 + 3)]
             filtered_blobs.append((gx1, gy1, crop, False))
+    return filtered_blobs
 
+
+def _discover_opamp_exterior_digit_cands(
+    gray: np.ndarray,
+    binary: np.ndarray,
+    tri_info: Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float], Any],
+    leads: Sequence[Dict[str, Any]],
+    *,
+    max_pin: int = 14,
+) -> List[Tuple[int, float, float]]:
+    """
+    Erase long wires and the op-amp triangle body inside a local ROI so isolated
+    exterior pin-number glyphs (`1`..`14`) pop out cleanly as connected components,
+    then batch-recognize them with CRNN.
+    """
+    if not leads:
+        return []
+    kept_single = _extract_opamp_exterior_glyph_blobs(binary, tri_info, leads)
+    if not kept_single:
+        return []
+    filtered_blobs = _pair_and_crop_opamp_digit_blobs(gray, kept_single)
     if not filtered_blobs:
         return []
 
@@ -842,20 +860,15 @@ def _discover_opamp_exterior_digit_cands(
     pair_idxs = [i for i, b in enumerate(filtered_blobs) if b[3]]
     rec_pins: List[Optional[int]] = [None] * len(filtered_blobs)
     if single_idxs:
-        s_res = _recognize_isolated_pin_crops([filtered_blobs[i][2] for i in single_idxs], max_pin=max_pin)
-        for i, pv in zip(single_idxs, s_res):
+        for i, pv in zip(single_idxs, _recognize_isolated_pin_crops([filtered_blobs[i][2] for i in single_idxs], max_pin=max_pin)):
             rec_pins[i] = pv
     if pair_idxs:
-        p_res = _recognize_isolated_pin_crops(
-            [filtered_blobs[i][2] for i in pair_idxs], max_pin=max_pin, strip_borders=False
-        )
-        for i, pv in zip(pair_idxs, p_res):
+        for i, pv in zip(
+            pair_idxs,
+            _recognize_isolated_pin_crops([filtered_blobs[i][2] for i in pair_idxs], max_pin=max_pin, strip_borders=False),
+        ):
             rec_pins[i] = pv
-    out: List[Tuple[int, float, float]] = []
-    for (gx, gy, _, _), pval in zip(filtered_blobs, rec_pins):
-        if pval is not None:
-            out.append((int(pval), gx, gy))
-    return out
+    return [(int(pval), gx, gy) for (gx, gy, _, _), pval in zip(filtered_blobs, rec_pins) if pval is not None]
 
 
 # ---------------------------------------------------------------------------
@@ -910,6 +923,37 @@ def _maybe_reclassify_boxed_opamp_as_ic(
 # ---------------------------------------------------------------------------
 
 
+def _classify_opamp_polarity_patch(sub: np.ndarray) -> Tuple[str, float]:
+    """Classify a local interior patch next to an op-amp base input as ``'+'``, ``'-'``, or ``'?'``."""
+    n_l, _, st, _ = cv2.connectedComponentsWithStats(sub, connectivity=8)
+    best_kind, best_conf = "?", 0.0
+    sh, sw = sub.shape[:2]
+    for lid in range(1, n_l):
+        bx_c = int(st[lid, cv2.CC_STAT_LEFT])
+        by_c = int(st[lid, cv2.CC_STAT_TOP])
+        bw_c = int(st[lid, cv2.CC_STAT_WIDTH])
+        bh_c = int(st[lid, cv2.CC_STAT_HEIGHT])
+        area_c = int(st[lid, cv2.CC_STAT_AREA])
+        if area_c < 4 or max(bw_c, bh_c) < 4 or bw_c >= sw - 1 or bh_c >= sh - 1:
+            continue
+        aspect = bw_c / float(max(1, bh_c))
+        fill = area_c / float(max(1, bw_c * bh_c))
+        if aspect >= 1.85 and bh_c <= max(5, int(round(bw_c * 0.55))) and fill >= 0.45:
+            conf = min(1.0, aspect * 0.35)
+            if conf > best_conf:
+                best_kind, best_conf = "-", conf
+        elif 0.62 <= aspect <= 1.60 and bw_c >= 5 and bh_c >= 5 and 0.18 <= fill <= 0.72:
+            sub_cc = sub[by_c : by_c + bh_c, bx_c : bx_c + bw_c]
+            mid_r, mid_c = bh_c // 2, bw_c // 2
+            h_cov = float((sub_cc[max(0, mid_r - 1) : min(bh_c, mid_r + 2), :] > 0).any(axis=0).mean())
+            v_cov = float((sub_cc[:, max(0, mid_c - 1) : min(bw_c, mid_c + 2)] > 0).any(axis=1).mean())
+            if h_cov >= 0.75 and v_cov >= 0.75:
+                conf = 0.5 * (h_cov + v_cov)
+                if conf > best_conf:
+                    best_kind, best_conf = "+", conf
+    return best_kind, best_conf
+
+
 def _detect_opamp_input_polarities(
     binary: np.ndarray,
     v_base_a: Tuple[float, float],
@@ -929,10 +973,7 @@ def _detect_opamp_input_polarities(
     base_leads = [ld for ld in leads if ld.get("side") == base_side]
     if len(base_leads) != 2:
         return None
-    if apex_dir in ("R", "L"):
-        base_leads.sort(key=lambda d: float(d["y"]))
-    else:
-        base_leads.sort(key=lambda d: float(d["x"]))
+    base_leads.sort(key=lambda d: float(d["y"]) if apex_dir in ("R", "L") else float(d["x"]))
 
     ih, iw = binary.shape[:2]
     ink = (binary > 0).astype(np.uint8)
@@ -950,62 +991,21 @@ def _detect_opamp_input_polarities(
     for ld in base_leads:
         lx, ly = int(round(float(ld["x"]))), int(round(float(ld["y"])))
         if apex_dir == "R":
-            x0, x1 = min(iw, lx + depth_min), min(iw, lx + depth_max)
-            y0, y1 = max(0, ly - half_lat), min(ih, ly + half_lat + 1)
+            x0, x1, y0, y1 = min(iw, lx + depth_min), min(iw, lx + depth_max), max(0, ly - half_lat), min(ih, ly + half_lat + 1)
         elif apex_dir == "L":
-            x0, x1 = max(0, lx - depth_max), max(0, lx - depth_min)
-            y0, y1 = max(0, ly - half_lat), min(ih, ly + half_lat + 1)
+            x0, x1, y0, y1 = max(0, lx - depth_max), max(0, lx - depth_min), max(0, ly - half_lat), min(ih, ly + half_lat + 1)
         elif apex_dir == "D":
-            x0, x1 = max(0, lx - half_lat), min(iw, lx + half_lat + 1)
-            y0, y1 = min(ih, ly + depth_min), min(ih, ly + depth_max)
+            x0, x1, y0, y1 = max(0, lx - half_lat), min(iw, lx + half_lat + 1), min(ih, ly + depth_min), min(ih, ly + depth_max)
         else:
-            x0, x1 = max(0, lx - half_lat), min(iw, lx + half_lat + 1)
-            y0, y1 = max(0, ly - depth_max), max(0, ly - depth_min)
-
-        if x1 - x0 < 5 or y1 - y0 < 5:
-            scores.append(("?", 0.0))
-            continue
-        sub = ink[y0:y1, x0:x1] * 255
-        n_l, _, st, _ = cv2.connectedComponentsWithStats(sub, connectivity=8)
-        best_kind = "?"
-        best_conf = 0.0
-        sh, sw = sub.shape[:2]
-        for lid in range(1, n_l):
-            bx_c = int(st[lid, cv2.CC_STAT_LEFT])
-            by_c = int(st[lid, cv2.CC_STAT_TOP])
-            bw_c = int(st[lid, cv2.CC_STAT_WIDTH])
-            bh_c = int(st[lid, cv2.CC_STAT_HEIGHT])
-            area_c = int(st[lid, cv2.CC_STAT_AREA])
-            if area_c < 4 or max(bw_c, bh_c) < 4:
-                continue
-            if bw_c >= sw - 1 or bh_c >= sh - 1:
-                continue
-            aspect = bw_c / float(max(1, bh_c))
-            fill = area_c / float(max(1, bw_c * bh_c))
-            if aspect >= 1.85 and bh_c <= max(5, int(round(bw_c * 0.55))) and fill >= 0.45:
-                conf = min(1.0, aspect * 0.35)
-                if conf > best_conf:
-                    best_kind, best_conf = "-", conf
-            elif 0.62 <= aspect <= 1.60 and bw_c >= 5 and bh_c >= 5 and 0.18 <= fill <= 0.72:
-                sub_cc = sub[by_c : by_c + bh_c, bx_c : bx_c + bw_c]
-                mid_r = bh_c // 2
-                mid_c = bw_c // 2
-                h_cov = float((sub_cc[max(0, mid_r - 1) : min(bh_c, mid_r + 2), :] > 0).any(axis=0).mean())
-                v_cov = float((sub_cc[:, max(0, mid_c - 1) : min(bw_c, mid_c + 2)] > 0).any(axis=1).mean())
-                if h_cov >= 0.75 and v_cov >= 0.75:
-                    conf = 0.5 * (h_cov + v_cov)
-                    if conf > best_conf:
-                        best_kind, best_conf = "+", conf
-        scores.append((best_kind, best_conf))
+            x0, x1, y0, y1 = max(0, lx - half_lat), min(iw, lx + half_lat + 1), max(0, ly - depth_max), max(0, ly - depth_min)
+        scores.append(_classify_opamp_polarity_patch(ink[y0:y1, x0:x1] * 255) if (x1 - x0 >= 5 and y1 - y0 >= 5) else ("?", 0.0))
 
     k0, k1 = scores[0][0], scores[1][0]
     if (k0, k1) in (("-", "+"), ("-", "?"), ("?", "+")):
-        base_leads[0]["input_polarity"] = "-"
-        base_leads[1]["input_polarity"] = "+"
+        base_leads[0]["input_polarity"], base_leads[1]["input_polarity"] = "-", "+"
         return False
     if (k0, k1) in (("+", "-"), ("+", "?"), ("?", "-")):
-        base_leads[0]["input_polarity"] = "+"
-        base_leads[1]["input_polarity"] = "-"
+        base_leads[0]["input_polarity"], base_leads[1]["input_polarity"] = "+", "-"
         return True
     return None
 
