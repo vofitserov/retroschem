@@ -290,8 +290,8 @@ def test_vision_ext_port_fusion_and_schema_24_classes():
 
 def test_training_explorer_unified_ext_port_color_and_api():
     """Verify frontend unifies external ports under one color and backend accepts edge_side='PORT'."""
-    js_text = (REPO_ROOT / "frontend" / "js" / "training.js").read_text(encoding="utf-8")
-    assert "const EXT_PORT_COLOR = CLASS_COLORS.ext_port;" in js_text
+    js_text = (REPO_ROOT / "frontend" / "js" / "training" / "state.js").read_text(encoding="utf-8")
+    assert "EXT_PORT_COLOR = CLASS_COLORS.ext_port" in js_text
     assert "EDGE_COLORS" not in js_text
     assert '"ext_port"' in js_text
 

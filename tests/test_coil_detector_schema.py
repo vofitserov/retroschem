@@ -60,7 +60,7 @@ def test_schema_ind_4_keypoints_and_reserved_transformer_slot():
 
 
 def test_frontend_training_js_mirrors_ind_pin_names():
-    js_text = (REPO_ROOT / "frontend" / "js" / "training.js").read_text(encoding="utf-8")
+    js_text = (REPO_ROOT / "frontend" / "js" / "training" / "state.js").read_text(encoding="utf-8")
     assert 'ind: ["p0", "p1", "tap1", "tap2"]' in js_text
 
 
