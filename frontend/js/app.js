@@ -4,10 +4,15 @@
  * ERC Validator, MNA Analog Simulator (DC/AC/Transient), and LTspice .asc Exporter.
  */
 
-import { api } from "./api.js?v=20261224a";
+import { api } from "./api.js?v=20261224b";
 import { SchematicEditor } from "./canvas.js";
-import { BodePlotter, PROBE_PALETTE, TransientScope } from "./plots.js";
+import {
+  buildDetectionCatalog,
+  escapeHtml,
+  formatResolutionBadge,
+} from "./layered_catalog.js?v=20261224b";
 import { getWorldPins } from "./symbols.js";
+import { createWorkbenchSimController } from "./workbench_sim.js?v=20261224b";
 import { CropZoomController, ImageZoomViewer } from "./zoom_viewer.js";
 
 const state = {
@@ -45,22 +50,6 @@ const state = {
 // DOM References
 const $ = (id) => document.getElementById(id);
 
-function formatResolutionBadge(nw, nh, meta) {
-  if (!nw || !nh) return "";
-  const ow = meta?.orig_width || 0;
-  const oh = meta?.orig_height || 0;
-  if (ow > 0 && oh > 0) {
-    if (nw >= ow && nh >= oh) {
-      if (nw === ow && nh === oh) return `${nw}×${nh} · Full Scale`;
-      const ratio = Math.max(nw / ow, nh / oh);
-      return ratio >= 1.05 ? `${nw}×${nh} · ${ratio.toFixed(1)}× Scale` : `${nw}×${nh} · Full Scale`;
-    }
-    const pct = Math.max(1, Math.round((nw / ow) * 100));
-    return `${nw}×${nh} · ${pct}%`;
-  }
-  return `${nw}×${nh} · Full Scale`;
-}
-
 function getLayerSrc(layer) {
   return state.previewUrls?.[layer] || state.previews?.[layer] || "";
 }
@@ -80,7 +69,7 @@ const editor = new SchematicEditor($("schematicCanvas"), {
     $("hudNetHover").textContent = net ? `Net: ${net}` : "";
   },
   onToggleProbe: (net) => {
-    toggleProbe(net);
+    simCtrl.toggleProbe(net);
   },
   onZoomChange: (pct) => {
     const el = $("btnCanvasZoomReset");
@@ -157,8 +146,13 @@ const cvLightboxZoom = new ImageZoomViewer($("cvLightboxWrap"), $("cvLightboxImg
   },
 });
 
-const tranScope = new TransientScope($("tranCanvas"), $("tranReadout"));
-const bodePlotter = new BodePlotter($("bodeCanvas"), $("bodeReadout"));
+const simCtrl = createWorkbenchSimController({
+  state,
+  editor,
+  renderErc,
+  switchDockPane,
+  showToast,
+});
 
 let toastTimer = null;
 function showToast(msg, ms = 3200) {
@@ -180,27 +174,6 @@ function getCVOptions() {
     auto_deskew: $("optDeskew").checked,
     enable_ocr: $("optOcr").checked,
   };
-}
-
-function assignProbeColors() {
-  state.probeColors = {};
-  state.activeProbes.forEach((net, i) => {
-    state.probeColors[net] = PROBE_PALETTE[i % PROBE_PALETTE.length];
-  });
-}
-
-function toggleProbe(net) {
-  const idx = state.activeProbes.indexOf(net);
-  if (idx >= 0) {
-    state.activeProbes.splice(idx, 1);
-  } else {
-    if (state.activeProbes.length >= 5) state.activeProbes.shift();
-    state.activeProbes.push(net);
-  }
-  assignProbeColors();
-  renderProbeChips();
-  editor.setOverlays({ activeProbes: state.activeProbes, probeColors: state.probeColors });
-  refreshSimPlots();
 }
 
 function updateToolButtons(tool, placeType) {
@@ -456,232 +429,15 @@ function showCVLayer(layer, { syncDock = true } = {}) {
 
 // --- WORKBENCH DETECTION LAYERS & CONTENTS EXPLORER ---
 function buildWorkbenchDetectionCatalog(data) {
-  const rawCatalog = data?.meta?.layers?.catalog;
-  if (Array.isArray(rawCatalog) && rawCatalog.length > 0) {
-    return rawCatalog;
-  }
-  const meta = data?.meta || state.meta || {};
-  const layers = meta.layers || {};
-  const bg = layers.background || {};
-  const tx = layers.text || {};
-  const cp = layers.components || {};
-  const ln = layers.lines || {};
-  const lb = layers.labeling || {};
-  const sch = data?.schematic || editor.schematic || {};
-  const comps = Array.isArray(sch.components) ? sch.components : [];
-  const wires = Array.isArray(sch.wires) ? sch.wires : [];
-  const juncs = Array.isArray(sch.junctions) ? sch.junctions : [];
-  const notes = Array.isArray(sch.notes) ? sch.notes : [];
-  const ocrTokens = Array.isArray(data?.ocr_tokens) ? data.ocr_tokens : state.ocrTokens || [];
-  const ercNets = Array.isArray(data?.erc?.nets) ? data.erc.nets : state.erc?.nets || [];
-
-  const byType = {};
-  let varresCnt = 0;
-  let varcapCnt = 0;
-  let polcapCnt = 0;
-  let labeledCnt = 0;
-  let unlabeledCnt = 0;
-  let valuesCnt = 0;
-  let partNumCnt = 0;
-  const plusMarks = [];
-
-  const compItems = comps.map((c) => {
-    const t = c.type || "res";
-    byType[t] = (byType[t] || 0) + 1;
-    if (t === "varres") varresCnt += 1;
-    if (t === "varcap") varcapCnt += 1;
-    if (t === "polcap") polcapCnt += 1;
-    const ref = (c.refdes || "").trim();
-    if (ref) labeledCnt += 1;
-    else unlabeledCnt += 1;
-    if ((c.value || "").trim()) valuesCnt += 1;
-    if ((c.part_number || "").trim()) partNumCnt += 1;
-    const pm = c.annotations?.plus_mark || null;
-    if (pm) {
-      plusMarks.push({
-        element_id: c.id,
-        comp_id: c.id,
-        refdes: ref,
-        x: pm.x ?? c.x,
-        y: pm.y ?? c.y,
-        bbox: pm.bbox || null,
-        side: pm.side || c.annotations?.positive_terminal_side || "?",
-        confidence: pm.confidence ?? c.confidence ?? 0.9,
-      });
-    }
-    return {
-      id: c.id,
-      element_id: c.id,
-      type: t,
-      refdes: ref,
-      refdes_source: c.annotations?.refdes_source || (ref ? "ocr" : "none"),
-      value: c.value || "",
-      part_number: c.part_number || null,
-      model: c.model || null,
-      rotation: c.rotation || "R0",
-      confidence: c.confidence ?? 1.0,
-      bbox: c.annotations?.pixel_bbox || null,
-      port_count: Array.isArray(c.custom_pins) ? c.custom_pins.length : (state.symbolLib?.[t]?.pins?.length || 2),
-      plus_side: pm?.side || c.annotations?.positive_terminal_side || null,
-      has_plus_mark: Boolean(pm),
-      variable_symbol: c.annotations?.variable_symbol || (t === "varres" || t === "varcap" ? t : null),
-    };
-  });
-
-  const textByCat = { ...(tx.counts_by_category || {}) };
-  const textByDir = { ...(tx.counts_by_direction || {}) };
-  const textItems = ocrTokens.map((tok) => {
-    const dir = tok.direction || "H";
-    const cat = tok.category || tok.kind || "note";
-    if (!tx.counts_by_category) textByCat[cat] = (textByCat[cat] || 0) + 1;
-    if (!tx.counts_by_direction) textByDir[dir] = (textByDir[dir] || 0) + 1;
-    return {
-      text: tok.text || "",
-      raw_text: tok.raw_text || tok.text || "",
-      role: tok.kind || tok.role || "text",
-      category: cat,
-      direction: dir,
-      angle_deg: tok.angle_deg ?? (dir === "H" ? 0 : 90),
-      score: tok.score ?? 1.0,
-      bbox: tok.bbox || null,
-      used: Boolean(tok.used),
-      assigned_element_id: tok.assigned_element_id || null,
-      comp_hint: tok.comp_hint || null,
-    };
-  });
-
-  const netItems = ercNets.map((n) => ({
-    net_name: n.name || "NET",
-    is_ground: ["0", "GND", "AGND", "EARTH"].includes(String(n.name || "").toUpperCase()),
-    segment_count: n.points?.length || 0,
-    connected_pin_count: n.pins?.length || 0,
-    connected_pins: (n.pins || []).map((pStr) => {
-      const parts = String(pStr).split(".");
-      return {
-        comp_id: "",
-        refdes: parts[0] || "",
-        comp_type: "",
-        pin: parts.slice(1).join(".") || "",
-      };
-    }),
-  }));
-
-  const juncItems = juncs.map((j) => ({
-    x: j.x,
-    y: j.y,
-    kind: "dot",
-    confidence: 1.0,
-    source: "schematic",
-  }));
-
-  return [
+  return buildDetectionCatalog(
     {
-      id: "layer_background",
-      stage: 1,
-      execution_step: 4,
-      title: "Neural Non-Wire Outlines",
-      short_label: "Outlines (NN)",
-      preview_key: "layer_background",
-      item_count: (bg.dotted_tracks || 0) + (bg.border_segments || 0) + (bg.excluded_blocks || 0),
-      summary: {
-        dotted_pixels_masked: bg.dotted_pixels_masked ?? 0,
-        dotted_tracks: bg.dotted_tracks ?? 0,
-        border_segments: bg.border_segments ?? 0,
-        excluded_blocks: bg.excluded_blocks ?? 0,
-        counts_by_kind: bg.counts_by_kind || {},
-        healed_intersections: bg.healed_intersections ?? 0,
-        stroke_width: bg.stroke_width ?? 2.0,
-      },
-      items: [],
+      meta: data?.meta || state.meta || {},
+      schematic: data?.schematic || editor.schematic || {},
+      ocr_tokens: Array.isArray(data?.ocr_tokens) ? data.ocr_tokens : state.ocrTokens || [],
+      erc: data?.erc || state.erc || {},
     },
-    {
-      id: "layer_text",
-      stage: 2,
-      execution_step: 2,
-      title: "Text & OCR",
-      short_label: "OCR",
-      preview_key: "layer_text",
-      item_count: textItems.length || (tx.token_count ?? meta.ocr_tokens_detected ?? 0),
-      summary: {
-        total: textItems.length || (tx.token_count ?? meta.ocr_tokens_detected ?? 0),
-        used: textItems.filter((t) => t.used).length,
-        unassigned: textItems.filter((t) => !t.used).length,
-        text_pixels_masked: tx.text_pixels_masked ?? 0,
-        healed_intersections: tx.healed_intersections ?? 0,
-        by_category: textByCat,
-        by_direction: textByDir,
-      },
-      items: textItems,
-    },
-    {
-      id: "layer_components",
-      stage: 3,
-      title: "Components, Polarity & Topology",
-      short_label: "Components",
-      preview_key: "layer_components",
-      item_count: compItems.length + plusMarks.length + juncItems.length,
-      summary: {
-        components: cp.component_count ?? compItems.length,
-        grounds: cp.ground_count ?? 0,
-        by_type: cp.components_by_type || byType,
-        varres: varresCnt,
-        varcap: varcapCnt,
-        polcaps: polcapCnt,
-        cap_plus_marks: plusMarks.length,
-        plus_junctions_suppressed: cp.plus_junctions_suppressed ?? 0,
-        dot_junctions: cp.dot_junctions ?? (meta.vision_junctions ?? juncItems.length),
-        t_junctions: cp.t_junctions ?? 0,
-        plain_crossings: cp.plain_crossings ?? (meta.vision_crossings ?? 0),
-        external_ports: cp.external_ports ?? 0,
-      },
-      items: {
-        components: compItems,
-        plus_marks: plusMarks,
-        junctions: juncItems,
-        crossings: [],
-        external_ports: [],
-      },
-    },
-    {
-      id: "layer_lines",
-      stage: 4,
-      title: "Connected Wire Lines & Nets",
-      short_label: "Lines",
-      preview_key: "layer_lines",
-      item_count: netItems.length,
-      summary: {
-        segments: ln.traced_segments ?? wires.length,
-        wires: ln.wire_count ?? wires.length,
-        nets: ln.net_count ?? netItems.length,
-        junctions: ln.traced_junctions ?? juncs.length,
-        crossings: ln.traced_crossings ?? (meta.vision_crossings ?? 0),
-        dangling_endpoints: ln.dangling_endpoints ?? 0,
-        floating_segments_dropped: ln.floating_segments_dropped ?? 0,
-      },
-      items: netItems,
-    },
-    {
-      id: "detections",
-      stage: 5,
-      title: "Final Annotated Schematic",
-      short_label: "Final",
-      preview_key: "detections",
-      item_count: compItems.length + notes.length,
-      summary: {
-        total_components: compItems.length,
-        labeled_refdes: lb.labeled_refdes ?? labeledCnt,
-        unlabeled_refdes: lb.unlabeled_refdes ?? unlabeledCnt,
-        values_assigned: lb.values_assigned ?? valuesCnt,
-        part_numbers_assigned: lb.part_numbers_assigned ?? partNumCnt,
-        types_refined: lb.types_refined ?? 0,
-        notes_emitted: lb.notes_emitted ?? notes.length,
-      },
-      items: {
-        labeled_components: compItems,
-        notes: notes.map((n, i) => ({ id: n.id || `note_${i}`, text: n.text || "", x: n.x ?? 0, y: n.y ?? 0 })),
-      },
-    },
-  ];
+    state.symbolLib
+  );
 }
 
 function wbFormatRefDes(refdes) {
@@ -1639,105 +1395,6 @@ function renderInspector(sel) {
   $("btnDelItem").onclick = () => editor.deleteSelected();
 }
 
-function renderProbeChips() {
-  const box = $("probeChips");
-  box.innerHTML = "";
-  const nets = (state.sim?.available_nets || state.erc?.nets?.map((n) => n.name) || []).filter((n) => n !== "0");
-  if (!nets.length) {
-    box.innerHTML = '<span class="muted">No nets yet</span>';
-    return;
-  }
-  for (const net of nets) {
-    const active = state.activeProbes.includes(net);
-    const col = state.probeColors[net] || "#68798e";
-    const btn = document.createElement("button");
-    btn.className = `probe-chip ${active ? "active" : ""}`;
-    if (active) btn.style.color = col;
-    btn.innerHTML = `<span class="probe-dot" style="background:${col}"></span>${escapeHtml(net)}`;
-    btn.addEventListener("click", () => toggleProbe(net));
-    box.appendChild(btn);
-  }
-}
-
-function refreshSimPlots() {
-  if (!state.sim || !state.sim.success) return;
-
-  // Update Transient Scope & stats
-  tranScope.setData(state.sim.tran, state.activeProbes, state.probeColors);
-  const tBox = $("tranStatsTable");
-  tBox.innerHTML = "";
-  for (const net of state.activeProbes) {
-    const st = state.sim.tran?.stats?.[net];
-    if (!st) continue;
-    const col = state.probeColors[net] || "#f5a623";
-    const card = document.createElement("div");
-    card.className = "stat-card";
-    card.style.borderLeftColor = col;
-    card.innerHTML = `
-      <strong style="color:${col}">${escapeHtml(net)}</strong>
-      <span>Vpp: ${st.v_pp.toFixed(3)}V</span>
-      <span>Vdc: ${st.v_dc.toFixed(3)}V</span>
-      <span>Vrms(ac): ${st.v_rms_ac.toFixed(3)}V</span>
-    `;
-    tBox.appendChild(card);
-  }
-
-  // Update AC Bode Plotter & metrics
-  bodePlotter.setData(state.sim.ac, state.activeProbes, state.probeColors);
-  const aBox = $("acMetricsTable");
-  aBox.innerHTML = "";
-  for (const net of state.activeProbes) {
-    const m = state.sim.ac?.metrics?.[net];
-    if (!m) continue;
-    const col = state.probeColors[net] || "#2dd4bf";
-    const fLo = m.f_low_3db_hz ? `${fmtHz(m.f_low_3db_hz)}` : "DC";
-    const fHi = m.f_high_3db_hz ? `${fmtHz(m.f_high_3db_hz)}` : ">1MHz";
-    const card = document.createElement("div");
-    card.className = "stat-card";
-    card.style.borderLeftColor = col;
-    card.innerHTML = `
-      <strong style="color:${col}">${escapeHtml(net)}</strong>
-      <span>Peak: ${m.peak_db.toFixed(1)} dB</span>
-      <span>-3dB BW: ${fLo} – ${fHi}</span>
-    `;
-    aBox.appendChild(card);
-  }
-
-  // Update DC Operating Point Tables
-  const op = state.sim.op;
-  if (op) {
-    $("dcSummary").textContent =
-      `DC Operating Point ${op.converged ? "converged" : "approximated"} in ${op.iterations} Newton iterations.`;
-    const nBody = $("dcNodesTable").querySelector("tbody");
-    nBody.innerHTML = "";
-    for (const [net, v] of Object.entries(op.node_voltages || {})) {
-      const tr = document.createElement("tr");
-      tr.innerHTML = `<td>${escapeHtml(net)}</td><td>${v.toFixed(4)} V</td>`;
-      nBody.appendChild(tr);
-    }
-    const dBody = $("dcDevicesTable").querySelector("tbody");
-    dBody.innerHTML = "";
-    for (const d of op.devices || []) {
-      const tr = document.createElement("tr");
-      const warn = d.status.includes("REVERSE") || d.status.includes("Overload");
-      tr.innerHTML = `
-        <td>${wbFormatRefDes(d.refdes)}</td>
-        <td>${escapeHtml(d.value)}</td>
-        <td>${d.current_ma.toFixed(2)}</td>
-        <td>${d.power_mw.toFixed(1)}</td>
-        <td style="${warn ? "color:#f87171;font-weight:700" : ""}">${escapeHtml(d.status)}</td>
-      `;
-      dBody.appendChild(tr);
-    }
-  }
-}
-
-function fmtHz(hz) {
-  if (hz >= 1e6) return `${(hz / 1e6).toFixed(2)} MHz`;
-  if (hz >= 1e3) return `${(hz / 1e3).toFixed(2)} kHz`;
-  return `${hz.toFixed(1)} Hz`;
-}
-
 // --- API CALLS ---
 
 async function initApp() {
@@ -1805,15 +1462,11 @@ async function loadSample(sampleId, mode = "cv", autoSim = false) {
   $("btnDownloadSampleGif").href = api.workbench.sampleGifUrl(sampleId);
   $("btnDownloadSampleGif").download = `${sampleId}.gif`;
 
-  if (data.tran_stop_ms) $("simTranStop").value = data.tran_stop_ms;
-  if (data.recommended_probes?.length) {
-    state.activeProbes = [...data.recommended_probes];
-    assignProbeColors();
-  }
+  simCtrl.setRecommendedProbes(data.recommended_probes, data.tran_stop_ms);
   if (autoSim) {
-    await runSimulation();
+    await simCtrl.runSimulation();
   } else {
-    renderProbeChips();
+    simCtrl.renderProbeChips();
     editor.setOverlays({ activeProbes: state.activeProbes, probeColors: state.probeColors });
     showToast(
       mode === "cv"
@@ -1878,28 +1531,13 @@ function applyLoadedPayload(data, sampleId) {
   renderWorkbenchLayersPane();
   state.ascText = data.asc || "";
   state.cirText = data.cir || "";
-  state.sim = null;
-  editor.setOverlays({ dcVoltages: null });
-  tranScope.setData(null, [], {});
-  bodePlotter.setData(null, [], {});
-  $("tranStatsTable").innerHTML = "";
-  $("acMetricsTable").innerHTML = "";
-  $("dcSummary").textContent = "Click Simulate to run DC Operating Point, AC Bode & Transient analysis.";
-  $("dcNodesTable").querySelector("tbody").innerHTML = "";
-  $("dcDevicesTable").querySelector("tbody").innerHTML = "";
+  simCtrl.resetSim();
   renderErc(data.erc);
   renderCodePreview();
   renderInspector(null);
 
   // Pick default probes if none set
-  const available = (data.erc?.nets || []).map((n) => n.name).filter((n) => n !== "0");
-  if (!sampleId) {
-    const preferred = available.filter((n) => ["OUT", "VOUT", "IN", "VIN", "VREG"].includes(n.toUpperCase()));
-    state.activeProbes = preferred.length ? preferred.slice(0, 3) : available.slice(0, 2);
-    assignProbeColors();
-  }
-  renderProbeChips();
-  editor.setOverlays({ activeProbes: state.activeProbes, probeColors: state.probeColors });
+  simCtrl.applyDefaultProbes(data.erc?.nets, sampleId);
 }
 
 function scheduleValidate() {
@@ -1918,7 +1556,7 @@ async function validateNow(showNotice = false) {
   state.cirText = data.cir;
   renderErc(data.erc);
   renderCodePreview();
-  renderProbeChips();
+  simCtrl.renderProbeChips();
   if (showNotice) {
     showToast(
       data.erc.valid
@@ -1947,53 +1585,6 @@ async function runAutoFix() {
   }
 }
 
-async function runSimulation(analysis = "all") {
-  showToast("Running analog SPICE simulation (DC + AC Bode + Transient)...");
-  const payload = {
-    schematic: editor.schematic,
-    analysis,
-    ac_start_hz: parseFloat($("simAcStart").value) || 10,
-    ac_stop_hz: parseFloat($("simAcStop").value) || 1000000,
-    ac_points_per_dec: 25,
-    tran_stop_ms: parseFloat($("simTranStop").value) || 4,
-    tran_steps: parseInt($("simTranSteps").value, 10) || 360,
-    probe_nets: state.activeProbes,
-  };
-  let data;
-  try {
-    data = await api.workbench.simulate(payload);
-  } catch {
-    showToast("Simulation request failed.");
-    return;
-  }
-  state.sim = data;
-  if (data.erc) renderErc(data.erc);
-
-  if (!data.success) {
-    switchDockPane("paneErc");
-    showToast(`Simulation blocked: ${data.error}`, 4500);
-    return;
-  }
-
-  // Ensure active probes exist in simulated nets
-  const avail = data.available_nets || [];
-  state.activeProbes = state.activeProbes.filter((n) => avail.includes(n));
-  if (!state.activeProbes.length && avail.length) {
-    const pref = avail.filter((n) => ["IN", "OUT", "VREG", "VRECT", "DRAIN"].includes(n.toUpperCase()));
-    state.activeProbes = pref.length ? pref.slice(0, 3) : avail.slice(0, 2);
-  }
-  assignProbeColors();
-  editor.setOverlays({
-    dcVoltages: data.op?.node_voltages || null,
-    activeProbes: state.activeProbes,
-    probeColors: state.probeColors,
-  });
-  renderProbeChips();
-  switchDockPane("paneSim");
-  refreshSimPlots();
-  showToast(`Simulation complete! DC converged in ${data.op.iterations} iters.`);
-}
-
 function downloadTextFile(filename, text, mimeType = "text/plain;charset=utf-8") {
   const blob = new Blob([text], { type: mimeType });
   const a = document.createElement("a");
@@ -2011,16 +1602,8 @@ function switchDockPane(paneId) {
   document.querySelectorAll(".dock-tab").forEach((b) => b.classList.toggle("active", b.dataset.pane === paneId));
   document.querySelectorAll(".dock-pane").forEach((p) => p.classList.toggle("active", p.id === paneId));
   if (paneId === "paneSim") {
-    requestAnimationFrame(() => refreshSimPlots());
+    requestAnimationFrame(() => simCtrl.refreshSimPlots());
   }
-}
-
-function escapeHtml(s) {
-  return String(s ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
 }
 
 function escapeAttr(s) {
@@ -2254,10 +1837,9 @@ $("btnClearCanvas").addEventListener("click", () => {
     },
     { pushHistory: true, fit: true }
   );
-  state.sim = null;
   state.layerCatalog = [];
   renderWorkbenchLayersPane();
-  editor.setOverlays({ dcVoltages: null });
+  simCtrl.resetSim();
   validateNow();
 });
 
@@ -2280,13 +1862,7 @@ document.querySelectorAll(".dock-tab").forEach((btn) => {
   btn.addEventListener("click", () => switchDockPane(btn.dataset.pane));
 });
 
-document.querySelectorAll("#simSubTabs .seg-tab").forEach((btn) => {
-  btn.addEventListener("click", () => {
-    document.querySelectorAll("#simSubTabs .seg-tab").forEach((b) => b.classList.toggle("active", b === btn));
-    document.querySelectorAll(".sim-view").forEach((v) => v.classList.toggle("active", v.id === btn.dataset.simtab));
-    requestAnimationFrame(() => refreshSimPlots());
-  });
-});
+simCtrl.wireEvents();
 
 $("btnValidate").addEventListener("click", () => {
   switchDockPane("paneErc");
@@ -2294,10 +1870,6 @@ $("btnValidate").addEventListener("click", () => {
 });
 $("btnRunErcPane").addEventListener("click", () => validateNow(true));
 $("btnAutoFix").addEventListener("click", () => runAutoFix());
-
-$("btnSimulate").addEventListener("click", () => runSimulation("all"));
-$("btnRunTran").addEventListener("click", () => runSimulation("all"));
-$("btnRunAc").addEventListener("click", () => runSimulation("all"));
 
 $("schTitleInput").addEventListener("change", (e) => {
   editor.schematic.title = e.target.value.trim() || "Untitled Vintage Circuit";

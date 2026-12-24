@@ -4,14 +4,14 @@
  * interactively via shared Layered Conversion Viewer -> $1.00 payment checkout -> Server-gated downloads.
  */
 
-import { api } from "./api.js?v=20261224a";
+import { api } from "./api.js?v=20261224b";
 import { SchematicEditor } from "./canvas.js";
 import {
   createLayeredConversionViewer,
   escapeHtml,
   getJobLayerUrl,
   getJobOriginalUrl,
-} from "./layered_viewer.js?v=20261223f";
+} from "./layered_viewer.js?v=20261224b";
 import { CropZoomController, ImageZoomViewer } from "./zoom_viewer.js";
 
 const $ = (id) => document.getElementById(id);

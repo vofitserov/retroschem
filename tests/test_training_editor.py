@@ -881,8 +881,16 @@ def test_training_frontend_assets_include_editor_controls(isolated_env):
 
     r_js = client.get("/js/training.js")
     assert r_js.status_code == 200
-    assert "api.training.saveLabels" in r_js.text
-    assert "api.training.revertLabels" in r_js.text
+    assert "./training/label_editor.js" in r_js.text
+
+    for submod in ("state.js", "gallery.js", "stage.js"):
+        r_sub = client.get(f"/js/training/{submod}")
+        assert r_sub.status_code == 200
+
+    r_editor_js = client.get("/js/training/label_editor.js")
+    assert r_editor_js.status_code == 200
+    assert "api.training.saveLabels" in r_editor_js.text
+    assert "api.training.revertLabels" in r_editor_js.text
 
     r_api = client.get("/js/api.js")
     assert r_api.status_code == 200
