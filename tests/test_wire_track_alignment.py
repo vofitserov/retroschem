@@ -16,11 +16,11 @@ from training.pipeline.golden_eval import (
     audit_schematic_routing_quality,
     load_golden_manifest,
 )
+from backend.recognition.core import Element, IcInfo, Pin
 from backend.recognition.layout.placement import _build_snapped_wire_tracks
 from backend.recognition.layout.router import project_trace_to_schematic_grid
 from backend.recognition.wires.schema import GraphTraceResult, PinTouch, TraceSegment
 from backend.recognition.stages.s7_values import _update_component_type_preserving_pins
-from backend.vector_decomp.schema import DetectedElement
 from backend.vintage_library import get_world_pins, snap_to_grid
 
 
@@ -55,10 +55,10 @@ def test_transistor_2axis_wire_track_lock_and_stage5_type_refinement():
 
     comps = [q1, r_top, r_bot, r_base]
     els = [
-        DetectedElement(id="e1", comp_type="npn", bbox=(240, 176, 64, 96), cx=272.0, cy=224.0, rotation="R0"),
-        DetectedElement(id="e2", comp_type="res", bbox=(308, 48, 24, 80), cx=320.0, cy=88.0, rotation="R0"),
-        DetectedElement(id="e3", comp_type="res", bbox=(308, 320, 24, 80), cx=320.0, cy=360.0, rotation="R0"),
-        DetectedElement(id="e4", comp_type="res", bbox=(128, 196, 80, 24), cx=168.0, cy=208.0, rotation="R270"),
+        Element(id="e1", comp_type="npn", bbox=(240, 176, 64, 96), cx=272.0, cy=224.0, rotation="R0"),
+        Element(id="e2", comp_type="res", bbox=(308, 48, 24, 80), cx=320.0, cy=88.0, rotation="R0"),
+        Element(id="e3", comp_type="res", bbox=(308, 320, 24, 80), cx=320.0, cy=360.0, rotation="R0"),
+        Element(id="e4", comp_type="res", bbox=(128, 196, 80, 24), cx=168.0, cy=208.0, rotation="R270"),
     ]
     segs = [
         TraceSegment(id=1, orient="V", x1=320.0, y1=128.0, x2=320.0, y2=160.0, hw=2.0, net_name="NET_C"),
@@ -129,9 +129,9 @@ def test_ext_port_snaps_inline_zero_stub_and_pass_through():
 
     comps = [r1, r2, ep]
     els = [
-        DetectedElement(id="e1", comp_type="res", bbox=(128, 148, 80, 24), cx=168.0, cy=160.0, rotation="R270"),
-        DetectedElement(id="e2", comp_type="res", bbox=(432, 148, 80, 24), cx=472.0, cy=160.0, rotation="R270"),
-        DetectedElement(id="e3", comp_type="ext_port", bbox=(294, 166, 20, 20), cx=304.0, cy=176.0, rotation="R0"),
+        Element(id="e1", comp_type="res", bbox=(128, 148, 80, 24), cx=168.0, cy=160.0, rotation="R270"),
+        Element(id="e2", comp_type="res", bbox=(432, 148, 80, 24), cx=472.0, cy=160.0, rotation="R270"),
+        Element(id="e3", comp_type="ext_port", bbox=(294, 166, 20, 20), cx=304.0, cy=176.0, rotation="R0"),
     ]
     segs = [
         TraceSegment(id=1, orient="H", x1=208.0, y1=160.0, x2=432.0, y2=160.0, hw=2.0, net_name="PIN_25"),
@@ -167,25 +167,25 @@ def test_ext_port_snaps_inline_zero_stub_and_pass_through():
 
 def test_ic_custom_pins_anchor_to_incoming_wire_tracks():
     """IC custom_pins align directly onto incoming wire grid tracks with zero wall-skimming elbows."""
-    ic_el = DetectedElement(
+    ic_el = Element(
         id="e_ic",
         comp_type="ic",
         bbox=(200, 200, 160, 96),
         cx=280.0,
         cy=248.0,
         rotation="R0",
-        annotations={
-            "ic_pins": [
-                {"pin": "1", "side": "T", "x": 236.0, "y": 200.0, "connected": True},
-                {"pin": "2", "side": "T", "x": 260.0, "y": 200.0, "connected": True},
-                {"pin": "3", "side": "B", "x": 252.0, "y": 296.0, "connected": True},
-                {"pin": "4", "side": "R", "x": 360.0, "y": 244.0, "connected": True},
+        ic=IcInfo(
+            ic_pins=[
+                Pin(pin="1", side="T", x=236.0, y=200.0, connected=True),
+                Pin(pin="2", side="T", x=260.0, y=200.0, connected=True),
+                Pin(pin="3", side="B", x=252.0, y=296.0, connected=True),
+                Pin(pin="4", side="R", x=360.0, y=244.0, connected=True),
             ]
-        },
+        ),
     )
     ic_comp = ComponentModel(
         id="c1", refdes="IC1", type="ic", value="HA1137", x=288, y=256, rotation="R0",
-        annotations=dict(ic_el.annotations),
+        annotations=ic_el.to_component_annotations(),
     )
     r1 = ComponentModel(id="c2", refdes="R1", type="res", value="1k", x=240, y=64, rotation="R0")
     r2 = ComponentModel(id="c3", refdes="R2", type="res", value="1k", x=256, y=64, rotation="R0")
@@ -195,10 +195,10 @@ def test_ic_custom_pins_anchor_to_incoming_wire_tracks():
     comps = [ic_comp, r1, r2, r3, r4]
     els = [
         ic_el,
-        DetectedElement(id="e2", comp_type="res", bbox=(244, 80, 24, 80), cx=256.0, cy=120.0, rotation="R0"),
-        DetectedElement(id="e3", comp_type="res", bbox=(260, 80, 24, 80), cx=272.0, cy=120.0, rotation="R0"),
-        DetectedElement(id="e4", comp_type="res", bbox=(244, 368, 24, 80), cx=256.0, cy=408.0, rotation="R0"),
-        DetectedElement(id="e5", comp_type="res", bbox=(448, 228, 80, 24), cx=488.0, cy=240.0, rotation="R270"),
+        Element(id="e2", comp_type="res", bbox=(244, 80, 24, 80), cx=256.0, cy=120.0, rotation="R0"),
+        Element(id="e3", comp_type="res", bbox=(260, 80, 24, 80), cx=272.0, cy=120.0, rotation="R0"),
+        Element(id="e4", comp_type="res", bbox=(244, 368, 24, 80), cx=256.0, cy=408.0, rotation="R0"),
+        Element(id="e5", comp_type="res", bbox=(448, 228, 80, 24), cx=488.0, cy=240.0, rotation="R270"),
     ]
     # Note pins 1 & 2 arrive on vertical wires 16u apart (x=256 and x=272), shifted from raw 240/256!
     segs = [
@@ -308,8 +308,8 @@ def test_two_pin_micro_elbow_to_gnd_label_and_track_snap_straightening():
     # Case 2: Vertical C1 placed 16u off vertical wire track x=176 snaps inline via wire-track alignment!
     c1 = ComponentModel(id="c2", refdes="C1", type="cap", value="10n", x=144, y=160, rotation="R0")
     r2 = ComponentModel(id="c3", refdes="R2", type="res", value="10k", x=160, y=304, rotation="R0")  # pins (176,320) & (176,400)
-    el_c1 = DetectedElement(id="e2", comp_type="cap", bbox=(148, 160, 24, 64), cx=160.0, cy=192.0, rotation="R0")
-    el_r2 = DetectedElement(id="e3", comp_type="res", bbox=(164, 320, 24, 80), cx=176.0, cy=360.0, rotation="R0")
+    el_c1 = Element(id="e2", comp_type="cap", bbox=(148, 160, 24, 64), cx=160.0, cy=192.0, rotation="R0")
+    el_r2 = Element(id="e3", comp_type="res", bbox=(164, 320, 24, 80), cx=176.0, cy=360.0, rotation="R0")
     segs2 = [
         TraceSegment(id=1, orient="H", x1=176.0, y1=160.0, x2=320.0, y2=160.0, hw=2.0, net_name="N1"),
         TraceSegment(id=2, orient="V", x1=176.0, y1=224.0, x2=176.0, y2=320.0, hw=2.0, net_name="N2"),

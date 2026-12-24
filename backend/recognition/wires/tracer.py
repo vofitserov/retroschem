@@ -15,7 +15,8 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 import cv2
 import numpy as np
 
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
+from backend.recognition.core.types import Element
+from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
 
 from .analytical_cost import build_analytical_wire_cost_field
 from .body_masks import (
@@ -57,7 +58,7 @@ from .voronoi_kruskal import _build_two_layer_csr_graphs, _run_voronoi_kruskal_a
 def _extend_board_tracks_across_terminal_posts(
     r_mask: Optional[np.ndarray],
     resolved_tracks: Sequence[Tuple[str, float, float, float]],
-    comp_elements: Sequence[DetectedElement],
+    comp_elements: Sequence[Element],
     solid_bin: np.ndarray,
     comp_body_mask: np.ndarray,
     stroke_w: float,
@@ -69,7 +70,7 @@ def _extend_board_tracks_across_terminal_posts(
     ext_posts_tr = [
         el
         for el in comp_elements
-        if el.comp_type == "ext_port" and str((el.annotations or {}).get("port_kind") or "") == "terminal_post"
+        if el.comp_type == "ext_port" and str(el.extras.get("port_kind") or "") == "terminal_post"
     ]
     if not (resolved_tracks and ext_posts_tr):
         return r_mask
@@ -152,7 +153,7 @@ def _extend_board_tracks_across_terminal_posts(
 def _resolve_heuristic_dotted_mask(
     solid_bin: np.ndarray,
     vg: VectorGraph,
-    comp_elements: Sequence[DetectedElement],
+    comp_elements: Sequence[Element],
     comp_body_mask: np.ndarray,
     stroke_w: float,
     *,
@@ -208,7 +209,7 @@ def _resolve_wire_cost_field(
     cost_field: Optional[WireCostField],
     no_text_bin: np.ndarray,
     vg: VectorGraph,
-    comp_elements: Sequence[DetectedElement],
+    comp_elements: Sequence[Element],
     el_masks: Sequence[_MaskLike],
     comp_body_mask: np.ndarray,
     solid_bin: np.ndarray,
@@ -317,7 +318,7 @@ def _resolve_wire_cost_field(
 
 def _clear_spurious_gnd_crossings(
     cf: WireCostField,
-    valid_gnds: Sequence[DetectedElement],
+    valid_gnds: Sequence[Element],
     stroke_w: float,
 ) -> None:
     """Clear spurious ``bare_img`` crossings stamped right on a valid GND symbol anchor."""
@@ -358,7 +359,7 @@ def _clear_spurious_gnd_crossings(
 def trace_pin_connectivity(
     no_text_bin: np.ndarray,
     vg: VectorGraph,
-    elements: List[DetectedElement],
+    elements: List[Element],
     *,
     yolo_junctions: Optional[Sequence[Any]] = None,
     yolo_crossings: Optional[Sequence[Any]] = None,
@@ -505,7 +506,7 @@ def trace_pin_connectivity(
         el = comp_elements[c_idx]
         if el.comp_type != "ext_port":
             return True
-        return str((el.annotations or {}).get("port_kind") or "") in ("terminal_post", "square_pad")
+        return str(el.extras.get("port_kind") or "") in ("terminal_post", "square_pad")
 
     root_terms: Dict[int, List[_Terminal]] = defaultdict(list)
     for t in terminals:

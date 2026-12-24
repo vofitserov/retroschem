@@ -10,8 +10,9 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
+from backend.recognition.core.types import Element
 from ..vintage_library import format_frequency_hz, format_si_value, parse_crystal_frequency_hz
-from ..vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from ..vector_decomp.schema import AnnotatedTextToken
 from ..vision_model.polarity_tta import part_number_overrides_polarity
 from .common import (
     _DIODE_TYPES,
@@ -80,7 +81,7 @@ _DIODE_FLIP_180_MAP: Dict[str, str] = {
 }
 
 
-def _sync_diode_zener_rotation(el: DetectedElement, new_type: str) -> None:
+def _sync_diode_zener_rotation(el: Element, new_type: str) -> None:
     """Switch `el.comp_type` between 'diode' and 'zener' while preserving anode->cathode direction."""
     old_type = el.comp_type
     if old_type == new_type:
@@ -282,7 +283,7 @@ def _link_stacked_multi_refdes(tokens: List[AnnotatedTextToken]) -> None:
 
 
 def _detect_text_interior_vec_ghosts(
-    elements: Sequence[DetectedElement],
+    elements: Sequence[Element],
     tokens: Sequence[AnnotatedTextToken],
 ) -> Set[str]:
     """
@@ -338,7 +339,7 @@ def _detect_text_interior_vec_ghosts(
 
 
 def _detect_association_ghost_tokens(
-    elements: Sequence[DetectedElement],
+    elements: Sequence[Element],
     tokens: Sequence[AnnotatedTextToken],
 ) -> Tuple[Set[int], Set[int]]:
     """
@@ -401,7 +402,7 @@ def _detect_association_ghost_tokens(
     return ghost_tok_ids, ic_pin_tok_ids
 
 
-def _compatibility_weight(tok: AnnotatedTextToken, el: DetectedElement) -> Optional[float]:
+def _compatibility_weight(tok: AnnotatedTextToken, el: Element) -> Optional[float]:
     """
     Return a distance-cost multiplier (< 1.0 = strong compatible preference, > 1.0 = weak fallback,
     None = strictly incompatible) for assigning `tok` to `el`.
@@ -525,7 +526,7 @@ class _AssignParams:
 class _AssignRow:
     """Per-element geometry and anchor context for one cost-matrix row."""
 
-    el: DetectedElement
+    el: Element
     bx: float
     by: float
     bw: float
@@ -555,7 +556,7 @@ def _map_anchor_to_paired_value(
 
 
 def _build_assignment_row(
-    el: DetectedElement,
+    el: Element,
     p: _AssignParams,
     anchor_tokens: Optional[Dict[str, AnnotatedTextToken]],
     anchor_to_paired_val: Dict[int, AnnotatedTextToken],
@@ -857,7 +858,7 @@ def _assignment_pair_cost(tok: AnnotatedTextToken, row: _AssignRow, p: _AssignPa
 
 
 def _solve_global_assignment(
-    elements: List[DetectedElement],
+    elements: List[Element],
     cand_tokens: List[AnnotatedTextToken],
     *,
     search_radius: float,
@@ -922,10 +923,10 @@ def _solve_global_assignment(
     return matches
 
 
-def _refine_comp_type_from_evidence(el: DetectedElement, hint: Optional[str], source: str) -> None:
+def _refine_comp_type_from_evidence(el: Element, hint: Optional[str], source: str) -> None:
     """
     Refine `el.comp_type` when OCR provides strong, unambiguous domain evidence.
-    Records `el.annotations['type_refined_from']` whenever `comp_type` changes.
+    Records `el.labels.type_refined_from` whenever `comp_type` changes.
     """
     if not hint or hint == el.comp_type or el.comp_type in ("gnd", "ext_port"):
         return
@@ -938,7 +939,7 @@ def _refine_comp_type_from_evidence(el: DetectedElement, hint: Optional[str], so
         if hint in _TRANSISTOR_TYPES and old in _TRANSISTOR_TYPES:
             new_type = hint
             if {old, hint} == {"npn", "pnp"}:
-                if not part_number_overrides_polarity(el.annotations, old, hint):
+                if not part_number_overrides_polarity(el.polarity, old, hint):
                     new_type = None
         elif hint in _DIODE_TYPES and old in _DIODE_TYPES:
             new_type = hint
@@ -950,7 +951,7 @@ def _refine_comp_type_from_evidence(el: DetectedElement, hint: Optional[str], so
             hint == "ic"
             and old in ("opamp", "opamp2")
             and str(
-                (el.annotations or {}).get("ic_shape")
+                (el.ic.ic_shape if el.ic is not None else None)
                 or (el.vector_evidence or {}).get("ic_shape")
                 or ""
             ).lower()
@@ -986,7 +987,9 @@ def _refine_comp_type_from_evidence(el: DetectedElement, hint: Optional[str], so
             new_type = hint
 
     if new_type and new_type != old:
-        el.annotations.setdefault("type_refined_from", old)
+        lbl = el.ensure_labels()
+        if lbl.type_refined_from is None:
+            lbl.type_refined_from = old
         if old in _DIODE_TYPES and new_type in _DIODE_TYPES:
             _sync_diode_zener_rotation(el, new_type)
         else:
@@ -994,7 +997,7 @@ def _refine_comp_type_from_evidence(el: DetectedElement, hint: Optional[str], so
 
 
 def _apply_part_number_to_element(
-    el: DetectedElement,
+    el: Element,
     tok: AnnotatedTextToken,
     *,
     shared_legend: Optional[str] = None,
@@ -1003,16 +1006,18 @@ def _apply_part_number_to_element(
     el.part_number = tok.text
     _refine_comp_type_from_evidence(el, tok.comp_hint, source="part_number")
 
+    lbl = el.ensure_labels()
     # Populate spice_model if matched in VINTAGE_MODELS
     pn_match = _match_part_number(tok.text)
     if pn_match and pn_match[2]:
-        el.annotations["spice_model"] = pn_match[2]
+        lbl.spice_model = pn_match[2]
     if shared_legend:
-        el.annotations["shared_legend"] = shared_legend
+        lbl.shared_legend = shared_legend
 
-    roles = el.annotations.setdefault("token_roles", [])
-    if "part_number" not in roles:
-        roles.append("part_number")
+    if lbl.token_roles is None:
+        lbl.token_roles = []
+    if "part_number" not in lbl.token_roles:
+        lbl.token_roles.append("part_number")
 
 
 _BJT_FET_TYPES = ("npn", "pnp", "njf", "pjf", "nmos", "pmos")
@@ -1023,7 +1028,7 @@ _RE_MULT_SUFFIX = r"(?i)[x×]\s*[2-6]\s*$"
 class _AnnotateCtx:
     """Shared state threaded through the association passes of `annotate_elements_with_ocr`."""
 
-    elements: List[DetectedElement]
+    elements: List[Element]
     tokens: List[AnnotatedTextToken]
     search_radius: float
     med_span: float
@@ -1040,14 +1045,16 @@ class _AnnotateCtx:
         return (not self.is_large_sheet_cluster) and (len(self.elements) <= 85)
 
 
-def _add_token_role(el: DetectedElement, role: str) -> None:
-    roles = el.annotations.setdefault("token_roles", [])
-    if role not in roles:
-        roles.append(role)
+def _add_token_role(el: Element, role: str) -> None:
+    lbl = el.ensure_labels()
+    if lbl.token_roles is None:
+        lbl.token_roles = []
+    if role not in lbl.token_roles:
+        lbl.token_roles.append(role)
 
 
 def _auto_scale_search_radius(
-    elements: List[DetectedElement], search_radius: float, is_large_sheet_cluster: bool
+    elements: List[Element], search_radius: float, is_large_sheet_cluster: bool
 ) -> float:
     """Continuous scale-relative search radius with zero step-function discontinuities."""
     if not is_large_sheet_cluster and elements and search_radius <= 100.0:
@@ -1064,7 +1071,7 @@ def _auto_scale_search_radius(
 
 
 def _suppress_dc_voltage_callouts(
-    elements: List[DetectedElement], tokens: List[AnnotatedTextToken]
+    elements: List[Element], tokens: List[AnnotatedTextToken]
 ) -> None:
     """Demote DC bias voltage callouts ('3.1V', '2.4V', ...) near IC/transistor nodes
     rather than a genuine voltage/zener symbol."""
@@ -1117,11 +1124,11 @@ def _pass1_assign_refdes(ctx: _AnnotateCtx) -> None:
         info = classify_text_token(tok.raw_text)
         orig_ref = info.get("orig_refdes")
         if orig_ref and orig_ref.upper() != tok.text.upper():
-            el.annotations["orig_refdes"] = orig_ref
+            el.ensure_labels().orig_refdes = orig_ref
         elif tok.raw_text.strip().upper() != tok.text.upper():
             raw_clean = _strip_edge_noise(tok.raw_text)
             if raw_clean and raw_clean.upper() != tok.text.upper():
-                el.annotations["orig_refdes"] = raw_clean
+                el.ensure_labels().orig_refdes = raw_clean
 
         _add_token_role(el, "refdes")
         _refine_comp_type_from_evidence(el, tok.comp_hint, source="refdes")
@@ -1199,7 +1206,7 @@ def _recover_confused_diode_refdes(ctx: _AnnotateCtx) -> None:
             best_ref = cand_ref
         if best_tok is not None and best_ref is not None:
             el.refdes = best_ref
-            el.annotations["orig_refdes"] = best_tok.raw_text
+            el.ensure_labels().orig_refdes = best_tok.raw_text
             best_tok.assigned_element_id = el.id
             ctx.refdes_anchor[el.id] = best_tok
             ctx.assigned_scores[el.id].append(best_tok.score)
@@ -1208,12 +1215,12 @@ def _recover_confused_diode_refdes(ctx: _AnnotateCtx) -> None:
 
 def _bind_named_legend_refs(
     ctx: _AnnotateCtx, pn_tok: AnnotatedTextToken, target_refs: List[str]
-) -> Tuple[List[DetectedElement], List[str], List[AnnotatedTextToken]]:
+) -> Tuple[List[Element], List[str], List[AnnotatedTextToken]]:
     """2a. Bind a shared legend to elements whose already-assigned refdes is in `target_refs`.
     Radius stays tight on multi-board full sheets (where Q1/Q2 repeat per board), while allowing
     stage-wide callout legends (like 'Q10, Q11 TA7136P1 x2') on single-stage schematics."""
     elements, tokens, search_radius = ctx.elements, ctx.tokens, ctx.search_radius
-    matched_els: List[DetectedElement] = []
+    matched_els: List[Element] = []
     remaining_refs: List[str] = []
     legend_name_radius = max(search_radius * 8.5, 820.0) if ctx.is_single_stage else max(search_radius * 2.4, 240.0)
     single_pn_all = [
@@ -1221,7 +1228,7 @@ def _bind_named_legend_refs(
         if t.role == "part_number" and len(t.refdes_list) < 2 and t.assigned_element_id is None
     ]
     for r_name in target_refs:
-        best_el: Optional[DetectedElement] = None
+        best_el: Optional[Element] = None
         best_d = legend_name_radius
         for el in elements:
             if el.id in ctx.vec_ghost_ids:
@@ -1252,7 +1259,7 @@ def _bind_named_legend_refs(
 def _bind_unnamed_legend_refs(
     ctx: _AnnotateCtx,
     pn_tok: AnnotatedTextToken,
-    matched_els: List[DetectedElement],
+    matched_els: List[Element],
     remaining_refs: List[str],
     single_pn_all: List[AnnotatedTextToken],
 ) -> None:
@@ -1260,7 +1267,7 @@ def _bind_unnamed_legend_refs(
     `matched_els`), naming them in reading order (left-to-right, top-to-bottom)."""
     search_radius = ctx.search_radius
     legend_radius = max(search_radius * 5.8, 560.0) if ctx.is_single_stage else max(search_radius * 2.2, 210.0)
-    cands: List[Tuple[float, DetectedElement]] = []
+    cands: List[Tuple[float, Element]] = []
     already_ids = {m.id for m in matched_els}
     for el in ctx.elements:
         if el.id in already_ids or el.id in ctx.vec_ghost_ids or el.part_number is not None:
@@ -1320,7 +1327,7 @@ def _pass2_shared_multi_device_legends(ctx: _AnnotateCtx) -> None:
                     mt.assigned_element_id = ids_str
             for el in matched_els:
                 _apply_part_number_to_element(el, pn_tok, shared_legend=pn_tok.raw_text)
-                el.annotations["shared_refdes_group"] = list(target_refs)
+                el.ensure_labels().shared_refdes_group = list(target_refs)
                 ctx.assigned_scores[el.id].append(pn_tok.score)
 
 
@@ -1345,7 +1352,7 @@ def _pass2_multiplicity_part_numbers(ctx: _AnnotateCtx) -> None:
             continue
         target_n = int(m_cnt.group(1))
         mult_radius = max(search_radius * 8.5, 820.0) if ctx.is_single_stage else max(search_radius * 2.2, 230.0)
-        cands: List[Tuple[float, DetectedElement]] = []
+        cands: List[Tuple[float, Element]] = []
         for el in elements:
             if el.id in ctx.vec_ghost_ids or el.part_number is not None:
                 continue
@@ -1375,7 +1382,7 @@ def _pass2_multiplicity_part_numbers(ctx: _AnnotateCtx) -> None:
                 ctx.assigned_scores[el.id].append(pn_tok.score)
 
 
-def _find_callout_target(ctx: _AnnotateCtx, pn_tok: AnnotatedTextToken) -> Optional[DetectedElement]:
+def _find_callout_target(ctx: _AnnotateCtx, pn_tok: AnnotatedTextToken) -> Optional[Element]:
     elements = ctx.elements
     r_name = pn_tok.refdes_list[0].upper()
     # 1. Exact refdes match anywhere in the stage (unique or nearest compatible element)
@@ -1386,7 +1393,7 @@ def _find_callout_target(ctx: _AnnotateCtx, pn_tok: AnnotatedTextToken) -> Optio
         and el.refdes and el.refdes.upper() == r_name
         and _compatibility_weight(pn_tok, el) is not None
     ]
-    target_el: Optional[DetectedElement] = None
+    target_el: Optional[Element] = None
     if len(ref_hits) == 1:
         if _token_element_distance(pn_tok, ref_hits[0])[0] <= 580.0:
             target_el = ref_hits[0]
@@ -1435,7 +1442,7 @@ def _pass2_standalone_multi_refdes(ctx: _AnnotateCtx) -> None:
         if mt.role != "multi_refdes" or mt.assigned_element_id is not None or len(mt.refdes_list) < 2:
             continue
         legend_radius = max(ctx.search_radius * 2.0, 190.0)
-        cands_m: List[Tuple[float, DetectedElement]] = []
+        cands_m: List[Tuple[float, Element]] = []
         for el in ctx.elements:
             if el.id in ctx.vec_ghost_ids or el.refdes is not None:
                 continue
@@ -1452,7 +1459,7 @@ def _pass2_standalone_multi_refdes(ctx: _AnnotateCtx) -> None:
             mt.assigned_element_id = ",".join(e.id for e in chosen_m)
             for el, r_name in zip(chosen_m, mt.refdes_list):
                 el.refdes = r_name
-                el.annotations["shared_refdes_group"] = list(mt.refdes_list)
+                el.ensure_labels().shared_refdes_group = list(mt.refdes_list)
                 _add_token_role(el, "refdes")
                 ctx.assigned_scores[el.id].append(mt.score)
 
@@ -1529,7 +1536,7 @@ def _pass3_margin_bjt_part_numbers(ctx: _AnnotateCtx) -> List[Tuple[float, float
             continue
         if any(abs(pn_tok.cx - ax) <= alt_dx and 0.0 < (pn_tok.cy - ay) <= alt_dy for ax, ay in assigned_pn_locs):
             continue
-        best_bjt: Optional[DetectedElement] = None
+        best_bjt: Optional[Element] = None
         best_d = 1e9
         for el in ctx.elements:
             if (
@@ -1571,7 +1578,7 @@ def _pass3_part_number_multiplicity(ctx: _AnnotateCtx, single_pn_toks: List[Anno
         need = k_mult - len(already_assigned_ids)
         if need <= 0:
             continue
-        extra_cands: List[Tuple[float, DetectedElement]] = []
+        extra_cands: List[Tuple[float, Element]] = []
         for el in ctx.elements:
             if el.id in already_assigned_ids or el.part_number is not None:
                 continue
@@ -1599,14 +1606,14 @@ def _refdes_prefix_and_int(rf: Optional[str]) -> Optional[Tuple[str, int]]:
 
 def _find_shared_bjt_pn_source(
     ctx: _AnnotateCtx,
-    _el_b: DetectedElement,
+    _el_b: Element,
     _pn_tok_by_el: Dict[str, AnnotatedTextToken],
     _unassigned_bjt_pns: List[AnnotatedTextToken],
-) -> Optional[Tuple[float, DetectedElement, Optional[AnnotatedTextToken]]]:
+) -> Optional[Tuple[float, Element, Optional[AnnotatedTextToken]]]:
     """Best same-polarity neighbour (rank_d, element, its PN token) sharing a part number with `_el_b`."""
     search_radius = ctx.search_radius
     _rb = _refdes_prefix_and_int(_el_b.refdes)
-    _best_src: Optional[Tuple[float, DetectedElement, Optional[AnnotatedTextToken]]] = None
+    _best_src: Optional[Tuple[float, Element, Optional[AnnotatedTextToken]]] = None
     for _el_a in ctx.elements:
         if (
             _el_a is _el_b
@@ -1694,12 +1701,12 @@ def _pass3b_propagate_shared_bjt_part_numbers(
             _el_b.part_number = _el_a.part_number
             if _el_b.value is None:
                 _el_b.value = _el_a.part_number
-            if _el_a.annotations.get("spice_model"):
-                _el_b.annotations["spice_model"] = _el_a.annotations["spice_model"]
-        _el_b.annotations["propagated_part_from"] = _el_a.refdes or _el_a.id
+            if _el_a.labels is not None and _el_a.labels.spice_model:
+                _el_b.ensure_labels().spice_model = _el_a.labels.spice_model
+        _el_b.ensure_labels().propagated_part_from = _el_a.refdes or _el_a.id
 
 
-def _apply_value_to_element(el: DetectedElement, tok: AnnotatedTextToken) -> None:
+def _apply_value_to_element(el: Element, tok: AnnotatedTextToken) -> None:
     """Attach a Pass-4 value token to `el` (with polcap µ / crystal Hz / resistor Ω normalization)."""
     val_str = tok.text
     parsed_v = tok.parsed_value
@@ -1709,21 +1716,21 @@ def _apply_value_to_element(el: DetectedElement, tok: AnnotatedTextToken) -> Non
         val_num = float(val_str)
         parsed_v = val_num * 1e-6
         val_str = format_si_value(parsed_v)
-        el.annotations["recovered_micro_unit"] = True
+        el.ensure_labels().recovered_micro_unit = True
     elif el.comp_type == "crystal" and tok.comp_hint != "crystal":
         # Format shorthand frequency token ('10.7M'/'455K'/'3.58M'/'19K'/'4.5M') cleanly as Hz
         f_hz = parse_crystal_frequency_hz(tok.raw_text or val_str)
         if f_hz is not None and f_hz > 0:
             parsed_v = f_hz
             val_str = format_frequency_hz(f_hz)
-            el.annotations["frequency_hz"] = f_hz
+            el.ensure_labels().frequency_hz = f_hz
     elif el.comp_type in ("res", "varres") and val_str.endswith("Ω"):
         # Keep crisp SPICE value on resistors while preserving 300Ω on antennas
         val_str = format_si_value(parsed_v) if parsed_v is not None else val_str.replace("Ω", "")
 
     el.value = val_str
     if parsed_v is not None:
-        el.annotations["parsed_value"] = parsed_v
+        el.ensure_labels().parsed_value = parsed_v
 
     _add_token_role(el, "value")
 
@@ -1781,7 +1788,7 @@ def _pass4_value_multiplicity(ctx: _AnnotateCtx, val_toks: List[AnnotatedTextTok
         need = k_mult - len(already_ids)
         if need <= 0:
             continue
-        extra_v: List[Tuple[float, DetectedElement]] = []
+        extra_v: List[Tuple[float, Element]] = []
         for el in ctx.elements:
             if el.id in already_ids or el.value is not None:
                 continue
@@ -1795,7 +1802,7 @@ def _pass4_value_multiplicity(ctx: _AnnotateCtx, val_toks: List[AnnotatedTextTok
         for _, el in extra_v[:need]:
             el.value = tok.text
             if tok.parsed_value is not None:
-                el.annotations["parsed_value"] = tok.parsed_value
+                el.ensure_labels().parsed_value = tok.parsed_value
             _refine_comp_type_from_evidence(el, tok.comp_hint, source="value")
             already_ids.add(el.id)
             ctx.assigned_scores[el.id].append(tok.score)
@@ -1803,14 +1810,14 @@ def _pass4_value_multiplicity(ctx: _AnnotateCtx, val_toks: List[AnnotatedTextTok
             tok.assigned_element_id = ",".join(sorted(already_ids))
 
 
-def _set_value_from_token(el: DetectedElement, tok: AnnotatedTextToken) -> None:
+def _set_value_from_token(el: Element, tok: AnnotatedTextToken) -> None:
     el.value = tok.text
     if tok.parsed_value is not None:
-        el.annotations["parsed_value"] = tok.parsed_value
+        el.ensure_labels().parsed_value = tok.parsed_value
 
 
 def _nearest_unassigned_refdes(
-    tokens: List[AnnotatedTextToken], el: DetectedElement, comp_hint: str, max_d: float
+    tokens: List[AnnotatedTextToken], el: Element, comp_hint: str, max_d: float
 ) -> Optional[Tuple[float, AnnotatedTextToken]]:
     best: Optional[Tuple[float, AnnotatedTextToken]] = None
     for rt in tokens:
@@ -1821,7 +1828,7 @@ def _nearest_unassigned_refdes(
     return best
 
 
-def _cross_family_polcap_rating(ctx: _AnnotateCtx, el: DetectedElement) -> bool:
+def _cross_family_polcap_rating(ctx: _AnnotateCtx, el: Element) -> bool:
     """Misclassified voltage/cap right next to an electrolytic 'uF/V' rating -> polcap."""
     if el.comp_type not in ("voltage", "cap"):
         return False
@@ -1850,7 +1857,7 @@ def _cross_family_polcap_rating(ctx: _AnnotateCtx, el: DetectedElement) -> bool:
     return True
 
 
-def _cross_family_zener_evidence(ctx: _AnnotateCtx, el: DetectedElement) -> bool:
+def _cross_family_zener_evidence(ctx: _AnnotateCtx, el: Element) -> bool:
     """Misclassified cap/diode/res next to an unambiguous Zener/Diode part_number or ZD* refdes."""
     if el.comp_type not in ("cap", "polcap", "diode", "res", "voltage"):
         return False
@@ -1886,7 +1893,7 @@ def _cross_family_zener_evidence(ctx: _AnnotateCtx, el: DetectedElement) -> bool
     return True
 
 
-def _cross_family_resistor_evidence(ctx: _AnnotateCtx, el: DetectedElement) -> bool:
+def _cross_family_resistor_evidence(ctx: _AnnotateCtx, el: Element) -> bool:
     """Misclassified cap/polcap/voltage/ind beside BOTH an unassigned R*/VR* refdes AND an
     unambiguous resistor value (*K/*M), or a single very tight resistor value."""
     if el.comp_type not in ("cap", "polcap", "voltage", "ind"):
@@ -1919,7 +1926,11 @@ def _cross_family_resistor_evidence(ctx: _AnnotateCtx, el: DetectedElement) -> b
         near_r_val is not None
         and near_r_val[0] <= 22.0
         and el.confidence < 0.88
-        and not (el.comp_type == "polcap" and el.annotations.get("pixel_diode_verdict") == "polcap")
+        and not (
+            el.comp_type == "polcap"
+            and el.polarity is not None
+            and el.polarity.pixel_diode_verdict == "polcap"
+        )
     ):
         _refine_comp_type_from_evidence(el, "res", source="cross_family")
         _set_value_from_token(el, near_r_val[1])
@@ -1929,7 +1940,7 @@ def _cross_family_resistor_evidence(ctx: _AnnotateCtx, el: DetectedElement) -> b
     return False
 
 
-def _cross_family_inductor_evidence(ctx: _AnnotateCtx, el: DetectedElement) -> bool:
+def _cross_family_inductor_evidence(ctx: _AnnotateCtx, el: Element) -> bool:
     """Misclassified cap/res right beside an unambiguous *uH/*mH value (+ optional L*) -> ind."""
     if el.comp_type not in ("cap", "res"):
         return False
@@ -2015,13 +2026,14 @@ def _pass4c_bare_microhenry_values(ctx: _AnnotateCtx) -> None:
             _, btok = best_ind_bare
             iv_u = float(btok.text.strip()) * 1e-6
             el.value = _format_normalized_value(iv_u, "H", "ind")
-            el.annotations["parsed_value"] = iv_u
-            el.annotations["recovered_micro_unit"] = True
+            lbl = el.ensure_labels()
+            lbl.parsed_value = iv_u
+            lbl.recovered_micro_unit = True
             btok.assigned_element_id = el.id
             ctx.assigned_scores[el.id].append(btok.score)
 
 
-def _pass5_zener_keyword_hints(elements: List[DetectedElement], tokens: List[AnnotatedTextToken]) -> None:
+def _pass5_zener_keyword_hints(elements: List[Element], tokens: List[AnnotatedTextToken]) -> None:
     """Pass 5: auxiliary keyword hints (e.g. standalone 'zener' word near a diode)."""
     for tok in tokens:
         if tok.role == "other" and tok.comp_hint == "zener":
@@ -2038,34 +2050,37 @@ def _pass5_zener_keyword_hints(elements: List[DetectedElement], tokens: List[Ann
                 tok.assigned_element_id = best_el.id
 
 
-def _summarize_ocr_confidence(elements: List[DetectedElement], assigned_scores: Dict[str, List[float]]) -> None:
+def _summarize_ocr_confidence(elements: List[Element], assigned_scores: Dict[str, List[float]]) -> None:
     for el in elements:
         scs = assigned_scores.get(el.id)
         if scs:
-            el.annotations["ocr_confidence"] = round(float(sum(scs) / len(scs)), 3)
+            el.ensure_labels().ocr_confidence = round(float(sum(scs) / len(scs)), 3)
 
 
 def _refdes_claim_rank(
-    e: DetectedElement, ref_key: str, refdes_anchor: Dict[str, AnnotatedTextToken]
+    e: Element, ref_key: str, refdes_anchor: Dict[str, AnnotatedTextToken]
 ) -> Tuple[int, float, float]:
     anch = refdes_anchor.get(e.id)
     if anch is not None:
         exact_raw = int((anch.raw_text or "").strip().upper() == ref_key)
         d_ce = _token_element_distance(anch, e)[0]
         return (exact_raw, float(anch.score), -d_ce)
-    exact_orig = int(not e.annotations.get("orig_refdes"))
-    return (exact_orig, float(e.annotations.get("ocr_confidence", 0.5)), 0.0)
+    lbl = e.labels
+    exact_orig = int(not (lbl.orig_refdes if lbl is not None else None))
+    ocr_conf = lbl.ocr_confidence if (lbl is not None and lbl.ocr_confidence is not None) else 0.5
+    return (exact_orig, float(ocr_conf), 0.0)
 
 
 def _release_and_rebind_duplicate_refdes(
-    ctx: _AnnotateCtx, el: DetectedElement, all_taken_refs: Set[str]
+    ctx: _AnnotateCtx, el: Element, all_taken_refs: Set[str]
 ) -> None:
     """Release a weaker duplicate RefDes claim and try an unused compatible neighbour RefDes."""
     anch = ctx.refdes_anchor.pop(el.id, None)
     if anch is not None and anch.assigned_element_id == el.id:
         anch.assigned_element_id = None
     el.refdes = None
-    el.annotations.pop("orig_refdes", None)
+    if el.labels is not None:
+        el.labels.orig_refdes = None
     best_alt: Optional[Tuple[float, AnnotatedTextToken]] = None
     for cand_t in ctx.tokens:
         if cand_t.assigned_element_id is not None or cand_t.role != "refdes":
@@ -2092,7 +2107,7 @@ def _release_and_rebind_duplicate_refdes(
 def _pass5b_enforce_unique_refdes(ctx: _AnnotateCtx) -> None:
     """Pass 5b: never stamp duplicate RefDes onto two components in the same schematic region.
     Keep the highest-confidence / unrepaired / closest claim and clear (or re-bind) weaker ones."""
-    _ref_groups: Dict[str, List[DetectedElement]] = {}
+    _ref_groups: Dict[str, List[Element]] = {}
     for el in ctx.elements:
         if el.comp_type in ("gnd", "ext_port") or not el.refdes or not el.refdes.strip():
             continue
@@ -2103,7 +2118,7 @@ def _pass5b_enforce_unique_refdes(ctx: _AnnotateCtx) -> None:
     for ref_key, group in _ref_groups.items():
         if len(group) < 2:
             continue
-        kept_in_group: List[DetectedElement] = []
+        kept_in_group: List[Element] = []
         ranked = sorted(group, key=lambda e: _refdes_claim_rank(e, ref_key, ctx.refdes_anchor), reverse=True)
         for el in ranked:
             if any(math.hypot(el.cx - k.cx, el.cy - k.cy) <= _dedup_dist for k in kept_in_group):
@@ -2132,20 +2147,20 @@ def _collect_net_flags(tokens: List[AnnotatedTextToken]) -> List[Dict[str, Any]]
 
 
 def annotate_elements_with_ocr(
-    elements: List[DetectedElement],
+    elements: List[Element],
     tokens: List[AnnotatedTextToken],
     *,
     search_radius: float = 95.0,
     _is_large_sheet_cluster: bool = False,
     _stage_res_refdes_context: Optional[Sequence[Tuple[float, float, int, str]]] = None,
-) -> Tuple[List[DetectedElement], List[AnnotatedTextToken], List[Dict[str, Any]]]:
+) -> Tuple[List[Element], List[AnnotatedTextToken], List[Dict[str, Any]]]:
     """
-    Jointly annotate every DetectedElement with:
-      - refdes (Schematic Number, canonicalizing TR1 -> Q1 while storing annotations['orig_refdes'])
+    Jointly annotate every Element with:
+      - refdes (Schematic Number, canonicalizing TR1 -> Q1 while storing labels.orig_refdes)
       - value (SPICE-normalized value + bare polcap µ recovery)
       - part_number (ICs, Op-Amps, US/European/Japanese Transistors, FETs, Diodes, Zeners,
                      including shared multi-device legends like 'Q1, Q2 2SK30AW')
-      - annotations (structured provenance & refinement metadata)
+      - labels (structured provenance & refinement metadata)
     Returns (elements, tokens, net_flags).
     """
     med_span = _median_element_span(elements)

@@ -32,8 +32,9 @@ from backend.recognition.ic.frame_snap import (
 )
 from backend.recognition.ic.legacy_pins import _opamp_leads_horizontal, _opamp_leads_vertical
 from backend.recognition.ic.nn_pins import bind_traced_nets_to_ic_pins
+from backend.recognition.core import Element, Pin
 from backend.recognition.wires.tracer import trace_pin_connectivity
-from backend.vector_decomp.schema import DetectedElement, VectorGraph
+from backend.vector_decomp.schema import VectorGraph
 from backend.ocr.text_remover import (
     _AMBIGUOUS_SINGLE_CHARS,
     TextRemovalBox,
@@ -203,7 +204,7 @@ def test_point_to_segment_dist_and_ic_pin_net_binding():
     assert _point_to_segment_dist(-4.0, 3.0, 0.0, 0.0, 10.0, 0.0) == pytest.approx(5.0)
     assert _point_to_segment_dist(2.0, 2.0, 2.0, 2.0, 2.0, 2.0) == pytest.approx(0.0)
 
-    el = DetectedElement(id="ic1", comp_type="ic", bbox=(10, 10, 80, 40), cx=50.0, cy=30.0)
+    el = Element(id="ic1", comp_type="ic", bbox=(10, 10, 80, 40), cx=50.0, cy=30.0)
     comp = SimpleNamespace(annotations={"ic_pins": [{"pin": "1", "x": 20.0, "y": 10.0, "connected": True}]})
     seg = SimpleNamespace(x1=20.0, y1=0.0, x2=20.0, y2=8.0, net_name="NET_VCC")
     trace = SimpleNamespace(element_pin_nets={}, comp_touches={}, traced_segments=[seg])
@@ -288,29 +289,29 @@ def test_wire_tracer_recovers_faint_gray_wires_and_pins():
     gray[159:162, 40:111] = 165
 
     els = [
-        DetectedElement(
+        Element(
             id="R1", comp_type="res", bbox=(20, 30, 40, 20), cx=40.0, cy=40.0,
-            ports=[{"name": "p1", "side": "R", "x": 60.0, "y": 40.0, "source": "vision"}],
+            pins=[Pin(name="p1", side="R", x=60.0, y=40.0, source="vision")],
         ),
-        DetectedElement(
+        Element(
             id="R4", comp_type="res", bbox=(150, 30, 30, 20), cx=165.0, cy=40.0,
-            ports=[{"name": "p0", "side": "L", "x": 150.0, "y": 40.0, "source": "vision"}],
+            pins=[Pin(name="p0", side="L", x=150.0, y=40.0, source="vision")],
         ),
-        DetectedElement(
+        Element(
             id="R5", comp_type="res", bbox=(10, 90, 20, 20), cx=20.0, cy=100.0,
-            ports=[{"name": "p1", "side": "R", "x": 30.0, "y": 100.0, "source": "vision"}],
+            pins=[Pin(name="p1", side="R", x=30.0, y=100.0, source="vision")],
         ),
-        DetectedElement(
+        Element(
             id="R6", comp_type="res", bbox=(170, 90, 20, 20), cx=180.0, cy=100.0,
-            ports=[{"name": "p0", "side": "L", "x": 170.0, "y": 100.0, "source": "vision"}],
+            pins=[Pin(name="p0", side="L", x=170.0, y=100.0, source="vision")],
         ),
-        DetectedElement(
+        Element(
             id="R2", comp_type="res", bbox=(10, 150, 30, 20), cx=25.0, cy=160.0,
-            ports=[{"name": "p1", "side": "R", "x": 40.0, "y": 160.0, "source": "vision"}],
+            pins=[Pin(name="p1", side="R", x=40.0, y=160.0, source="vision")],
         ),
-        DetectedElement(
+        Element(
             id="R3", comp_type="res", bbox=(110, 150, 30, 20), cx=125.0, cy=160.0,
-            ports=[{"name": "p0", "side": "L", "x": 110.0, "y": 160.0, "source": "vision"}],
+            pins=[Pin(name="p0", side="L", x=110.0, y=160.0, source="vision")],
         ),
     ]
     res = trace_pin_connectivity(

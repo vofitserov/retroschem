@@ -63,7 +63,8 @@ from backend.recognition.stages.s4_outlines import (
     build_post_component_exclude_mask,
     refine_dotted_outlines_post_components,
 )
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from backend.recognition.core import Element, Pin
+from backend.vector_decomp.schema import AnnotatedTextToken
 from backend.vintage_library import get_world_pins
 from training.datagen.synth.outline_teacher import detect_dotted_dashed_outlines
 
@@ -294,10 +295,10 @@ def test_refine_dotted_outlines_post_components_excludes_symbols_keeps_dividers_
 
     binary = np.where(gray < 180, 255, 0).astype(np.uint8)
 
-    ext_p1 = DetectedElement(id="ep1", comp_type="ext_port", bbox=(78, 138, 24, 24), cx=90.0, cy=150.0)
-    ext_p2 = DetectedElement(id="ep2", comp_type="ext_port", bbox=(78, 338, 24, 24), cx=90.0, cy=350.0)
-    comp_inside = DetectedElement(id="c1", comp_type="ic", bbox=(310, 420, 180, 40), cx=400.0, cy=440.0)
-    gnd_el = DetectedElement(id="g1", comp_type="gnd", bbox=(160, 430, 40, 30), cx=180.0, cy=445.0)
+    ext_p1 = Element(id="ep1", comp_type="ext_port", bbox=(78, 138, 24, 24), cx=90.0, cy=150.0)
+    ext_p2 = Element(id="ep2", comp_type="ext_port", bbox=(78, 338, 24, 24), cx=90.0, cy=350.0)
+    comp_inside = Element(id="c1", comp_type="ic", bbox=(310, 420, 180, 40), cx=400.0, cy=440.0)
+    gnd_el = Element(id="g1", comp_type="gnd", bbox=(160, 430, 40, 30), cx=180.0, cy=445.0)
     # Hallucinated 1-char '1' OCR token on top-right corner of shield can (must NOT protect corner!)
     noisy_corner_tok = AnnotatedTextToken(
         text="1", raw_text="1", cx=538.0, cy=125.0, bbox=(528, 114, 20, 30), score=0.70, role="other"
@@ -580,31 +581,31 @@ def test_6ch_directional_soft_blocking_blocks_divider_preserves_crossing_wire(mo
     bgr = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
     no_text_bin = np.where(gray < 180, 255, 0).astype(np.uint8)
 
-    pin30 = DetectedElement(
+    pin30 = Element(
         id="PIN_30", comp_type="ext_port", bbox=(192, 62, 16, 16), cx=200.0, cy=70.0,
-        ports=[{"name": "1", "x": 200.0, "y": 70.0, "side": "C", "source": "vision"}],
-        annotations={"port_kind": "terminal_post", "radius": 8.0},
+        pins=[Pin(name="1", x=200.0, y=70.0, side="C", source="vision")],
+        extras={"port_kind": "terminal_post", "radius": 8.0},
     )
-    pin1 = DetectedElement(
+    pin1 = Element(
         id="PIN_1", comp_type="ext_port", bbox=(192, 242, 16, 16), cx=200.0, cy=250.0,
-        ports=[{"name": "1", "x": 200.0, "y": 250.0, "side": "C", "source": "vision"}],
-        annotations={"port_kind": "terminal_post", "radius": 8.0},
+        pins=[Pin(name="1", x=200.0, y=250.0, side="C", source="vision")],
+        extras={"port_kind": "terminal_post", "radius": 8.0},
     )
-    r_top = DetectedElement(
+    r_top = Element(
         id="R_TOP", comp_type="res", bbox=(330, 58, 40, 24), cx=350.0, cy=70.0, rotation="R90",
-        ports=[{"name": "1", "x": 330.0, "y": 70.0, "side": "L", "source": "vision"}],
+        pins=[Pin(name="1", x=330.0, y=70.0, side="L", source="vision")],
     )
-    r_bot = DetectedElement(
+    r_bot = Element(
         id="R_BOT", comp_type="res", bbox=(330, 238, 40, 24), cx=350.0, cy=250.0, rotation="R90",
-        ports=[{"name": "1", "x": 330.0, "y": 250.0, "side": "L", "source": "vision"}],
+        pins=[Pin(name="1", x=330.0, y=250.0, side="L", source="vision")],
     )
-    r_left = DetectedElement(
+    r_left = Element(
         id="R_L", comp_type="res", bbox=(20, 148, 40, 24), cx=40.0, cy=160.0, rotation="R90",
-        ports=[{"name": "1", "x": 60.0, "y": 160.0, "side": "R", "source": "vision"}],
+        pins=[Pin(name="1", x=60.0, y=160.0, side="R", source="vision")],
     )
-    r_right = DetectedElement(
+    r_right = Element(
         id="R_R", comp_type="res", bbox=(340, 148, 40, 24), cx=360.0, cy=160.0, rotation="R90",
-        ports=[{"name": "1", "x": 340.0, "y": 160.0, "side": "L", "source": "vision"}],
+        pins=[Pin(name="1", x=340.0, y=160.0, side="L", source="vision")],
     )
     elements = [pin30, pin1, r_top, r_bot, r_left, r_right]
     vg = VectorGraph(width=w, height=h, avg_stroke_width=2.0)
@@ -682,13 +683,13 @@ def test_6ch_prevents_heuristic_dotted_mask_false_positive_q13(monkeypatch):
     bad_heuristic_dotted = np.zeros((h, w), dtype=np.uint8)
     bad_heuristic_dotted[90:170, 114:127] = 255
 
-    r_load = DetectedElement(
+    r_load = Element(
         id="R_LOAD", comp_type="res", bbox=(108, 10, 24, 40), cx=120.0, cy=30.0, rotation="R0",
-        ports=[{"name": "1", "x": 120.0, "y": 50.0, "side": "B", "source": "vision"}],
+        pins=[Pin(name="1", x=120.0, y=50.0, side="B", source="vision")],
     )
-    q13 = DetectedElement(
+    q13 = Element(
         id="Q13", comp_type="npn", bbox=(96, 210, 48, 48), cx=120.0, cy=234.0, rotation="R0",
-        ports=[{"name": "C", "x": 120.0, "y": 210.0, "side": "T", "source": "vision"}],
+        pins=[Pin(name="C", x=120.0, y=210.0, side="T", source="vision")],
     )
     elements = [r_load, q13]
     vg = VectorGraph(width=w, height=h, avg_stroke_width=2.0)
@@ -814,8 +815,8 @@ def test_extract_neural_outline_tracks_and_mask_external_ports_and_shield_boxes(
     ), f"Expected shield box ~(280, 120, 540, 360), got boxes={boxes}, tracks={tracks}"
 
     # Verify two facing windings inside the neural shield box get grouped by magnetic_grouping!
-    l1 = DetectedElement(id="L1", comp_type="ind", bbox=(350, 170, 28, 130), cx=364.0, cy=235.0, rotation="R0")
-    l2 = DetectedElement(id="L2", comp_type="ind", bbox=(410, 170, 28, 130), cx=424.0, cy=235.0, rotation="R180")
+    l1 = Element(id="L1", comp_type="ind", bbox=(350, 170, 28, 130), cx=364.0, cy=235.0, rotation="R0")
+    l2 = Element(id="L2", comp_type="ind", bbox=(410, 170, 28, 130), cx=424.0, cy=235.0, rotation="R180")
     mag = detect_and_annotate_magnetic_groups(
         [l1, l2],
         binary=binary,
@@ -850,31 +851,31 @@ def test_6ch_horizontal_outline_blocks_horiz_preserves_vertical_crossing(monkeyp
     bgr = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
     no_text_bin = np.where(gray < 180, 255, 0).astype(np.uint8)
 
-    pin_l = DetectedElement(
+    pin_l = Element(
         id="PIN_L", comp_type="ext_port", bbox=(72, 152, 16, 16), cx=80.0, cy=160.0,
-        ports=[{"name": "1", "x": 80.0, "y": 160.0, "side": "C", "source": "vision"}],
-        annotations={"port_kind": "terminal_post", "radius": 8.0},
+        pins=[Pin(name="1", x=80.0, y=160.0, side="C", source="vision")],
+        extras={"port_kind": "terminal_post", "radius": 8.0},
     )
-    pin_r = DetectedElement(
+    pin_r = Element(
         id="PIN_R", comp_type="ext_port", bbox=(312, 152, 16, 16), cx=320.0, cy=160.0,
-        ports=[{"name": "1", "x": 320.0, "y": 160.0, "side": "C", "source": "vision"}],
-        annotations={"port_kind": "terminal_post", "radius": 8.0},
+        pins=[Pin(name="1", x=320.0, y=160.0, side="C", source="vision")],
+        extras={"port_kind": "terminal_post", "radius": 8.0},
     )
-    r_tl = DetectedElement(
+    r_tl = Element(
         id="R_TL", comp_type="res", bbox=(68, 20, 24, 40), cx=80.0, cy=40.0, rotation="R0",
-        ports=[{"name": "1", "x": 80.0, "y": 60.0, "side": "B", "source": "vision"}],
+        pins=[Pin(name="1", x=80.0, y=60.0, side="B", source="vision")],
     )
-    r_tr = DetectedElement(
+    r_tr = Element(
         id="R_TR", comp_type="res", bbox=(308, 20, 24, 40), cx=320.0, cy=40.0, rotation="R0",
-        ports=[{"name": "1", "x": 320.0, "y": 60.0, "side": "B", "source": "vision"}],
+        pins=[Pin(name="1", x=320.0, y=60.0, side="B", source="vision")],
     )
-    r_top = DetectedElement(
+    r_top = Element(
         id="R_T", comp_type="res", bbox=(188, 20, 24, 40), cx=200.0, cy=40.0, rotation="R0",
-        ports=[{"name": "1", "x": 200.0, "y": 60.0, "side": "B", "source": "vision"}],
+        pins=[Pin(name="1", x=200.0, y=60.0, side="B", source="vision")],
     )
-    r_bot = DetectedElement(
+    r_bot = Element(
         id="R_B", comp_type="res", bbox=(188, 260, 24, 40), cx=200.0, cy=280.0, rotation="R0",
-        ports=[{"name": "1", "x": 200.0, "y": 260.0, "side": "T", "source": "vision"}],
+        pins=[Pin(name="1", x=200.0, y=260.0, side="T", source="vision")],
     )
     elements = [pin_l, pin_r, r_tl, r_tr, r_top, r_bot]
     vg = VectorGraph(width=w, height=h, avg_stroke_width=2.0)

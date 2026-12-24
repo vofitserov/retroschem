@@ -21,7 +21,8 @@ from backend.recognition.pipeline import recognize
 from backend.ocr.associate import annotate_elements_with_ocr
 from backend.ocr.classify import classify_text_token
 from backend.ocr.raw_box import _extract_tokens_from_raw_box
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from backend.recognition.core import Element
+from backend.vector_decomp.schema import AnnotatedTextToken
 from backend.ocr.vertical_ocr import (
     align_lowered_subscript_crop,
     clean_vertical_text_crop,
@@ -152,8 +153,8 @@ def test_vertical_ocr_repairs_and_glued_splits(raw: str, expected_roles_texts):
 def test_parallel_orientation_affinity_binds_vertical_to_vertical_and_horiz_to_horiz():
     # Vertical resistor and horizontal resistor at identical distance (~24px) from one vertical
     # value ('110k') and one horizontal value ('220k'): parallel-orientation affinity must match each!
-    el_v = DetectedElement(id="ev", comp_type="res", bbox=(100, 100, 30, 60), cx=115.0, cy=130.0, rotation="R0")
-    el_h = DetectedElement(id="eh", comp_type="res", bbox=(155, 115, 60, 30), cx=185.0, cy=130.0, rotation="R90")
+    el_v = Element(id="ev", comp_type="res", bbox=(100, 100, 30, 60), cx=115.0, cy=130.0, rotation="R0")
+    el_h = Element(id="eh", comp_type="res", bbox=(155, 115, 60, 30), cx=185.0, cy=130.0, rotation="R90")
     # Put both tokens symmetrically between them so only orientation breaks the tie
     t_vert = AnnotatedTextToken(
         text="110k", raw_text="110K", cx=142.0, cy=130.0, bbox=(132, 102, 20, 56),
@@ -170,7 +171,7 @@ def test_parallel_orientation_affinity_binds_vertical_to_vertical_and_horiz_to_h
 
 
 def test_diode_refdes_0807_recovered_as_d807():
-    z = DetectedElement(id="z1", comp_type="zener", bbox=(100, 100, 44, 44), cx=122.0, cy=122.0, rotation="R0")
+    z = Element(id="z1", comp_type="zener", bbox=(100, 100, 44, 44), cx=122.0, cy=122.0, rotation="R0")
     tok = AnnotatedTextToken(
         text="0807", raw_text="0807", cx=162.0, cy=122.0, bbox=(150, 96, 24, 52),
         score=0.73, role="other", comp_hint=None, parsed_value=None,

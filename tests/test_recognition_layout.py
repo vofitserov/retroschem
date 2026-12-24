@@ -46,7 +46,7 @@ from backend.recognition.layout import placement as layout_placement
 from backend.recognition.layout import router as layout_router
 from backend.recognition.stages import s6_layout
 from backend.recognition.ports.nn_ports import ExternalPort
-from backend.vector_decomp.schema import DetectedElement
+from backend.recognition.core import Element, IcInfo, Pin, PolarityInfo
 from backend.recognition.wires.schema import GraphTraceResult, PinTouch, TraceSegment
 from backend.vintage_library import get_world_pins, snap_to_grid
 
@@ -194,7 +194,7 @@ def test_canonical_module_ownership_placement_vs_router():
         assert obj.__module__ == "backend.recognition.layout.router", f"{obj.__name__} in {obj.__module__}"
 
 
-def _build_separation_fixture() -> Tuple[GraphTraceResult, List[DetectedElement], List[ComponentModel]]:
+def _build_separation_fixture() -> Tuple[GraphTraceResult, List[Element], List[ComponentModel]]:
     """Build a scene exercising placement mutations (overlapping collinear diodes +
     border-clipped 2-lead transistor + off-track resistor) before A* routing."""
     d1 = ComponentModel(id="d1", refdes="D1", type="diode", value="1S1555", x=288, y=224, rotation="R0")
@@ -207,25 +207,25 @@ def _build_separation_fixture() -> Tuple[GraphTraceResult, List[DetectedElement]
 
     comps = [d1, d2, r_top, r_mid, r_bot, q1, r_q]
     els = [
-        DetectedElement(id="e_d1", comp_type="diode", bbox=(292, 224, 24, 64), cx=304.0, cy=256.0, rotation="R0"),
-        DetectedElement(id="e_d2", comp_type="diode", bbox=(292, 256, 24, 64), cx=304.0, cy=288.0, rotation="R0"),
-        DetectedElement(id="e_r1", comp_type="res", bbox=(160, 148, 80, 24), cx=200.0, cy=160.0, rotation="R270"),
-        DetectedElement(id="e_r2", comp_type="res", bbox=(432, 260, 80, 24), cx=472.0, cy=272.0, rotation="R270"),
-        DetectedElement(id="e_r3", comp_type="res", bbox=(160, 340, 80, 24), cx=200.0, cy=352.0, rotation="R270"),
-        DetectedElement(
+        Element(id="e_d1", comp_type="diode", bbox=(292, 224, 24, 64), cx=304.0, cy=256.0, rotation="R0"),
+        Element(id="e_d2", comp_type="diode", bbox=(292, 256, 24, 64), cx=304.0, cy=288.0, rotation="R0"),
+        Element(id="e_r1", comp_type="res", bbox=(160, 148, 80, 24), cx=200.0, cy=160.0, rotation="R270"),
+        Element(id="e_r2", comp_type="res", bbox=(432, 260, 80, 24), cx=472.0, cy=272.0, rotation="R270"),
+        Element(id="e_r3", comp_type="res", bbox=(160, 340, 80, 24), cx=200.0, cy=352.0, rotation="R270"),
+        Element(
             id="e_q1",
             comp_type="npn",
             bbox=(512, 160, 64, 80),
             cx=544.0,
             cy=200.0,
             rotation="R180",
-            ports=[
-                {"name": "B", "x": 572.0, "y": 200.0, "side": "R", "conf": 0.98, "source": "vision"},
-                {"name": "C", "x": 544.0, "y": 176.0, "side": "T", "conf": 0.36, "source": "vision"},
+            pins=[
+                Pin(name="B", x=572.0, y=200.0, side="R", conf=0.98, source="vision"),
+                Pin(name="C", x=544.0, y=176.0, side="T", conf=0.36, source="vision"),
             ],
-            annotations={"body_ring": [544.0, 200.0, 28.0, 6.0]},
+            polarity=PolarityInfo(body_ring=[544.0, 200.0, 28.0, 6.0]),
         ),
-        DetectedElement(id="e_rq", comp_type="res", bbox=(704, 196, 80, 24), cx=744.0, cy=208.0, rotation="R270"),
+        Element(id="e_rq", comp_type="res", bbox=(704, 196, 80, 24), cx=744.0, cy=208.0, rotation="R270"),
     ]
     segs = [
         TraceSegment(id=1, orient="H", x1=240.0, y1=160.0, x2=304.0, y2=160.0, hw=2.0, net_name="N_TOP"),
@@ -336,7 +336,7 @@ def test_wire_only_empty_components_and_bind_transistor_hook():
         called["n"] += 1
         return layout_placement._bind_transistor_pins(*args, **kwargs)
 
-    el_q = DetectedElement(id="q1", comp_type="npn", bbox=(40, 40, 40, 40), cx=60.0, cy=60.0)
+    el_q = Element(id="q1", comp_type="npn", bbox=(40, 40, 40, 40), cx=60.0, cy=60.0)
     comp_q = ComponentModel(id="q1", type="npn", refdes="Q1", x=160, y=160, rotation="R0")
     tr_q = GraphTraceResult(
         comp_elements=[el_q],
@@ -380,21 +380,21 @@ def test_s6_layout_build_route_prune_and_sync_ic_pin_nets():
     prunes orphan `ext_port`s, binds traced IC pin nets, and syncs final topology nets."""
     px_to_sch = lambda x, y: (snap_to_grid(x), snap_to_grid(y))
 
-    el_ic = DetectedElement(
+    el_ic = Element(
         id="e_ic",
         comp_type="ic",
         bbox=(160, 160, 128, 96),
         cx=224.0,
         cy=208.0,
         rotation="R0",
-        annotations={
-            "ic_pins": [
-                {"pin": "1", "side": "L", "x": 160.0, "y": 192.0, "connected": True},
-                {"pin": "2", "side": "R", "x": 288.0, "y": 192.0, "connected": True},
+        ic=IcInfo(
+            ic_pins=[
+                Pin(pin="1", side="L", x=160.0, y=192.0, connected=True),
+                Pin(pin="2", side="R", x=288.0, y=192.0, connected=True),
             ]
-        },
+        ),
     )
-    el_r1 = DetectedElement(id="e_r1", comp_type="res", bbox=(368, 180, 80, 24), cx=408.0, cy=192.0, rotation="R270")
+    el_r1 = Element(id="e_r1", comp_type="res", bbox=(368, 180, 80, 24), cx=408.0, cy=192.0, rotation="R270")
     ep_connected = ExternalPort(x=96.0, y=192.0, pin_number="1", label_name="IN_1", edge_side="L", wire_dir="R")
     ep_orphan = ExternalPort(x=640.0, y=480.0, pin_number="2", label_name="NC_2", edge_side="R", wire_dir="L")
 

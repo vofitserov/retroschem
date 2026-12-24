@@ -48,7 +48,8 @@ from backend.simulator import run_simulation
 from backend.storage_payments import SchematicStore
 from backend.training_browser import TrainingDataCatalog
 from backend.ocr.classify import classify_text_token
-from backend.vector_decomp.schema import DetectedElement, VectorGraph
+from backend.recognition.core import Element
+from backend.vector_decomp.schema import VectorGraph
 from backend.ocr.subscript_refdes import assign_collision_free_refdes
 from backend.vintage_library import GRID_SIZE, SYMBOL_LIBRARY, get_world_pins
 from backend.vision_model.fusion import (
@@ -189,10 +190,10 @@ def test_feature0_no_auto_numbers_unlabeled_synthetic_and_safe_exports():
     """
     # 1. Direct assign_collision_free_refdes check
     els = [
-        (DetectedElement(id="e1", comp_type="res", bbox=(0, 0, 20, 40), cx=10.0, cy=20.0, rotation="R0", confidence=0.9, refdes=None), "R"),
-        (DetectedElement(id="e2", comp_type="cap", bbox=(40, 0, 20, 40), cx=50.0, cy=20.0, rotation="R0", confidence=0.9, refdes=""), "C"),
-        (DetectedElement(id="e3", comp_type="res", bbox=(80, 0, 20, 40), cx=90.0, cy=20.0, rotation="R0", confidence=0.9, refdes="R1"), "R"),
-        (DetectedElement(id="e4", comp_type="res", bbox=(120, 0, 20, 40), cx=130.0, cy=20.0, rotation="R0", confidence=0.9, refdes="R1"), "R"),
+        (Element(id="e1", comp_type="res", bbox=(0, 0, 20, 40), cx=10.0, cy=20.0, rotation="R0", confidence=0.9, refdes=None), "R"),
+        (Element(id="e2", comp_type="cap", bbox=(40, 0, 20, 40), cx=50.0, cy=20.0, rotation="R0", confidence=0.9, refdes=""), "C"),
+        (Element(id="e3", comp_type="res", bbox=(80, 0, 20, 40), cx=90.0, cy=20.0, rotation="R0", confidence=0.9, refdes="R1"), "R"),
+        (Element(id="e4", comp_type="res", bbox=(120, 0, 20, 40), cx=130.0, cy=20.0, rotation="R0", confidence=0.9, refdes="R1"), "R"),
     ]
     assigned = assign_collision_free_refdes(els)
     assert assigned == [

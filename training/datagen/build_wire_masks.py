@@ -69,7 +69,7 @@ SHIFT_TILE_FILES: Tuple[str, ...] = (
     "pioneer_tr_ov_01.png",
 )
 
-# Canonical type mapping from tiles_1000_gt labels -> DetectedElement.comp_type
+# Canonical type mapping from tiles_1000_gt labels -> Element.comp_type
 _GT_TYPE_MAP: Dict[str, str] = {
     "res": "res",
     "resistor": "res",
@@ -574,9 +574,10 @@ def _gt_json_to_elements_and_tokens(
     Dict[str, Dict[str, Any]],
 ]:
     """Convert a `tiles_1000_gt/labels/*.json` payload into Stage 1 inputs."""
-    from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
+    from backend.recognition.core.types import Element, Pin
+    from backend.vector_decomp.schema import AnnotatedTextToken
 
-    elements: List[DetectedElement] = []
+    elements: List[Element] = []
     comp_meta: Dict[str, Dict[str, Any]] = {}
 
     for c in gt_data.get("components") or ():
@@ -598,27 +599,27 @@ def _gt_json_to_elements_and_tokens(
         cy = 0.5 * (y1 + y2)
         rot = "R90" if bw >= bh else "R0"
 
-        ports: List[Dict[str, Any]] = []
+        pins: List[Pin] = []
         gt_pins_xy: Dict[str, Tuple[float, float]] = {}
         for p in c.get("pins") or ():
             if p.get("x_norm") is None or p.get("y_norm") is None:
                 continue
-            pname = str(p.get("name") or "").strip() or f"p{len(ports)}"
+            pname = str(p.get("name") or "").strip() or f"p{len(pins)}"
             px = float(p["x_norm"]) * w
             py = float(p["y_norm"]) * h
             side = "C" if ctype == "ext_port" else _infer_pin_side(px, py, x1, y1, max(1.0, x2 - x1), max(1.0, y2 - y1))
-            ports.append(
-                {
-                    "name": pname,
-                    "x": px,
-                    "y": py,
-                    "side": side,
-                    "source": "vision",
-                }
+            pins.append(
+                Pin(
+                    name=pname,
+                    x=px,
+                    y=py,
+                    side=side,
+                    source="vision",
+                )
             )
             gt_pins_xy[pname] = (px, py)
 
-        el = DetectedElement(
+        el = Element(
             id=cid,
             comp_type=ctype,
             bbox=(bx, by, bw, bh),
@@ -626,8 +627,8 @@ def _gt_json_to_elements_and_tokens(
             cy=cy,
             rotation=rot,
             confidence=0.95,
-            ports=ports,
-            annotations={"source": "gt_distill"},
+            pins=pins,
+            extras={"source": "gt_distill"},
         )
         elements.append(el)
         comp_meta[cid] = {

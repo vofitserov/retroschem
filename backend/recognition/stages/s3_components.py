@@ -32,13 +32,13 @@ from backend.ocr import parts as _ocr_parts
 from backend.ocr import raw_box as _ocr_raw_box
 from backend.ocr import subscript_refdes as _ocr_subscript
 from backend.ocr import vertical_ocr as _ocr_vertical
-from backend.recognition.core import StageContext, VerifierFlags
+from backend.recognition.core import Element, StageContext, VerifierFlags
 from backend.recognition.ic import enrich_ic_elements_with_pins
 from backend.recognition.ports import ExternalPort, detect_external_edge_ports
 from backend.recognition.stages.s2_ocr import TextLayer
 from backend.recognition.stages.s4_outlines import BackgroundLayer, extract_tile_outlines
 from backend.vector_decomp.diode_verifier import sync_diode_zener_rotation
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
+from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
 from backend.vector_decomp.transistor_pins import TRANSISTOR_TYPES, rotation_preserving_roles
 from backend.vision_model.polarity_tta import part_number_overrides_polarity
 
@@ -74,8 +74,8 @@ class ComponentsLayer:
     """Layer 3: Geometry-only components, pin connection points, dot/T junctions, crossings & external ports."""
 
     vector_graph: VectorGraph
-    elements: List[DetectedElement]
-    grounds: List[DetectedElement]
+    elements: List[Element]
+    grounds: List[Element]
     dot_junctions: List[JunctionPoint] = field(default_factory=list)
     t_junctions: List[JunctionPoint] = field(default_factory=list)
     plain_crossings: List[JunctionPoint] = field(default_factory=list)
@@ -88,7 +88,7 @@ class ComponentsLayer:
     fusion_stats: Dict[str, Any] = field(default_factory=dict)
 
     @property
-    def all_elements(self) -> List[DetectedElement]:
+    def all_elements(self) -> List[Element]:
         return list(self.elements) + list(self.grounds)
 
     @property
@@ -273,8 +273,8 @@ def extract_components_layer(
         seam_edges=seam_edges,
     )
 
-    non_gnd: List[DetectedElement] = []
-    grounds: List[DetectedElement] = []
+    non_gnd: List[Element] = []
+    grounds: List[Element] = []
     for el in geom.elements:
         if el.comp_type == "gnd":
             grounds.append(el)
@@ -405,7 +405,7 @@ def rescue_component_anchored_tokens(
     bg_layer: BackgroundLayer,
     text_layer: TextLayer,
     comp_layer: ComponentsLayer,
-    circuit_elements: Sequence[DetectedElement],
+    circuit_elements: Sequence[Element],
     *,
     is_dense_sheet: bool = False,
     core_bbox_px: Optional[Tuple[int, int, int, int]] = None,
@@ -561,9 +561,9 @@ def rescue_component_anchored_tokens(
 
 def _closest_element_dist(
     tok: AnnotatedTextToken,
-    pool: Sequence[DetectedElement],
+    pool: Sequence[Element],
     *,
-    exclude: Optional[DetectedElement] = None,
+    exclude: Optional[Element] = None,
 ) -> float:
     best = 1e9
     for other in pool:
@@ -576,7 +576,7 @@ def _closest_element_dist(
 
 
 def ocr_type_reconcile(
-    elements: Sequence[DetectedElement],
+    elements: Sequence[Element],
     tokens: Sequence[AnnotatedTextToken],
     *,
     verifiers: Optional[VerifierFlags] = None,
@@ -614,8 +614,14 @@ def ocr_type_reconcile(
         return 0
 
 
+def _record_type_refined(el: Element, old_type: str) -> None:
+    lbl = el.ensure_labels()
+    if lbl.type_refined_from is None:
+        lbl.type_refined_from = old_type
+
+
 def _run_ocr_type_reconcile(
-    circuit_els: List[DetectedElement],
+    circuit_els: List[Element],
     tokens: Sequence[AnnotatedTextToken],
     *,
     search_radius: float = 95.0,
@@ -663,7 +669,7 @@ def _run_ocr_type_reconcile(
     tx_pool = [e for e in circuit_els if e.comp_type in TRANSISTOR_TYPES]
 
     def _nearest_tok(
-        el: DetectedElement,
+        el: Element,
         pool: Sequence[AnnotatedTextToken],
         *,
         max_d: float,
@@ -706,7 +712,7 @@ def _run_ocr_type_reconcile(
                     nearest_other_cap = _closest_element_dist(tok, cap_pool, exclude=el)
                     nearest_polcap = _closest_element_dist(tok, polcap_pool, exclude=el)
                     if d_val + 4.0 <= nearest_other_cap and nearest_polcap > max(d_val + 35.0, 75.0):
-                        el.annotations.setdefault("type_refined_from", ct)
+                        _record_type_refined(el, ct)
                         el.comp_type = "polcap"
                         ct = "polcap"
                         polcap_pool.append(el)
@@ -717,7 +723,7 @@ def _run_ocr_type_reconcile(
                     continue
                 d = _ocr_common._token_element_distance(tok, el)[0]
                 if d <= 42.0 and d + 4.0 <= _closest_element_dist(tok, cap_pool, exclude=el):
-                    el.annotations.setdefault("type_refined_from", ct)
+                    _record_type_refined(el, ct)
                     el.comp_type = "polcap"
                     ct = "polcap"
                     cap_pool.append(el)
@@ -732,7 +738,7 @@ def _run_ocr_type_reconcile(
                 and hit_r[1].comp_hint == "varres"
                 and hit_r[0] + 4.0 <= _closest_element_dist(hit_r[1], res_pool, exclude=el)
             ):
-                el.annotations.setdefault("type_refined_from", ct)
+                _record_type_refined(el, ct)
                 el.comp_type = "varres"
                 ct = "varres"
         elif ct == "cap":
@@ -742,7 +748,7 @@ def _run_ocr_type_reconcile(
                 and hit_c[1].comp_hint == "varcap"
                 and hit_c[0] + 4.0 <= _closest_element_dist(hit_c[1], cap_pool, exclude=el)
             ):
-                el.annotations.setdefault("type_refined_from", ct)
+                _record_type_refined(el, ct)
                 el.comp_type = "varcap"
                 ct = "varcap"
 
@@ -771,7 +777,7 @@ def _run_ocr_type_reconcile(
                 ):
                     best_hint = "zener"
             if best_hint and best_hint != ct:
-                el.annotations.setdefault("type_refined_from", ct)
+                _record_type_refined(el, ct)
                 sync_diode_zener_rotation(el, best_hint)
                 ct = el.comp_type
 
@@ -797,7 +803,7 @@ def _run_ocr_type_reconcile(
                     and _closest_element_dist(hit_rv[1], res_pool, exclude=el) > 55.0
                 ):
                     target_t = hit_rr[1].comp_hint or "res"
-                    el.annotations.setdefault("type_refined_from", ct)
+                    _record_type_refined(el, ct)
                     el.comp_type = target_t
                     ct = target_t
                     res_pool.append(el)
@@ -806,7 +812,7 @@ def _run_ocr_type_reconcile(
                         el, [t for t in val_toks if t.comp_hint == "ind"], max_d=32.0
                     )
                     if hit_lv is not None and _closest_element_dist(hit_lv[1], ind_pool, exclude=el) > 55.0:
-                        el.annotations.setdefault("type_refined_from", ct)
+                        _record_type_refined(el, ct)
                         el.comp_type = "ind"
                         ct = "ind"
                         ind_pool.append(el)
@@ -831,10 +837,10 @@ def _run_ocr_type_reconcile(
             if best_tx_hint and best_tx_hint != ct:
                 allowed = True
                 if {ct, best_tx_hint} == {"npn", "pnp"}:
-                    allowed = part_number_overrides_polarity(el.annotations, ct, best_tx_hint)
+                    allowed = part_number_overrides_polarity(el.polarity, ct, best_tx_hint)
                 if allowed:
                     old_rot = el.rotation
-                    el.annotations.setdefault("type_refined_from", ct)
+                    _record_type_refined(el, ct)
                     el.comp_type = best_tx_hint
                     el.rotation = rotation_preserving_roles(ct, old_rot, best_tx_hint)
 
@@ -845,7 +851,7 @@ def reconcile_pre_wire_ocr_types(
     bg_layer: BackgroundLayer,
     text_layer: TextLayer,
     comp_layer: ComponentsLayer,
-    circuit_elements: List[DetectedElement],
+    circuit_elements: List[Element],
     *,
     is_dense_sheet: bool = False,
     search_radius: float = 95.0,

@@ -23,7 +23,7 @@ import numpy as np
 
 from backend.common.color import non_neutral_ink_mask
 from backend.models import ComponentModel, WireModel
-from backend.recognition.core import StageContext
+from backend.recognition.core import Element, StageContext
 from backend.recognition.stages.s2_ocr import heal_wire_intersections_across_mask
 from backend.recognition.wires.body_masks import (
     _build_component_body_masks,
@@ -33,7 +33,7 @@ from backend.recognition.wires.body_masks import (
 from backend.recognition.wires.schema import GraphTraceResult, WireCostField
 from backend.recognition.wires.tracer import trace_pin_connectivity
 from backend.vector_decomp.magnetic_grouping import MagneticGroupingResult, detect_and_annotate_magnetic_groups
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
+from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
 
 _log = logging.getLogger(__name__)
 
@@ -132,7 +132,7 @@ def build_rail_and_port_flags(
 
 
 def apply_magnetic_grouping_and_sync_taps(
-    comp_elements: Sequence[DetectedElement],
+    comp_elements: Sequence[Element],
     components: Optional[Sequence[ComponentModel]] = None,
     *,
     binary: Optional[np.ndarray] = None,
@@ -167,16 +167,19 @@ def apply_magnetic_grouping_and_sync_taps(
                     comp_m = components[m_idx]
                     if comp_m.annotations is None:
                         comp_m.annotations = {}
-                    for mk in ("magnetic_group_id", "core_type", "magnetic_axis", "coupling_k"):
-                        if mk in (el_m.annotations or {}):
-                            comp_m.annotations[mk] = el_m.annotations[mk]
-                    if comp_m.type == "ind" and (el_m.annotations or {}).get("coil_taps"):
-                        taps_m = el_m.annotations["coil_taps"]
-                        cpins_m, cbbox_m = build_tapped_ind_custom_pins(taps_m)
-                        comp_m.custom_pins = cpins_m
-                        comp_m.custom_bbox = cbbox_m
-                        comp_m.annotations["is_tapped_coil"] = True
-                        comp_m.annotations["coil_taps"] = [dict(t) for t in taps_m]
+                    coil_m = el_m.coil
+                    if coil_m is not None:
+                        for mk in ("magnetic_group_id", "core_type", "magnetic_axis", "coupling_k"):
+                            val_m = getattr(coil_m, mk, None)
+                            if val_m is not None:
+                                comp_m.annotations[mk] = val_m
+                        if comp_m.type == "ind" and coil_m.coil_taps:
+                            taps_m = coil_m.coil_taps
+                            cpins_m, cbbox_m = build_tapped_ind_custom_pins(taps_m)
+                            comp_m.custom_pins = cpins_m
+                            comp_m.custom_bbox = cbbox_m
+                            comp_m.annotations["is_tapped_coil"] = True
+                            comp_m.annotations["coil_taps"] = [dict(t) for t in taps_m]
 
     merged_core_bar = existing_core_bar_mask
     new_cb = mag_grouping.core_bar_mask
@@ -194,8 +197,8 @@ def build_cached_neural_cost_field(
     bgr: Optional[np.ndarray],
     gray: Optional[np.ndarray],
     no_text_bin: np.ndarray,
-    elements: Sequence[DetectedElement],
-    grounds: Sequence[DetectedElement],
+    elements: Sequence[Element],
+    grounds: Sequence[Element],
     vg: VectorGraph,
     probs_u8: Optional[np.ndarray],
     stroke_w: float,
@@ -267,11 +270,11 @@ def build_cached_neural_cost_field(
 
 def prune_disconnected_ext_ports(
     components: List[ComponentModel],
-    comp_elements: List[DetectedElement],
+    comp_elements: List[Element],
     ext_port_start_idx: int,
     wire_models: Sequence[WireModel],
     trace_result: GraphTraceResult,
-) -> Tuple[List[ComponentModel], List[DetectedElement]]:
+) -> Tuple[List[ComponentModel], List[Element]]:
     """Drop orphan `ext_port` components whose pin did not connect to any routed wire (O(N+M))."""
     if ext_port_start_idx >= len(components) or not wire_models:
         return components, comp_elements
@@ -296,7 +299,7 @@ def prune_disconnected_ext_ports(
         return False
 
     kept_comps: List[ComponentModel] = []
-    kept_els: List[DetectedElement] = []
+    kept_els: List[Element] = []
     idx_remap: Dict[int, int] = {}
     for old_i, (c_it, el_it) in enumerate(zip(components, comp_elements)):
         if c_it.type == "ext_port" and not _touches_wire(int(c_it.x), int(c_it.y)):
@@ -323,8 +326,8 @@ def trace_wires(
     *,
     no_text_bin: np.ndarray,
     vg: VectorGraph,
-    comp_elements: Sequence[DetectedElement],
-    gnd_elements: Sequence[DetectedElement],
+    comp_elements: Sequence[Element],
+    gnd_elements: Sequence[Element],
     yolo_junctions: Optional[Sequence[Any]] = None,
     yolo_crossings: Optional[Sequence[Any]] = None,
     net_flags: Optional[List[Dict[str, Any]]] = None,

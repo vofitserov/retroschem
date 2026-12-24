@@ -20,7 +20,8 @@ from backend.models import CVOptions
 from backend.recognition.pipeline import recognize
 from backend.ocr.associate import _compatibility_weight, annotate_elements_with_ocr
 from backend.ocr.classify import classify_text_token
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from backend.recognition.core import Element
+from backend.vector_decomp.schema import AnnotatedTextToken
 from backend.ocr.subscript_refdes import (
     _extract_nonblank_runs,
     assign_collision_free_refdes,
@@ -59,7 +60,7 @@ def test_classify_text_token_repairs_trailing_digit_aliases_and_preserves_valid_
 
 
 def test_japanese_q_refdes_compatible_with_ic_and_opamp_without_flipping_type():
-    ic_el = DetectedElement(
+    ic_el = Element(
         id="ic1",
         comp_type="ic",
         bbox=(200, 200, 300, 100),
@@ -68,7 +69,7 @@ def test_japanese_q_refdes_compatible_with_ic_and_opamp_without_flipping_type():
         rotation="R0",
         confidence=0.95,
     )
-    op_el = DetectedElement(
+    op_el = Element(
         id="op1",
         comp_type="opamp",
         bbox=(200, 500, 160, 120),
@@ -77,7 +78,7 @@ def test_japanese_q_refdes_compatible_with_ic_and_opamp_without_flipping_type():
         rotation="R0",
         confidence=0.95,
     )
-    bjt_el = DetectedElement(
+    bjt_el = Element(
         id="q_bjt",
         comp_type="npn",
         bbox=(600, 200, 60, 60),
@@ -108,8 +109,8 @@ def test_japanese_q_refdes_compatible_with_ic_and_opamp_without_flipping_type():
 
 
 def test_assign_collision_free_refdes_prevents_stealing_and_tags_source():
-    def _el(eid: str, ref: str | None) -> DetectedElement:
-        return DetectedElement(
+    def _el(eid: str, ref: str | None) -> Element:
+        return Element(
             id=eid, comp_type="res", bbox=(0, 0, 20, 40), cx=10.0, cy=20.0, rotation="R0", confidence=0.9, refdes=ref
         )
 

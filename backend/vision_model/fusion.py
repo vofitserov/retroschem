@@ -4,7 +4,7 @@ Hybrid Vision + Vector + OCR fusion module for RetroSchem.
 Splits Layer-3 fusion cleanly into:
   1. Pure `vision_to_elements(...)`: converts offline YOLOv11n-pose detections
      (boxes, pixel-accurate pin keypoints, junctions, crossings) into
-     `DetectedElement`s + deduplicated junctions/crossings WITHOUT touching pixel
+     `Element`s + deduplicated junctions/crossings WITHOUT touching pixel
      buffers or running verifiers.
   2. Configurable `VERIFIER_PIPELINE` + `run_verifiers(...)`: named, ordered
      pixel/polarity verification steps gated by `VerifierFlags`
@@ -16,6 +16,7 @@ Splits Layer-3 fusion cleanly into:
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field
 import logging
 import math
@@ -26,16 +27,14 @@ import numpy as np
 from backend.common.geometry import iou_cover_xywh
 from backend.ocr.classify import classify_text_token
 from backend.recognition.core.config import VerifierFlags
+from backend.recognition.core.types import CoilInfo, Element, Pin
 from backend.vector_decomp import transistor_arrow as _transistor_arrow_mod
 from backend.vector_decomp.diode_verifier import (
     detect_diagonal_bridge_diodes,
     reconcile_diodes_and_polcaps_pixel,
     sync_diode_zener_rotation,
 )
-from backend.vector_decomp.schema import (
-    DetectedElement,
-    VectorGraph,
-)
+from backend.vector_decomp.schema import VectorGraph
 from backend.vintage_library import transform_point, transform_side
 from backend.vision_model import detector as _detector_mod
 from backend.vision_model import polarity_tta as _polarity_tta_mod
@@ -81,7 +80,7 @@ _DIODE_TYPES: Set[str] = {"diode", "zener"}
 class GeometryFusionResult:
     """Geometry-only output of Layer 3 (Components + Dot/T Junctions + Plain Crossings)."""
 
-    elements: List[DetectedElement]
+    elements: List[Element]
     junctions: List[Tuple[float, float, float]] = field(default_factory=list)  # (x, y, conf)
     dot_junctions: List[Tuple[float, float, float]] = field(default_factory=list)
     t_junctions: List[Tuple[float, float, float]] = field(default_factory=list)
@@ -263,15 +262,15 @@ def compute_ind_tap_geometry(
     }
 
 
-def _build_ind_ports_and_taps(
+def _build_ind_pins_and_taps(
     det: VisionDetection,
     *,
     end_min_conf: float = 0.20,
     tap_min_conf: float = _IND_TAP_MIN_CONF,
-) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], str]:
+) -> Tuple[List[Pin], List[Dict[str, Any]], str]:
     """
     Convert an `ind` VisionDetection's `(p0, p1, tap1, tap2)` keypoints into
-    normalized ports and `coil_taps` metadata (with local R0 `"L"`/`"R"` exit sides).
+    normalized `Pin` objects and `coil_taps` metadata (with local R0 `"L"`/`"R"` exit sides).
     """
     rot = str(det.rotation or "R0").upper()
     if rot not in ("R0", "R90", "R180", "R270"):
@@ -282,17 +281,19 @@ def _build_ind_ports_and_taps(
     kp0 = kp_by_name.get("p0")
     kp1 = kp_by_name.get("p1")
 
-    ports: List[Dict[str, Any]] = []
+    pins: List[Pin] = []
     for pname, kp in (("p0", kp0), ("p1", kp1)):
         if kp is not None and float(kp.conf) >= end_min_conf:
-            ports.append({
-                "name": pname,
-                "x": float(kp.x),
-                "y": float(kp.y),
-                "conf": float(kp.conf),
-                "side": infer_port_side(kp.x, kp.y, det.bbox),
-                "source": "vision",
-            })
+            pins.append(
+                Pin(
+                    name=pname,
+                    x=float(kp.x),
+                    y=float(kp.y),
+                    conf=float(kp.conf),
+                    side=infer_port_side(kp.x, kp.y, det.bbox),
+                    source="vision",
+                )
+            )
 
     # Reference p0 -> p1 endpoints for tap axial fraction & bulge-normal side projection
     if (
@@ -357,19 +358,21 @@ def _build_ind_ports_and_taps(
     coil_taps_meta: List[Dict[str, Any]] = []
     for idx_t, tap in enumerate(dedup_taps):
         t_name = "tap" if len(dedup_taps) == 1 else f"tap{idx_t + 1}"
-        ports.append({
-            "name": t_name,
-            "x": round(tap["x"], 1),
-            "y": round(tap["y"], 1),
-            "conf": round(tap["conf"], 4),
-            "side": tap["world_side"],
-            "lead_exit_dir": tap["world_side"],
-            "local_side": tap["side"],
-            "tap_fraction": round(tap["t"], 3),
-            "lat_px": round(tap["lat_px"], 2),
-            "is_middle_tap": True,
-            "source": "vision",
-        })
+        pins.append(
+            Pin(
+                name=t_name,
+                x=round(tap["x"], 1),
+                y=round(tap["y"], 1),
+                conf=round(tap["conf"], 4),
+                side=tap["world_side"],
+                lead_exit_dir=tap["world_side"],
+                local_side=tap["side"],
+                tap_fraction=round(tap["t"], 3),
+                lat_px=round(tap["lat_px"], 2),
+                is_middle_tap=True,
+                source="vision",
+            )
+        )
         coil_taps_meta.append({
             "name": t_name,
             "t": round(tap["t"], 3),
@@ -381,12 +384,12 @@ def _build_ind_ports_and_taps(
             "lat_px": round(tap["lat_px"], 2),
         })
 
-    return ports, coil_taps_meta, axis
+    return pins, coil_taps_meta, axis
 
 
 def _refine_ind_tap_sides_pixel(
     binary: np.ndarray,
-    elements: Sequence[DetectedElement],
+    elements: Sequence[Element],
     stroke_w: float,
 ) -> None:
     """
@@ -430,7 +433,7 @@ def _refine_ind_tap_sides_pixel(
     for el in elements:
         if el.comp_type != "ind":
             continue
-        taps = (el.annotations or {}).get("coil_taps")
+        taps = el.coil.coil_taps if el.coil is not None else None
         if not taps:
             continue
         rot = str(el.rotation or "R0").upper()
@@ -458,85 +461,87 @@ def _refine_ind_tap_sides_pixel(
                 tap["side"] = new_local
                 tap["world_side"] = new_world
                 tname = str(tap.get("name", ""))
-                for p in el.ports or ():
-                    if p.get("is_middle_tap") and str(p.get("name", "")) == tname:
-                        p["side"] = new_world
-                        p["lead_exit_dir"] = new_world
-                        p["local_side"] = new_local
-        if el.vector_evidence is not None and "coil_taps" in el.annotations:
-            el.vector_evidence["coil_taps"] = [dict(t) for t in el.annotations["coil_taps"]]
+                for p in el.pins:
+                    if p.is_middle_tap and str(p.name or "") == tname:
+                        p.side = new_world
+                        p.lead_exit_dir = new_world
+                        p.local_side = new_local
+        if el.vector_evidence is not None and el.coil is not None and el.coil.coil_taps is not None:
+            el.vector_evidence["coil_taps"] = [dict(t) for t in el.coil.coil_taps]
 
 
 def _vision_det_to_element(
     det: VisionDetection,
     alt: Optional[Tuple[str, float]],
-) -> DetectedElement:
-    """Convert a VisionDetection (with exact YOLO pose pin keypoints) into a DetectedElement."""
+) -> Element:
+    """Convert a VisionDetection (with exact YOLO pose pin keypoints) into a typed Element."""
     ind_taps: List[Dict[str, Any]] = []
     ind_axis: Optional[str] = None
     if det.comp_type == "ind":
-        ports, ind_taps, ind_axis = _build_ind_ports_and_taps(det, end_min_conf=0.20, tap_min_conf=_IND_TAP_MIN_CONF)
+        pins, ind_taps, ind_axis = _build_ind_pins_and_taps(
+            det, end_min_conf=0.20, tap_min_conf=_IND_TAP_MIN_CONF
+        )
     else:
-        ports = det.to_ports(min_conf=0.20)
+        pins = det.to_pins(min_conf=0.20)
 
+    vis_conf = round(float(det.confidence), 4)
     ev: Dict[str, Any] = {
         "source": "vision",
         "vision_class": det.comp_type,
-        "vision_conf": round(float(det.confidence), 4),
+        "vision_conf": vis_conf,
         "keypoint_count": len(det.keypoints),
-        "vision_port_count": sum(1 for p in ports if p.get("source") == "vision"),
+        "vision_port_count": sum(1 for p in pins if p.source == "vision"),
     }
-    ann: Dict[str, Any] = {
-        "source": "vision",
-        "vision_conf": round(float(det.confidence), 4),
-    }
-    if alt is not None:
-        ann["vision_alt_class"] = alt[0]
-        ann["vision_alt_conf"] = round(float(alt[1]), 4)
+    coil_info: Optional[CoilInfo] = None
+    variable_symbol: Any = None
+    crystal_terminals: Optional[int] = None
 
     if det.comp_type == "ind":
+        if ind_axis or ind_taps:
+            coil_info = CoilInfo(
+                winding_axis=ind_axis,
+                is_tapped_coil=True if ind_taps else None,
+                has_center_tap=True if ind_taps else None,
+                coil_taps=[dict(t) for t in ind_taps] if ind_taps else None,
+            )
         if ind_axis:
-            ann["winding_axis"] = ind_axis
             ev["winding_axis"] = ind_axis
         if ind_taps:
-            ann["is_tapped_coil"] = True
-            ann["has_center_tap"] = True
-            ann["coil_taps"] = [dict(t) for t in ind_taps]
             ev["is_tapped_coil"] = True
             ev["has_center_tap"] = True
             ev["coil_taps"] = [dict(t) for t in ind_taps]
     elif det.comp_type == "varres":
-        w_port = next((p for p in ports if str(p.get("name", "")).upper() == "W"), None)
+        w_pin = next((p for p in pins if str(p.name or "").upper() == "W"), None)
         var_info: Dict[str, Any] = {
-            "kind": "wiper_pot" if w_port is not None else "diag_arrow",
+            "kind": "wiper_pot" if w_pin is not None else "diag_arrow",
             "source": "vision",
-            "confidence": round(float(det.confidence), 4),
+            "confidence": vis_conf,
         }
-        if w_port is not None:
-            var_info["wiper_side"] = str(w_port.get("side", "R"))
-            var_info["wiper_x"] = round(float(w_port["x"]), 1)
-            var_info["wiper_y"] = round(float(w_port["y"]), 1)
-        ann["variable_symbol"] = dict(var_info)
+        if w_pin is not None:
+            var_info["wiper_side"] = str(w_pin.side if w_pin.side is not None else "R")
+            var_info["wiper_x"] = round(float(w_pin.x), 1) if w_pin.x is not None else 0.0
+            var_info["wiper_y"] = round(float(w_pin.y), 1) if w_pin.y is not None else 0.0
+        variable_symbol = dict(var_info)
         ev["variable_symbol"] = dict(var_info)
     elif det.comp_type == "varcap":
         var_info = {
             "kind": "vision_varcap",
             "source": "vision",
-            "confidence": round(float(det.confidence), 4),
+            "confidence": vis_conf,
         }
-        ann["variable_symbol"] = dict(var_info)
+        variable_symbol = dict(var_info)
         ev["variable_symbol"] = dict(var_info)
     elif det.comp_type == "crystal":
         has_gnd_kp = any(
-            str(p.get("name", "")).strip().lower() == "gnd"
-            and float(p.get("conf", 1.0)) >= 0.25
-            for p in ports
+            str(p.name or "").strip().lower() == "gnd"
+            and (1.0 if p.conf is None else float(p.conf)) >= 0.25
+            for p in pins
         )
         n_terms = 3 if has_gnd_kp else 2
-        ann["crystal_terminals"] = n_terms
+        crystal_terminals = n_terms
         ev["crystal_terminals"] = n_terms
 
-    return DetectedElement(
+    return Element(
         id="",
         comp_type=det.comp_type,
         bbox=det.bbox,
@@ -544,9 +549,15 @@ def _vision_det_to_element(
         cy=float(det.cy),
         rotation=det.rotation or "R0",
         confidence=float(det.confidence),
-        ports=ports,
+        pins=pins,
         vector_evidence=ev,
-        annotations=ann,
+        crystal_terminals=crystal_terminals,
+        vision_conf=vis_conf,
+        vision_alt_class=alt[0] if alt is not None else None,
+        vision_alt_conf=round(float(alt[1]), 4) if alt is not None else None,
+        variable_symbol=variable_symbol,
+        coil=coil_info,
+        extras={"source": "vision"},
     )
 
 
@@ -554,7 +565,13 @@ def _vision_det_to_element(
 # Post-OCR Borderline Visual Class Reconciliation
 # ---------------------------------------------------------------------------
 
-def _reconcile_borderline_classes_with_ocr(elements: List[DetectedElement]) -> None:
+def _set_type_refined_from(el: Element, old_type: str) -> None:
+    lbl = el.ensure_labels()
+    if lbl.type_refined_from is None:
+        lbl.type_refined_from = old_type
+
+
+def _reconcile_borderline_classes_with_ocr(elements: List[Element]) -> None:
     """
     Reconcile borderline visual classes using attached OCR part numbers, SPICE values,
     and vintage ratings (e.g. Pioneer 10/25, 47/6, 0.1/35 -> polcap; 2SA* -> pnp;
@@ -564,9 +581,8 @@ def _reconcile_borderline_classes_with_ocr(elements: List[DetectedElement]) -> N
         if el.comp_type in ("gnd", "varres", "varcap", "crystal"):
             continue
 
-        ann = el.annotations
-        vis_conf = float(ann.get("vision_conf", el.confidence))
-        alt_cls = ann.get("vision_alt_class")
+        vis_conf = float(el.vision_conf if el.vision_conf is not None else el.confidence)
+        alt_cls = el.vision_alt_class
 
         # 1. Explicit vintage part number reconciliation (unambiguous semiconductor/IC identity)
         if el.part_number:
@@ -575,36 +591,37 @@ def _reconcile_borderline_classes_with_ocr(elements: List[DetectedElement]) -> N
             if pn_hint and pn_hint != el.comp_type:
                 same_fam = _family_of(pn_hint) == _family_of(el.comp_type)
                 blocked = {pn_hint, el.comp_type} == {"npn", "pnp"} and not part_number_overrides_polarity(
-                    ann, el.comp_type, pn_hint
+                    el.polarity, el.comp_type, pn_hint
                 )
                 if not blocked and (same_fam or (alt_cls == pn_hint) or vis_conf < 0.62):
-                    ann.setdefault("type_refined_from", el.comp_type)
+                    _set_type_refined_from(el, el.comp_type)
                     if el.comp_type in _DIODE_TYPES and pn_hint in _DIODE_TYPES:
                         sync_diode_zener_rotation(el, pn_hint)
                     else:
                         el.comp_type = pn_hint
 
         # 2. Capacitor <-> Electrolytic (polcap) reconciliation from OCR ratings/values
+        lbl = el.labels
+        pol = el.polarity
+        has_elec_rating = bool(lbl and (lbl.voltage_rating or lbl.recovered_micro_unit))
+        parsed_v = lbl.parsed_value if lbl is not None else None
+        has_plus = bool(pol and pol.plus_mark) or bool((el.vector_evidence or {}).get("has_plus_mark"))
+
         if el.comp_type == "cap":
-            has_elec_rating = bool(ann.get("voltage_rating")) or bool(ann.get("recovered_micro_unit"))
-            parsed_v = ann.get("parsed_value")
             if has_elec_rating:
-                ann.setdefault("type_refined_from", "cap")
+                _set_type_refined_from(el, "cap")
                 el.comp_type = "polcap"
             elif (
                 isinstance(parsed_v, (int, float))
                 and parsed_v >= 1e-6
                 and (alt_cls == "polcap" or vis_conf < 0.72)
             ):
-                ann.setdefault("type_refined_from", "cap")
+                _set_type_refined_from(el, "cap")
                 el.comp_type = "polcap"
         elif el.comp_type == "polcap":
             # Non-polarized small values (pF / nF <= 220n) WITHOUT a Pioneer voltage rating (like 0.1/35)
             # and WITHOUT an explicit '+' mark are standard caps when visual class was borderline!
-            # NEVER demote a polcap that carries a verified pixel '+' mark (`ann.get("plus_mark")`).
-            has_elec_rating = bool(ann.get("voltage_rating")) or bool(ann.get("recovered_micro_unit"))
-            has_plus = bool(ann.get("plus_mark")) or bool((el.vector_evidence or {}).get("has_plus_mark"))
-            parsed_v = ann.get("parsed_value")
+            # NEVER demote a polcap that carries a verified pixel '+' mark (`el.polarity.plus_mark`).
             if (
                 not has_elec_rating
                 and not has_plus
@@ -612,20 +629,20 @@ def _reconcile_borderline_classes_with_ocr(elements: List[DetectedElement]) -> N
                 and 0.0 < parsed_v <= 2.2e-7
                 and (alt_cls == "cap" or vis_conf < 0.78)
             ):
-                ann.setdefault("type_refined_from", "polcap")
+                _set_type_refined_from(el, "polcap")
                 el.comp_type = "cap"
 
         # 3. Borderline cross-class tie-breaker via runner-up vision_alt_class + RefDes hint
         #    (Never flip an IC/op-amp to a discrete transistor just because vintage Japanese ICs use Q* RefDes,
         #     and never demote a pixel-verified `polcap` with `+` mark or `varres`/`varcap`!)
         if alt_cls and vis_conf < 0.62 and el.refdes:
-            if el.comp_type == "polcap" and (ann.get("plus_mark") or (el.vector_evidence or {}).get("has_plus_mark")):
+            if el.comp_type == "polcap" and has_plus:
                 continue
             if not (el.comp_type in ("ic", "opamp", "opamp2") and el.refdes.upper().startswith("Q")):
                 ref_info = classify_text_token(el.refdes)
                 ref_hint = ref_info.get("comp_hint")
                 if ref_hint and _family_of(ref_hint) == _family_of(alt_cls) and _family_of(ref_hint) != _family_of(el.comp_type):
-                    ann.setdefault("type_refined_from", el.comp_type)
+                    _set_type_refined_from(el, el.comp_type)
                     if el.comp_type in _DIODE_TYPES and alt_cls in _DIODE_TYPES:
                         sync_diode_zener_rotation(el, alt_cls)
                     else:
@@ -708,15 +725,15 @@ PLUS_SIDE_TO_POLCAP_ROT: Dict[str, str] = {
 _POLCAP_OPP_SIDE: Dict[str, str] = {"T": "B", "B": "T", "L": "R", "R": "L"}
 
 
-def _order_and_set_polcap_ports(el: DetectedElement, plus_side: str) -> None:
+def _order_and_set_polcap_pins(el: Element, plus_side: str) -> None:
     """
-    Order `el.ports` so `ports[0]` is `+` (`name="+"`, `polarity="+"`, `side=plus_side`)
-    and `ports[1]` is `-` (`name="-"`, `polarity="-"`, `side=opp_side`).
+    Order `el.pins` so `pins[0]` is `+` (`name="+"`, `extras["polarity"]="+"`, `side=plus_side`)
+    and `pins[1]` is `-` (`name="-"`, `extras["polarity"]="-"`, `side=opp_side`).
 
     Guards against missing axial keypoints (e.g. a vertical `polcap` arriving with
-    only `[T, L]` ports): only pairs two existing ports if they sit on opposite ends
+    only `[T, L]` pins): only pairs two existing pins if they sit on opposite ends
     separated along the capacitor axis by `>= 0.35 * axis_span`. When only one valid
-    axial port exists, preserves it and synthesizes the missing opposite port cleanly
+    axial pin exists, preserves it and synthesizes the missing opposite pin cleanly
     on the opposite bbox edge along the axial lead line.
     """
     opp_side = _POLCAP_OPP_SIDE[plus_side]
@@ -727,8 +744,8 @@ def _order_and_set_polcap_ports(el: DetectedElement, plus_side: str) -> None:
     axis_span = float(bh if is_vert else bw)
     min_sep = 0.35 * max(1.0, axis_span)
 
-    def _axial_sep(pa: Dict[str, Any], pb: Dict[str, Any]) -> float:
-        return abs(float(pa["y"]) - float(pb["y"])) if is_vert else abs(float(pa["x"]) - float(pb["x"]))
+    def _axial_sep(pa: Pin, pb: Pin) -> float:
+        return abs(float(pa.y) - float(pb.y)) if is_vert else abs(float(pa.x) - float(pb.x))
 
     def _edge_point(side: str, axis_coord: float) -> Tuple[float, float]:
         if side == "T":
@@ -743,74 +760,74 @@ def _order_and_set_polcap_ports(el: DetectedElement, plus_side: str) -> None:
         ay = max(float(by) + 2.0, min(float(by + bh) - 2.0, axis_coord))
         return round(float(bx + bw), 1), round(ay, 1)
 
-    existing = [dict(p) for p in (el.ports or ())]
-    by_side: Dict[str, Dict[str, Any]] = {}
+    existing = [copy.deepcopy(p) for p in el.pins if p.x is not None and p.y is not None]
+    by_side: Dict[str, Pin] = {}
     for p in existing:
-        sd = str(p.get("side", "")).upper()
+        sd = str(p.side or "").upper()
         if sd in ("T", "B", "L", "R") and sd not in by_side:
             by_side[sd] = p
 
-    pos_port: Optional[Dict[str, Any]] = None
-    neg_port: Optional[Dict[str, Any]] = None
+    pos_pin: Optional[Pin] = None
+    neg_pin: Optional[Pin] = None
 
     # 1. Both explicit axial sides present and cleanly separated along capacitor axis
     if plus_side in by_side and opp_side in by_side:
-        cand_p = dict(by_side[plus_side])
-        cand_n = dict(by_side[opp_side])
+        cand_p = copy.deepcopy(by_side[plus_side])
+        cand_n = copy.deepcopy(by_side[opp_side])
         if _axial_sep(cand_p, cand_n) >= min_sep:
-            pos_port = cand_p
-            neg_port = cand_n
+            pos_pin = cand_p
+            neg_pin = cand_n
 
-    # 2. Only ONE explicit axial side present (keep it, synthesize opposite port along its axial lead!)
-    if pos_port is None and neg_port is None:
+    # 2. Only ONE explicit axial side present (keep it, synthesize opposite pin along its axial lead!)
+    if pos_pin is None and neg_pin is None:
         if plus_side in by_side and opp_side not in by_side:
-            pos_port = dict(by_side[plus_side])
-            axis_c = float(pos_port["x"]) if is_vert else float(pos_port["y"])
+            pos_pin = copy.deepcopy(by_side[plus_side])
+            axis_c = float(pos_pin.x) if is_vert else float(pos_pin.y)
             nx, ny = _edge_point(opp_side, axis_c)
-            neg_port = {"x": nx, "y": ny, "source": "cap_polarity_detector"}
+            neg_pin = Pin(x=nx, y=ny, source="cap_polarity_detector")
         elif opp_side in by_side and plus_side not in by_side:
-            neg_port = dict(by_side[opp_side])
-            axis_c = float(neg_port["x"]) if is_vert else float(neg_port["y"])
+            neg_pin = copy.deepcopy(by_side[opp_side])
+            axis_c = float(neg_pin.x) if is_vert else float(neg_pin.y)
             px, py = _edge_point(plus_side, axis_c)
-            pos_port = {"x": px, "y": py, "source": "cap_polarity_detector"}
+            pos_pin = Pin(x=px, y=py, source="cap_polarity_detector")
 
-    # 3. Unlabeled-side ports fallback: accept extreme pair ONLY if separated >= 0.35 * axis_span
-    if (pos_port is None or neg_port is None) and len(existing) >= 2:
+    # 3. Unlabeled-side pins fallback: accept extreme pair ONLY if separated >= 0.35 * axis_span
+    if (pos_pin is None or neg_pin is None) and len(existing) >= 2:
         if plus_side == "T":
-            ordered = sorted(existing, key=lambda p: float(p["y"]))
+            ordered = sorted(existing, key=lambda p: float(p.y))
         elif plus_side == "B":
-            ordered = sorted(existing, key=lambda p: -float(p["y"]))
+            ordered = sorted(existing, key=lambda p: -float(p.y))
         elif plus_side == "L":
-            ordered = sorted(existing, key=lambda p: float(p["x"]))
+            ordered = sorted(existing, key=lambda p: float(p.x))
         else:
-            ordered = sorted(existing, key=lambda p: -float(p["x"]))
-        cand_p, cand_n = dict(ordered[0]), dict(ordered[-1])
+            ordered = sorted(existing, key=lambda p: -float(p.x))
+        cand_p, cand_n = copy.deepcopy(ordered[0]), copy.deepcopy(ordered[-1])
         if _axial_sep(cand_p, cand_n) >= min_sep:
-            pos_port = cand_p
-            neg_port = cand_n
+            pos_pin = cand_p
+            neg_pin = cand_n
 
-    # 4. Final fallback: synthesize both ports cleanly on opposite bbox edges
-    if pos_port is None or neg_port is None:
+    # 4. Final fallback: synthesize both pins cleanly on opposite bbox edges
+    if pos_pin is None or neg_pin is None:
         axis_c = cx if is_vert else cy
         px, py = _edge_point(plus_side, axis_c)
         nx, ny = _edge_point(opp_side, axis_c)
-        pos_port = {"x": px, "y": py, "source": "cap_polarity_detector"}
-        neg_port = {"x": nx, "y": ny, "source": "cap_polarity_detector"}
+        pos_pin = Pin(x=px, y=py, source="cap_polarity_detector")
+        neg_pin = Pin(x=nx, y=ny, source="cap_polarity_detector")
 
-    pos_port["name"] = "+"
-    pos_port["polarity"] = "+"
-    pos_port["side"] = plus_side
+    pos_pin.name = "+"
+    pos_pin.extras["polarity"] = "+"
+    pos_pin.side = plus_side
 
-    neg_port["name"] = "-"
-    neg_port["polarity"] = "-"
-    neg_port["side"] = opp_side
+    neg_pin.name = "-"
+    neg_pin.extras["polarity"] = "-"
+    neg_pin.side = opp_side
 
-    el.ports = [pos_port, neg_port]
+    el.pins = [pos_pin, neg_pin]
 
 
 def _attach_vision_cap_plus_marks(
     vision_res: Optional[VisionResult],
-    elements: List[DetectedElement],
+    elements: List[Element],
     *,
     binary: Optional[np.ndarray] = None,
     min_conf: float = 0.35,
@@ -818,7 +835,7 @@ def _attach_vision_cap_plus_marks(
     """
     Attach confident native YOLO `cap_plus` detections (`conf >= min_conf`) to adjacent
     `cap` / `polcap` elements, promoting `cap -> polcap` when corroborated and setting
-    canonical polarity rotation & ordered `[+, -]` ports.
+    canonical polarity rotation & ordered `[+, -]` pins.
     """
     if vision_res is None or not elements:
         return {"attached": 0, "promoted": 0}
@@ -845,7 +862,7 @@ def _attach_vision_cap_plus_marks(
         return {"attached": 0, "promoted": 0}
 
     claimed_el_ids: Set[int] = {
-        id(el) for el in cap_els if el.annotations.get("plus_mark")
+        id(el) for el in cap_els if el.polarity is not None and el.polarity.plus_mark
     }
     attached = 0
     promoted = 0
@@ -880,7 +897,7 @@ def _attach_vision_cap_plus_marks(
                 fill = float(np.mean(binary[y0:y1, x0:x1] > 0))
                 has_ink_corrob = 0.08 <= fill <= 0.72
 
-        best_el: Optional[DetectedElement] = None
+        best_el: Optional[Element] = None
         best_side: Optional[str] = None
         best_dist = 1e9
 
@@ -897,8 +914,8 @@ def _attach_vision_cap_plus_marks(
                 continue
 
             # Determine capacitor orientation
-            tb = sum(1 for p in (el.ports or ()) if str(p.get("side", "")).upper() in ("T", "B"))
-            lr = sum(1 for p in (el.ports or ()) if str(p.get("side", "")).upper() in ("L", "R"))
+            tb = sum(1 for p in el.pins if str(p.side or "").upper() in ("T", "B"))
+            lr = sum(1 for p in el.pins if str(p.side or "").upper() in ("L", "R"))
             if tb >= 2 and lr == 0:
                 is_vert = True
             elif lr >= 2 and tb == 0:
@@ -934,23 +951,25 @@ def _attach_vision_cap_plus_marks(
 
         # Require corroboration to promote plain `cap -> polcap`
         if best_el.comp_type == "cap":
+            best_lbl = best_el.labels
             corroborated = (
                 pconf >= 0.50
-                or best_el.annotations.get("vision_alt_class") == "polcap"
-                or bool(best_el.annotations.get("voltage_rating"))
-                or bool(best_el.annotations.get("recovered_micro_unit"))
+                or best_el.vision_alt_class == "polcap"
+                or bool(best_lbl and best_lbl.voltage_rating)
+                or bool(best_lbl and best_lbl.recovered_micro_unit)
                 or (has_ink_corrob and pconf >= 0.35)
                 or (binary is None and pconf >= 0.42)
             )
             if not corroborated:
                 continue
-            best_el.annotations.setdefault("type_refined_from", "cap")
+            _set_type_refined_from(best_el, "cap")
             best_el.comp_type = "polcap"
             promoted += 1
 
         best_el.rotation = PLUS_SIDE_TO_POLCAP_ROT[best_side]
-        _order_and_set_polcap_ports(best_el, best_side)
-        best_el.annotations["plus_mark"] = {
+        _order_and_set_polcap_pins(best_el, best_side)
+        pol = best_el.ensure_polarity()
+        pol.plus_mark = {
             "x": round(px, 1),
             "y": round(py, 1),
             "bbox": list(pm_bbox),
@@ -958,7 +977,7 @@ def _attach_vision_cap_plus_marks(
             "confidence": round(pconf, 4),
             "source": "vision_cap_plus",
         }
-        best_el.annotations["positive_terminal_side"] = best_side
+        pol.positive_terminal_side = best_side
         best_el.vector_evidence["has_plus_mark"] = True
         best_el.vector_evidence["positive_terminal_side"] = best_side
         claimed_el_ids.add(id(best_el))
@@ -1118,7 +1137,7 @@ def vision_to_elements(
 ) -> GeometryFusionResult:
     """
     Pure NN conversion step: filter, cross-class-NMS, and convert `VisionResult`
-    boxes/keypoints/junctions/crossings into `DetectedElement`s + deduplicated
+    boxes/keypoints/junctions/crossings into `Element`s + deduplicated
     junctions & crossings WITHOUT reading pixel arrays or running pixel verifiers.
     """
     if not _has_vision_payload(vision_res):
@@ -1147,7 +1166,7 @@ def vision_to_elements(
         vision_conf_thresh,
         collinear_ics_merged=bool(getattr(vision_res, "_collinear_ics_merged", False)),
     )
-    elements: List[DetectedElement] = []
+    elements: List[Element] = []
     for idx, (det, alt) in enumerate(kept_vis, start=1):
         el = _vision_det_to_element(det, alt)
         el.id = f"vis_{idx}"
@@ -1187,7 +1206,7 @@ def vision_to_elements(
 class VerifierContext:
     """Mutable working state threaded through the ordered `VERIFIER_PIPELINE`."""
 
-    elements: List[DetectedElement]
+    elements: List[Element]
     vg: VectorGraph
     vision_res: Optional[VisionResult] = None
     junctions: List[Tuple[float, float, float]] = field(default_factory=list)
@@ -1235,9 +1254,9 @@ def _verify_diode_pixel(vctx: VerifierContext) -> None:
                 bgr=vctx.bgr,
             )
             if diag_diodes:
-                new_diag_diodes: List[DetectedElement] = []
+                new_diag_diodes: List[Element] = []
                 for bd in diag_diodes:
-                    matched_diode: Optional[DetectedElement] = None
+                    matched_diode: Optional[Element] = None
                     for el in vctx.elements:
                         if el.comp_type not in _DIODE_TYPES:
                             continue
@@ -1246,15 +1265,14 @@ def _verify_diode_pixel(vctx: VerifierContext) -> None:
                             matched_diode = el
                             break
                     if matched_diode is not None:
-                        matched_diode.annotations["diagonal_bridge_diode"] = True
+                        mpol = matched_diode.ensure_polarity()
+                        mpol.diagonal_bridge_diode = True
                         matched_diode.vector_evidence["diagonal_bridge_diode"] = True
-                        if bd.annotations.get("diagonal_rot_dir"):
-                            matched_diode.annotations.setdefault(
-                                "diagonal_rot_dir", bd.annotations["diagonal_rot_dir"]
-                            )
-                        if bd.ports:
-                            matched_diode.ports = [dict(p) for p in bd.ports]
-                            matched_diode.annotations["ports"] = [dict(p) for p in bd.ports]
+                        bd_rot_dir = bd.polarity.diagonal_rot_dir if bd.polarity is not None else None
+                        if bd_rot_dir and mpol.diagonal_rot_dir is None:
+                            mpol.diagonal_rot_dir = bd_rot_dir
+                        if bd.pins:
+                            matched_diode.pins = [copy.deepcopy(p) for p in bd.pins]
                         matched_diode.rotation = bd.rotation
                     else:
                         new_diag_diodes.append(bd)
@@ -1326,7 +1344,7 @@ VERIFIER_PIPELINE: Tuple[VerifierStep, ...] = (
 
 
 def run_verifiers(
-    elements: List[DetectedElement],
+    elements: List[Element],
     *,
     vg: VectorGraph,
     vision_res: Optional[VisionResult] = None,

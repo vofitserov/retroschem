@@ -17,7 +17,8 @@ from ..common.part_registry import (
     E24_TWO_DIGIT as _E24_BASE_MANTISSAS,
     REFDES_PREFIX_TO_TYPE as _REFDES_PREFIX_TO_HINT,
 )
-from ..vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from backend.recognition.core.types import Element
+from ..vector_decomp.schema import AnnotatedTextToken
 
 _OCR_NORMALIZATIONS_JSON = Path(__file__).with_name("ocr_normalizations.json")
 
@@ -338,7 +339,7 @@ def _tokens_bbox_overlap_ratio(t1: AnnotatedTextToken, t2: AnnotatedTextToken) -
 
 def _token_element_distance(
     tok: AnnotatedTextToken,
-    el: DetectedElement,
+    el: Element,
 ) -> Tuple[float, float, bool]:
     """
     Compute (edge_dist, weighted_geom_dist, is_inside_bbox) between a token and an element.
@@ -378,7 +379,7 @@ def _point_in_any_rect(
     return False
 
 
-def _median_element_span(elements: Sequence[DetectedElement]) -> float:
+def _median_element_span(elements: Sequence[Element]) -> float:
     """Estimate typical component symbol span in pixels (preferring passives)."""
     passive_spans = [
         float(max(el.bbox[2], el.bbox[3]))

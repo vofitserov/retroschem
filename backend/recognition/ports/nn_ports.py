@@ -25,7 +25,8 @@ import numpy as np
 
 from backend.common.geometry import stroke_width as _geom_stroke_width
 from backend.common.scale import current_scale, param, px as _spx
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
+from backend.recognition.core.types import Element, LabelInfo, Pin
+from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
 
 from .legacy_ports import (
     _detect_circled_number_posts,
@@ -70,8 +71,8 @@ class ExternalPort:
     source: str = "deterministic"  # "deterministic" | "vision" | "fused"
     base_label: str = ""  # Printed port label prior to unique SPICE suffix disambiguation (_1/_2)
 
-    def to_detected_element(self, idx: int = 1) -> DetectedElement:
-        """Convert this external port into a unified 1-pin ``DetectedElement`` (``comp_type="ext_port"``)."""
+    def to_element(self, idx: int = 1) -> Element:
+        """Convert this external port into a unified 1-pin ``Element`` (``comp_type="ext_port"``)."""
         cx = float(self.center_x) if self.center_x > 0.0 else float(self.x)
         cy = float(self.center_y) if self.center_y > 0.0 else float(self.y)
         rad = max(6.0, float(self.radius) if self.radius > 0.0 else 10.0)
@@ -84,7 +85,7 @@ class ExternalPort:
             or (self.raw_text or "").strip()
             or (disp_label and not disp_label.upper().startswith("EXT_"))
         )
-        return DetectedElement(
+        return Element(
             id=f"ext_port_{idx}",
             comp_type="ext_port",
             bbox=(bx, by, bsz, bsz),
@@ -92,18 +93,24 @@ class ExternalPort:
             cy=cy,
             rotation="R0",
             confidence=float(self.confidence),
-            ports=[
-                {
-                    "name": "1",
-                    "x": float(self.x),
-                    "y": float(self.y),
-                    "side": "C",
-                    "source": self.source,
-                }
+            pins=[
+                Pin(
+                    name="1",
+                    x=float(self.x),
+                    y=float(self.y),
+                    side="C",
+                    source=self.source,
+                )
             ],
             refdes=(disp_label if has_ocr_label else None),
             value=(self.pin_number or disp_label or self.label_name),
-            annotations={
+            labels=LabelInfo(refdes_source=("ocr" if has_ocr_label else "none")),
+            vector_evidence={
+                "source": self.source,
+                "port_kind": self.kind,
+                "radius": float(self.radius),
+            },
+            extras={
                 "port_label": self.label_name,
                 "pin_number": self.pin_number,
                 "port_kind": self.kind,
@@ -111,12 +118,6 @@ class ExternalPort:
                 "raw_text": self.raw_text,
                 "radius": float(self.radius),
                 "source": self.source,
-                "refdes_source": ("ocr" if has_ocr_label else "none"),
-            },
-            vector_evidence={
-                "source": self.source,
-                "port_kind": self.kind,
-                "radius": float(self.radius),
             },
         )
 
@@ -143,7 +144,7 @@ class ExternalPort:
 # ---------------------------------------------------------------------------
 
 
-def _resolve_symbol_px(elements: Sequence[DetectedElement]) -> float:
+def _resolve_symbol_px(elements: Sequence[Element]) -> float:
     """Resolve current drawing symbol scale (``symbol_px``) from ScaleContext, elements, or default."""
     spx = current_scale().symbol_px
     if spx is not None and spx > 0.0:
@@ -160,7 +161,7 @@ def _resolve_symbol_px(elements: Sequence[DetectedElement]) -> float:
 
 
 def _element_exclusion_boxes(
-    elements: Sequence[DetectedElement],
+    elements: Sequence[Element],
     *,
     symbol_px: float = 67.5,
 ) -> Tuple[
@@ -186,10 +187,10 @@ def _element_exclusion_boxes(
         elif el.comp_type in ("ic", "opamp", "opamp2"):
             ic_boxes.append((bx, by, bw, bh))
             comp_boxes.append((bx, by, bw, bh))
-            for pin_d in ((el.annotations or {}).get("ic_pins") or ()):
-                br = float(pin_d.get("badge_radius", 0.0) or 0.0)
-                if br > 0.0 and "x" in pin_d and "y" in pin_d:
-                    ic_badges.append((float(pin_d["x"]), float(pin_d["y"]), br))
+            for pin_p in ((el.ic.ic_pins if el.ic is not None else None) or ()):
+                br = float(pin_p.badge_radius or 0.0)
+                if br > 0.0 and pin_p.x is not None and pin_p.y is not None:
+                    ic_badges.append((float(pin_p.x), float(pin_p.y), br))
         else:
             comp_boxes.append((bx, by, bw, bh))
     return comp_boxes, mag_boxes, ic_boxes, ic_badges
@@ -255,7 +256,7 @@ def _is_solid_dot_not_hollow_post(
     return False
 
 
-def _gnd_exclusion_boxes(elements: Sequence[DetectedElement]) -> List[Tuple[int, int, int, int]]:
+def _gnd_exclusion_boxes(elements: Sequence[Element]) -> List[Tuple[int, int, int, int]]:
     """Return bboxes of detected GND symbols for scale-relative geometric exclusion."""
     out: List[Tuple[int, int, int, int]] = []
     for el in elements:
@@ -628,7 +629,7 @@ def _find_single_wire_strip_indices(
 def detect_external_edge_ports(
     gray: np.ndarray,
     binary: np.ndarray,
-    elements: Sequence[DetectedElement],
+    elements: Sequence[Element],
     ocr_tokens: Sequence[AnnotatedTextToken],
     *,
     vg: Optional[VectorGraph] = None,

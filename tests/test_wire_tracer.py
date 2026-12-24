@@ -32,9 +32,10 @@ import numpy as np
 import pytest
 
 import backend.recognition.wires as wires_pkg
+from backend.recognition.core import Element, Pin, PolarityInfo
 from backend.recognition.wires import schema as wire_schema
 from backend.recognition.wires.tracer import trace_pin_connectivity
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
+from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
 from backend.recognition.wires.analytical_cost import build_analytical_wire_cost_field
 from backend.recognition.wires.schema import WireCostField, compute_lattice_stride, px_to_lat
 from backend.recognition.wires.tracer import trace_pin_connectivity as trace_pin_connectivity_direct
@@ -53,55 +54,55 @@ def _draw_wire(bin_img: np.ndarray, gray_img: np.ndarray, p1: Tuple[int, int], p
     cv2.line(gray_img, p1, p2, 20, t, lineType=cv2.LINE_8)
 
 
-def _make_res_h(eid: str, cx: int, cy: int, w: int = 44, h: int = 18) -> DetectedElement:
+def _make_res_h(eid: str, cx: int, cy: int, w: int = 44, h: int = 18) -> Element:
     x0, y0 = cx - w // 2, cy - h // 2
-    return DetectedElement(
+    return Element(
         id=eid,
         comp_type="res",
         bbox=(x0, y0, w, h),
         cx=float(cx),
         cy=float(cy),
         rotation="R0",
-        ports=[
-            {"name": "1", "x": float(x0), "y": float(cy), "side": "L", "source": "vision"},
-            {"name": "2", "x": float(x0 + w), "y": float(cy), "side": "R", "source": "vision"},
+        pins=[
+            Pin(name="1", x=float(x0), y=float(cy), side="L", source="vision"),
+            Pin(name="2", x=float(x0 + w), y=float(cy), side="R", source="vision"),
         ],
     )
 
 
-def _make_res_v(eid: str, cx: int, cy: int, w: int = 18, h: int = 44) -> DetectedElement:
+def _make_res_v(eid: str, cx: int, cy: int, w: int = 18, h: int = 44) -> Element:
     x0, y0 = cx - w // 2, cy - h // 2
-    return DetectedElement(
+    return Element(
         id=eid,
         comp_type="res",
         bbox=(x0, y0, w, h),
         cx=float(cx),
         cy=float(cy),
         rotation="R90",
-        ports=[
-            {"name": "1", "x": float(cx), "y": float(y0), "side": "T", "source": "vision"},
-            {"name": "2", "x": float(cx), "y": float(y0 + h), "side": "B", "source": "vision"},
+        pins=[
+            Pin(name="1", x=float(cx), y=float(y0), side="T", source="vision"),
+            Pin(name="2", x=float(cx), y=float(y0 + h), side="B", source="vision"),
         ],
     )
 
 
-def _make_cap_v(eid: str, cx: int, cy: int, w: int = 26, h: int = 24) -> DetectedElement:
+def _make_cap_v(eid: str, cx: int, cy: int, w: int = 26, h: int = 24) -> Element:
     x0, y0 = cx - w // 2, cy - h // 2
-    return DetectedElement(
+    return Element(
         id=eid,
         comp_type="cap",
         bbox=(x0, y0, w, h),
         cx=float(cx),
         cy=float(cy),
         rotation="R90",
-        ports=[
-            {"name": "1", "x": float(cx), "y": float(y0), "side": "T", "source": "vision"},
-            {"name": "2", "x": float(cx), "y": float(y0 + h), "side": "B", "source": "vision"},
+        pins=[
+            Pin(name="1", x=float(cx), y=float(y0), side="T", source="vision"),
+            Pin(name="2", x=float(cx), y=float(y0 + h), side="B", source="vision"),
         ],
     )
 
 
-def _draw_res_body(bin_img: np.ndarray, gray_img: np.ndarray, el: DetectedElement, t: int = 2) -> None:
+def _draw_res_body(bin_img: np.ndarray, gray_img: np.ndarray, el: Element, t: int = 2) -> None:
     x0, y0, bw, bh = el.bbox
     cv2.rectangle(bin_img, (x0 + 3, y0 + 3), (x0 + bw - 3, y0 + bh - 3), 255, t)
     cv2.rectangle(gray_img, (x0 + 3, y0 + 3), (x0 + bw - 3, y0 + bh - 3), 20, t)
@@ -297,28 +298,28 @@ def test_l_corner_under_grazing_ocr_box_470n_stays_connected() -> None:
     gray = np.full((h, w), 255, dtype=np.uint8)
 
     # Vertical inductor L3 on right, IC box on bottom-left (exact L3 <-> Q4.pin8 geometry!)
-    l3 = DetectedElement(
+    l3 = Element(
         id="L3",
         comp_type="ind",
         bbox=(200, 70, 26, 70),
         cx=213.0,
         cy=105.0,
         rotation="R90",
-        ports=[
-            {"name": "1", "x": 200.0, "y": 80.0, "side": "L", "source": "vision"},
-            {"name": "2", "x": 200.0, "y": 130.0, "side": "L", "source": "vision"},
+        pins=[
+            Pin(name="1", x=200.0, y=80.0, side="L", source="vision"),
+            Pin(name="2", x=200.0, y=130.0, side="L", source="vision"),
         ],
     )
-    ic9 = DetectedElement(
+    ic9 = Element(
         id="IC9",
         comp_type="ic",
         bbox=(60, 150, 130, 80),
         cx=125.0,
         cy=190.0,
         rotation="R0",
-        ports=[
-            {"name": "8", "x": 172.0, "y": 150.0, "side": "T", "source": "vision"},
-            {"name": "7", "x": 110.0, "y": 150.0, "side": "T", "source": "vision"},
+        pins=[
+            Pin(name="8", x=172.0, y=150.0, side="T", source="vision"),
+            Pin(name="7", x=110.0, y=150.0, side="T", source="vision"),
         ],
     )
     _draw_res_body(nt, gray, l3)
@@ -532,17 +533,17 @@ def test_45deg_transistor_leads_and_tilted_diode_lead() -> None:
     gray = np.full((h, w), 255, dtype=np.uint8)
 
     # NPN transistor centered at (130, 140) with 45° slanted collector/emitter exits
-    q1 = DetectedElement(
+    q1 = Element(
         id="Q1",
         comp_type="npn",
         bbox=(95, 105, 70, 70),
         cx=130.0,
         cy=140.0,
         rotation="R0",
-        ports=[
-            {"name": "B", "x": 95.0, "y": 140.0, "side": "L", "source": "vision"},
-            {"name": "C", "x": 154.0, "y": 106.0, "side": "T", "source": "vision"},
-            {"name": "E", "x": 154.0, "y": 174.0, "side": "B", "source": "vision"},
+        pins=[
+            Pin(name="B", x=95.0, y=140.0, side="L", source="vision"),
+            Pin(name="C", x=154.0, y=106.0, side="T", source="vision"),
+            Pin(name="E", x=154.0, y=174.0, side="B", source="vision"),
         ],
     )
     rb = _make_res_h("RB", 35, 140)
@@ -561,18 +562,18 @@ def test_45deg_transistor_leads_and_tilted_diode_lead() -> None:
     _draw_wire(nt, gray, (174, 194), (174, 216), t=3)
 
     # 45° tilted diode bridge arm centered at (300, 140) connecting diagonally to RD at (360, 70)
-    d1 = DetectedElement(
+    d1 = Element(
         id="D1",
         comp_type="diode",
         bbox=(282, 122, 36, 36),
         cx=300.0,
         cy=140.0,
         rotation="R45",
-        ports=[
-            {"name": "A", "x": 286.0, "y": 154.0, "side": "L", "source": "vision"},
-            {"name": "K", "x": 314.0, "y": 126.0, "side": "R", "source": "vision"},
+        pins=[
+            Pin(name="A", x=286.0, y=154.0, side="L", source="vision"),
+            Pin(name="K", x=314.0, y=126.0, side="R", source="vision"),
         ],
-        annotations={"diagonal_bridge_diode": True},
+        polarity=PolarityInfo(diagonal_bridge_diode=True),
     )
     rd = _make_res_v("RD", 350, 50)
     _draw_res_body(nt, gray, rd)
@@ -892,32 +893,32 @@ def test_tall_coil_corner_horizontal_lead_seeds_via_cardinal_rim_step() -> None:
     nt = np.zeros((h, w), dtype=np.uint8)
     gray = np.full((h, w), 255, dtype=np.uint8)
 
-    coil = DetectedElement(
+    coil = Element(
         id="L1",
         comp_type="ind",
         bbox=(600, 300, 80, 320),
         cx=640.0,
         cy=460.0,
         rotation="R0",
-        ports=[],  # rely on rim walk like multi-winding balun inductor
+        pins=[],  # rely on rim walk like multi-winding balun inductor
     )
-    ep_top = DetectedElement(
+    ep_top = Element(
         id="EP1",
         comp_type="ext_port",
         bbox=(420, 298, 28, 28),
         cx=434.0,
         cy=312.0,
         rotation="R0",
-        ports=[{"name": "1", "x": 434.0, "y": 312.0, "side": "C", "source": "vision"}],
+        pins=[Pin(name="1", x=434.0, y=312.0, side="C", source="vision")],
     )
-    ep_bot = DetectedElement(
+    ep_bot = Element(
         id="EP2",
         comp_type="ext_port",
         bbox=(420, 594, 28, 28),
         cx=434.0,
         cy=608.0,
         rotation="R0",
-        ports=[{"name": "1", "x": 434.0, "y": 608.0, "side": "C", "source": "vision"}],
+        pins=[Pin(name="1", x=434.0, y=608.0, side="C", source="vision")],
     )
     # Draw coil body & two horizontal corner leads exiting left at y=312 and y=608
     cv2.rectangle(nt, (600, 300), (680, 620), 255, 3)
@@ -952,14 +953,14 @@ def test_boundary_grazed_sloped_opamp_rim_pinch_bridges_via_pass2b() -> None:
     # Op-amp body rectangle whose bottom-right corner sits at (481, 821) — inside stride=4
     # cell (205, 120) = x[480..483], y[820..823], leaving pixels (482..483, 820..823) &
     # (480..483, 822..823) OUTSIDE comp_owner!
-    op = DetectedElement(
+    op = Element(
         id="U1",
         comp_type="opamp",
         bbox=(300, 680, 181, 141),  # x in [300..481), y in [680..821)
         cx=390.0,
         cy=750.0,
         rotation="R0",
-        ports=[{"name": "pin7", "x": 476.0, "y": 821.0, "side": "B", "source": "vision"}],
+        pins=[Pin(name="pin7", x=476.0, y=821.0, side="B", source="vision")],
     )
     c_bot = _make_res_v("C222", 476, 910)
     r_right = _make_res_h("R216", 620, 822)
@@ -995,25 +996,25 @@ def test_collinear_terminal_posts_on_dash_dot_divider_never_short() -> None:
     nt = np.zeros((h, w), dtype=np.uint8)
     gray = np.full((h, w), 255, dtype=np.uint8)
 
-    ep1 = DetectedElement(
+    ep1 = Element(
         id="EP30",
         comp_type="ext_port",
         bbox=(90, 40, 20, 20),
         cx=100.0,
         cy=50.0,
         rotation="R0",
-        ports=[{"name": "1", "x": 100.0, "y": 50.0, "side": "C", "source": "vision"}],
-        annotations={"port_kind": "terminal_post"},
+        pins=[Pin(name="1", x=100.0, y=50.0, side="C", source="vision")],
+        extras={"port_kind": "terminal_post"},
     )
-    ep2 = DetectedElement(
+    ep2 = Element(
         id="EP1",
         comp_type="ext_port",
         bbox=(90, 90, 20, 20),
         cx=100.0,
         cy=100.0,
         rotation="R0",
-        ports=[{"name": "1", "x": 100.0, "y": 100.0, "side": "C", "source": "vision"}],
-        annotations={"port_kind": "terminal_post"},
+        pins=[Pin(name="1", x=100.0, y=100.0, side="C", source="vision")],
+        extras={"port_kind": "terminal_post"},
     )
     r_top = _make_res_h("RT", 280, 50)
     r_bot = _make_res_h("RB", 280, 100)
@@ -1078,14 +1079,14 @@ def test_gnd_horizontal_top_bar_not_blocked_by_spurious_bare_crossing() -> None:
     for dx in (-10, 0, 10):
         _draw_wire(nt, gray, (130 + dx, 161), (124 + dx, 174), t=2)
 
-    gnd = DetectedElement(
+    gnd = Element(
         id="G1",
         comp_type="gnd",
         bbox=(112, 162, 36, 16),
         cx=130.0,
         cy=170.0,
         rotation="R0",
-        ports=[{"name": "gnd", "x": 130.0, "y": 160.0, "side": "T", "source": "vision"}],
+        pins=[Pin(name="gnd", x=130.0, y=160.0, side="T", source="vision")],
     )
     vg = _make_vg(h, w, stroke_w=3.0)
 

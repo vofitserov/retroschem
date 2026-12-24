@@ -22,7 +22,8 @@ from backend.ocr.large_sheet import (
     annotate_large_sheet_elements,
 )
 from backend.ocr.repair import _repair_noisy_refdes_pair, _repair_part_number_ocr
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from backend.recognition.core import Element, IcInfo
+from backend.vector_decomp.schema import AnnotatedTextToken
 from backend.ocr.schematic_ocr_engine import (
     DEFAULT_COARSE_MIN_BOX_RATIO,
     DEFAULT_COARSE_MIN_IMAGE_RATIO,
@@ -205,7 +206,7 @@ def test_auto_scale_search_radius_continuous_and_monotonic():
     radii: List[float] = []
     for span in range(20, 141, 2):
         els = [
-            DetectedElement(id=f"r{i}", comp_type="res", bbox=(100 * i, 100, span, max(10, span // 2)), cx=100.0 * i + span / 2, cy=110.0)
+            Element(id=f"r{i}", comp_type="res", bbox=(100 * i, 100, span, max(10, span // 2)), cx=100.0 * i + span / 2, cy=110.0)
             for i in range(6)
         ]
         radii.append(_auto_scale_search_radius(els, 95.0, False))
@@ -219,9 +220,9 @@ def test_auto_scale_search_radius_continuous_and_monotonic():
 
 def test_declarative_cross_family_compatibility_table():
     """Declarative cross-family table handles T*->crystal, Q*->ic/opamp, IC*->opamp while blocking TC*->crystal."""
-    xtal = DetectedElement(id="x1", comp_type="crystal", bbox=(100, 100, 40, 20), cx=120.0, cy=110.0)
-    ic = DetectedElement(id="u1", comp_type="ic", bbox=(100, 100, 120, 120), cx=160.0, cy=160.0)
-    op = DetectedElement(id="u2", comp_type="opamp2", bbox=(100, 100, 80, 80), cx=140.0, cy=140.0)
+    xtal = Element(id="x1", comp_type="crystal", bbox=(100, 100, 40, 20), cx=120.0, cy=110.0)
+    ic = Element(id="u1", comp_type="ic", bbox=(100, 100, 120, 120), cx=160.0, cy=160.0)
+    op = Element(id="u2", comp_type="opamp2", bbox=(100, 100, 80, 80), cx=140.0, cy=140.0)
 
     t_t103 = AnnotatedTextToken("T103", "T103", 120.0, 80.0, (100, 70, 40, 20), 0.95, "refdes", "transformer")
     t_tc1 = AnnotatedTextToken("TC1", "TC1", 120.0, 80.0, (100, 70, 40, 20), 0.95, "refdes", "varcap")
@@ -238,10 +239,10 @@ def test_declarative_cross_family_compatibility_table():
 def test_generic_confused_diode_refdes_recovery():
     """Leading '0'/'O' -> 'D' diode RefDes recovery works across 1-3 digits and protects diode drop '07'."""
     els = [
-        DetectedElement(id="d1", comp_type="zener", bbox=(100, 100, 36, 40), cx=118.0, cy=120.0),
-        DetectedElement(id="d2", comp_type="diode", bbox=(300, 100, 36, 40), cx=318.0, cy=120.0),
-        DetectedElement(id="d3", comp_type="diode", bbox=(500, 100, 36, 40), cx=518.0, cy=120.0),
-        DetectedElement(id="d4", comp_type="diode", bbox=(700, 100, 36, 40), cx=718.0, cy=120.0),
+        Element(id="d1", comp_type="zener", bbox=(100, 100, 36, 40), cx=118.0, cy=120.0),
+        Element(id="d2", comp_type="diode", bbox=(300, 100, 36, 40), cx=318.0, cy=120.0),
+        Element(id="d3", comp_type="diode", bbox=(500, 100, 36, 40), cx=518.0, cy=120.0),
+        Element(id="d4", comp_type="diode", bbox=(700, 100, 36, 40), cx=718.0, cy=120.0),
     ]
     toks = [
         AnnotatedTextToken("0807", "0807", 118.0, 78.0, (98, 68, 40, 20), 0.85, "other", None),
@@ -260,8 +261,8 @@ def test_generic_confused_diode_refdes_recovery():
 def test_scale_relative_resistor_series_dual_bjt_and_stereo_mirror():
     """Resistor-series radius, dual-package pairing, margin BJT fallback, and stereo-mirror reach all scale with DPI."""
     # 1. Resistor-series neighborhood scales linearly with symbol span
-    els_1x = [DetectedElement(id=f"r{i}", comp_type="res", bbox=(i * 100, 0, 44, 20), cx=i * 100 + 22.0, cy=10.0) for i in range(4)]
-    els_2x = [DetectedElement(id=f"r{i}", comp_type="res", bbox=(i * 200, 0, 88, 40), cx=i * 200 + 44.0, cy=20.0) for i in range(4)]
+    els_1x = [Element(id=f"r{i}", comp_type="res", bbox=(i * 100, 0, 44, 20), cx=i * 100 + 22.0, cy=10.0) for i in range(4)]
+    els_2x = [Element(id=f"r{i}", comp_type="res", bbox=(i * 200, 0, 88, 40), cx=i * 200 + 44.0, cy=20.0) for i in range(4)]
     assert _res_series_neighborhood_radius(els_2x) == pytest.approx(2.0 * _res_series_neighborhood_radius(els_1x))
 
     # 2. Dual matched transistor pairing + stereo mirror reach are invariant under uniform 2x DPI scaling
@@ -270,13 +271,13 @@ def test_scale_relative_resistor_series_dual_bjt_and_stereo_mirror():
             return (int(round(x * scale)), int(round(y * scale)), int(round(w * scale)), int(round(h * scale)))
 
         els = [
-            DetectedElement(id="q1a", comp_type="npn", bbox=_b(1000, 1000, 90, 90), cx=1045.0 * scale, cy=1045.0 * scale),
-            DetectedElement(id="q1b", comp_type="npn", bbox=_b(1100, 1000, 90, 90), cx=1145.0 * scale, cy=1045.0 * scale),
-            DetectedElement(id="d3", comp_type="diode", bbox=_b(1500, 1000, 42, 42), cx=1521.0 * scale, cy=1021.0 * scale),
-            DetectedElement(id="d4", comp_type="diode", bbox=_b(1500, 2050, 42, 42), cx=1521.0 * scale, cy=2071.0 * scale),
-            DetectedElement(id="r1", comp_type="res", bbox=_b(200, 200, 42, 20), cx=221.0 * scale, cy=210.0 * scale),
-            DetectedElement(id="r2", comp_type="res", bbox=_b(300, 200, 42, 20), cx=321.0 * scale, cy=210.0 * scale),
-            DetectedElement(id="r3", comp_type="res", bbox=_b(400, 200, 42, 20), cx=421.0 * scale, cy=210.0 * scale),
+            Element(id="q1a", comp_type="npn", bbox=_b(1000, 1000, 90, 90), cx=1045.0 * scale, cy=1045.0 * scale),
+            Element(id="q1b", comp_type="npn", bbox=_b(1100, 1000, 90, 90), cx=1145.0 * scale, cy=1045.0 * scale),
+            Element(id="d3", comp_type="diode", bbox=_b(1500, 1000, 42, 42), cx=1521.0 * scale, cy=1021.0 * scale),
+            Element(id="d4", comp_type="diode", bbox=_b(1500, 2050, 42, 42), cx=1521.0 * scale, cy=2071.0 * scale),
+            Element(id="r1", comp_type="res", bbox=_b(200, 200, 42, 20), cx=221.0 * scale, cy=210.0 * scale),
+            Element(id="r2", comp_type="res", bbox=_b(300, 200, 42, 20), cx=321.0 * scale, cy=210.0 * scale),
+            Element(id="r3", comp_type="res", bbox=_b(400, 200, 42, 20), cx=421.0 * scale, cy=210.0 * scale),
         ]
         toks = [
             AnnotatedTextToken("2SA798", "2SA798", 1045.0 * scale, 920.0 * scale, _b(990, 900, 110, 36), 0.90, "part_number", "pnp"),
@@ -301,8 +302,8 @@ def test_scale_relative_resistor_series_dual_bjt_and_stereo_mirror():
     assert p2.stereo_hdr_tol == pytest.approx(2.0 * p1.stereo_hdr_tol)
 
     # 4. Direct dual-package helper scales at 2x DPI (dx=200px, dy=40px exceeds legacy 145px/26px literals!)
-    q_a = DetectedElement(id="qa", comp_type="pnp", bbox=(100, 100, 180, 180), cx=190.0, cy=190.0, part_number="2SA798")
-    q_b = DetectedElement(id="qb", comp_type="pnp", bbox=(300, 140, 180, 180), cx=390.0, cy=230.0)
+    q_a = Element(id="qa", comp_type="pnp", bbox=(100, 100, 180, 180), cx=190.0, cy=190.0, part_number="2SA798")
+    q_b = Element(id="qb", comp_type="pnp", bbox=(300, 140, 180, 180), cx=390.0, cy=230.0)
     _propagate_dual_transistor_packages([q_a, q_b], med_span=88.0)
     assert q_b.part_number == "2SA798"
 
@@ -311,10 +312,10 @@ def test_margin_bjt_part_number_scales_across_dpi():
     """Margin-callout BJT fallback binds rail-aligned BJT part numbers proportionally at 1x and 2x DPI."""
     for sc in (1.0, 2.0):
         els = [
-            DetectedElement(id=f"r{i}", comp_type="res", bbox=(int(100 * i * sc), int(50 * sc), int(48 * sc), int(22 * sc)), cx=(100 * i + 24) * sc, cy=61.0 * sc)
+            Element(id=f"r{i}", comp_type="res", bbox=(int(100 * i * sc), int(50 * sc), int(48 * sc), int(22 * sc)), cx=(100 * i + 24) * sc, cy=61.0 * sc)
             for i in range(4)
         ] + [
-            DetectedElement(id="q804", comp_type="pnp", bbox=(int(600 * sc), int(200 * sc), int(88 * sc), int(88 * sc)), cx=644.0 * sc, cy=244.0 * sc),
+            Element(id="q804", comp_type="pnp", bbox=(int(600 * sc), int(200 * sc), int(88 * sc), int(88 * sc)), cx=644.0 * sc, cy=244.0 * sc),
         ]
         # Place part number 3.6x BJT span (~317px at 1x, ~634px at 2x) below the transistor!
         tok = AnnotatedTextToken(
@@ -348,22 +349,22 @@ def test_yolo_text_detector_coarse_pass_relative_to_tile_size():
 def test_triangular_opamp_not_overwritten_by_generic_ic_part_hint():
     """Confirmed triangular op-amps keep comp_type='opamp'/'opamp2' under generic 'ic' part hints,
     while non-triangular misclassified op-amps still refine to 'ic'."""
-    tri_op = DetectedElement(
+    tri_op = Element(
         id="ic102",
         comp_type="opamp",
         bbox=(100, 100, 200, 200),
         cx=200.0,
         cy=200.0,
-        annotations={"ic_shape": "triangle"},
+        ic=IcInfo(ic_shape="triangle"),
     )
     tok_pn = AnnotatedTextToken("uPC16C", "uPC16C", 200.0, 200.0, (160, 185, 80, 30), 0.95, "part_number", "ic")
     ann, _, _ = annotate_elements_with_ocr([tri_op], [tok_pn])
     assert ann[0].part_number == "uPC16C"
     assert ann[0].comp_type == "opamp"
-    assert "type_refined_from" not in ann[0].annotations
+    assert not (ann[0].labels and ann[0].labels.type_refined_from)
 
     # Also applies via vector_evidence and for opamp2
-    tri_op2 = DetectedElement(
+    tri_op2 = Element(
         id="u2",
         comp_type="opamp2",
         bbox=(400, 100, 200, 200),
@@ -375,7 +376,7 @@ def test_triangular_opamp_not_overwritten_by_generic_ic_part_hint():
     assert tri_op2.comp_type == "opamp2"
 
     # Non-triangular op-amp box still refines to 'ic' under an explicit 'ic' part hint
-    box_op = DetectedElement(id="q4", comp_type="opamp", bbox=(100, 400, 260, 120), cx=230.0, cy=460.0)
+    box_op = Element(id="q4", comp_type="opamp", bbox=(100, 400, 260, 120), cx=230.0, cy=460.0)
     _refine_comp_type_from_evidence(box_op, "ic", source="part_number")
     assert box_op.comp_type == "ic"
-    assert box_op.annotations.get("type_refined_from") == "opamp"
+    assert box_op.labels is not None and box_op.labels.type_refined_from == "opamp"

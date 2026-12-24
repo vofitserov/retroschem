@@ -20,7 +20,7 @@ from backend.ocr.associate import annotate_elements_with_ocr
 from backend.ocr.classify import classify_text_token
 from backend.ocr.raw_box import _extract_tokens_from_raw_box
 from backend.vector_decomp.schema import AnnotatedTextToken
-from backend.vector_decomp.schema import DetectedElement
+from backend.recognition.core import Element, Pin
 from backend.vector_decomp.vectorizer import VectorGraph
 from training.datagen.synth.outline_teacher import build_dotted_dashed_outline_mask
 from backend.vintage_library import normalize_vintage_value
@@ -72,7 +72,7 @@ def test_triangular_multi_pin_ic_promotion_and_rect_dip_preservation():
             nn_pins.append(_make_nn_ic_pin(lx, by, lx, by + 24))
     gray = 255 - clean_bin
 
-    tri_ic = DetectedElement(
+    tri_ic = Element(
         id="vis_ta7054",
         comp_type="ic",
         bbox=(120, 100, 480, 400),
@@ -81,7 +81,7 @@ def test_triangular_multi_pin_ic_promotion_and_rect_dip_preservation():
         rotation="R0",
     )
     # Neighbor capacitor C307 sitting in the upper-right empty corner of the bbox (outside the triangle!)
-    c307 = DetectedElement(
+    c307 = Element(
         id="vis_c307",
         comp_type="polcap",
         bbox=(510, 120, 44, 48),
@@ -93,10 +93,11 @@ def test_triangular_multi_pin_ic_promotion_and_rect_dip_preservation():
     enrich_ic_elements_with_pins(gray, clean_bin, elements, [], vision_ic_pins=nn_pins)
 
     assert tri_ic.comp_type == "ic", "Triangular multi-pin IC must preserve comp_type='ic'"
-    assert tri_ic.annotations.get("ic_shape") == "triangle"
-    assert tri_ic.annotations.get("apex_dir") == "R"
-    assert len(tri_ic.annotations.get("tri_vertices") or []) == 3
-    assert len(tri_ic.annotations.get("ic_pins") or []) == 16
+    assert tri_ic.ic is not None
+    assert tri_ic.ic.ic_shape == "triangle"
+    assert tri_ic.ic.apex_dir == "R"
+    assert len(tri_ic.ic.tri_vertices or []) == 3
+    assert len(tri_ic.ic.ic_pins or []) == 16
 
     # Body mask must use the triangle polygon, leaving C307's center strictly unmasked
     body_mask, _, _ = _build_component_body_masks(
@@ -115,10 +116,11 @@ def test_triangular_multi_pin_ic_promotion_and_rect_dip_preservation():
         cv2.line(dip_bin, (lx, 250), (lx, 305), 255, 3)
         dip_nn.append(_make_nn_ic_pin(lx, 150, lx, 125))
         dip_nn.append(_make_nn_ic_pin(lx, 250, lx, 275))
-    dip_el = DetectedElement(id="vis_dip", comp_type="ic", bbox=(120, 150, 400, 100), cx=320.0, cy=200.0, rotation="R0")
+    dip_el = Element(id="vis_dip", comp_type="ic", bbox=(120, 150, 400, 100), cx=320.0, cy=200.0, rotation="R0")
     enrich_ic_elements_with_pins(255 - dip_bin, dip_bin, [dip_el], [], vision_ic_pins=dip_nn)
-    assert dip_el.annotations.get("ic_shape") != "triangle", "Rectangular DIP falsely flipped to triangle!"
-    assert len(dip_el.annotations.get("ic_pins") or []) == 16
+    assert dip_el.ic is not None
+    assert dip_el.ic.ic_shape != "triangle", "Rectangular DIP falsely flipped to triangle!"
+    assert len(dip_el.ic.ic_pins or []) == 16
 
 
 def test_phantom_ic_pin_pruning_and_opamp_apex_verification():
@@ -142,10 +144,10 @@ def test_phantom_ic_pin_pruning_and_opamp_apex_verification():
         nn_pins.append(_make_nn_ic_pin(px, py, (px + ex) / 2.0, (py + ey) / 2.0, conf=0.88))
     # Hallucinated apex pin right at (340, 220) with NO black exiting wire beyond x=340!
     nn_pins.append(_make_nn_ic_pin(340, 220, 365, 220, conf=0.52))
-    op_el = DetectedElement(id="ic101", comp_type="opamp2", bbox=(100, 100, 240, 240), cx=220.0, cy=220.0, rotation="R0")
+    op_el = Element(id="ic101", comp_type="opamp2", bbox=(100, 100, 240, 240), cx=220.0, cy=220.0, rotation="R0")
     _, pins = extract_ic_pins_and_numbers(255 - clean_bin, clean_bin, op_el, [], vision_ic_pins=nn_pins)
     assert len(pins) == 6, f"Hallucinated un-wired apex pin survived: got {len(pins)} pins ({pins})"
-    assert all(p["side"] != "R" for p in pins)
+    assert all(p.side != "R" for p in pins)
 
     # Case B: Compact square IC with 5 real pins + 1 deep-interior phantom + 1 un-wired unnumbered side phantom
     sq_bin = np.zeros((420, 420), dtype=np.uint8)
@@ -165,7 +167,7 @@ def test_phantom_ic_pin_pruning_and_opamp_apex_verification():
     sq_nn.append(_make_nn_ic_pin(200, 200, 215, 200, conf=0.45))
     # Un-wired phantom right-wall middle pin (no ink, no OCR digit)
     sq_nn.append(_make_nn_ic_pin(270, 200, 295, 200, conf=0.40))
-    sq_el = DetectedElement(id="q6", comp_type="ic", bbox=(130, 130, 140, 140), cx=200.0, cy=200.0, rotation="R0")
+    sq_el = Element(id="q6", comp_type="ic", bbox=(130, 130, 140, 140), cx=200.0, cy=200.0, rotation="R0")
     _, sq_pins = extract_ic_pins_and_numbers(255 - sq_bin, sq_bin, sq_el, [], vision_ic_pins=sq_nn)
     assert len(sq_pins) == 5, f"Phantom interior/un-wired pins not pruned on square IC: got {len(sq_pins)} ({sq_pins})"
 
@@ -224,7 +226,7 @@ def test_hairline_margin_suppression_and_border_lead_promotion():
     # Border-exiting vertical lead from R3 straight down to bottom border (y=410..519)
     cv2.line(wire_bin, (400, 410), (400, 519), 255, 4)
 
-    r3 = DetectedElement(id="r3", comp_type="res", bbox=(388, 350, 24, 60), cx=400.0, cy=380.0, rotation="R0")
+    r3 = Element(id="r3", comp_type="res", bbox=(388, 350, 24, 60), cx=400.0, cy=380.0, rotation="R0")
     vg = VectorGraph(width=w, height=h, avg_stroke_width=4.0)
     res_trace = trace_pin_connectivity(wire_bin, vg, [r3])
     # Verify R3's bottom border-exiting lead was promoted to an EXT_B* port
@@ -244,17 +246,17 @@ def test_varres_uses_axial_body_mask_without_blocking_wiper_rim_walk():
     solid[119:122, 160:210] = 255
     solid[60:108, 119:122] = 255
     solid[108:132, 80:160] = 255
-    vr = DetectedElement(
+    vr = Element(
         id="vr1",
         comp_type="varres",
         bbox=(80, 108, 80, 24),
         cx=120.0,
         cy=120.0,
         rotation="R90",
-        ports=[
-            {"name": "p0", "x": 80.0, "y": 120.0, "side": "L", "source": "vision"},
-            {"name": "p1", "x": 160.0, "y": 120.0, "side": "R", "source": "vision"},
-            {"name": "W", "x": 120.0, "y": 108.0, "side": "T", "source": "vision"},
+        pins=[
+            Pin(name="p0", x=80.0, y=120.0, side="L", source="vision"),
+            Pin(name="p1", x=160.0, y=120.0, side="R", source="vision"),
+            Pin(name="W", x=120.0, y=108.0, side="T", source="vision"),
         ],
     )
     mask, el_masks, two_pin = _build_component_body_masks(
@@ -338,13 +340,13 @@ def test_target3_ocr_toshiba_refdes_ic_coils_jis_ranks_and_shared_bjt():
     assert any(t.role == "part_number" and t.text == "2SC1815" for t in paren_toks)
 
     # 5. Shared BJT stage-pair propagation (same polarity propagates; opposite polarity push-pull does NOT!)
-    q104 = DetectedElement(id="q104", comp_type="npn", bbox=(100, 100, 80, 80), cx=140.0, cy=140.0)
-    q103 = DetectedElement(id="q103", comp_type="npn", bbox=(210, 100, 80, 80), cx=250.0, cy=140.0)
-    q15 = DetectedElement(id="q15", comp_type="npn", bbox=(520, 100, 80, 80), cx=560.0, cy=140.0)
-    q16 = DetectedElement(id="q16", comp_type="pnp", bbox=(630, 100, 80, 80), cx=670.0, cy=140.0)
+    q104 = Element(id="q104", comp_type="npn", bbox=(100, 100, 80, 80), cx=140.0, cy=140.0)
+    q103 = Element(id="q103", comp_type="npn", bbox=(210, 100, 80, 80), cx=250.0, cy=140.0)
+    q15 = Element(id="q15", comp_type="npn", bbox=(520, 100, 80, 80), cx=560.0, cy=140.0)
+    q16 = Element(id="q16", comp_type="pnp", bbox=(630, 100, 80, 80), cx=670.0, cy=140.0)
     # Also test Pass 4b res->ind grabbing adjacent L6 and Pass 4c bare 560 -> 560uH on L05
-    l6_as_res = DetectedElement(id="l6", comp_type="res", bbox=(100, 360, 36, 68), cx=118.0, cy=394.0)
-    l05 = DetectedElement(id="l05", comp_type="ind", bbox=(360, 360, 80, 36), cx=400.0, cy=378.0)
+    l6_as_res = Element(id="l6", comp_type="res", bbox=(100, 360, 36, 68), cx=118.0, cy=394.0)
+    l05 = Element(id="l05", comp_type="ind", bbox=(360, 360, 80, 36), cx=400.0, cy=378.0)
     toks = [
         AnnotatedTextToken("Q104", "TR104", 140.0, 195.0, (110, 182, 60, 26), 0.98, "refdes", "npn"),
         AnnotatedTextToken("Q103", "TR103", 250.0, 195.0, (220, 182, 60, 26), 0.98, "refdes", "npn"),

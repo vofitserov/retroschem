@@ -7,14 +7,15 @@ magnetic cores, and 2-pin component bodies.
 from __future__ import annotations
 
 import math
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
+
+from backend.recognition.core.types import Element, Pin
 
 from ..common.geometry import subtract_open_intervals as _subtract_open_intervals
 from ..models import ComponentModel
 from ..vintage_library import snap_to_grid, transform_point
-from .schema import DetectedElement
 
 
 def _spread_edge_coords_on_grid(
@@ -81,8 +82,8 @@ def _spread_edge_coords_on_grid(
 
 
 def _ic_pins_by_side(
-    el: DetectedElement,
-    ic_pins: Sequence[Dict[str, Any]],
+    el: Element,
+    ic_pins: Sequence[Pin],
     px_to_sch: Callable[[float, float], Tuple[int, int]],
     pin_track_targets: Optional[Dict[Tuple[str, str], int]],
 ) -> Dict[str, List[Dict[str, Any]]]:
@@ -90,10 +91,10 @@ def _ic_pins_by_side(
     bx, by, bw, bh = el.bbox
     by_side: Dict[str, List[Dict[str, Any]]] = {"T": [], "B": [], "L": [], "R": []}
     for idx, ip in enumerate(ic_pins, start=1):
-        px_img = float(ip.get("x", el.cx))
-        py_img = float(ip.get("y", el.cy))
+        px_img = float(ip.x) if ip.x is not None else float(el.cx)
+        py_img = float(ip.y) if ip.y is not None else float(el.cy)
         rx, ry = px_to_sch(px_img, py_img)
-        side = str(ip.get("side") or "").upper()
+        side = str(ip.side or "").upper()
         if side not in ("T", "B", "L", "R"):
             dists = {
                 "T": abs(py_img - by),
@@ -102,7 +103,7 @@ def _ic_pins_by_side(
                 "R": abs(px_img - (bx + bw)),
             }
             side = min(dists, key=dists.get)  # type: ignore[arg-type]
-        raw_pin = str(ip.get("pin", "")).strip()
+        raw_pin = ("" if ip.pin is None else str(ip.pin)).strip()
         if not raw_pin:
             raw_pin = str(idx)
         order = int(raw_pin) if raw_pin.isdigit() else (1000 + idx)
@@ -122,19 +123,19 @@ def _ic_pins_by_side(
             "raw_x": rx,
             "raw_y": ry,
             "side": side,
-            "connected": bool(ip.get("connected", True)),
+            "connected": True if ip.connected is None else bool(ip.connected),
             "has_wire_target": has_wire_target,
         })
     return by_side
 
 
 def _triangle_apex_dir(
-    el: DetectedElement, comp: ComponentModel, by_side: Dict[str, List[Dict[str, Any]]]
+    el: Element, comp: ComponentModel, by_side: Dict[str, List[Dict[str, Any]]]
 ) -> str:
-    """Apex direction (R/L/U/D) from annotations, else the single-pin side, else rotation."""
-    ann_el_pre = el.annotations or {}
+    """Apex direction (R/L/U/D) from IC metadata, else the single-pin side, else rotation."""
+    el_apex = el.ic.apex_dir if el.ic is not None else None
     ann_c_pre = comp.annotations if isinstance(comp.annotations, dict) else {}
-    tri_apex_dir = str(ann_el_pre.get("apex_dir") or ann_c_pre.get("apex_dir") or "").upper()
+    tri_apex_dir = str(el_apex or ann_c_pre.get("apex_dir") or "").upper()
     if tri_apex_dir in ("R", "L", "U", "D"):
         return tri_apex_dir
     n_l, n_r = len(by_side["L"]), len(by_side["R"])
@@ -155,14 +156,14 @@ _Box = Tuple[int, int, int, int]  # (wx0, wy0, wx1, wy1)
 
 
 def _fit_triangle_box(
-    el: DetectedElement,
+    el: Element,
     by_side: Dict[str, List[Dict[str, Any]]],
     px_to_sch: Callable[[float, float], Tuple[int, int]],
     box: _Box,
 ) -> _Box:
     """Triangle box from fitted vertices when known, else shrunk to the outermost pins."""
     wx0, wy0, wx1, wy1 = box
-    tri_verts_img = (el.annotations or {}).get("tri_vertices")
+    tri_verts_img = el.ic.tri_vertices if el.ic is not None else None
     if isinstance(tri_verts_img, (list, tuple)) and len(tri_verts_img) == 3:
         sch_vs = [px_to_sch(float(v[0]), float(v[1])) for v in tri_verts_img]
         return (
@@ -405,7 +406,7 @@ def _custom_pins_from_placed(
 
 
 def _build_grid_aligned_ic_geometry(
-    el: DetectedElement,
+    el: Element,
     comp: ComponentModel,
     px_to_sch: Callable[[float, float], Tuple[int, int]],
     *,
@@ -421,7 +422,15 @@ def _build_grid_aligned_ic_geometry(
     keeping pins aligned with their real incoming wires, centers `(comp.x, comp.y)`
     on the 16-unit grid with `comp.rotation = "R0"`, and returns True if populated.
     """
-    ic_pins = (el.annotations or {}).get("ic_pins") or (comp.annotations or {}).get("ic_pins") or []
+    raw_ic_pins: Sequence[Any] = (
+        (el.ic.ic_pins if el.ic is not None and el.ic.ic_pins else None)
+        or (comp.annotations or {}).get("ic_pins")
+        or ()
+    )
+    ic_pins: List[Pin] = [
+        ip if isinstance(ip, Pin) else Pin.from_dict(ip)
+        for ip in raw_ic_pins
+    ]
     if comp.type == "ic":
         if not ic_pins:
             return False
@@ -441,9 +450,10 @@ def _build_grid_aligned_ic_geometry(
     box: _Box = (wx0, wy0, wx1, wy1)
     by_side = _ic_pins_by_side(el, ic_pins, px_to_sch, pin_track_targets)
 
+    el_ic_shape = el.ic.ic_shape if el.ic is not None else None
     is_tri_opamp = (
         comp.type in ("opamp", "opamp2")
-        or str((el.annotations or {}).get("ic_shape") or "").lower() == "triangle"
+        or str(el_ic_shape or "").lower() == "triangle"
         or str((comp.annotations or {}).get("ic_shape") or "").lower() == "triangle"
     )
     tri_apex_dir = ""
@@ -470,12 +480,15 @@ def _build_grid_aligned_ic_geometry(
     comp.custom_bbox = [int(wx0 - cx_sch), int(wy0 - cy_sch), int(wx1 - cx_sch), int(wy1 - cy_sch)]
     comp.custom_pins = _custom_pins_from_placed(placed_world, cx_sch, cy_sch)
     if is_tri_opamp:
-        ann_el = el.annotations or {}
         ann_c = comp.annotations if isinstance(comp.annotations, dict) else {}
         ann_c["ic_shape"] = "triangle"
         ann_c["apex_dir"] = tri_apex_dir
-        if "invert_polarity_flipped" in ann_el and "invert_polarity_flipped" not in ann_c:
-            ann_c["invert_polarity_flipped"] = ann_el["invert_polarity_flipped"]
+        if (
+            el.ic is not None
+            and el.ic.invert_polarity_flipped is not None
+            and "invert_polarity_flipped" not in ann_c
+        ):
+            ann_c["invert_polarity_flipped"] = el.ic.invert_polarity_flipped
         comp.annotations = ann_c
     return True
 

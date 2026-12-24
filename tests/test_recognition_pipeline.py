@@ -56,7 +56,7 @@ from backend.recognition.report import (
 from backend.recognition.stages import s5_wires
 from backend.recognition.tiling import plan_tiles, stitch_tiles
 from backend.recognition.ports.nn_ports import ExternalPort
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from backend.vector_decomp.schema import AnnotatedTextToken
 from backend.recognition.wires.schema import GraphTraceResult, PinTouch
 from backend.vision_model.schema import CLASS_TO_ID, VisionDetection, VisionKeypoint, VisionResult
 from backend.vision_model.tiler import LargeSheetTilePlan, TileWindow
@@ -450,9 +450,9 @@ def test_s5_wires_prune_disconnected_ext_ports_and_rail_flags():
     c_ep_wired = ComponentModel(id="c2", refdes="PIN_1", type="ext_port", x=320, y=160, rotation="R0")
     c_ep_orphan = ComponentModel(id="c3", refdes="PIN_2", type="ext_port", x=640, y=480, rotation="R0")
     els = [
-        DetectedElement(id="e1", comp_type="res", bbox=(100, 100, 40, 20), cx=120.0, cy=110.0),
-        DetectedElement(id="ep1", comp_type="ext_port", bbox=(310, 150, 20, 20), cx=320.0, cy=160.0),
-        DetectedElement(id="ep2", comp_type="ext_port", bbox=(630, 470, 20, 20), cx=640.0, cy=480.0),
+        Element(id="e1", comp_type="res", bbox=(100, 100, 40, 20), cx=120.0, cy=110.0),
+        Element(id="ep1", comp_type="ext_port", bbox=(310, 150, 20, 20), cx=320.0, cy=160.0),
+        Element(id="ep2", comp_type="ext_port", bbox=(630, 470, 20, 20), cx=640.0, cy=480.0),
     ]
     wires = [WireModel(id="w1", x1=160, y1=160, x2=320, y2=160)]
     trace = GraphTraceResult(

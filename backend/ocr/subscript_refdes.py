@@ -28,7 +28,8 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 import cv2
 import numpy as np
 
-from ..vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from backend.recognition.core.types import Element
+from ..vector_decomp.schema import AnnotatedTextToken
 from . import electronics_ocr as _electronics_ocr
 from .classify import classify_text_token, classify_token_category
 from .primitives import (
@@ -1181,7 +1182,7 @@ def _extract_compact_vertical_boxes(strip_gray: np.ndarray) -> List[BBox]:
 
 
 def _element_has_nearby_compatible_refdes(
-    el: DetectedElement,
+    el: Element,
     near_tokens: Sequence[AnnotatedTextToken],
 ) -> bool:
     valid_prefs = _COMP_VALID_FULL_PREFIXES.get(el.comp_type)
@@ -1208,7 +1209,7 @@ def _element_has_nearby_compatible_refdes(
 def rescue_missing_component_refdes(
     gray: np.ndarray,
     binary: Optional[np.ndarray],
-    elements: Sequence[DetectedElement],
+    elements: Sequence[Element],
     existing_tokens: Sequence[AnnotatedTextToken],
     *,
     bgr: Optional[np.ndarray] = None,
@@ -1242,7 +1243,7 @@ def rescue_missing_component_refdes(
         if e.comp_type != "gnd":
             el_grid[(int(e.cx // cell), int(e.cy // cell))].append(e.bbox)
 
-    target_els: List[DetectedElement] = []
+    target_els: List[Element] = []
     for el in elements:
         if el.comp_type not in _COMP_ALLOWED_PREFIXES:
             continue
@@ -1508,7 +1509,7 @@ def rescue_missing_component_refdes(
 # ---------------------------------------------------------------------------
 
 def assign_collision_free_refdes(
-    items: Sequence[Tuple[DetectedElement, str]],
+    items: Sequence[Tuple[Element, str]],
 ) -> List[Tuple[str, str, Optional[str]]]:
     """Preserve exact OCR-recognized RefDes without inventing synthetic auto-numbers."""
     return [(r, "ocr", None) if (r := (el.refdes or "").strip()) else ("", "none", None) for el, _ in items]

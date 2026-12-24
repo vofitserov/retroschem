@@ -17,8 +17,8 @@ import numpy as np
 import pytest
 
 from backend.models import ComponentModel, NetLabelModel, WireModel
+from backend.recognition.core import Element, IcInfo, Pin
 from backend.recognition.ic.pin_ocr import _fit_dip_pin_sequence
-from backend.vector_decomp.schema import DetectedElement
 from backend.recognition.wires.schema import GraphTraceResult
 from tools import wire_audit
 from training.pipeline.trainers import EVAL_SUITES
@@ -263,39 +263,39 @@ def test_audit_decomposition_classifies_all_buckets_accurately():
     ]
 
     els = [
-        DetectedElement(id="el0", comp_type="res", cx=120, cy=100, bbox=(104, 92, 32, 16), ports=[
-            {"name": "p0", "x": 104, "y": 100, "side": "L"},
-            {"name": "p1", "x": 136, "y": 100, "side": "R"},
+        Element(id="el0", comp_type="res", cx=120.0, cy=100.0, bbox=(104, 92, 32, 16), pins=[
+            Pin(name="p0", x=104.0, y=100.0, side="L"),
+            Pin(name="p1", x=136.0, y=100.0, side="R"),
         ]),
-        DetectedElement(id="el1", comp_type="res", cx=28, cy=100, bbox=(12, 92, 32, 16), ports=[
-            {"name": "p0", "x": 12, "y": 100, "side": "L"},
-            {"name": "p1", "x": 44, "y": 100, "side": "R"},
+        Element(id="el1", comp_type="res", cx=28.0, cy=100.0, bbox=(12, 92, 32, 16), pins=[
+            Pin(name="p0", x=12.0, y=100.0, side="L"),
+            Pin(name="p1", x=44.0, y=100.0, side="R"),
         ]),
-        DetectedElement(id="el2", comp_type="res", cx=120, cy=200, bbox=(104, 192, 32, 16), ports=[
-            {"name": "p0", "x": 104, "y": 200, "side": "L"},
-            {"name": "p1", "x": 136, "y": 200, "side": "R"},
+        Element(id="el2", comp_type="res", cx=120.0, cy=200.0, bbox=(104, 192, 32, 16), pins=[
+            Pin(name="p0", x=104.0, y=200.0, side="L"),
+            Pin(name="p1", x=136.0, y=200.0, side="R"),
         ]),
-        DetectedElement(id="el3", comp_type="res", cx=240, cy=160, bbox=(224, 152, 32, 16), ports=[
-            {"name": "p0", "x": 224, "y": 160, "side": "L"},
-            {"name": "p1", "x": 256, "y": 160, "side": "R"},
+        Element(id="el3", comp_type="res", cx=240.0, cy=160.0, bbox=(224, 152, 32, 16), pins=[
+            Pin(name="p0", x=224.0, y=160.0, side="L"),
+            Pin(name="p1", x=256.0, y=160.0, side="R"),
         ]),
-        DetectedElement(id="el4", comp_type="res", cx=248, cy=240, bbox=(232, 232, 32, 16), ports=[
-            {"name": "p0", "x": 264, "y": 240, "side": "R"},
-            {"name": "p1", "x": 232, "y": 240, "side": "L"},
+        Element(id="el4", comp_type="res", cx=248.0, cy=240.0, bbox=(232, 232, 32, 16), pins=[
+            Pin(name="p0", x=264.0, y=240.0, side="R"),
+            Pin(name="p1", x=232.0, y=240.0, side="L"),
         ]),
-        DetectedElement(
-            id="el5", comp_type="ic", cx=160, cy=320, bbox=(144, 304, 32, 32),
-            ports=[
-                {"name": "pin1", "x": 144, "y": 320, "side": "L"},
-                {"name": "pin2", "x": 176, "y": 320, "side": "R"},
+        Element(
+            id="el5", comp_type="ic", cx=160.0, cy=320.0, bbox=(144, 304, 32, 32),
+            pins=[
+                Pin(name="pin1", x=144.0, y=320.0, side="L"),
+                Pin(name="pin2", x=176.0, y=320.0, side="R"),
             ],
-            annotations={"ic_pins": [
-                {"pin": "1", "x": 144, "y": 320, "side": "L", "connected": False},
-                {"pin": "2", "x": 176, "y": 320, "side": "R", "connected": True},
-            ]},
+            ic=IcInfo(ic_pins=[
+                Pin(pin="1", x=144.0, y=320.0, side="L", connected=False),
+                Pin(pin="2", x=176.0, y=320.0, side="R", connected=True),
+            ]),
         ),
-        DetectedElement(id="el6", comp_type="ext_port", cx=300, cy=300, bbox=(292, 292, 16, 16), ports=[
-            {"name": "pin", "x": 300, "y": 300, "side": "R"},
+        Element(id="el6", comp_type="ext_port", cx=300.0, cy=300.0, bbox=(292, 292, 16, 16), pins=[
+            Pin(name="pin", x=300.0, y=300.0, side="R"),
         ]),
     ]
 

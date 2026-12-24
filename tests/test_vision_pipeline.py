@@ -16,9 +16,9 @@ import pytest
 from backend.recognition.pipeline import recognize
 from backend.models import CVOptions
 from backend.netlist import extract_topology
+from backend.recognition.core import Element, Pin
 from backend.recognition.wires.tracer import trace_pin_connectivity
 from backend.vector_decomp.schema import (
-    DetectedElement,
     VecJunction,
     VecSegment,
     VectorGraph,
@@ -145,15 +145,15 @@ def test_vision_geometry_fusion_keypoints_and_junctions():
 
     # Tapped coil winding carries exact 3 YOLO pose pins (`p0`, `p1`, `tap`) + structured `coil_taps`
     coil = by_type["ind"]
-    assert coil.annotations.get("is_tapped_coil") is True
-    assert len(coil.annotations.get("coil_taps", [])) == 1
-    assert coil.annotations["coil_taps"][0]["side"] == "L"
-    assert len(coil.ports) == 3
-    assert all(p["source"] == "vision" for p in coil.ports)
+    assert coil.coil is not None and coil.coil.is_tapped_coil is True
+    assert coil.coil.coil_taps is not None and len(coil.coil.coil_taps) == 1
+    assert coil.coil.coil_taps[0]["side"] == "L"
+    assert len(coil.pins) == 3
+    assert all(p.source == "vision" for p in coil.pins)
 
     # Transistor keeps 3 exact YOLO B/C/E pins
     q = by_type["npn"]
-    assert {p["name"] for p in q.ports} == {"B", "C", "E"}
+    assert {p.name for p in q.pins} == {"B", "C", "E"}
 
     # Unified junctions & crossings stay conflict-free
     assert len(fused.junctions) == 2
@@ -178,25 +178,25 @@ def test_deterministic_graph_tracer_crossing_vs_junction_isolation():
         cv2.rectangle(canvas, (112, 200), (128, 224), 255, 2) # Bottom R4
 
         elements = [
-            DetectedElement(
+            Element(
                 id="R1", comp_type="res", bbox=(16, 112, 24, 16), cx=28.0, cy=120.0, rotation="R90",
-                ports=[{"name": "p0", "x": 16.0, "y": 120.0, "side": "L", "source": "vision"},
-                       {"name": "p1", "x": 40.0, "y": 120.0, "side": "R", "source": "vision"}],
+                pins=[Pin(name="p0", x=16.0, y=120.0, side="L", source="vision"),
+                      Pin(name="p1", x=40.0, y=120.0, side="R", source="vision")],
             ),
-            DetectedElement(
+            Element(
                 id="R2", comp_type="res", bbox=(200, 112, 24, 16), cx=212.0, cy=120.0, rotation="R90",
-                ports=[{"name": "p0", "x": 200.0, "y": 120.0, "side": "L", "source": "vision"},
-                       {"name": "p1", "x": 224.0, "y": 120.0, "side": "R", "source": "vision"}],
+                pins=[Pin(name="p0", x=200.0, y=120.0, side="L", source="vision"),
+                      Pin(name="p1", x=224.0, y=120.0, side="R", source="vision")],
             ),
-            DetectedElement(
+            Element(
                 id="R3", comp_type="res", bbox=(112, 16, 16, 24), cx=120.0, cy=28.0, rotation="R0",
-                ports=[{"name": "p0", "x": 120.0, "y": 16.0, "side": "T", "source": "vision"},
-                       {"name": "p1", "x": 120.0, "y": 40.0, "side": "B", "source": "vision"}],
+                pins=[Pin(name="p0", x=120.0, y=16.0, side="T", source="vision"),
+                      Pin(name="p1", x=120.0, y=40.0, side="B", source="vision")],
             ),
-            DetectedElement(
+            Element(
                 id="R4", comp_type="res", bbox=(112, 200, 16, 24), cx=120.0, cy=212.0, rotation="R0",
-                ports=[{"name": "p0", "x": 120.0, "y": 200.0, "side": "T", "source": "vision"},
-                       {"name": "p1", "x": 120.0, "y": 224.0, "side": "B", "source": "vision"}],
+                pins=[Pin(name="p0", x=120.0, y=200.0, side="T", source="vision"),
+                      Pin(name="p1", x=120.0, y=224.0, side="B", source="vision")],
             ),
         ]
         vg = VectorGraph(

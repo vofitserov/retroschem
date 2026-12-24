@@ -18,7 +18,8 @@ import cv2
 import numpy as np
 
 from backend.common.scale import px as _spx
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from backend.recognition.core.types import Element, Pin
+from backend.vector_decomp.schema import AnnotatedTextToken
 
 from .frame_snap import (
     _SnapCache,
@@ -203,10 +204,10 @@ def _extract_nn_pin_keypoints(
 
 
 def _associate_vision_ic_pins(
-    element: DetectedElement,
+    element: Element,
     frame: Tuple[int, int, int, int],
     vision_ic_pins: Optional[Sequence[Any]],
-    all_ic_elements: Optional[Sequence[DetectedElement]] = None,
+    all_ic_elements: Optional[Sequence[Element]] = None,
     *,
     clean_bin: Optional[np.ndarray] = None,
     _snap_cache: Optional[_SnapCache] = None,
@@ -230,7 +231,7 @@ def _associate_vision_ic_pins(
             valid_rect_frame = True
 
     tri_verts: Optional[Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float]]] = None
-    is_tri_el = ctype in ("opamp", "opamp2") or (element.annotations or {}).get("ic_shape") == "triangle"
+    is_tri_el = ctype in ("opamp", "opamp2") or (element.ic is not None and element.ic.ic_shape == "triangle")
     if is_tri_el:
         if clean_bin is not None:
             fitted = _fit_opamp_triangle_geom(clean_bin, work_frame)
@@ -239,7 +240,7 @@ def _associate_vision_ic_pins(
         if tri_verts is None:
             va_c, vb_c, vap_c, _ = _canonical_opamp_triangle_for_bbox(
                 work_frame,
-                apex_dir=(element.annotations or {}).get("apex_dir"),
+                apex_dir=(element.ic.apex_dir if element.ic is not None else None),
                 rotation=element.rotation,
             )
             tri_verts = (va_c, vb_c, vap_c)
@@ -534,7 +535,7 @@ class _NNPinCtx:
 
     gray: np.ndarray
     clean_bin: np.ndarray
-    element: DetectedElement
+    element: Element
     ink_u8: np.ndarray
     max_p: int
     ih: int
@@ -563,15 +564,17 @@ class _NNPinCtx:
         return self.fy0 + 0.5 * self.fh
 
 
-def _is_triangle_like(element: DetectedElement) -> bool:
+def _is_triangle_like(element: Element) -> bool:
     """True for op-amps and ICs annotated with a triangular outline."""
-    return element.comp_type in ("opamp", "opamp2") or (element.annotations or {}).get("ic_shape") == "triangle"
+    return element.comp_type in ("opamp", "opamp2") or (
+        element.ic is not None and element.ic.ic_shape == "triangle"
+    )
 
 
 def _make_nn_pin_ctx(
     gray: np.ndarray,
     clean_bin: np.ndarray,
-    element: DetectedElement,
+    element: Element,
     frame: Tuple[int, int, int, int],
     snap_bbox: bool,
     snap_cache: Optional[_SnapCache] = None,
@@ -778,34 +781,45 @@ def _finalize_nn_plain_leads(
 
 
 def _nn_fallback_apex_dir(
-    element: DetectedElement,
+    element: Element,
     parsed: Sequence[Dict[str, Any]],
     final_frame: Tuple[int, int, int, int],
 ) -> str:
     """Infer apex direction from YOLO op-amp pose keypoints, annotation, pin sides, or rotation."""
     ffw, ffh = final_frame[2], final_frame[3]
     ap_d: Optional[str] = None
-    el_ports = element.ports or []
+    el_pins = element.pins or []
     p_out = next(
-        (p for p in el_ports if str(p.get("name", "")).lower() == "out" and float(p.get("conf", 1.0)) >= 0.65),
+        (
+            p
+            for p in el_pins
+            if str(p.name or "").lower() == "out"
+            and (1.0 if p.conf is None else float(p.conf)) >= 0.65
+            and p.x is not None
+            and p.y is not None
+        ),
         None,
     )
     p_ins = [
-        p for p in el_ports
-        if str(p.get("name", "")).lower() in ("in_pos", "in_neg") and float(p.get("conf", 1.0)) >= 0.65
+        p
+        for p in el_pins
+        if str(p.name or "").lower() in ("in_pos", "in_neg")
+        and (1.0 if p.conf is None else float(p.conf)) >= 0.65
+        and p.x is not None
+        and p.y is not None
     ]
     if p_out is not None and p_ins:
-        in_mx = float(np.mean([float(p["x"]) for p in p_ins]))
-        in_my = float(np.mean([float(p["y"]) for p in p_ins]))
-        dx_k = float(p_out["x"]) - in_mx
-        dy_k = float(p_out["y"]) - in_my
+        in_mx = float(np.mean([float(p.x) for p in p_ins]))
+        in_my = float(np.mean([float(p.y) for p in p_ins]))
+        dx_k = float(p_out.x) - in_mx
+        dy_k = float(p_out.y) - in_my
         if max(abs(dx_k), abs(dy_k)) >= 0.15 * float(min(ffw, ffh)):
             if abs(dx_k) >= abs(dy_k):
                 ap_d = "R" if dx_k > 0.0 else "L"
             else:
                 ap_d = "D" if dy_k > 0.0 else "U"
     if ap_d is None:
-        ann_ap = str((element.annotations or {}).get("apex_dir") or "").upper()
+        ann_ap = str((element.ic.apex_dir if element.ic is not None else None) or "").upper()
         if ann_ap in ("R", "L", "U", "D"):
             ap_d = ann_ap
     if ap_d is None:
@@ -909,7 +923,7 @@ def _reject_off_triangle_nn_pins(
 def _extract_leads_from_vision_ic_pins(
     gray: np.ndarray,
     clean_bin: np.ndarray,
-    element: DetectedElement,
+    element: Element,
     frame: Tuple[int, int, int, int],
     assoc_pins: Sequence[Any],
     *,
@@ -957,7 +971,7 @@ def _extract_leads_from_vision_ic_pins(
 def _extract_primary_nn_pins(
     gray: np.ndarray,
     clean_bin: np.ndarray,
-    element: DetectedElement,
+    element: Element,
     bbox: Tuple[int, int, int, int],
     vision_ic_pins: Sequence[Any],
     snap_bbox: bool,
@@ -987,10 +1001,11 @@ def _extract_primary_nn_pins(
     if nn_res is None:
         return None
     frame, leads, tri_info, used_circled_badges = nn_res
-    element.annotations["ic_pin_source"] = "nn"
+    ic = element.ensure_ic()
+    ic.ic_pin_source = "nn"
     if used_circled_badges:
-        element.annotations["has_circled_badges"] = True
-    is_tri_now = ctype in ("opamp", "opamp2") or (element.annotations or {}).get("ic_shape") == "triangle"
+        ic.has_circled_badges = True
+    is_tri_now = ctype in ("opamp", "opamp2") or ic.ic_shape == "triangle"
     if is_tri_now and tri_info is not None:
         _annotate_opamp_triangle(element, clean_bin, tri_info, leads)
     return frame, leads, tri_info, used_circled_badges
@@ -999,7 +1014,7 @@ def _extract_primary_nn_pins(
 def _complete_nn_pins(
     gray: np.ndarray,
     clean_bin: np.ndarray,
-    element: DetectedElement,
+    element: Element,
     frame: Tuple[int, int, int, int],
     leads: List[Dict[str, Any]],
     tri_info: Optional[_TriInfo],
@@ -1008,7 +1023,7 @@ def _complete_nn_pins(
 ) -> Tuple[Tuple[int, int, int, int], List[Dict[str, Any]]]:
     """Keep NN pins authoritative; dispatch only ablation-proven hybrid completions per IC kind."""
     ctype = element.comp_type
-    is_triangle_shape = (element.annotations or {}).get("ic_shape") == "triangle"
+    is_triangle_shape = element.ic is not None and element.ic.ic_shape == "triangle"
     is_tri_ic_nn = ctype == "ic" and is_triangle_shape
     if is_tri_ic_nn and not used_circled_badges and tri_info is not None:
         leads = _complete_nn_triangle_ic_leads(clean_bin, frame, leads, tri_info)
@@ -1022,7 +1037,7 @@ def _complete_nn_pins(
 def _ocr_missing_pin_cands(
     gray: np.ndarray,
     clean_bin: np.ndarray,
-    element: DetectedElement,
+    element: Element,
     leads: List[Dict[str, Any]],
     frame: Tuple[int, int, int, int],
     tri_info: Optional[_TriInfo],
@@ -1033,7 +1048,7 @@ def _ocr_missing_pin_cands(
     fx0, fy0, fbw, fbh = frame
     fx1, fy1 = fx0 + fbw, fy0 + fbh
     cands: List[Tuple[int, float, float]] = []
-    if ctype == "ic" and (element.annotations or {}).get("ic_shape") == "triangle" and tri_info is not None:
+    if ctype == "ic" and element.ic is not None and element.ic.ic_shape == "triangle" and tri_info is not None:
         cands.extend(
             _discover_opamp_exterior_digit_cands(gray, clean_bin, tri_info, leads, max_pin=max_p_tok)
         )
@@ -1060,7 +1075,7 @@ def _ocr_missing_pin_cands(
 def _number_ic_leads(
     gray: np.ndarray,
     clean_bin: np.ndarray,
-    element: DetectedElement,
+    element: Element,
     frame: Tuple[int, int, int, int],
     leads: List[Dict[str, Any]],
     tokens: Sequence[AnnotatedTextToken],
@@ -1073,7 +1088,7 @@ def _number_ic_leads(
     fbw, fbh = frame[2], frame[3]
     is_tri_ic = (
         ctype in ("opamp", "opamp2")
-        or (element.annotations or {}).get("ic_shape") == "triangle"
+        or (element.ic is not None and element.ic.ic_shape == "triangle")
         or tri_info is not None
     )
     max_p_tok = 16 if is_tri_ic else 40
@@ -1121,7 +1136,7 @@ def _number_ic_leads(
 def extract_ic_pins_and_numbers(
     gray: np.ndarray,
     binary: np.ndarray,
-    element: DetectedElement,
+    element: Element,
     ocr_tokens: Optional[Sequence[AnnotatedTextToken]] = None,
     *,
     snap_bbox: bool = True,
@@ -1130,13 +1145,13 @@ def extract_ic_pins_and_numbers(
     _pins_preassociated: bool = False,
     _clean_bin: Optional[np.ndarray] = None,
     _snap_cache: Optional[_SnapCache] = None,
-) -> Tuple[Tuple[int, int, int, int], List[Dict[str, Any]]]:
+) -> Tuple[Tuple[int, int, int, int], List[Pin]]:
     """
     Extract exact perimeter pins & pin numbers (`1..16`, `1..14`, `1..7`, etc.)
     for a single `ic` or multi-pin `opamp`/`opamp2` element.
 
     NN-primary: uses class-24 `ic_pin` detections whenever `>= 2` pins associate
-    (`element.annotations["ic_pin_source"] = "nn"`). Zero-NN rectangular DIP fallback
+    (`element.ic.ic_pin_source = "nn"`). Zero-NN rectangular DIP fallback
     was deleted after ablation (0.0 Δ across Golden, eval20, and wire_audit).
 
     Returns: `(snapped_bbox, ic_pins_list)`.
@@ -1182,11 +1197,11 @@ def extract_ic_pins_and_numbers(
     leads = _number_ic_leads(
         gray, clean_bin, element, frame, leads, tokens, tri_info, used_nn_pins, used_circled_badges
     )
-    return frame, leads
+    return frame, [Pin.from_dict(ld) for ld in leads]
 
 
 def _count_enclosed_components(
-    elements: Sequence[DetectedElement],
+    elements: Sequence[Element],
     idx: int,
     x: Any,
     y: Any,
@@ -1207,7 +1222,7 @@ def _count_enclosed_components(
 def _resolve_ic_without_valid_frame(
     gray: np.ndarray,
     clean_bin: np.ndarray,
-    el: DetectedElement,
+    el: Element,
     bw: Any,
     bh: Any,
     sbw: int,
@@ -1234,12 +1249,12 @@ def _resolve_ic_without_valid_frame(
 def _screen_ic_element(
     gray: np.ndarray,
     clean_bin: np.ndarray,
-    elements: List[DetectedElement],
+    elements: List[Element],
     idx: int,
-    el: DetectedElement,
+    el: Element,
     ocr_tokens: Optional[Sequence[AnnotatedTextToken]],
     vision_ic_pins: Optional[Sequence[Any]],
-    ic_pool_all: List[DetectedElement],
+    ic_pool_all: List[Element],
     *,
     snap_cache: Optional[_SnapCache] = None,
     assoc_cache: Optional[Dict[Tuple[int, str, Tuple[int, int, int, int], int], List[Any]]] = None,
@@ -1298,7 +1313,7 @@ def _screen_ic_element(
 def _prefilter_and_snap_ic_elements(
     gray: np.ndarray,
     clean_bin: np.ndarray,
-    elements: List[DetectedElement],
+    elements: List[Element],
     ocr_tokens: Optional[Sequence[AnnotatedTextToken]],
     vision_ic_pins: Optional[Sequence[Any]],
     *,
@@ -1332,42 +1347,46 @@ def _prefilter_and_snap_ic_elements(
 
 
 def _build_ic_pin_ports(
-    el: DetectedElement,
-    pins: Sequence[Dict[str, Any]],
+    el: Element,
+    pins: Sequence[Pin],
     image_shape: Tuple[int, ...],
-) -> List[Dict[str, Any]]:
+) -> List[Pin]:
     """Build graph-tracer ports for every connected numbered IC pin."""
     ih_img, iw_img = image_shape[:2]
     out_off = 8.0 if el.comp_type == "ic" else 0.0
-    port_src = "nn_ic_pin" if el.annotations.get("ic_pin_source") == "nn" else "ic_pin_extractor"
-    pin_ports: List[Dict[str, Any]] = []
+    ic_src = el.ic.ic_pin_source if el.ic is not None else None
+    port_src = "nn_ic_pin" if ic_src == "nn" else "ic_pin_extractor"
+    pin_ports: List[Pin] = []
     for p in pins:
-        if not p.get("connected", True):
+        if p.connected is False:
             continue
-        sd = p["side"]
-        if "port_x" in p and "port_y" in p:
-            px_p = float(p["port_x"])
-            py_p = float(p["port_y"])
+        sd = str(p.side or "")
+        if p.port_x is not None and p.port_y is not None:
+            px_p = float(p.port_x)
+            py_p = float(p.port_y)
         else:
-            px_p = float(p["x"]) + (-out_off if sd == "L" else (out_off if sd == "R" else 0.0))
-            py_p = float(p["y"]) + (-out_off if sd == "T" else (out_off if sd == "B" else 0.0))
+            px_p = float(p.x if p.x is not None else 0.0) + (-out_off if sd == "L" else (out_off if sd == "R" else 0.0))
+            py_p = float(p.y if p.y is not None else 0.0) + (-out_off if sd == "T" else (out_off if sd == "B" else 0.0))
         px_p = max(0.0, min(float(iw_img - 1), px_p))
         py_p = max(0.0, min(float(ih_img - 1), py_p))
-        pin_ports.append({
-            "name": f"pin{p['pin']}",
-            "pin": str(p["pin"]),
-            "side": sd,
-            "x": px_p,
-            "y": py_p,
-            "source": port_src,
-        })
+        pnum = "" if p.pin is None else str(p.pin)
+        pin_ports.append(
+            Pin(
+                name=f"pin{pnum}",
+                pin=pnum,
+                side=sd,
+                x=px_p,
+                y=py_p,
+                source=port_src,
+            )
+        )
     return pin_ports
 
 
 def enrich_ic_elements_with_pins(
     gray: np.ndarray,
     binary: np.ndarray,
-    elements: List[DetectedElement],
+    elements: List[Element],
     ocr_tokens: Optional[Sequence[AnnotatedTextToken]] = None,
     *,
     bgr: Optional[np.ndarray] = None,
@@ -1375,8 +1394,8 @@ def enrich_ic_elements_with_pins(
 ) -> int:
     """
     Enrich every `ic` and multi-pin `opamp`/`opamp2` element in-place with snapped
-    ink frames, `el.annotations["ic_pins"]`, `el.annotations["ic_pin_source"]`,
-    `el.annotations["pin_count"]`, and exact perimeter wire ports on `el.ports`.
+    ink frames, `el.ic.ic_pins`, `el.ic.ic_pin_source`, `el.ic.pin_count`,
+    and exact perimeter wire ports on `el.pins`.
 
     Returns total number of IC/opamp elements enriched with pin numbers.
     """
@@ -1425,11 +1444,12 @@ def enrich_ic_elements_with_pins(
         )
         if not pins:
             continue
+        ic = el.ensure_ic()
         if (
             el.comp_type == "ic"
             and not el.part_number
-            and el.annotations.get("ic_pin_source") != "nn"
-            and not el.annotations.get("has_circled_badges")
+            and ic.ic_pin_source != "nn"
+            and not ic.has_circled_badges
             and len(pins) <= 2
         ):
             post_drop_ids.add(id(el))
@@ -1437,22 +1457,22 @@ def enrich_ic_elements_with_pins(
 
         if (
             el.comp_type == "ic"
-            or el.annotations.get("has_circled_badges")
-            or el.annotations.get("ic_pin_source") == "nn"
+            or ic.has_circled_badges
+            or ic.ic_pin_source == "nn"
         ):
             fx, fy, fw, fh = frame
             el.bbox = (fx, fy, fw, fh)
             el.cx = fx + 0.5 * fw
             el.cy = fy + 0.5 * fh
 
-        el.annotations["ic_pins"] = pins
-        el.annotations["pin_count"] = len(pins)
+        ic.ic_pins = pins
+        ic.pin_count = len(pins)
         el.vector_evidence["pin_count"] = len(pins)
 
-        if el.comp_type == "ic" or len(pins) >= 4 or el.annotations.get("ic_pin_source") == "nn":
+        if el.comp_type == "ic" or len(pins) >= 4 or ic.ic_pin_source == "nn":
             pin_ports = _build_ic_pin_ports(el, pins, gray.shape)
             if pin_ports:
-                el.ports = pin_ports
+                el.pins = pin_ports
         enriched += 1
 
     if post_drop_ids:
@@ -1462,13 +1482,13 @@ def enrich_ic_elements_with_pins(
 
 
 def bind_traced_nets_to_ic_pins(
-    elements: Sequence[DetectedElement],
+    elements: Sequence[Element],
     components: Sequence[Any],
     trace_result: Any,
 ) -> None:
     """
     Attach traced electrical net names (`"net"`) from `GraphTraceResult` onto each
-    numbered pin entry in `comp.annotations["ic_pins"]` (and `el.annotations["ic_pins"]`).
+    numbered pin entry in `comp.annotations["ic_pins"]` (dicts) and `el.ic.ic_pins` (`Pin`).
     """
     if trace_result is None:
         return
@@ -1512,7 +1532,14 @@ def bind_traced_nets_to_ic_pins(
                     net = best_s.net_name
             if net:
                 pin_obj["net"] = str(net)
-        el.annotations["ic_pins"] = ic_pins
+
+        ic = el.ensure_ic()
+        if ic.ic_pins is not None and len(ic.ic_pins) == len(ic_pins):
+            for el_pin, pin_obj in zip(ic.ic_pins, ic_pins):
+                if "net" in pin_obj:
+                    el_pin.net = pin_obj["net"]
+        else:
+            ic.ic_pins = [Pin.from_dict(p) for p in ic_pins]
 
 
 __all__ = [

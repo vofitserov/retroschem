@@ -881,5 +881,10 @@ def test_training_frontend_assets_include_editor_controls(isolated_env):
 
     r_js = client.get("/js/training.js")
     assert r_js.status_code == 200
-    assert "/labels" in r_js.text
-    assert "/revert" in r_js.text
+    assert "api.training.saveLabels" in r_js.text
+    assert "api.training.revertLabels" in r_js.text
+
+    r_api = client.get("/js/api.js")
+    assert r_api.status_code == 200
+    assert "/labels" in r_api.text
+    assert "/revert" in r_api.text

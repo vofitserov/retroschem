@@ -13,7 +13,8 @@ import cv2
 import numpy as np
 
 from backend.common.color import non_neutral_ink_mask
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from backend.recognition.core.types import Element
+from backend.vector_decomp.schema import AnnotatedTextToken
 
 from .body_masks import (
     _build_diag_zone_mask,
@@ -378,7 +379,7 @@ def build_analytical_wire_cost_field(
     no_text_bin: np.ndarray,
     *,
     stroke_w: float,
-    comp_elements: Sequence[DetectedElement],
+    comp_elements: Sequence[Element],
     comp_body_mask: np.ndarray,
     gray: Optional[np.ndarray] = None,
     bgr: Optional[np.ndarray] = None,

@@ -17,8 +17,8 @@ from backend.models import (
     TextNoteModel,
     WireModel,
 )
+from backend.recognition.core.types import Element
 from backend.vector_decomp.modules import cluster_detected_modules
-from backend.vector_decomp.schema import DetectedElement
 from backend.vintage_library import snap_to_grid
 
 _DEFAULT_GRID_OFFSET = 48.0
@@ -36,10 +36,10 @@ def build_detected_modules(
     img_h: int,
     est_sym_px: float,
 ) -> List[Dict[str, Any]]:
-    """Cluster routed components (or `DetectedElement`s) into named subcircuit modules."""
-    els: List[DetectedElement] = []
+    """Cluster routed components (or `Element`s) into named subcircuit modules."""
+    els: List[Element] = []
     for c in comps:
-        if isinstance(c, DetectedElement):
+        if isinstance(c, Element):
             if c.comp_type == "ext_port" or not c.bbox or len(c.bbox) != 4:
                 continue
             els.append(c)
@@ -48,7 +48,7 @@ def build_detected_modules(
             continue
         bx, by, bw, bh = (int(v) for v in c.source_bbox)
         els.append(
-            DetectedElement(
+            Element(
                 id=c.id,
                 comp_type=c.type,
                 bbox=(bx, by, bw, bh),

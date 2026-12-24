@@ -22,7 +22,7 @@ import numpy as np
 from backend.common.geometry import auto_grid_scale
 from backend.common.scale import ensure_scale
 from backend.models import CVOptions, ComponentModel, JunctionModel, NetLabelModel, TextNoteModel, WireModel
-from backend.recognition.core import PipelineConfig, RecognitionResult, SheetState, StageContext
+from backend.recognition.core import Element, PipelineConfig, RecognitionResult, SheetState, StageContext
 from backend.recognition.report import (
     build_compact_vector_svg,
     build_detected_modules,
@@ -48,7 +48,7 @@ from backend.recognition.tiling import (
     stitch_tiles,
 )
 from backend.recognition.wires.schema import GraphTraceResult
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
+from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
 from backend.vintage_library import GRID_SIZE, snap_to_grid
 
 _log = logging.getLogger(__name__)
@@ -86,7 +86,7 @@ class _SheetStagesOutput:
     """Shared output of unified sheet-global Stages 5 (`s5_wires`) and 6 (`s6_layout`)."""
 
     components: List[ComponentModel]
-    comp_elements: List[DetectedElement]
+    comp_elements: List[Element]
     wires: List[WireModel]
     junctions: List[JunctionModel]
     labels: List[NetLabelModel]
@@ -99,9 +99,9 @@ def _run_sheet_wire_and_layout(
     ctx: StageContext,
     *,
     components: List[ComponentModel],
-    comp_elements: List[DetectedElement],
+    comp_elements: List[Element],
     ext_port_start_idx: int,
-    grounds: Sequence[DetectedElement],
+    grounds: Sequence[Element],
     external_ports: Sequence[Any],
     yolo_junctions: Sequence[Any],
     yolo_crossings: Sequence[Any],

@@ -13,6 +13,7 @@ import pytest
 
 from backend.models import ComponentModel, SchematicModel, WireModel
 from backend.netlist import extract_topology
+from backend.recognition.core import Element, IcInfo, Pin
 from backend.recognition.stages import s2_ocr, s3_components, s4_outlines
 from backend.recognition.wires.body_masks import (
     _CroppedMask,
@@ -20,7 +21,7 @@ from backend.recognition.wires.body_masks import (
     _build_component_body_masks,
 )
 from backend.recognition.wires.tracer import trace_pin_connectivity
-from backend.vector_decomp.schema import DetectedElement, VectorGraph
+from backend.vector_decomp.schema import VectorGraph
 from backend.recognition.wires.body_masks import _line_hits_mask
 from training.datagen.synth.outline_teacher import detect_dotted_dashed_outlines
 
@@ -162,25 +163,25 @@ def test_cropped_el_masks_memory_and_pixel_exact_behavior():
     solid = np.zeros((h, w), dtype=np.uint8)
     vg = VectorGraph(width=w, height=h)
 
-    elements: List[DetectedElement] = []
+    elements: List[Element] = []
     # Mix of all painted body shapes across a large 2000x2000 sheet (40 components total)
     for i in range(4):
         ox = 120 + i * 440
         oy = 120 + i * 420
         elements.extend(
             [
-                DetectedElement(
+                Element(
                     id=f"u_{i}",
                     comp_type="opamp",
                     bbox=(ox, oy, 70, 64),
                     cx=ox + 35.0,
                     cy=oy + 32.0,
                     rotation="R0",
-                    annotations={
-                        "ic_pins": [{"x": ox - 4, "y": oy + 16, "badge_radius": 6.0}],
-                    },
+                    ic=IcInfo(
+                        ic_pins=[Pin(x=float(ox - 4), y=float(oy + 16), badge_radius=6.0)],
+                    ),
                 ),
-                DetectedElement(
+                Element(
                     id=f"q_{i}",
                     comp_type="npn",
                     bbox=(ox + 120, oy, 48, 48),
@@ -189,7 +190,7 @@ def test_cropped_el_masks_memory_and_pixel_exact_behavior():
                     rotation="R0",
                     vector_evidence={"circled": True},
                 ),
-                DetectedElement(
+                Element(
                     id=f"q_edge_{i}",
                     comp_type="pnp",
                     bbox=(0, oy + 80, 32, 44),
@@ -197,7 +198,7 @@ def test_cropped_el_masks_memory_and_pixel_exact_behavior():
                     cy=oy + 102.0,
                     rotation="R0",
                 ),
-                DetectedElement(
+                Element(
                     id=f"c_{i}",
                     comp_type="cap",
                     bbox=(ox + 200, oy, 24, 42),
@@ -205,7 +206,7 @@ def test_cropped_el_masks_memory_and_pixel_exact_behavior():
                     cy=oy + 21.0,
                     rotation="R90",
                 ),
-                DetectedElement(
+                Element(
                     id=f"r_{i}",
                     comp_type="res",
                     bbox=(ox + 260, oy, 60, 20),
@@ -213,7 +214,7 @@ def test_cropped_el_masks_memory_and_pixel_exact_behavior():
                     cy=oy + 10.0,
                     rotation="R90",
                 ),
-                DetectedElement(
+                Element(
                     id=f"d_{i}",
                     comp_type="diode",
                     bbox=(ox + 340, oy, 36, 22),
@@ -221,7 +222,7 @@ def test_cropped_el_masks_memory_and_pixel_exact_behavior():
                     cy=oy + 11.0,
                     rotation="R90",
                 ),
-                DetectedElement(
+                Element(
                     id=f"y_{i}",
                     comp_type="crystal",
                     bbox=(ox + 120, oy + 90, 44, 30),
@@ -229,7 +230,7 @@ def test_cropped_el_masks_memory_and_pixel_exact_behavior():
                     cy=oy + 105.0,
                     rotation="R90",
                 ),
-                DetectedElement(
+                Element(
                     id=f"a_{i}",
                     comp_type="antenna",
                     bbox=(ox + 200, oy + 90, 26, 36),
@@ -237,18 +238,18 @@ def test_cropped_el_masks_memory_and_pixel_exact_behavior():
                     cy=oy + 108.0,
                     rotation="R0",
                 ),
-                DetectedElement(
+                Element(
                     id=f"ic_{i}",
                     comp_type="ic",
                     bbox=(ox + 260, oy + 90, 96, 120),
                     cx=ox + 308.0,
                     cy=oy + 150.0,
                     rotation="R0",
-                    annotations={
-                        "ic_pins": [{"x": ox + 256, "y": oy + 110, "badge_radius": 7.0}],
-                    },
+                    ic=IcInfo(
+                        ic_pins=[Pin(x=float(ox + 256), y=float(oy + 110), badge_radius=7.0)],
+                    ),
                 ),
-                DetectedElement(
+                Element(
                     id=f"ep_{i}",
                     comp_type="ext_port",
                     bbox=(ox + 380, oy + 90, 14, 14),

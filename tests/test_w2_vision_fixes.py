@@ -13,8 +13,8 @@ import pytest
 import backend.recognition.ic.frame_snap as ic_frame_mod
 import backend.recognition.ic.nn_pins as ic_pin_mod
 import backend.vision_model.tiler as tiler_mod
-from backend.vector_decomp.schema import AnnotatedTextToken
-from backend.vector_decomp.schema import DetectedElement, VectorGraph
+from backend.recognition.core import Element
+from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
 from backend.vision_model.detector import (
     VisionDetector,
     compute_crystal_cross_class_suppressed,
@@ -236,13 +236,13 @@ def test_enrich_ic_elements_caches_associate_vision_ic_pins_and_frame_snap(monke
         ]
     )
 
-    ic_rect = DetectedElement(
+    ic_rect = Element(
         id="ic_rect", comp_type="ic", bbox=(x0 - 4, y0 - 3, bw + 8, bh + 6), cx=x0 + bw / 2.0, cy=y0 + bh / 2.0, rotation="R0"
     )
-    ic_badge = DetectedElement(
+    ic_badge = Element(
         id="ic_badge", comp_type="ic", bbox=(520, 140, 120, 120), cx=580.0, cy=200.0, rotation="R0"
     )
-    op_tri = DetectedElement(
+    op_tri = Element(
         id="op_tri", comp_type="opamp", bbox=(756, 138, 148, 144), cx=830.0, cy=210.0, rotation="R0"
     )
     ocr_tokens = [
@@ -256,7 +256,7 @@ def test_enrich_ic_elements_caches_associate_vision_ic_pins_and_frame_snap(monke
     assoc_calls: Counter[str] = Counter()
     orig_assoc = ic_pin_mod._associate_vision_ic_pins
 
-    def _spy_assoc(element: DetectedElement, *args: Any, **kwargs: Any) -> List[Any]:
+    def _spy_assoc(element: Element, *args: Any, **kwargs: Any) -> List[Any]:
         assoc_calls[element.id] += 1
         return orig_assoc(element, *args, **kwargs)
 
@@ -281,11 +281,11 @@ def test_enrich_ic_elements_caches_associate_vision_ic_pins_and_frame_snap(monke
         assert assoc_calls[el_id] == 1, f"Expected _associate_vision_ic_pins once for {el_id}, got {assoc_calls}"
     # Each unique bbox snapped at most once (ic_rect pre- & post-snap, ic_badge, and op_tri)
     assert snap_calls <= 4, f"Expected <= 4 snap_ic_bbox_to_frame calls (1 per unique bbox), got {snap_calls}"
-    assert ic_rect.annotations.get("ic_pin_source") == "nn"
-    assert len(ic_rect.annotations.get("ic_pins") or []) == 8
-    assert ic_badge.annotations.get("ic_pin_source") == "nn"
-    assert len(ic_badge.annotations.get("ic_pins") or []) == 4
-    assert op_tri.annotations.get("ic_pin_source") == "nn"
+    assert ic_rect.ic is not None and ic_rect.ic.ic_pin_source == "nn"
+    assert len(ic_rect.ic.ic_pins or []) == 8
+    assert ic_badge.ic is not None and ic_badge.ic.ic_pin_source == "nn"
+    assert len(ic_badge.ic.ic_pins or []) == 4
+    assert op_tri.ic is not None and op_tri.ic.ic_pin_source == "nn"
 
 
 # ---------------------------------------------------------------------------

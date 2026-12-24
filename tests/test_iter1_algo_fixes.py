@@ -17,7 +17,7 @@ from backend.recognition.stages.s3_components import ComponentsLayer
 from backend.recognition.stages.s4_outlines import BackgroundLayer
 from backend.recognition.stages.s6_layout import LineLayer
 from backend.recognition.stages.s7_values import label_circuit_from_layers
-from backend.vector_decomp.schema import DetectedElement
+from backend.recognition.core import Element
 from backend.vector_decomp.vectorizer import VectorGraph
 from backend.ocr.associate import annotate_elements_with_ocr
 from backend.ocr.classify import classify_text_token
@@ -63,7 +63,7 @@ def test_vintage_ocr_values_and_dc_callout_filtering():
         assert info["role"] not in ("value", "refdes"), f"DC callout {v_raw} misclassified as {info}"
 
     # Verify annotate_elements_with_ocr does NOT attach '3.1V' onto a nearby transistor/resistor
-    q_el = DetectedElement(id="q1", comp_type="npn", bbox=(100, 100, 48, 48), cx=124.0, cy=124.0, rotation="R0")
+    q_el = Element(id="q1", comp_type="npn", bbox=(100, 100, 48, 48), cx=124.0, cy=124.0, rotation="R0")
     v_info = classify_text_token("3.1V")
     v_tok = AnnotatedTextToken(
         text=v_info["text"],
@@ -122,9 +122,9 @@ def test_no_placeholder_value_stamping_and_erc_spice_compatibility():
         no_text_gray=gray.copy(),
         no_text_bgr=None,
     )
-    el_r = DetectedElement(id="e1", comp_type="res", bbox=(40, 40, 40, 20), cx=60.0, cy=50.0, rotation="R0")
-    el_q = DetectedElement(id="e2", comp_type="npn", bbox=(120, 40, 48, 48), cx=144.0, cy=64.0, rotation="R0")
-    el_u = DetectedElement(id="e3", comp_type="opamp", bbox=(40, 120, 64, 64), cx=72.0, cy=152.0, rotation="R0")
+    el_r = Element(id="e1", comp_type="res", bbox=(40, 40, 40, 20), cx=60.0, cy=50.0, rotation="R0")
+    el_q = Element(id="e2", comp_type="npn", bbox=(120, 40, 48, 48), cx=144.0, cy=64.0, rotation="R0")
+    el_u = Element(id="e3", comp_type="opamp", bbox=(40, 120, 64, 64), cx=72.0, cy=152.0, rotation="R0")
     cl = ComponentsLayer(
         vector_graph=VectorGraph(width=256, height=256),
         elements=[el_r, el_q, el_u],
@@ -155,8 +155,8 @@ def test_no_placeholder_value_stamping_and_erc_spice_compatibility():
 
 def test_unique_refdes_enforcement_in_ocr_annotator():
     """Target 1: annotate_elements_with_ocr must never assign duplicate RefDes to two components."""
-    e1 = DetectedElement(id="r1", comp_type="res", bbox=(100, 100, 40, 20), cx=120.0, cy=110.0, rotation="R0")
-    e2 = DetectedElement(id="r2", comp_type="res", bbox=(200, 100, 40, 20), cx=220.0, cy=110.0, rotation="R0")
+    e1 = Element(id="r1", comp_type="res", bbox=(100, 100, 40, 20), cx=120.0, cy=110.0, rotation="R0")
+    e2 = Element(id="r2", comp_type="res", bbox=(200, 100, 40, 20), cx=220.0, cy=110.0, rotation="R0")
     tok1 = AnnotatedTextToken(
         text="R101", raw_text="R101", role="refdes", comp_hint="res",
         bbox=(105, 75, 32, 16), cx=121.0, cy=83.0, score=0.95,
@@ -206,7 +206,7 @@ def test_gnd_hatch_77_rejection_and_interior_fake_ext_port_guards():
 
 def test_single_touch_2pin_does_not_self_short():
     """Target 3: a 2-pin passive touched on only ONE side must never self-short by copying net1 to net0."""
-    el = DetectedElement(id="r102", comp_type="res", bbox=(100, 100, 40, 20), cx=120.0, cy=110.0, rotation="R0")
+    el = Element(id="r102", comp_type="res", bbox=(100, 100, 40, 20), cx=120.0, cy=110.0, rotation="R0")
     p0 = {"name": "1", "x": 100.0, "y": 110.0}
     p1 = {"name": "2", "x": 140.0, "y": 110.0}
     # Touch ONLY on pos_side (+x side near pin 2)
@@ -256,7 +256,7 @@ def test_opamp_hungarian_deduplicates_duplicate_pin_tokens():
     cv2.line(binary, (245, 199), (245, 295), 255, 2)
     gray = 255 - binary
 
-    el = DetectedElement(id="q302", comp_type="opamp2", bbox=(94, 94, 204, 174), cx=196.0, cy=181.0, rotation="R0")
+    el = Element(id="q302", comp_type="opamp2", bbox=(94, 94, 204, 174), cx=196.0, cy=181.0, rotation="R0")
     # Provide OCR tokens where '5' is duplicated 1.5px apart (the exact Q302 bug!) and '1' is 38px from B0
     ocr_toks = [
         AnnotatedTextToken(text="2", raw_text="2", role="other", bbox=(70, 110, 14, 18), cx=77.0, cy=119.0, score=0.95),
@@ -269,5 +269,5 @@ def test_opamp_hungarian_deduplicates_duplicate_pin_tokens():
         AnnotatedTextToken(text="7", raw_text="7", role="other", bbox=(222, 218, 14, 18), cx=229.0, cy=227.0, score=0.95),
     ]
     _, pins = extract_ic_pins_and_numbers(gray, binary, el, ocr_tokens=ocr_toks, snap_bbox=False)
-    b_pins = sorted([p for p in pins if p["side"] == "B"], key=lambda p: p["x"])
-    assert [p["pin"] for p in b_pins] == ["1", "5", "7"], f"Bottom op-amp pins swapped: {b_pins}"
+    b_pins = sorted([p for p in pins if p.side == "B"], key=lambda p: p.x or 0.0)
+    assert [p.pin for p in b_pins] == ["1", "5", "7"], f"Bottom op-amp pins swapped: {b_pins}"

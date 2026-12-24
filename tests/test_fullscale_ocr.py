@@ -29,7 +29,8 @@ from backend.ocr.engine import _get_ocr_engine, _get_ocr_worker_engines, _pad_cr
 from backend.ocr.extract import extract_ocr_tokens
 from backend.ocr.large_sheet import annotate_large_sheet_elements
 from backend.ocr.repair import _repair_noisy_refdes_pair
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from backend.recognition.core import Element
+from backend.vector_decomp.schema import AnnotatedTextToken
 from backend.ocr.schematic_ocr_engine import SchematicOCREngine, YoloTextDetector
 
 FULL_SX550_PATH = Path(__file__).resolve().parent.parent / "schematics" / "pioneer_sx550.png"
@@ -198,14 +199,14 @@ def test_detached_multiplicity_and_global_optimal_callout_assignment():
     # - Diode pair (d1, d2) at x=7060, y=2800 & y=2960 with `1S2473` + detached `×2` at (6910, 2960)
     # - Bias diode pair (d3, d4) at x=7315, y=2390 & y=3440 with `STV3H` + detached `×2` at (7240, 2030)
     elements = [
-        DetectedElement(id="q1a", comp_type="npn", bbox=(6680, 2395, 92, 90), cx=6726.0, cy=2440.0, confidence=0.80),
-        DetectedElement(id="q1b", comp_type="npn", bbox=(6780, 2395, 92, 90), cx=6826.0, cy=2440.0, confidence=0.92),
-        DetectedElement(id="q3", comp_type="npn", bbox=(7140, 2585, 92, 90), cx=7186.0, cy=2630.0, confidence=0.90),
-        DetectedElement(id="q4", comp_type="npn", bbox=(7140, 3090, 92, 90), cx=7186.0, cy=3135.0, confidence=0.90),
-        DetectedElement(id="d1", comp_type="diode", bbox=(7040, 2780, 40, 42), cx=7060.0, cy=2801.0, confidence=0.90),
-        DetectedElement(id="d2", comp_type="diode", bbox=(7040, 2940, 40, 42), cx=7060.0, cy=2961.0, confidence=0.90),
-        DetectedElement(id="d3", comp_type="diode", bbox=(7295, 2370, 40, 42), cx=7315.0, cy=2391.0, confidence=0.90),
-        DetectedElement(id="d4", comp_type="diode", bbox=(7295, 3420, 40, 42), cx=7315.0, cy=3441.0, confidence=0.90),
+        Element(id="q1a", comp_type="npn", bbox=(6680, 2395, 92, 90), cx=6726.0, cy=2440.0, confidence=0.80),
+        Element(id="q1b", comp_type="npn", bbox=(6780, 2395, 92, 90), cx=6826.0, cy=2440.0, confidence=0.92),
+        Element(id="q3", comp_type="npn", bbox=(7140, 2585, 92, 90), cx=7186.0, cy=2630.0, confidence=0.90),
+        Element(id="q4", comp_type="npn", bbox=(7140, 3090, 92, 90), cx=7186.0, cy=3135.0, confidence=0.90),
+        Element(id="d1", comp_type="diode", bbox=(7040, 2780, 40, 42), cx=7060.0, cy=2801.0, confidence=0.90),
+        Element(id="d2", comp_type="diode", bbox=(7040, 2940, 40, 42), cx=7060.0, cy=2961.0, confidence=0.90),
+        Element(id="d3", comp_type="diode", bbox=(7295, 2370, 40, 42), cx=7315.0, cy=2391.0, confidence=0.90),
+        Element(id="d4", comp_type="diode", bbox=(7295, 3420, 40, 42), cx=7315.0, cy=3441.0, confidence=0.90),
     ]
     tokens = [
         AnnotatedTextToken("2SA798", "2SA798", 6880.0, 2295.0, (6810, 2275, 140, 42), 0.88, "part_number", "pnp"),

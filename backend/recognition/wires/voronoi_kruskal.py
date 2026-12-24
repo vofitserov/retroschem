@@ -15,7 +15,7 @@ import numpy as np
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import dijkstra
 
-from backend.vector_decomp.schema import DetectedElement
+from backend.recognition.core.types import Element
 
 from .path_verifier import _verify_candidate_path
 from .schema import (
@@ -423,7 +423,7 @@ def _apply_direct_bridge(
     accepted_paths: List[Tuple[int, int, List[Tuple[int, int, int]]]],
     stats: Dict[str, int],
     two_pin_comp_ids: Optional[Set[int]],
-    comp_elements: Optional[Sequence[DetectedElement]],
+    comp_elements: Optional[Sequence[Element]],
 ) -> bool:
     """Snap a verified direct inter-component touch onto the nearest compatible terminal/port."""
     lh, lw = cf.shape
@@ -460,17 +460,17 @@ def _apply_direct_bridge(
             best_score = sc
             best_tb = cand
 
-    if best_tb is None and el_b is not None and el_b.ports:
+    if best_tb is None and el_b is not None and el_b.pins:
         best_port = None
         best_psc = 1e9
-        for p_b in el_b.ports:
-            if "x" not in p_b or "y" not in p_b:
+        for p_b in el_b.pins:
+            if p_b.x is None or p_b.y is None:
                 continue
-            d_p = math.hypot(float(p_b["x"]) - other_x, float(p_b["y"]) - other_y)
+            d_p = math.hypot(float(p_b.x) - other_x, float(p_b.y) - other_y)
             if d_p > max_snap_d:
                 continue
             psc = d_p
-            p_side = str(p_b.get("side") or "").upper()
+            p_side = str(p_b.side or "").upper()
             if want_side and p_side == want_side:
                 psc -= 10.0
             elif ta_b.side and p_side == str(ta_b.side).upper() and b_is_2pin:
@@ -479,7 +479,7 @@ def _apply_direct_bridge(
                 best_psc = psc
                 best_port = p_b
         if best_port is not None:
-            px_b, py_b = float(best_port["x"]), float(best_port["y"])
+            px_b, py_b = float(best_port.x), float(best_port.y)
             r_b, c_b = px_to_lat(px_b, py_b, cf.stride, lh, lw)
             best_tb = _Terminal(
                 tid=len(terminals),
@@ -488,10 +488,10 @@ def _apply_direct_bridge(
                 y=py_b,
                 seed_cells=[(r_b, c_b)] if lg.cell_id[r_b, c_b] >= 0 else [],
                 comp_idx=other_ci,
-                port_name=best_port.get("name"),
-                side=best_port.get("side"),
+                port_name=best_port.name,
+                side=best_port.side,
                 dist=d_steps,
-                from_keypoint=(best_port.get("source") == "vision"),
+                from_keypoint=(best_port.source == "vision"),
             )
             terminals.append(best_tb)
             uf.add(best_tb.tid)
@@ -1021,7 +1021,7 @@ def _run_pass3b_pocket_bridge(
     comp_owner: np.ndarray,
     stroke_w: float,
     two_pin_comp_ids: Optional[Set[int]],
-    comp_elements: Optional[Sequence[DetectedElement]],
+    comp_elements: Optional[Sequence[Element]],
     uf: _IntUnionFind,
     term_connected: Set[int],
     accepted_paths: List[Tuple[int, int, List[Tuple[int, int, int]]]],
@@ -1105,7 +1105,7 @@ def _run_voronoi_kruskal_and_rescue(
     comp_owner: np.ndarray,
     stroke_w: float,
     two_pin_comp_ids: Optional[Set[int]] = None,
-    comp_elements: Optional[Sequence[DetectedElement]] = None,
+    comp_elements: Optional[Sequence[Element]] = None,
 ) -> Tuple[_IntUnionFind, List[Tuple[int, int, List[Tuple[int, int, int]]]], Dict[str, int]]:
     """Run Pass 1 (Pure-Ink Voronoi), Pass 2 (Net-Seeded Soft-Bridge Voronoi),
     Pass 2b (boundary-grazed pinch bridge), and Pass 3/3b (Targeted Degree-0 Pin Rescue).

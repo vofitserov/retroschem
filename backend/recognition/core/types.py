@@ -16,12 +16,12 @@ from backend.models import (
     TextNoteModel,
     WireModel,
 )
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
+from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
 
 from .frames import CoordFrames, TileFrame
 
 # ---------------------------------------------------------------------------
-# Annotation key partitions for lossless Element <-> DetectedElement adapters
+# Annotation key groups for ComponentModel.annotations projection
 # ---------------------------------------------------------------------------
 
 _IC_ANNOTATION_KEYS = frozenset(
@@ -95,6 +95,42 @@ _LABEL_ANNOTATION_KEYS = frozenset(
         "frequency_hz",
         "voltage_rating",
     }
+)
+
+_ELEMENT_VISION_KEYS = (
+    "vision_type",
+    "vision_conf",
+    "vision_alt_class",
+    "vision_alt_conf",
+    "variable_symbol",
+)
+
+_VECTOR_EVIDENCE_PROMOTED_KEYS = (
+    "winding_count",
+    "winding_axis",
+    "core_type",
+    "core_bar_count",
+    "magnetic_group_id",
+    "magnetic_axis",
+    "coupling_k",
+    "has_center_tap",
+    "is_tapped_coil",
+    "coil_taps",
+    "has_shield_can",
+    "pin_count",
+    "ic_shape",
+    "apex_dir",
+    "invert_polarity_flipped",
+    "antenna_type",
+    "loop_count",
+    "circled",
+    "source",
+    "plus_mark",
+    "positive_terminal_side",
+    "variable_symbol",
+    "crystal_terminals",
+    "ic_pin_source",
+    "has_circled_badges",
 )
 
 _PIN_KNOWN_FIELDS = (
@@ -412,7 +448,7 @@ class LabelInfo:
 
 
 # ---------------------------------------------------------------------------
-# Element (typed replacement for DetectedElement with lossless adapters)
+# Element (native typed circuit element)
 # ---------------------------------------------------------------------------
 
 
@@ -433,83 +469,51 @@ class Element:
     value: Optional[str] = None
     part_number: Optional[str] = None
     crystal_terminals: Optional[int] = None
+    vision_type: Optional[str] = None
+    vision_conf: Optional[float] = None
+    vision_alt_class: Optional[str] = None
+    vision_alt_conf: Optional[float] = None
+    variable_symbol: Optional[Union[bool, Dict[str, Any]]] = None
     ic: Optional[IcInfo] = None
     coil: Optional[CoilInfo] = None
     polarity: Optional[PolarityInfo] = None
     labels: Optional[LabelInfo] = None
     extras: Dict[str, Any] = field(default_factory=dict)
 
-    @classmethod
-    def from_detected_element(cls, det: DetectedElement) -> "Element":
-        """Convert a legacy `DetectedElement` into a typed `Element` without data loss."""
-        ann = det.annotations or {}
-        ic_kwargs: Dict[str, Any] = {}
-        coil_kwargs: Dict[str, Any] = {}
-        pol_kwargs: Dict[str, Any] = {}
-        lbl_kwargs: Dict[str, Any] = {}
-        crystal_terminals: Optional[int] = None
-        extras: Dict[str, Any] = {}
+    def ensure_ic(self) -> IcInfo:
+        """Return `self.ic`, creating an empty `IcInfo` if unset."""
+        if self.ic is None:
+            self.ic = IcInfo()
+        return self.ic
 
-        for k, v in ann.items():
-            if v is None:
-                # Preserve explicit None values (e.g., arrow_polarity=None, pin_number=None) verbatim.
-                extras[k] = None
-                continue
-            if k == "crystal_terminals":
-                crystal_terminals = copy.deepcopy(v)
-            elif k in _IC_ANNOTATION_KEYS:
-                if k == "ic_pins" and isinstance(v, list):
-                    ic_kwargs["ic_pins"] = [
-                        p if isinstance(p, Pin) else Pin.from_dict(p) for p in v
-                    ]
-                else:
-                    ic_kwargs[k] = copy.deepcopy(v)
-            elif k in _COIL_ANNOTATION_KEYS:
-                coil_kwargs[k] = copy.deepcopy(v)
-            elif k in _POLARITY_ANNOTATION_KEYS:
-                pol_kwargs[k] = copy.deepcopy(v)
-            elif k in _LABEL_ANNOTATION_KEYS:
-                lbl_kwargs[k] = copy.deepcopy(v)
-            else:
-                extras[k] = copy.deepcopy(v)
+    def ensure_coil(self) -> CoilInfo:
+        """Return `self.coil`, creating an empty `CoilInfo` if unset."""
+        if self.coil is None:
+            self.coil = CoilInfo()
+        return self.coil
 
-        ic = IcInfo(**ic_kwargs) if ic_kwargs else None
-        coil = CoilInfo(**coil_kwargs) if coil_kwargs else None
-        polarity = PolarityInfo(**pol_kwargs) if pol_kwargs else None
-        labels = LabelInfo(**lbl_kwargs) if lbl_kwargs else None
+    def ensure_polarity(self) -> PolarityInfo:
+        """Return `self.polarity`, creating an empty `PolarityInfo` if unset."""
+        if self.polarity is None:
+            self.polarity = PolarityInfo()
+        return self.polarity
 
-        pins = [
-            p if isinstance(p, Pin) else Pin.from_dict(p)
-            for p in (det.ports or ())
-        ]
-        bx, by, bw, bh = det.bbox
-        return cls(
-            id=str(det.id),
-            comp_type=str(det.comp_type),
-            bbox=(int(bx), int(by), int(bw), int(bh)),
-            cx=float(det.cx),
-            cy=float(det.cy),
-            rotation=str(det.rotation),
-            confidence=float(det.confidence),
-            pins=pins,
-            vector_evidence=copy.deepcopy(dict(det.vector_evidence or {})),
-            refdes=det.refdes,
-            value=det.value,
-            part_number=det.part_number,
-            crystal_terminals=crystal_terminals,
-            ic=ic,
-            coil=coil,
-            polarity=polarity,
-            labels=labels,
-            extras=extras,
-        )
+    def ensure_labels(self) -> LabelInfo:
+        """Return `self.labels`, creating an empty `LabelInfo` if unset."""
+        if self.labels is None:
+            self.labels = LabelInfo()
+        return self.labels
 
-    def to_detected_element(self) -> DetectedElement:
-        """Convert back to a legacy `DetectedElement`, faithfully reconstructing `annotations` & `ports`."""
+    def to_component_annotations(self, *, include_vector_evidence: bool = True) -> Dict[str, Any]:
+        """Serialize typed `Element` metadata into the JSON-safe `ComponentModel.annotations` dict."""
         ann: Dict[str, Any] = {k: copy.deepcopy(v) for k, v in self.extras.items()}
 
         if self.crystal_terminals is not None:
             ann["crystal_terminals"] = self.crystal_terminals
+        for k in _ELEMENT_VISION_KEYS:
+            v = getattr(self, k)
+            if v is not None:
+                ann[k] = copy.deepcopy(v)
 
         if self.ic is not None:
             for k in _IC_ANNOTATION_KEYS:
@@ -517,12 +521,9 @@ class Element:
                 if v is None:
                     continue
                 if k == "ic_pins":
-                    if isinstance(v, list):
-                        ann["ic_pins"] = [
-                            p.to_dict() if isinstance(p, Pin) else copy.deepcopy(p) for p in v
-                        ]
-                    else:
-                        ann["ic_pins"] = copy.deepcopy(v)
+                    ann["ic_pins"] = [
+                        p.to_dict() if isinstance(p, Pin) else copy.deepcopy(p) for p in v
+                    ]
                 else:
                     ann[k] = copy.deepcopy(v)
 
@@ -544,21 +545,14 @@ class Element:
                 if v is not None:
                     ann[k] = copy.deepcopy(v)
 
-        return DetectedElement(
-            id=self.id,
-            comp_type=self.comp_type,
-            bbox=(int(self.bbox[0]), int(self.bbox[1]), int(self.bbox[2]), int(self.bbox[3])),
-            cx=float(self.cx),
-            cy=float(self.cy),
-            rotation=self.rotation,
-            confidence=float(self.confidence),
-            ports=[p.to_dict() for p in self.pins],
-            vector_evidence=copy.deepcopy(self.vector_evidence),
-            refdes=self.refdes,
-            value=self.value,
-            part_number=self.part_number,
-            annotations=ann,
-        )
+        if include_vector_evidence and self.vector_evidence:
+            ev = copy.deepcopy(self.vector_evidence)
+            for key in _VECTOR_EVIDENCE_PROMOTED_KEYS:
+                if key in ev and key not in ann:
+                    ann[key] = copy.deepcopy(ev[key])
+            ann["vector_evidence"] = ev
+
+        return ann
 
 
 # ---------------------------------------------------------------------------

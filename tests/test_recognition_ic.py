@@ -39,7 +39,8 @@ from backend.recognition.ic import (
     pin_ocr,
     snap_ic_bbox_to_frame,
 )
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from backend.recognition.core import Element
+from backend.vector_decomp.schema import AnnotatedTextToken
 from backend.vision_model.schema import IC_PIN_CLASS_ID, VisionDetection, VisionKeypoint
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -307,19 +308,19 @@ def test_nn_primary_dip_extraction_and_zero_nn_rect_fallback_deleted(monkeypatch
         lambda *a, **k: (_ for _ in ()).throw(AssertionError("Legacy rect perimeter scan should not run")),
     )
 
-    el_nn = DetectedElement("ic_nn", "ic", (x0, y0, bw, bh), x0 + bw / 2.0, y0 + bh / 2.0, "R0")
+    el_nn = Element("ic_nn", "ic", (x0, y0, bw, bh), x0 + bw / 2.0, y0 + bh / 2.0, "R0")
     frame, pins = extract_ic_pins_and_numbers(gray, clean_bin, el_nn, ocr_tokens=toks, vision_ic_pins=nn_list)
-    assert el_nn.annotations.get("ic_pin_source") == "nn"
+    assert el_nn.ic is not None and el_nn.ic.ic_pin_source == "nn"
     assert len(pins) == 10
-    top = [p["pin"] for p in sorted((p for p in pins if p["side"] == "T"), key=lambda d: d["x"])]
-    bot = [p["pin"] for p in sorted((p for p in pins if p["side"] == "B"), key=lambda d: d["x"])]
+    top = [p.pin for p in sorted((p for p in pins if p.side == "T"), key=lambda d: d.x or 0.0)]
+    bot = [p.pin for p in sorted((p for p in pins if p.side == "B"), key=lambda d: d.x or 0.0)]
     assert top == ["1", "2", "3", "4", "5"]
     assert bot == ["10", "9", "8", "7", "6"]
-    assert all(p["connected"] for p in pins)
+    assert all(p.connected for p in pins)
     assert abs(frame[0] - x0) <= 4 and abs(frame[1] - y0) <= 4
 
     # Zero-NN rectangular IC: legacy zero-NN rect fallback was ablated & deleted -> returns []
-    el_zero = DetectedElement("ic_zero", "ic", (x0, y0, bw, bh), x0 + bw / 2.0, y0 + bh / 2.0, "R0")
+    el_zero = Element("ic_zero", "ic", (x0, y0, bw, bh), x0 + bw / 2.0, y0 + bh / 2.0, "R0")
     snap_f, zero_pins = extract_ic_pins_and_numbers(gray, clean_bin, el_zero, ocr_tokens=toks, vision_ic_pins=[])
     assert zero_pins == []
     assert abs(snap_f[0] - x0) <= 4 and abs(snap_f[2] - bw) <= 6
@@ -342,17 +343,18 @@ def test_enrich_and_bind_traced_nets_end_to_end() -> None:
         nn_list.append(_make_nn_pin(bx, by, bx, ey, r=r + 2))
     binary = (img < 180).astype(np.uint8) * 255
 
-    el = DetectedElement("ic_badge", "ic", (102, 112, 216, 96), 210.0, 160.0, "R0")
+    el = Element("ic_badge", "ic", (102, 112, 216, 96), 210.0, 160.0, "R0")
     n_enr = enrich_ic_elements_with_pins(img, binary, [el], ocr_tokens=[], vision_ic_pins=nn_list)
     assert n_enr == 1
-    assert el.annotations["ic_pin_source"] == "nn"
-    assert el.annotations["has_circled_badges"] is True
-    assert len(el.annotations["ic_pins"]) == 4
-    assert len(el.ports) == 3
+    assert el.ic is not None
+    assert el.ic.ic_pin_source == "nn"
+    assert el.ic.has_circled_badges is True
+    assert el.ic.ic_pins is not None and len(el.ic.ic_pins) == 4
+    assert len(el.pins) == 3
 
     # Bind traced nets onto connected vs NC pins
-    comp = SimpleNamespace(annotations={"ic_pins": [dict(p) for p in el.annotations["ic_pins"]]})
-    net_map = {f"pin{p['pin']}": f"NET_{p['pin']}" for p in el.annotations["ic_pins"] if p["connected"]}
+    comp = SimpleNamespace(annotations={"ic_pins": [p.to_dict() for p in el.ic.ic_pins]})
+    net_map = {f"pin{p.pin}": f"NET_{p.pin}" for p in el.ic.ic_pins if p.connected}
     trace = SimpleNamespace(element_pin_nets={"ic_badge": net_map}, comp_touches={}, traced_segments=[])
     bind_traced_nets_to_ic_pins([el], [comp], trace)
     by_conn = {p["connected"]: p["net"] for p in comp.annotations["ic_pins"]}

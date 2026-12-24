@@ -17,7 +17,7 @@ import numpy as np
 
 from backend.common.geometry import auto_grid_scale
 from backend.models import ComponentModel, JunctionModel, NetLabelModel, WireModel
-from backend.recognition.core import StageContext
+from backend.recognition.core import Element, StageContext
 from backend.recognition.layout import (
     GridPlacementResult,
     place_components_on_grid,
@@ -39,7 +39,7 @@ from backend.recognition.ic import bind_traced_nets_to_ic_pins
 from backend.recognition.ports import ExternalPort
 from backend.recognition.wires.schema import GraphTraceResult
 from backend.vector_decomp.ic_geometry import build_grid_aligned_ic_geometry
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from backend.vector_decomp.schema import AnnotatedTextToken
 from backend.vintage_library import (
     SYMBOL_LIBRARY,
     build_crystal_3pin_custom_pins,
@@ -55,7 +55,7 @@ class LineLayer:
     """Layer 4: Connected wire graph linking component ports, junctions, crossings & external ports."""
 
     components: List[ComponentModel]
-    comp_elements: List[DetectedElement]
+    comp_elements: List[Element]
     wires: List[WireModel]
     junctions: List[JunctionModel]
     labels: List[NetLabelModel]
@@ -91,46 +91,13 @@ def _place_component_for_center(comp_type: str, rotation: str, cx: float, cy: fl
     return snap_to_grid(cx - mid_x), snap_to_grid(cy - mid_y)
 
 
-def merge_element_annotations(el: DetectedElement) -> Dict[str, Any]:
-    """Build clean component annotations combining OCR metadata and key vector_evidence fields."""
-    ann: Dict[str, Any] = dict(el.annotations or {})
-    ev = dict(el.vector_evidence or {})
-    for key in (
-        "winding_count",
-        "winding_axis",
-        "core_type",
-        "core_bar_count",
-        "magnetic_group_id",
-        "magnetic_axis",
-        "coupling_k",
-        "has_center_tap",
-        "is_tapped_coil",
-        "coil_taps",
-        "has_shield_can",
-        "pin_count",
-        "ic_shape",
-        "apex_dir",
-        "invert_polarity_flipped",
-        "antenna_type",
-        "loop_count",
-        "circled",
-        "source",
-        "plus_mark",
-        "positive_terminal_side",
-        "variable_symbol",
-        "crystal_terminals",
-        "ic_pin_source",
-        "has_circled_badges",
-    ):
-        if key in ev and key not in ann:
-            ann[key] = ev[key]
-    if ev:
-        ann["vector_evidence"] = ev
-    return ann
+def merge_element_annotations(el: Element) -> Dict[str, Any]:
+    """Build clean component annotations combining typed `Element` metadata and `vector_evidence` fields."""
+    return el.to_component_annotations(include_vector_evidence=True)
 
 
 def build_line_layer_components(
-    elements: Sequence[DetectedElement],
+    elements: Sequence[Element],
     external_ports: Sequence[ExternalPort],
     *,
     px_to_sch: Callable[[float, float], Tuple[int, int]],
@@ -138,15 +105,15 @@ def build_line_layer_components(
     offset_x: float,
     offset_y: float,
     resize_scale: float = 1.0,
-) -> Tuple[List[ComponentModel], List[DetectedElement], int]:
-    """Place Layer-3 `DetectedElement`s and `ExternalPort`s onto the schematic grid.
+) -> Tuple[List[ComponentModel], List[Element], int]:
+    """Place Layer-3 `Element`s and `ExternalPort`s onto the schematic grid.
 
     Returns `(components, comp_elements, ext_port_start_idx)` with 1:1 index alignment
     ready for wire tracing (`s5_wires.trace_wires`) and CAD routing (`route_schematic_grid`).
     """
     ordered_elements = sorted(elements, key=lambda e: (int(e.cy // 40), int(e.cx)))
     components: List[ComponentModel] = []
-    comp_elements: List[DetectedElement] = []
+    comp_elements: List[Element] = []
     comp_id_num = 1
 
     for el in ordered_elements:
@@ -162,29 +129,29 @@ def build_line_layer_components(
         is_3pin_xtal = (
             ctype == "crystal"
             and (
-                int((el.annotations or {}).get("crystal_terminals", 0) or 0) == 3
+                int(el.crystal_terminals or 0) == 3
                 or any(
-                    str(p.get("name", "")).strip().lower() in ("gnd", "3")
-                    for p in (el.ports or ())
+                    str(p.name or "").strip().lower() in ("gnd", "3")
+                    for p in (el.pins or ())
                 )
             )
         )
 
-        if el.ports and not is_3pin_xtal:
+        if el.pins and not is_3pin_xtal:
             if el.rotation in ("R0", "R180") and ctype in (
                 "res", "varres", "cap", "varcap", "polcap", "ind", "crystal", "diode", "zener", "voltage", "current"
             ):
-                tb_ports = [p for p in el.ports if p.get("side") in ("T", "B")]
+                tb_ports = [p for p in el.pins if p.side in ("T", "B") and p.x is not None]
                 if tb_ports:
-                    wx, _ = px_to_sch(float(np.mean([float(p["x"]) for p in tb_ports])), el.cy)
+                    wx, _ = px_to_sch(float(np.mean([float(p.x) for p in tb_ports])), el.cy)
                     pin0_dx, _ = transform_point(sym.pins[0].dx, sym.pins[0].dy, el.rotation)
                     sx = snap_to_grid(wx - pin0_dx)
             elif el.rotation in ("R90", "R270") and ctype in (
                 "res", "varres", "cap", "varcap", "polcap", "ind", "crystal", "diode", "zener", "voltage", "current"
             ):
-                lr_ports = [p for p in el.ports if p.get("side") in ("L", "R")]
+                lr_ports = [p for p in el.pins if p.side in ("L", "R") and p.y is not None]
                 if lr_ports:
-                    _, wy = px_to_sch(el.cx, float(np.mean([float(p["y"]) for p in lr_ports])))
+                    _, wy = px_to_sch(el.cx, float(np.mean([float(p.y) for p in lr_ports])))
                     _, pin0_dy = transform_point(sym.pins[0].dx, sym.pins[0].dy, el.rotation)
                     sy = snap_to_grid(wy - pin0_dy)
 
@@ -240,7 +207,7 @@ def build_line_layer_components(
     )
     if ext_port_start_idx > 0 or n_terminal_posts >= 2:
         for ep_idx, ep in enumerate(external_ports, start=1):
-            ep_el = ep.to_detected_element(idx=ep_idx)
+            ep_el = ep.to_element(idx=ep_idx)
             ep_sx, ep_sy = px_to_sch(float(ep.x), float(ep.y))
             ep_bx, ep_by, ep_bw, ep_bh = ep_el.bbox
             ep_orig_bbox = [
@@ -274,14 +241,14 @@ def build_line_layer_components(
 def route_schematic_grid(
     *,
     trace: GraphTraceResult,
-    comp_elements: List[DetectedElement],
+    comp_elements: List[Element],
     components: List[ComponentModel],
     net_flags: List[Dict[str, Any]],
     ocr_tokens: List[AnnotatedTextToken],
     px_to_sch: Callable[[float, float], Tuple[int, int]],
     ext_port_start_idx: Optional[int] = None,
     seam_sch_bounds: Optional[Tuple[Optional[int], Optional[int], Optional[int], Optional[int]]] = None,
-) -> Tuple[List[ComponentModel], List[DetectedElement], List[WireModel], List[JunctionModel], List[NetLabelModel]]:
+) -> Tuple[List[ComponentModel], List[Element], List[WireModel], List[JunctionModel], List[NetLabelModel]]:
     """Place components onto the 16-unit schematic CAD grid, run corridor-guided orthogonal
     Steiner A* routing, prune orphan `ext_port`s, and bind IC pin nets."""
     wires, junctions, labels = project_trace_to_schematic_grid(
@@ -433,7 +400,7 @@ def extract_line_layer(
     else:
         layer4_net_flags, trace_result = _run_s5()
 
-    def _run_s6() -> Tuple[List[ComponentModel], List[DetectedElement], List[WireModel], List[JunctionModel], List[NetLabelModel]]:
+    def _run_s6() -> Tuple[List[ComponentModel], List[Element], List[WireModel], List[JunctionModel], List[NetLabelModel]]:
         comps_out, els_out, wires_out, juncs_out, labels_out = route_schematic_grid(
             trace=trace_result,
             comp_elements=comp_elements,

@@ -12,7 +12,8 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 from scipy.spatial import cKDTree
 
-from ..vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from backend.recognition.core.types import Element
+from ..vector_decomp.schema import AnnotatedTextToken
 from .parts import _DUAL_TRANSISTOR_PARTS
 from .common import (
     _TRANSISTOR_TYPES,
@@ -33,11 +34,11 @@ from .classify import classify_text_token
 
 
 def _bisect_large_cluster(
-    sub_els: List[DetectedElement],
+    sub_els: List[Element],
     sub_toks: List[AnnotatedTextToken],
     *,
     max_cluster_elements: int = 45,
-) -> List[Tuple[List[DetectedElement], List[AnnotatedTextToken]]]:
+) -> List[Tuple[List[Element], List[AnnotatedTextToken]]]:
     """
     Recursively bisect an oversized chained cluster (`len(sub_els) > max_cluster_elements`)
     along its widest axis at the largest spatial gap near the median, routing each token
@@ -77,7 +78,7 @@ def _bisect_large_cluster(
     left_toks: List[AnnotatedTextToken] = []
     right_toks: List[AnnotatedTextToken] = []
 
-    def _nearest_dist(tok: AnnotatedTextToken, els: Sequence[DetectedElement]) -> float:
+    def _nearest_dist(tok: AnnotatedTextToken, els: Sequence[Element]) -> float:
         best_compat = float("inf")
         best_any = float("inf")
         for el in els:
@@ -130,7 +131,7 @@ class _SheetRadii:
     med_span: float
 
 
-def _large_sheet_radii(el_list: Sequence[DetectedElement], search_radius: Optional[float]) -> _SheetRadii:
+def _large_sheet_radii(el_list: Sequence[Element], search_radius: Optional[float]) -> _SheetRadii:
     med_span = _median_element_span(el_list)
     eff_radius = (
         float(search_radius)
@@ -201,7 +202,7 @@ def _union_paired_legend_tokens(
 
 
 def _element_token_link_limit(
-    tok: AnnotatedTextToken, el: DetectedElement, el_base_r: float, radii: _SheetRadii
+    tok: AnnotatedTextToken, el: Element, el_base_r: float, radii: _SheetRadii
 ) -> Optional[float]:
     """Max linking distance for a compatible (token, element) pair, or None to skip the pair."""
     has_mult = bool(
@@ -223,7 +224,7 @@ def _element_token_link_limit(
 
 def _union_elements_with_tokens(
     dsu: _DisjointSet,
-    el_list: Sequence[DetectedElement],
+    el_list: Sequence[Element],
     tok_list: Sequence[AnnotatedTextToken],
     cand_tok_indices: List[int],
     tok_tree: cKDTree,
@@ -253,10 +254,10 @@ def _union_elements_with_tokens(
 
 
 def _partition_large_sheet(
-    el_list: List[DetectedElement],
+    el_list: List[Element],
     tok_list: List[AnnotatedTextToken],
     radii: _SheetRadii,
-) -> Tuple[Dict[int, List[DetectedElement]], Dict[int, List[AnnotatedTextToken]]]:
+) -> Tuple[Dict[int, List[Element]], Dict[int, List[AnnotatedTextToken]]]:
     """Connected components of the element/token proximity graph: `(comp_els, comp_toks)` by root."""
     n_el = len(el_list)
     cand_tok_indices = _binding_token_indices(tok_list)
@@ -273,7 +274,7 @@ def _partition_large_sheet(
         _union_paired_legend_tokens(dsu, tok_list, cand_tok_indices, n_el)
         _union_elements_with_tokens(dsu, el_list, tok_list, cand_tok_indices, tok_tree, radii)
 
-    comp_els: Dict[int, List[DetectedElement]] = defaultdict(list)
+    comp_els: Dict[int, List[Element]] = defaultdict(list)
     comp_toks: Dict[int, List[AnnotatedTextToken]] = defaultdict(list)
     for i, el in enumerate(el_list):
         comp_els[dsu.find(i)].append(el)
@@ -302,7 +303,7 @@ def _sheet_res_refdes_records(tok_list: Sequence[AnnotatedTextToken]) -> Tuple[L
 
 
 def _stage_res_refdes_context(
-    sub_e: Sequence[DetectedElement],
+    sub_e: Sequence[Element],
     sheet_res_refs: List[_ResRef],
     sheet_res_ref_tree: Optional[cKDTree],
     *,
@@ -326,7 +327,7 @@ def _stage_res_refdes_context(
 
 
 def _annotate_local_clusters(
-    comp_els: Dict[int, List[DetectedElement]],
+    comp_els: Dict[int, List[Element]],
     comp_toks: Dict[int, List[AnnotatedTextToken]],
     tok_list: Sequence[AnnotatedTextToken],
     radii: _SheetRadii,
@@ -359,7 +360,7 @@ def _pn_target_count(pn_tok: AnnotatedTextToken) -> int:
 
 
 def _propagate_dual_transistor_packages(
-    el_list: Sequence[DetectedElement],
+    el_list: Sequence[Element],
     *,
     med_span: Optional[float] = None,
 ) -> None:
@@ -375,7 +376,7 @@ def _propagate_dual_transistor_packages(
         max_dy = max(0.60 * span_ref, 0.28 * el_span)
         min_dx = max(0.95 * span_ref, 0.48 * el_span)
         max_dx = max(3.25 * span_ref, 1.60 * el_span)
-        best_twin: Optional[DetectedElement] = None
+        best_twin: Optional[Element] = None
         best_td = max_dx
         for cand in el_list:
             if cand is el or cand.part_number is not None:
@@ -390,16 +391,17 @@ def _propagate_dual_transistor_packages(
         if best_twin is not None:
             best_twin.part_number = el.part_number
             _refine_comp_type_from_evidence(best_twin, el.comp_type, source="part_number")
-            if "spice_model" in el.annotations:
-                best_twin.annotations["spice_model"] = el.annotations["spice_model"]
-            best_twin.annotations["dual_package_pair"] = el.id
+            twin_lbl = best_twin.ensure_labels()
+            if el.labels is not None and el.labels.spice_model is not None:
+                twin_lbl.spice_model = el.labels.spice_model
+            twin_lbl.dual_package_pair = el.id
 
 
-def _bind_part_number(el: DetectedElement, pn_tok: AnnotatedTextToken) -> None:
+def _bind_part_number(el: Element, pn_tok: AnnotatedTextToken) -> None:
     """Apply a callout part number to `el` and record the binding on the token."""
     _apply_part_number_to_element(el, pn_tok, shared_legend=pn_tok.raw_text)
     if len(pn_tok.refdes_list) >= 2:
-        el.annotations["shared_refdes_group"] = list(pn_tok.refdes_list)
+        el.ensure_labels().shared_refdes_group = list(pn_tok.refdes_list)
     prev_ids = [s for s in (pn_tok.assigned_element_id or "").split(",") if s]
     if el.id not in prev_ids:
         prev_ids.append(el.id)
@@ -409,13 +411,13 @@ def _bind_part_number(el: DetectedElement, pn_tok: AnnotatedTextToken) -> None:
 def _best_refdes_callout_element(
     pn_tok: AnnotatedTextToken,
     r_up: str,
-    el_list: Sequence[DetectedElement],
+    el_list: Sequence[Element],
     all_pn_toks: List[AnnotatedTextToken],
     eff_radius: float,
     med_span: float,
-) -> Optional[DetectedElement]:
+) -> Optional[Element]:
     """Nearest unfilled element named `r_up` for callout `pn_tok` (not closer to another local callout)."""
-    best_el: Optional[DetectedElement] = None
+    best_el: Optional[Element] = None
     best_d = max(eff_radius * 6.5, 21.5 * med_span)
     local_pn_guard_r = max(eff_radius * 1.45, 4.3 * med_span)
     local_pn_margin = 0.80 * med_span
@@ -448,7 +450,7 @@ def _best_refdes_callout_element(
 
 
 def _bind_refdes_matched_callouts(
-    el_list: Sequence[DetectedElement],
+    el_list: Sequence[Element],
     all_pn_toks: List[AnnotatedTextToken],
     eff_radius: float,
     med_span: float,
@@ -495,13 +497,13 @@ class _PnRadii:
         )
 
 
-_PnSlot = Tuple[AnnotatedTextToken, float, List[DetectedElement]]
+_PnSlot = Tuple[AnnotatedTextToken, float, List[Element]]
 
 
 def _pn_slot_specs(
-    el_list: Sequence[DetectedElement],
+    el_list: Sequence[Element],
     all_pn_toks: List[AnnotatedTextToken],
-    el_by_id_all: Dict[str, DetectedElement],
+    el_by_id_all: Dict[str, Element],
     pr: _PnRadii,
     allow_stereo_reach: bool,
 ) -> List[_PnSlot]:
@@ -550,10 +552,10 @@ def _pn_slot_specs(
 
 
 def _pn_slot_cost(
-    el: DetectedElement,
+    el: Element,
     pn_tok: AnnotatedTextToken,
     max_r: float,
-    already_sibs: List[DetectedElement],
+    already_sibs: List[Element],
     pr: _PnRadii,
 ) -> Optional[float]:
     """Assignment cost of filling a callout slot with `el`, or None when infeasible."""
@@ -603,9 +605,9 @@ def _pn_slot_cost(
 
 
 def _run_global_pn_hungarian(
-    el_list: Sequence[DetectedElement],
+    el_list: Sequence[Element],
     all_pn_toks: List[AnnotatedTextToken],
-    el_by_id_all: Dict[str, DetectedElement],
+    el_by_id_all: Dict[str, Element],
     pr: _PnRadii,
     allow_stereo_reach: bool,
 ) -> None:
@@ -647,7 +649,7 @@ def _run_global_pn_hungarian(
 
 
 def _solve_global_part_number_callouts(
-    el_list: List[DetectedElement],
+    el_list: List[Element],
     tok_list: List[AnnotatedTextToken],
     radii: _SheetRadii,
 ) -> None:
@@ -670,7 +672,7 @@ def _solve_global_part_number_callouts(
     _propagate_dual_transistor_packages(el_list, med_span=med_span)
 
     pr = _PnRadii.from_scale(radii.eff, med_span)
-    el_by_id_all: Dict[str, DetectedElement] = {el.id: el for el in el_list}
+    el_by_id_all: Dict[str, Element] = {el.id: el for el in el_list}
     # First bind single callouts + tight dual-package parts (so dual packages pair up before multi-device legends!)
     _run_global_pn_hungarian(el_list, all_pn_toks, el_by_id_all, pr, allow_stereo_reach=False)
     _propagate_dual_transistor_packages(el_list, med_span=med_span)
@@ -681,12 +683,12 @@ def _solve_global_part_number_callouts(
 
 
 def _record_alternate_part_numbers(
-    el_list: Sequence[DetectedElement],
+    el_list: Sequence[Element],
     all_pn_toks: Sequence[AnnotatedTextToken],
     radii: Optional[_SheetRadii] = None,
 ) -> None:
     """Attach stacked/adjacent alternate equivalent part numbers (e.g. 'W03B / or 1S1885',
-    'W06C / or 1S1886') onto their nearby primary-labeled semiconductor in `annotations['alt_part_numbers']`."""
+    'W06C / or 1S1886') onto their nearby primary-labeled semiconductor in `labels.alt_part_numbers`."""
     alt_max_d = max(radii.eff * 1.15, 3.0 * radii.med_span) if radii is not None else 125.0
     for tok in all_pn_toks:
         if tok.assigned_element_id is not None:
@@ -694,7 +696,7 @@ def _record_alternate_part_numbers(
         t_up = (tok.text or "").strip().upper()
         if not t_up:
             continue
-        best_el: Optional[DetectedElement] = None
+        best_el: Optional[Element] = None
         best_d = alt_max_d
         for el in el_list:
             if not el.part_number or el.part_number.upper() == t_up:
@@ -706,19 +708,19 @@ def _record_alternate_part_numbers(
                 best_d = d
                 best_el = el
         if best_el is not None:
-            alts = list(best_el.annotations.get("alt_part_numbers") or [])
-            if t_up not in {a.upper() for a in alts}:
-                alts.append(tok.text.strip())
-                best_el.annotations["alt_part_numbers"] = alts
+            cur_alts = (best_el.labels.alt_part_numbers if best_el.labels is not None else None) or []
+            if t_up not in {a.upper() for a in cur_alts}:
+                lbl = best_el.ensure_labels()
+                lbl.alt_part_numbers = [*cur_alts, tok.text.strip()]
             tok.assigned_element_id = best_el.id
 
 
 def annotate_large_sheet_elements(
-    elements: Sequence[DetectedElement],
+    elements: Sequence[Element],
     tokens: Sequence[AnnotatedTextToken],
     *,
     search_radius: Optional[float] = None,
-) -> Tuple[List[DetectedElement], List[AnnotatedTextToken], List[Dict[str, Any]]]:
+) -> Tuple[List[Element], List[AnnotatedTextToken], List[Dict[str, Any]]]:
     """
     Locality-partitioned O(N) OCR annotation for large multi-stage schematics.
 
@@ -728,7 +730,7 @@ def annotate_large_sheet_elements(
     `annotate_elements_with_ocr` solver independently on each local cluster, followed by a
     global part-number callout solver.
     """
-    el_list: List[DetectedElement] = list(elements)
+    el_list: List[Element] = list(elements)
     tok_list: List[AnnotatedTextToken] = list(tokens)
 
     if not tok_list:
@@ -751,7 +753,7 @@ def annotate_large_sheet_elements(
 
 
 def reconcile_polcap_diode_spatial(
-    elements: List[DetectedElement],
+    elements: List[Element],
     ocr_tokens: Sequence[AnnotatedTextToken],
 ) -> None:
     """
@@ -761,7 +763,7 @@ def reconcile_polcap_diode_spatial(
     if not elements or not ocr_tokens:
         return
 
-    def _el_tok_dist(el: DetectedElement, tok: AnnotatedTextToken) -> float:
+    def _el_tok_dist(el: Element, tok: AnnotatedTextToken) -> float:
         ex, ey, ew, eh = el.bbox
         tx, ty, tw, th = tok.bbox
         dx = max(0.0, ex - (tx + tw), tx - (ex + ew))
@@ -803,11 +805,11 @@ def reconcile_polcap_diode_spatial(
         return res
 
     for idx, el in enumerate(elements):
-        vis_conf = float(el.annotations.get("vision_conf", el.confidence))
+        vis_conf = float(el.vision_conf if el.vision_conf is not None else el.confidence)
         if vis_conf >= 0.90:
             continue
         if el.comp_type in ("diode", "zener"):
-            if el.annotations.get("pixel_verified_diode"):
+            if el.polarity is not None and el.polarity.pixel_verified_diode:
                 continue
             near_d_toks = _nearby(diode_grid, el.cx, el.cy)
             if min((_el_tok_dist(el, t) for t in near_d_toks), default=1e9) <= 52.0:
@@ -825,11 +827,13 @@ def reconcile_polcap_diode_spatial(
                     best_d = d
                     best_pol = t
             if best_pol is not None:
-                el.annotations.setdefault("type_refined_from", el.comp_type)
+                lbl = el.ensure_labels()
+                if lbl.type_refined_from is None:
+                    lbl.type_refined_from = el.comp_type
                 el.comp_type = "polcap"
                 cap_grid[(int(el.cx // cell), int(el.cy // cell))].append(idx)
         elif el.comp_type == "polcap":
-            if el.annotations.get("pixel_diode_verdict") == "polcap":
+            if el.polarity is not None and el.polarity.pixel_diode_verdict == "polcap":
                 continue
             near_p_toks = _nearby(polcap_grid, el.cx, el.cy)
             if min((_el_tok_dist(el, t) for t in near_p_toks), default=1e9) <= 48.0:
@@ -849,6 +853,8 @@ def reconcile_polcap_diode_spatial(
                     best_d = d
                     best_dt = t
             if best_dt is not None:
-                el.annotations.setdefault("type_refined_from", el.comp_type)
+                lbl = el.ensure_labels()
+                if lbl.type_refined_from is None:
+                    lbl.type_refined_from = el.comp_type
                 el.comp_type = "zener" if best_dt.comp_hint == "zener" else "diode"
                 dio_el_grid[(int(el.cx // cell), int(el.cy // cell))].append(idx)

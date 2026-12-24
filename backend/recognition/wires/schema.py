@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
 import numpy as np
 
 from backend.common.geometry import UnionFind
-from backend.vector_decomp.schema import DetectedElement
+from backend.recognition.core.types import Element
 
 if TYPE_CHECKING:
     from scipy.sparse import csr_matrix
@@ -81,8 +81,8 @@ class GraphTraceResult:
     traced_segments: List[TraceSegment] = field(default_factory=list)
     traced_junctions: List[TracedJunction] = field(default_factory=list)
     traced_crossings: List[TracedCrossing] = field(default_factory=list)
-    valid_gnd_elements: List[DetectedElement] = field(default_factory=list)
-    comp_elements: List[DetectedElement] = field(default_factory=list)
+    valid_gnd_elements: List[Element] = field(default_factory=list)
+    comp_elements: List[Element] = field(default_factory=list)
     flag_to_net: Dict[int, str] = field(default_factory=dict)
     crossing_zones: List[Tuple[int, int, int, int]] = field(default_factory=list)
     net_to_comp_indices: Dict[str, Set[int]] = field(default_factory=dict)

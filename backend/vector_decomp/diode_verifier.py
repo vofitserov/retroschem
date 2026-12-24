@@ -27,8 +27,10 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
+from backend.recognition.core.types import Element, Pin, PolarityInfo
+
 from ..common.color import extract_clean_black_ink as _extract_clean_black_ink
-from .schema import AnnotatedTextToken, DetectedElement
+from .schema import AnnotatedTextToken
 
 BBox = Tuple[int, int, int, int]
 
@@ -86,7 +88,7 @@ def rotation_to_cathode_dir(comp_type: str, rotation: str) -> Optional[str]:
     return None
 
 
-def sync_diode_zener_rotation(el: DetectedElement, new_type: str) -> None:
+def sync_diode_zener_rotation(el: Element, new_type: str) -> None:
     """
     Safely switch `el.comp_type` between 'diode' and 'zener' while keeping the
     physical anode -> cathode direction invariant (180-degree LTspice rotation flip).
@@ -99,14 +101,14 @@ def sync_diode_zener_rotation(el: DetectedElement, new_type: str) -> None:
     el.comp_type = new_type
 
 
-def build_diode_ports(
+def build_diode_pins(
     bbox: BBox,
     cathode_dir: str,
     *,
     wire_center_coord: Optional[float] = None,
     source: str = "pixel_diode_verifier",
-) -> List[Dict[str, Any]]:
-    """Build clean 2-pin `[anode, cathode]` port descriptors on bbox edges."""
+) -> List[Pin]:
+    """Build clean 2-pin `[anode, cathode]` `Pin` descriptors on bbox edges."""
     bx, by, bw, bh = bbox
     cx = float(bx) + 0.5 * float(bw)
     cy = float(by) + 0.5 * float(bh)
@@ -134,8 +136,27 @@ def build_diode_ports(
             an_pt, an_side = left_pt, "L"
             ca_pt, ca_side = right_pt, "R"
     return [
-        {"name": "anode", "side": an_side, "x": an_pt[0], "y": an_pt[1], "source": source},
-        {"name": "cathode", "side": ca_side, "x": ca_pt[0], "y": ca_pt[1], "source": source},
+        Pin(name="anode", side=an_side, x=an_pt[0], y=an_pt[1], source=source),
+        Pin(name="cathode", side=ca_side, x=ca_pt[0], y=ca_pt[1], source=source),
+    ]
+
+
+def build_diode_ports(
+    bbox: BBox,
+    cathode_dir: str,
+    *,
+    wire_center_coord: Optional[float] = None,
+    source: str = "pixel_diode_verifier",
+) -> List[Dict[str, Any]]:
+    """Build clean 2-pin `[anode, cathode]` port descriptors on bbox edges."""
+    return [
+        p.to_dict()
+        for p in build_diode_pins(
+            bbox,
+            cathode_dir,
+            wire_center_coord=wire_center_coord,
+            source=source,
+        )
     ]
 
 
@@ -673,13 +694,13 @@ def classify_diode_or_polcap(
 
 def detect_diagonal_bridge_diodes(
     binary: np.ndarray,
-    existing_elements: Sequence[DetectedElement],
+    existing_elements: Sequence[Element],
     *,
     bgr: Optional[np.ndarray] = None,
     exclude_rects: Optional[Sequence[Tuple[int, int, int, int]]] = None,
     min_dim: int = 16,
     max_dim: int = 120,
-) -> List[DetectedElement]:
+) -> List[Element]:
     """
     Detect 45-degree diagonal solid-triangle diodes arranged on diamond bridge
     rectifiers (e.g. Toshiba D901 M4C-41) that axis-aligned YOLO & vector
@@ -736,7 +757,7 @@ def detect_diagonal_bridge_diodes(
     exist_boxes = [el.bbox for el in existing_elements if el.comp_type != "gnd"]
     excl_boxes = list(exclude_rects or ())
 
-    found: List[DetectedElement] = []
+    found: List[Element] = []
 
     for cid in range(1, n_lbl):
         rx = int(stats[cid, cv2.CC_STAT_LEFT])
@@ -855,7 +876,7 @@ def detect_diagonal_bridge_diodes(
         ctype = "diode"
         rot_str = cathode_dir_to_rotation(ctype, canon_dir)
 
-        el = DetectedElement(
+        el = Element(
             id="",
             comp_type=ctype,
             bbox=obbox,
@@ -863,16 +884,15 @@ def detect_diagonal_bridge_diodes(
             cy=round(orig_cy, 1),
             rotation=rot_str,
             confidence=min(0.94, round(0.76 + 0.045 * max(0.0, analysis.score - 2.5), 2)),
-            ports=[
-                {"name": "anode", "side": an_side, "x": an_xy[0], "y": an_xy[1], "source": "diagonal_bridge_detector"},
-                {"name": "cathode", "side": ca_side, "x": ca_xy[0], "y": ca_xy[1], "source": "diagonal_bridge_detector"},
+            pins=[
+                Pin(name="anode", side=an_side, x=an_xy[0], y=an_xy[1], source="diagonal_bridge_detector"),
+                Pin(name="cathode", side=ca_side, x=ca_xy[0], y=ca_xy[1], source="diagonal_bridge_detector"),
             ],
-            annotations={
-                "source": "diagonal_bridge_detector",
-                "diagonal_bridge_diode": True,
-                "diagonal_rot_dir": cd,
-                "pixel_diode_score": round(analysis.score, 2),
-            },
+            polarity=PolarityInfo(
+                diagonal_bridge_diode=True,
+                diagonal_rot_dir=cd,
+                pixel_diode_score=round(analysis.score, 2),
+            ),
             vector_evidence={
                 "source": "diagonal_bridge_detector",
                 "diagonal_bridge_diode": True,
@@ -880,6 +900,7 @@ def detect_diagonal_bridge_diodes(
                 "pixel_diode_score": round(analysis.score, 2),
                 "pixel_diode_corr": round(analysis.corr, 3),
             },
+            extras={"source": "diagonal_bridge_detector"},
         )
         found.append(el)
 
@@ -890,7 +911,7 @@ def detect_diagonal_bridge_diodes(
 # Whole-Element List Pixel Reconciliation (Both Standard & Large-Sheet Pipelines)
 # ---------------------------------------------------------------------------
 
-def _el_tok_dist(el: DetectedElement, tok: AnnotatedTextToken) -> float:
+def _el_tok_dist(el: Element, tok: AnnotatedTextToken) -> float:
     ex, ey, ew, eh = el.bbox
     tx, ty, tw, th = tok.bbox
     dx = max(0.0, ex - (tx + tw), tx - (ex + ew))
@@ -900,7 +921,7 @@ def _el_tok_dist(el: DetectedElement, tok: AnnotatedTextToken) -> float:
 
 def reconcile_diodes_and_polcaps_pixel(
     binary: np.ndarray,
-    elements: List[DetectedElement],
+    elements: List[Element],
     *,
     gray: Optional[np.ndarray] = None,
     bgr: Optional[np.ndarray] = None,
@@ -956,14 +977,15 @@ def reconcile_diodes_and_polcaps_pixel(
     for el in elements:
         if el.comp_type not in ("polcap", "diode", "zener"):
             continue
-        if el.annotations.get("diagonal_bridge_diode"):
+        if el.polarity is not None and el.polarity.diagonal_bridge_diode:
             continue
 
         analysis = classify_diode_or_polcap(binary, el.bbox, gray=gray, bgr=bgr)
-        el.annotations["pixel_diode_verdict"] = analysis.verdict
-        el.annotations["pixel_diode_score"] = round(analysis.score, 2)
+        pol = el.ensure_polarity()
+        pol.pixel_diode_verdict = analysis.verdict
+        pol.pixel_diode_score = round(analysis.score, 2)
 
-        vis_conf = float(el.annotations.get("vision_conf", el.confidence))
+        vis_conf = float(el.vision_conf if el.vision_conf is not None else el.confidence)
 
         # Nearby OCR context (strictly optional tie-breaker)
         d_zener_tok = min((_el_tok_dist(el, t) for t in zener_toks), default=1e9)
@@ -1009,16 +1031,17 @@ def reconcile_diodes_and_polcaps_pixel(
                     new_type = analysis.verdict
                     if new_type == "diode" and d_zener_tok <= 85.0 and d_zener_tok <= d_diode_tok + 4.0:
                         new_type = "zener"
-                    el.annotations.setdefault("type_refined_from", "polcap")
-                    el.annotations["pixel_verified_diode"] = True
+                    lbl = el.ensure_labels()
+                    if lbl.type_refined_from is None:
+                        lbl.type_refined_from = "polcap"
+                    pol.pixel_verified_diode = True
                     el.comp_type = new_type
                     el.rotation = cathode_dir_to_rotation(new_type, analysis.cathode_dir)
-                    el.ports = build_diode_ports(
+                    el.pins = build_diode_pins(
                         el.bbox,
                         analysis.cathode_dir,
                         wire_center_coord=analysis.wire_center_global,
                     )
-                    el.annotations["ports"] = [dict(p) for p in el.ports]
                     if new_type == "zener":
                         stats["polcap_to_zener"] += 1
                     else:
@@ -1045,23 +1068,24 @@ def reconcile_diodes_and_polcaps_pixel(
                 and analysis.zener_wing_score >= 1.15
                 and not has_plain_diode_pn
             ):
-                el.annotations.setdefault("type_refined_from", "diode")
+                lbl = el.ensure_labels()
+                if lbl.type_refined_from is None:
+                    lbl.type_refined_from = "diode"
                 target_type = "zener"
                 stats["diode_to_zener"] += 1
 
             el.comp_type = target_type
             new_rot = cathode_dir_to_rotation(target_type, analysis.cathode_dir)
             if new_rot != el.rotation:
-                el.annotations["rotation_corrected_from"] = el.rotation
+                pol.rotation_corrected_from = el.rotation
                 el.rotation = new_rot
                 stats["polarity_fixed"] += 1
-            el.ports = build_diode_ports(
+            el.pins = build_diode_pins(
                 el.bbox,
                 analysis.cathode_dir,
                 wire_center_coord=analysis.wire_center_global,
             )
-            el.annotations["ports"] = [dict(p) for p in el.ports]
-            el.annotations["pixel_verified_diode"] = True
+            pol.pixel_verified_diode = True
 
         # --- Case C: Low-conf vision `diode`/`zener` that is unmistakably a parallel-plate polcap ---
         elif (
@@ -1070,7 +1094,9 @@ def reconcile_diodes_and_polcaps_pixel(
             and d_diode_tok > 64.0
             and (analysis.has_zero_gap or d_pol_tok <= 64.0)
         ):
-            el.annotations.setdefault("type_refined_from", el.comp_type)
+            lbl = el.ensure_labels()
+            if lbl.type_refined_from is None:
+                lbl.type_refined_from = el.comp_type
             el.comp_type = "polcap"
             stats["diode_to_polcap"] += 1
 

@@ -24,7 +24,8 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 import cv2
 import numpy as np
 
-from ..vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from backend.recognition.core.types import Element
+from ..vector_decomp.schema import AnnotatedTextToken
 from . import electronics_ocr as _electronics_ocr
 from .classify import classify_text_token
 from .primitives import (
@@ -351,7 +352,7 @@ def recognize_vertical_crops_dual_orientation(
 # 6. Component-Anchored Flanking-Strip Vertical OCR Rescue
 # ---------------------------------------------------------------------------
 
-def _is_vertical_two_terminal(el: DetectedElement) -> bool:
+def _is_vertical_two_terminal(el: Element) -> bool:
     return el.comp_type in _TWO_TERMINAL_TYPES and is_vertical_element(el)
 
 
@@ -386,7 +387,7 @@ def _extract_vertical_text_columns(
 def extract_component_anchored_vertical_tokens(
     ocr_rgb: np.ndarray,
     binary: np.ndarray,
-    elements: Sequence[DetectedElement],
+    elements: Sequence[Element],
     existing_tokens: Sequence[AnnotatedTextToken],
     *,
     bgr: Optional[np.ndarray] = None,
@@ -419,7 +420,7 @@ def extract_component_anchored_vertical_tokens(
     all_comp_bboxes = [el.bbox for el in elements if el.comp_type != "gnd"]
 
     # Determine which vertical components still need a nearby RefDes or Value/PN
-    def _needs_vertical_rescue(el: DetectedElement) -> bool:
+    def _needs_vertical_rescue(el: Element) -> bool:
         if not _is_vertical_two_terminal(el):
             return False
         ex, ey, ew, eh = el.bbox

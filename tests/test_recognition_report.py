@@ -81,11 +81,16 @@ from backend.recognition.stages.s4_outlines import BackgroundLayer
 from backend.recognition.stages.s6_layout import LineLayer
 from backend.vector_decomp.schema import (
     AnnotatedTextToken,
-    DetectedElement,
     VecSegment,
     VectorGraph,
 )
-from backend.recognition.core import DEFAULT_GRID_OFFSET as TILED_OFFSET
+from backend.recognition.core import (
+    DEFAULT_GRID_OFFSET as TILED_OFFSET,
+    Element,
+    IcInfo,
+    Pin,
+    PolarityInfo,
+)
 from backend.recognition.report import (
     build_compact_vector_svg as legacy_build_compact_vector_svg,
     build_detected_modules as legacy_build_detected_modules,
@@ -190,7 +195,7 @@ def _make_synthetic_scene() -> Dict[str, Any]:
         ),
     ]
 
-    el_r1 = DetectedElement(
+    el_r1 = Element(
         id="el_r1",
         comp_type="res",
         bbox=(60, 46, 50, 28),
@@ -198,15 +203,15 @@ def _make_synthetic_scene() -> Dict[str, Any]:
         cy=60.0,
         rotation="R90",
         confidence=0.93,
-        ports=[
-            {"name": "p0", "x": 60.0, "y": 60.0, "source": "vision"},
-            {"name": "p1", "x": 110.0, "y": 60.0, "source": "vision"},
+        pins=[
+            Pin(name="p0", x=60.0, y=60.0, source="vision"),
+            Pin(name="p1", x=110.0, y=60.0, source="vision"),
         ],
         vector_evidence={"source": "vision"},
         refdes="R1",
         value="10k",
     )
-    el_c1 = DetectedElement(
+    el_c1 = Element(
         id="el_c1",
         comp_type="polcap",
         bbox=(120, 110, 32, 44),
@@ -214,18 +219,18 @@ def _make_synthetic_scene() -> Dict[str, Any]:
         cy=132.0,
         rotation="R0",
         confidence=0.89,
-        ports=[
-            {"name": "+", "x": 136.0, "y": 110.0, "source": "vector"},
-            {"name": "-", "x": 136.0, "y": 154.0, "source": "vector"},
+        pins=[
+            Pin(name="+", x=136.0, y=110.0, source="vector"),
+            Pin(name="-", x=136.0, y=154.0, source="vector"),
         ],
         refdes="C1",
         value="47u",
-        annotations={
-            "plus_mark": {"x": 124.0, "y": 114.0, "side": "T", "bbox": [118, 108, 12, 12], "confidence": 0.92},
-            "positive_terminal_side": "T",
-        },
+        polarity=PolarityInfo(
+            plus_mark={"x": 124.0, "y": 114.0, "side": "T", "bbox": [118, 108, 12, 12], "confidence": 0.92},
+            positive_terminal_side="T",
+        ),
     )
-    el_ic1 = DetectedElement(
+    el_ic1 = Element(
         id="el_ic1",
         comp_type="ic",
         bbox=(180, 42, 60, 46),
@@ -233,19 +238,19 @@ def _make_synthetic_scene() -> Dict[str, Any]:
         cy=65.0,
         rotation="R0",
         confidence=0.95,
-        ports=[],
+        pins=[],
         refdes="IC1",
         part_number="HA1137",
-        annotations={
-            "ic_pins": [
-                {"pin": "1", "x": 180.0, "y": 54.0, "side": "L", "connected": True, "net": "N1"},
-                {"pin": "2", "x": 240.0, "y": 54.0, "side": "R", "connected": True, "net": "OUT"},
-                {"pin": "3", "x": 210.0, "y": 42.0, "side": "T", "connected": True, "net": "VCC"},
-                {"pin": "4", "x": 210.0, "y": 88.0, "side": "B", "connected": False, "net": "0"},
+        ic=IcInfo(
+            ic_pins=[
+                Pin(pin="1", x=180.0, y=54.0, side="L", connected=True, net="N1"),
+                Pin(pin="2", x=240.0, y=54.0, side="R", connected=True, net="OUT"),
+                Pin(pin="3", x=210.0, y=42.0, side="T", connected=True, net="VCC"),
+                Pin(pin="4", x=210.0, y=88.0, side="B", connected=False, net="0"),
             ]
-        },
+        ),
     )
-    el_vr1 = DetectedElement(
+    el_vr1 = Element(
         id="el_vr1",
         comp_type="varres",
         bbox=(20, 120, 34, 40),
@@ -253,12 +258,12 @@ def _make_synthetic_scene() -> Dict[str, Any]:
         cy=140.0,
         rotation="R0",
         confidence=0.81,
-        ports=[{"name": "p0", "x": 37.0, "y": 120.0}, {"name": "p1", "x": 37.0, "y": 160.0}],
+        pins=[Pin(name="p0", x=37.0, y=120.0), Pin(name="p1", x=37.0, y=160.0)],
         refdes="VR1",
         value="50k",
-        annotations={"variable_symbol": True},
+        variable_symbol=True,
     )
-    el_vc1 = DetectedElement(
+    el_vc1 = Element(
         id="el_vc1",
         comp_type="varcap",
         bbox=(62, 125, 30, 34),
@@ -266,9 +271,9 @@ def _make_synthetic_scene() -> Dict[str, Any]:
         cy=142.0,
         rotation="R0",
         confidence=0.72,
-        ports=[{"name": "p0", "x": 77.0, "y": 125.0}],
+        pins=[Pin(name="p0", x=77.0, y=125.0)],
     )
-    el_xt1 = DetectedElement(
+    el_xt1 = Element(
         id="el_xt1",
         comp_type="crystal",
         bbox=(250, 120, 32, 30),
@@ -276,10 +281,10 @@ def _make_synthetic_scene() -> Dict[str, Any]:
         cy=135.0,
         rotation="R0",
         confidence=0.86,
-        ports=[],
+        pins=[],
         refdes="X1",
     )
-    el_ant = DetectedElement(
+    el_ant = Element(
         id="el_ant",
         comp_type="antenna",
         bbox=(12, 18, 22, 24),
@@ -287,9 +292,9 @@ def _make_synthetic_scene() -> Dict[str, Any]:
         cy=30.0,
         rotation="R0",
         confidence=0.84,
-        ports=[],
+        pins=[],
     )
-    el_ind = DetectedElement(
+    el_ind = Element(
         id="el_ind",
         comp_type="ind",
         bbox=(252, 46, 26, 36),
@@ -297,9 +302,9 @@ def _make_synthetic_scene() -> Dict[str, Any]:
         cy=64.0,
         rotation="R0",
         confidence=0.82,
-        ports=[],
+        pins=[],
     )
-    el_d1 = DetectedElement(
+    el_d1 = Element(
         id="el_d1",
         comp_type="diode",
         bbox=(184, 130, 36, 22),
@@ -307,9 +312,9 @@ def _make_synthetic_scene() -> Dict[str, Any]:
         cy=141.0,
         rotation="R0",
         confidence=0.68,
-        ports=[],
+        pins=[],
     )
-    el_gnd = DetectedElement(
+    el_gnd = Element(
         id="el_gnd",
         comp_type="gnd",
         bbox=(126, 190, 28, 18),
@@ -317,7 +322,7 @@ def _make_synthetic_scene() -> Dict[str, Any]:
         cy=199.0,
         rotation="R0",
         confidence=0.91,
-        ports=[{"name": "1", "x": 140.0, "y": 190.0}],
+        pins=[Pin(name="1", x=140.0, y=190.0)],
     )
 
     elements = [el_r1, el_c1, el_ic1, el_vr1, el_vc1, el_xt1, el_ant, el_ind, el_d1]
@@ -360,7 +365,7 @@ def _make_synthetic_scene() -> Dict[str, Any]:
             rotation="R90",
             confidence=0.93,
             source_bbox=[60, 46, 50, 28],
-            annotations={"refdes_source": "ocr", "ports": el_r1.ports},
+            annotations={"refdes_source": "ocr", "ports": [p.to_dict() for p in el_r1.pins]},
         ),
         ComponentModel(
             id="c_c1",
@@ -374,7 +379,7 @@ def _make_synthetic_scene() -> Dict[str, Any]:
             source_bbox=[120, 110, 32, 44],
             annotations={
                 "refdes_source": "ocr",
-                "plus_mark": el_c1.annotations["plus_mark"],
+                "plus_mark": copy.deepcopy(el_c1.polarity.plus_mark) if el_c1.polarity else None,
                 "positive_terminal_side": "T",
             },
         ),
@@ -390,7 +395,10 @@ def _make_synthetic_scene() -> Dict[str, Any]:
             rotation="R0",
             confidence=0.95,
             source_bbox=[180, 42, 60, 46],
-            annotations={"refdes_source": "ocr", "ic_pins": copy.deepcopy(el_ic1.annotations["ic_pins"])},
+            annotations={
+                "refdes_source": "ocr",
+                "ic_pins": [p.to_dict() for p in (el_ic1.ic.ic_pins or [])] if el_ic1.ic else [],
+            },
         ),
         ComponentModel(
             id="c_vr1",
@@ -1040,9 +1048,9 @@ def test_build_detected_modules_exact_parity():
     assert got == expected
     assert len(got) == 2
 
-    # Also accepts DetectedElement inputs directly (filtering out ext_port)
+    # Also accepts Element inputs directly (filtering out ext_port)
     els = [
-        DetectedElement(
+        Element(
             id=c.id,
             comp_type=c.type,
             bbox=tuple(c.source_bbox),  # type: ignore[arg-type]

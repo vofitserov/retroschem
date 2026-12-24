@@ -26,7 +26,7 @@ from backend.ocr import common as ocr_common
 from backend.ocr import parts as ocr_parts
 from backend.simulator import _MNACircuit, run_simulation
 from backend.vector_decomp import modules as vd_modules
-from backend.vector_decomp.schema import DetectedElement
+from backend.recognition.core import CoilInfo, Element
 from backend.vintage_library import SYMBOL_LIBRARY, VINTAGE_MODELS
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -252,15 +252,22 @@ def test_modules_generic_composition_naming_has_no_brand_hardcodes():
     for forbidden in ("TA7136", "HA1137", "HA1156", "HA1196", "HA1138", "2SK", "WZ-", "2SD313", "2SB507", '"transformer"'):
         assert forbidden not in src, f"Brand/retired hardcode {forbidden!r} still in modules.py"
 
-    def _el(idx: int, ctype: str, x: float, y: float, pn: str | None = None, ann: dict | None = None) -> DetectedElement:
-        return DetectedElement(
+    def _el(
+        idx: int,
+        ctype: str,
+        x: float,
+        y: float,
+        pn: str | None = None,
+        coil: CoilInfo | None = None,
+    ) -> Element:
+        return Element(
             id=f"e{idx}",
             comp_type=ctype,
             bbox=(int(x - 16), int(y - 16), 32, 32),
             cx=x,
             cy=y,
             part_number=pn,
-            annotations=ann or {},
+            coil=coil,
         )
 
     # 7 spatially separated clusters testing every composition role
@@ -277,8 +284,8 @@ def test_modules_generic_composition_naming_has_no_brand_hardcodes():
         [_el(13, "zener", 900, 900, "1N4733A"), _el(14, "diode", 940, 900, "1N4007"), _el(15, "polcap", 980, 900)],
         # 6. RF / Tuned stage (coupled coils + transistor)
         [
-            _el(16, "ind", 1700, 900, ann={"magnetic_group_id": "mg1"}),
-            _el(17, "ind", 1740, 900, ann={"magnetic_group_id": "mg1"}),
+            _el(16, "ind", 1700, 900, coil=CoilInfo(magnetic_group_id="mg1")),
+            _el(17, "ind", 1740, 900, coil=CoilInfo(magnetic_group_id="mg1")),
             _el(18, "npn", 1780, 900, "2N3819"),
         ],
         # 7. Discrete transistor stage

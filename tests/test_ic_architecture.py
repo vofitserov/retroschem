@@ -49,7 +49,7 @@ from backend.models import (
 from backend.netlist import extract_topology, generate_spice_netlist
 from backend.storage_payments import SchematicStore
 from backend.vector_decomp.ic_geometry import build_grid_aligned_ic_geometry
-from backend.vector_decomp.schema import DetectedElement
+from backend.recognition.core import Element, IcInfo, Pin
 from backend.vintage_library import (
     get_component_world_bbox,
     get_component_world_pins,
@@ -250,18 +250,18 @@ def test_build_grid_aligned_ic_geometry_spacing_widening_and_opamp_tightening():
     # Cramped 16-pin horizontal DIP (8 pins packed tightly on T and B) -> must widen cleanly to >=16u spacing
     ic_pins = []
     for i in range(1, 9):
-        ic_pins.append({"pin": str(i), "side": "T", "x": 100.0 + i * 5.0, "y": 200.0, "connected": True})
+        ic_pins.append(Pin(pin=str(i), side="T", x=100.0 + i * 5.0, y=200.0, connected=True))
     for i in range(9, 17):
-        ic_pins.append({"pin": str(i), "side": "B", "x": 145.0 - (i - 8) * 5.0, "y": 240.0, "connected": i != 15})
+        ic_pins.append(Pin(pin=str(i), side="B", x=145.0 - (i - 8) * 5.0, y=240.0, connected=(i != 15)))
 
-    el = DetectedElement(
+    el = Element(
         id="e_ic",
         comp_type="ic",
         bbox=(95, 200, 60, 40),
         cx=125.0,
         cy=220.0,
         confidence=0.95,
-        annotations={"ic_pins": ic_pins},
+        ic=IcInfo(ic_pins=ic_pins),
     )
     comp = ComponentModel(
         id="c1",
@@ -272,7 +272,7 @@ def test_build_grid_aligned_ic_geometry_spacing_widening_and_opamp_tightening():
         x=256,
         y=256,
         rotation="R90",  # Must normalize to R0 when custom_pins expresses native geometry
-        annotations={"ic_pins": ic_pins},
+        annotations=el.to_component_annotations(),
     )
 
     def px_to_sch(px: float, py: float) -> Tuple[int, int]:
@@ -311,35 +311,35 @@ def test_build_grid_aligned_ic_geometry_spacing_widening_and_opamp_tightening():
     # Hybrid 7-pin op-amp (e.g. TA7136P) gets custom_pins + tightened custom_bbox,
     # whereas a standard 3-pin op-amp keeps template pins (custom_pins=None)
     op7_pins = [
-        {"pin": "1", "side": "L", "x": 110.0, "y": 140.0, "connected": True},
-        {"pin": "2", "side": "L", "x": 110.0, "y": 180.0, "connected": True},
-        {"pin": "3", "side": "B", "x": 150.0, "y": 210.0, "connected": True},
-        {"pin": "4", "side": "B", "x": 185.0, "y": 210.0, "connected": True},
-        {"pin": "5", "side": "T", "x": 185.0, "y": 110.0, "connected": True},
-        {"pin": "6", "side": "R", "x": 220.0, "y": 160.0, "connected": True},
-        {"pin": "7", "side": "T", "x": 150.0, "y": 110.0, "connected": True},
+        Pin(pin="1", side="L", x=110.0, y=140.0, connected=True),
+        Pin(pin="2", side="L", x=110.0, y=180.0, connected=True),
+        Pin(pin="3", side="B", x=150.0, y=210.0, connected=True),
+        Pin(pin="4", side="B", x=185.0, y=210.0, connected=True),
+        Pin(pin="5", side="T", x=185.0, y=110.0, connected=True),
+        Pin(pin="6", side="R", x=220.0, y=160.0, connected=True),
+        Pin(pin="7", side="T", x=150.0, y=110.0, connected=True),
     ]
-    el_op7 = DetectedElement(
+    el_op7 = Element(
         id="e_op7",
         comp_type="opamp",
         bbox=(80, 90, 170, 150),
         cx=165.0,
         cy=165.0,
         confidence=0.92,
-        annotations={"ic_pins": op7_pins},
+        ic=IcInfo(ic_pins=op7_pins),
     )
     comp_op7 = ComponentModel(id="u1", refdes="U1", type="opamp", value="TA7136P", x=256, y=256)
     assert build_grid_aligned_ic_geometry(el_op7, comp_op7, px_to_sch) is True
     assert comp_op7.custom_pins is not None and len(comp_op7.custom_pins) == 7
 
-    el_op3 = DetectedElement(
+    el_op3 = Element(
         id="e_op3",
         comp_type="opamp",
         bbox=(80, 90, 80, 80),
         cx=120.0,
         cy=130.0,
         confidence=0.92,
-        annotations={"ic_pins": op7_pins[:3]},
+        ic=IcInfo(ic_pins=op7_pins[:3]),
     )
     comp_op3 = ComponentModel(id="u2", refdes="U2", type="opamp", value="uA741", x=256, y=256)
     assert build_grid_aligned_ic_geometry(el_op3, comp_op3, px_to_sch) is False

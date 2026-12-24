@@ -15,7 +15,7 @@ from backend.ocr import common as ocr_common
 from backend.ocr import extract as ocr_extract
 from backend.ocr import primitives as ocr_prim
 from backend.ocr import electronics_ocr, schematic_ocr_engine, subscript_refdes, vertical_ocr
-from backend.vector_decomp.schema import DetectedElement
+from backend.recognition.core import Element
 
 
 # ---------------------------------------------------------------------------
@@ -267,7 +267,7 @@ def test_border_stripping_reexports_and_helpers():
     assert ocr_prim.direction_to_angle("V") == 90.0
     assert ocr_prim.direction_to_angle("V_DOWN") == 270.0
 
-    el_v = DetectedElement(id="r1", comp_type="res", bbox=(0, 0, 20, 60), cx=10.0, cy=30.0, rotation="R0")
-    el_h = DetectedElement(id="r2", comp_type="res", bbox=(0, 0, 60, 20), cx=30.0, cy=10.0, rotation="R90")
+    el_v = Element(id="r1", comp_type="res", bbox=(0, 0, 20, 60), cx=10.0, cy=30.0, rotation="R0")
+    el_h = Element(id="r2", comp_type="res", bbox=(0, 0, 60, 20), cx=30.0, cy=10.0, rotation="R90")
     assert ocr_prim.is_vertical_element(el_v) is True
     assert ocr_prim.is_vertical_element(el_h) is False

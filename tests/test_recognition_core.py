@@ -37,7 +37,8 @@ from backend.recognition.core import (
     TileSpec,
     VerifierFlags,
 )
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
+import backend.vector_decomp.schema as vd_schema
+from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
 
 
 # ---------------------------------------------------------------------------
@@ -422,140 +423,92 @@ class TestCoordFrames:
 
 
 # ---------------------------------------------------------------------------
-# 3. Element <-> DetectedElement lossless round-trip across ALL 67 annotation keys
+# 3. Typed Element, Pin, sub-records, ensure_*() helpers & to_component_annotations()
 # ---------------------------------------------------------------------------
 
-# Every distinct annotations key used anywhere across backend/ (all 67 keys, covering all 51+ on DetectedElement)
-ALL_LEGACY_ANNOTATIONS: Dict[str, Any] = {
-    # ICInfo (8 + 2 extra)
-    "ic_pins": [
-        {
+
+class TestTypesAndModels:
+    def test_pin_dict_roundtrip_preserves_known_none_and_extras(self) -> None:
+        raw_pin: Dict[str, Any] = {
+            "name": "pin1",
             "pin": "1",
             "x": 100.5,
             "y": 200.0,
             "side": "L",
+            "conf": 0.95,
+            "source": "nn",
             "connected": True,
             "net": "IN_L",
             "port_x": 92.0,
             "port_y": 200.0,
             "badge_radius": 7.5,
+            "is_middle_tap": False,
+            "lead_exit_dir": "L",
+            "local_side": "L",
+            "tap_fraction": 0.25,
+            "lat_px": 1.2,
+            "voltage": "12.4V",
             "ocr_pin": "1",
             "rel_pos": 0.25,
             "nn_conf": 0.91,
-            "voltage": "12.4V",
-            "source": "nn",
             "custom_pin_tag": "preserved",
-        },
-        {
-            "pin": 2,
-            "x": 100.5,
-            "y": 240.0,
-            "side": "L",
-            "connected": False,
-            "ocr_pin": None,
-        },
-    ],
-    "pin_count": 2,
-    "ic_shape": "triangle",
-    "apex_dir": "R",
-    "tri_vertices": [[100.0, 180.0], [100.0, 260.0], [190.0, 220.0]],
-    "ic_pin_source": "nn",
-    "has_circled_badges": True,
-    "invert_polarity_flipped": False,
-    # CoilInfo (11)
-    "is_tapped_coil": True,
-    "has_center_tap": True,
-    "coil_taps": [
-        {
-            "name": "tap",
-            "t": 0.5,
-            "side": "R",
-            "world_side": "R",
-            "x": 145.2,
-            "y": 220.5,
-            "conf": 0.87,
-            "lat_px": 4.2,
         }
-    ],
-    "winding_axis": "V",
-    "winding_count": 2,
-    "magnetic_group_id": "M1",
-    "magnetic_axis": "H",
-    "core_type": "ferrite",
-    "coupling_k": 0.99,
-    "core_bar_count": 2,
-    "has_shield_can": True,
-    # PolarityInfo (17)
-    "plus_mark": {
-        "x": 110.0,
-        "y": 195.0,
-        "bbox": [104, 189, 12, 12],
-        "side": "T",
-        "confidence": 0.88,
-        "source": "vision_cap_plus",
-    },
-    "positive_terminal_side": "T",
-    "pixel_diode_score": 4.25,
-    "pixel_diode_verdict": "diode",
-    "pixel_verified_diode": True,
-    "diode_verified": True,
-    "diagonal_bridge_diode": False,
-    "diagonal_rot_dir": "NE",
-    "rotation_corrected_from": "R180",
-    "arrow_polarity": "npn",
-    "arrow_emitter": "E",
-    "arrow_margin": 1.65,
-    "arrow_anchors": [[100, 180, 90, 80], [160.0, 185.0], [160.0, 255.0], [1024, 768]],
-    "body_ring": [145.0, 220.0, 32.5, 2.0],
-    "polarity_votes": {"npn": 4.82, "pnp": 0.41},
-    "bjt_inline_c": True,
-    "bjt_inline_e": False,
-    # LabelInfo (17)
-    "orig_refdes": "Q101",
-    "refdes_source": "ocr",
-    "value_source": "ocr",
-    "parsed_value": 1e-5,
-    "ocr_confidence": 0.934,
-    "spice_model": "2SC1815",
-    "alt_part_numbers": ["2SC945", "BC547"],
-    "shared_legend": "Q101, Q102: 2SC1815",
-    "shared_refdes_group": ["Q101", "Q102"],
-    "dual_package_pair": "e_twin_2",
-    "propagated_part_from": "Q101",
-    "token_roles": ["refdes", "part_number", "value"],
-    "type_refined_from": "cap",
-    "recovered_clipped_refdes": True,
-    "recovered_micro_unit": True,
-    "frequency_hz": 10_700_000.0,
-    "voltage_rating": "25V",
-    # Top-level crystal_terminals (1)
-    "crystal_terminals": 3,
-    # Remaining legacy keys preserved in extras (15+)
-    "source": "vision",
-    "vision_conf": 0.9123,
-    "vision_alt_class": "pnp",
-    "vision_alt_conf": 0.145,
-    "vision_type": "npn",
-    "variable_symbol": {"kind": "wiper_pot", "source": "vision", "confidence": 0.91},
-    "ports": [{"name": "anode", "x": 100.0, "y": 190.0, "side": "T"}],
-    "vector_evidence": {"source": "vision", "keypoint_count": 3},
-    "port_label": "PIN_25",
-    "pin_number": "25",
-    "port_kind": "terminal_post",
-    "edge_side": "L",
-    "raw_text": "25",
-    "radius": 8.5,
-    "iopin_dir": "BiDir",
-    # Arbitrary future unknown key
-    "future_custom_metric": {"nested": [1, 2, 3]},
-}
+        pin = Pin.from_dict(raw_pin)
+        assert pin.name == "pin1"
+        assert pin.pin == "1"
+        assert pin.x == 100.5 and pin.y == 200.0
+        assert pin.side == "L" and pin.connected is True and pin.net == "IN_L"
+        assert pin.badge_radius == 7.5 and pin.nn_conf == 0.91
+        assert pin.extras == {"custom_pin_tag": "preserved"}
+        assert pin.to_dict() == raw_pin
 
+        # Explicit None values are preserved in extras and re-emitted cleanly
+        pin_with_none = Pin.from_dict({"pin": 2, "x": 100.5, "y": 240.0, "side": "L", "connected": False, "ocr_pin": None})
+        assert pin_with_none.ocr_pin is None
+        assert "ocr_pin" in pin_with_none.extras and pin_with_none.extras["ocr_pin"] is None
+        d2 = pin_with_none.to_dict()
+        assert "ocr_pin" in d2 and d2["ocr_pin"] is None
+        assert d2["pin"] == 2 and d2["connected"] is False
 
-class TestTypesAndAdapters:
-    def test_element_roundtrip_all_67_annotation_keys(self) -> None:
-        assert len(ALL_LEGACY_ANNOTATIONS) >= 67
+    def test_ensure_helpers_and_is_empty(self) -> None:
+        assert IcInfo().is_empty() is True
+        assert CoilInfo().is_empty() is True
+        assert PolarityInfo().is_empty() is True
+        assert LabelInfo().is_empty() is True
 
-        det = DetectedElement(
+        bare = Element(id="r1", comp_type="res", bbox=(0, 0, 20, 10), cx=10.0, cy=5.0)
+        assert bare.ic is None and bare.coil is None
+        assert bare.polarity is None and bare.labels is None
+        assert bare.crystal_terminals is None
+        assert bare.pins == [] and bare.extras == {}
+        assert bare.to_component_annotations() == {}
+
+        ic = bare.ensure_ic()
+        assert isinstance(ic, IcInfo) and bare.ic is ic and bare.ensure_ic() is ic
+        assert ic.is_empty() is True
+        ic.ic_shape = "rect"
+        assert ic.is_empty() is False
+
+        coil = bare.ensure_coil()
+        assert isinstance(coil, CoilInfo) and bare.coil is coil and bare.ensure_coil() is coil
+        assert coil.is_empty() is True
+        coil.core_type = "iron"
+        assert coil.is_empty() is False
+
+        pol = bare.ensure_polarity()
+        assert isinstance(pol, PolarityInfo) and bare.polarity is pol and bare.ensure_polarity() is pol
+        assert pol.is_empty() is True
+        pol.positive_terminal_side = "T"
+        assert pol.is_empty() is False
+
+        lbl = bare.ensure_labels()
+        assert isinstance(lbl, LabelInfo) and bare.labels is lbl and bare.ensure_labels() is lbl
+        assert lbl.is_empty() is True
+        lbl.refdes_source = "ocr"
+        assert lbl.is_empty() is False
+
+    def test_element_to_component_annotations_full_projection_and_isolation(self) -> None:
+        el = Element(
             id="el_42",
             comp_type="ic",
             bbox=(100, 180, 90, 80),
@@ -563,124 +516,178 @@ class TestTypesAndAdapters:
             cy=220.0,
             rotation="R90",
             confidence=0.92,
-            ports=[
-                {
-                    "name": "p0",
-                    "x": 100.0,
-                    "y": 200.0,
-                    "side": "L",
-                    "conf": 0.95,
-                    "source": "vision",
-                    "is_middle_tap": False,
-                    "lead_exit_dir": "L",
-                    "local_side": "L",
-                    "tap_fraction": 0.0,
-                    "lat_px": 1.2,
-                },
-                {"name": "p1", "x": 190.0, "y": 220.0, "side": "R", "custom_flag": True},
+            pins=[
+                Pin(name="p0", x=100.0, y=200.0, side="L", conf=0.95, source="vision"),
+                Pin(name="p1", x=190.0, y=220.0, side="R", extras={"custom_flag": True}),
             ],
-            vector_evidence={"source": "vision", "vision_class": "ic", "keypoint_count": 2},
+            vector_evidence={
+                "source": "vision",
+                "vision_class": "ic",
+                "keypoint_count": 2,
+                "loop_count": 4,
+                "core_type": "air",  # Must NOT override typed coil.core_type="ferrite"
+            },
             refdes="IC101",
             value="10u",
             part_number="TA7136P",
-            annotations=dict(ALL_LEGACY_ANNOTATIONS),
-        )
-
-        el = Element.from_detected_element(det)
-
-        # Verify structured typed projections
-        assert el.id == "el_42"
-        assert el.comp_type == "ic"
-        assert el.bbox == (100, 180, 90, 80)
-        assert el.rotation == "R90"
-        assert el.refdes == "IC101"
-        assert el.value == "10u"
-        assert el.part_number == "TA7136P"
-        assert el.crystal_terminals == 3
-        assert len(el.pins) == 2
-        assert el.pins[0].name == "p0" and el.pins[0].side == "L"
-        assert el.pins[1].extras == {"custom_flag": True}
-
-        assert el.ic is not None
-        assert el.ic.ic_shape == "triangle"
-        assert el.ic.pin_count == 2
-        assert el.ic.ic_pin_source == "nn"
-        assert el.ic.has_circled_badges is True
-        assert el.ic.invert_polarity_flipped is False
-        assert el.ic.ic_pins is not None and len(el.ic.ic_pins) == 2
-        assert el.ic.ic_pins[0].net == "IN_L"
-        assert el.ic.ic_pins[0].badge_radius == 7.5
-        assert el.ic.ic_pins[1].pin == 2
-
-        assert el.coil is not None
-        assert el.coil.is_tapped_coil is True
-        assert el.coil.core_type == "ferrite"
-        assert el.coil.coupling_k == 0.99
-        assert el.coil.magnetic_group_id == "M1"
-
-        assert el.polarity is not None
-        assert el.polarity.positive_terminal_side == "T"
-        assert el.polarity.arrow_polarity == "npn"
-        assert el.polarity.bjt_inline_c is True
-        assert el.polarity.bjt_inline_e is False
-        assert el.polarity.polarity_votes == {"npn": 4.82, "pnp": 0.41}
-
-        assert el.labels is not None
-        assert el.labels.spice_model == "2SC1815"
-        assert el.labels.frequency_hz == 10_700_000.0
-        assert el.labels.shared_refdes_group == ["Q101", "Q102"]
-
-        assert "vision_conf" in el.extras
-        assert "future_custom_metric" in el.extras
-        assert "ic_shape" not in el.extras
-        assert "magnetic_group_id" not in el.extras
-        assert "arrow_polarity" not in el.extras
-        assert "spice_model" not in el.extras
-
-        # Round-trip back to DetectedElement: 100% lossless equality!
-        det2 = el.to_detected_element()
-        assert det2 == det
-        assert det2.annotations == det.annotations
-        assert det2.ports == det.ports
-        assert det2.vector_evidence == det.vector_evidence
-
-        # Idempotent second pass
-        assert Element.from_detected_element(det2) == el
-
-    def test_element_preserves_explicit_none_and_empty_list_and_deepcopy(self) -> None:
-        det = DetectedElement(
-            id="q1",
-            comp_type="npn",
-            bbox=(10, 20, 40, 40),
-            cx=30.0,
-            cy=40.0,
-            annotations={
-                "arrow_polarity": None,
-                "arrow_emitter": None,
-                "arrow_margin": 0.0,
+            crystal_terminals=3,
+            vision_type="npn",
+            vision_conf=0.9123,
+            vision_alt_class="pnp",
+            vision_alt_conf=0.145,
+            variable_symbol=True,
+            ic=IcInfo(
+                ic_pins=[
+                    Pin(
+                        pin="1",
+                        x=100.5,
+                        y=200.0,
+                        side="L",
+                        connected=True,
+                        net="IN_L",
+                        port_x=92.0,
+                        port_y=200.0,
+                        badge_radius=7.5,
+                        ocr_pin="1",
+                        rel_pos=0.25,
+                        nn_conf=0.91,
+                        voltage="12.4V",
+                        source="nn",
+                        extras={"custom_pin_tag": "preserved"},
+                    ),
+                    Pin(pin=2, x=100.5, y=240.0, side="L", connected=False, extras={"ocr_pin": None}),
+                ],
+                pin_count=2,
+                ic_shape="triangle",
+                apex_dir="R",
+                tri_vertices=[[100.0, 180.0], [100.0, 260.0], [190.0, 220.0]],
+                ic_pin_source="nn",
+                has_circled_badges=True,
+                invert_polarity_flipped=False,
+            ),
+            coil=CoilInfo(
+                is_tapped_coil=True,
+                has_center_tap=True,
+                coil_taps=[{"name": "tap", "t": 0.5, "side": "R", "x": 145.2, "y": 220.5}],
+                winding_axis="V",
+                winding_count=2,
+                magnetic_group_id="M1",
+                magnetic_axis="H",
+                core_type="ferrite",
+                coupling_k=0.99,
+                core_bar_count=2,
+                has_shield_can=True,
+            ),
+            polarity=PolarityInfo(
+                plus_mark={"x": 110.0, "y": 195.0, "side": "T", "confidence": 0.88},
+                positive_terminal_side="T",
+                pixel_diode_score=4.25,
+                pixel_diode_verdict="diode",
+                pixel_verified_diode=True,
+                diode_verified=True,
+                diagonal_bridge_diode=False,
+                diagonal_rot_dir="NE",
+                rotation_corrected_from="R180",
+                arrow_polarity="npn",
+                arrow_emitter="E",
+                arrow_margin=1.65,
+                arrow_anchors=[[100, 180, 90, 80]],
+                body_ring=[145.0, 220.0, 32.5, 2.0],
+                polarity_votes={"npn": 4.82, "pnp": 0.41},
+                bjt_inline_c=True,
+                bjt_inline_e=False,
+            ),
+            labels=LabelInfo(
+                orig_refdes="Q101",
+                refdes_source="ocr",
+                value_source="ocr",
+                parsed_value=1e-5,
+                ocr_confidence=0.934,
+                spice_model="2SC1815",
+                alt_part_numbers=["2SC945", "BC547"],
+                shared_legend="Q101, Q102: 2SC1815",
+                shared_refdes_group=["Q101", "Q102"],
+                dual_package_pair="e_twin_2",
+                propagated_part_from="Q101",
+                token_roles=["refdes", "part_number", "value"],
+                type_refined_from="cap",
+                recovered_clipped_refdes=True,
+                recovered_micro_unit=True,
+                frequency_hz=10_700_000.0,
+                voltage_rating="25V",
+            ),
+            extras={
+                "port_label": "PIN_25",
                 "pin_number": None,
-                "ic_pins": [],
+                "future_custom_metric": {"nested": [1, 2, 3]},
             },
         )
-        el = Element.from_detected_element(det)
-        assert el.polarity is not None and el.polarity.arrow_margin == 0.0
-        assert el.polarity.arrow_polarity is None
-        assert el.ic is not None and el.ic.ic_pins == []
 
-        det2 = el.to_detected_element()
-        assert det2.annotations == det.annotations
-        assert "arrow_polarity" in det2.annotations and det2.annotations["arrow_polarity"] is None
-        assert "pin_number" in det2.annotations and det2.annotations["pin_number"] is None
-        assert det2.annotations["ic_pins"] == []
+        ann = el.to_component_annotations()
+        # JSON-safe serialization
+        reloaded = json.loads(json.dumps(ann))
+        assert reloaded == ann
 
-        # Setting structured field overrides preserved explicit None cleanly
-        el.polarity.arrow_polarity = "pnp"
-        det3 = el.to_detected_element()
-        assert det3.annotations["arrow_polarity"] == "pnp"
+        # Vision + crystal_terminals + extras fields
+        assert ann["crystal_terminals"] == 3
+        assert ann["vision_type"] == "npn"
+        assert ann["vision_conf"] == pytest.approx(0.9123)
+        assert ann["vision_alt_class"] == "pnp"
+        assert ann["vision_alt_conf"] == pytest.approx(0.145)
+        assert ann["variable_symbol"] is True
+        assert ann["port_label"] == "PIN_25"
+        assert "pin_number" in ann and ann["pin_number"] is None
+        assert ann["future_custom_metric"] == {"nested": [1, 2, 3]}
 
-        # Deep-copy isolation: mutating det2 does not touch el
-        det2.annotations["ic_pins"].append({"pin": "99", "x": 0.0, "y": 0.0})
-        assert el.ic.ic_pins == []
+        # IcInfo serialized with ic_pins converted to dicts
+        assert ann["ic_shape"] == "triangle"
+        assert ann["apex_dir"] == "R"
+        assert ann["pin_count"] == 2
+        assert ann["ic_pin_source"] == "nn"
+        assert ann["has_circled_badges"] is True
+        assert ann["invert_polarity_flipped"] is False
+        assert len(ann["ic_pins"]) == 2
+        assert ann["ic_pins"][0]["net"] == "IN_L"
+        assert ann["ic_pins"][0]["custom_pin_tag"] == "preserved"
+        assert ann["ic_pins"][1]["pin"] == 2 and ann["ic_pins"][1]["ocr_pin"] is None
+
+        # CoilInfo, PolarityInfo, LabelInfo fields
+        assert ann["is_tapped_coil"] is True
+        assert ann["core_type"] == "ferrite"  # typed coil wins over vector_evidence["core_type"]
+        assert ann["coupling_k"] == 0.99
+        assert ann["magnetic_group_id"] == "M1"
+        assert ann["positive_terminal_side"] == "T"
+        assert ann["arrow_polarity"] == "npn"
+        assert ann["bjt_inline_c"] is True and ann["bjt_inline_e"] is False
+        assert ann["spice_model"] == "2SC1815"
+        assert ann["frequency_hz"] == 10_700_000.0
+        assert ann["shared_refdes_group"] == ["Q101", "Q102"]
+
+        # Promoted vector_evidence keys (non-clobbering) + raw vector_evidence dict
+        assert ann["loop_count"] == 4
+        assert ann["source"] == "vision"
+        assert ann["vector_evidence"]["vision_class"] == "ic"
+
+        # include_vector_evidence=False suppresses vector_evidence & promoted keys
+        ann_no_ve = el.to_component_annotations(include_vector_evidence=False)
+        assert "vector_evidence" not in ann_no_ve
+        assert "loop_count" not in ann_no_ve
+        assert ann_no_ve["core_type"] == "ferrite"
+
+        # Deep-copy isolation: mutating returned dict never touches el
+        ann["ic_pins"].append({"pin": "99", "x": 0.0, "y": 0.0})
+        ann["coil_taps"][0]["side"] = "L"
+        ann["future_custom_metric"]["nested"].append(99)
+        ann["vector_evidence"]["loop_count"] = 999
+        assert len(el.ic.ic_pins) == 2
+        assert el.coil.coil_taps[0]["side"] == "R"
+        assert el.extras["future_custom_metric"]["nested"] == [1, 2, 3]
+        assert el.vector_evidence["loop_count"] == 4
+
+    def test_legacy_element_adapters_removed(self) -> None:
+        assert not hasattr(Element, "from_detected_element")
+        assert not hasattr(Element, "to_detected_element")
+        assert not hasattr(vd_schema, "DetectedElement")
 
     def test_tile_result_and_masks_release(self) -> None:
         no_text_arr = np.zeros((32, 32), dtype=np.uint8)
@@ -712,56 +719,6 @@ class TestTypesAndAdapters:
         assert tr.masks.dotted_core is None
         assert tr.masks.core_bar_core is None
         assert tr.masks.probs_core is None
-
-    def test_direct_structured_element_construction_and_empty_checks(self) -> None:
-        assert IcInfo().is_empty() is True
-        assert CoilInfo().is_empty() is True
-        assert PolarityInfo().is_empty() is True
-        assert LabelInfo().is_empty() is True
-
-        # Empty-annotations DetectedElement yields None structured sub-records
-        bare_det = DetectedElement(id="r1", comp_type="res", bbox=(0, 0, 20, 10), cx=10.0, cy=5.0)
-        bare_el = Element.from_detected_element(bare_det)
-        assert bare_el.ic is None and bare_el.coil is None
-        assert bare_el.polarity is None and bare_el.labels is None
-        assert bare_el.crystal_terminals is None and bare_el.extras == {}
-        assert bare_el.to_detected_element() == bare_det
-
-        # Direct construction using typed Pin / IcInfo / CoilInfo / PolarityInfo / LabelInfo / TileMasks
-        built = Element(
-            id="u1",
-            comp_type="ic",
-            bbox=(10, 10, 80, 120),
-            cx=50.0,
-            cy=70.0,
-            pins=[Pin(name="pin1", x=10.0, y=20.0, side="L", source="nn")],
-            ic=IcInfo(
-                ic_shape="rect",
-                pin_count=1,
-                ic_pins=[Pin(pin="1", x=10.0, y=20.0, side="L", connected=True)],
-            ),
-            coil=CoilInfo(core_type="iron", coupling_k=0.99),
-            polarity=PolarityInfo(positive_terminal_side="T", diode_verified=True),
-            labels=LabelInfo(refdes_source="ocr", spice_model="NE5532"),
-            crystal_terminals=2,
-        )
-        assert built.ic.is_empty() is False
-        assert built.coil.is_empty() is False
-        assert built.polarity.is_empty() is False
-        assert built.labels.is_empty() is False
-        det_built = built.to_detected_element()
-        assert det_built.annotations["ic_shape"] == "rect"
-        assert det_built.annotations["ic_pins"] == [{"pin": "1", "x": 10.0, "y": 20.0, "side": "L", "connected": True}]
-        assert det_built.annotations["core_type"] == "iron"
-        assert det_built.annotations["positive_terminal_side"] == "T"
-        assert det_built.annotations["spice_model"] == "NE5532"
-        assert det_built.annotations["crystal_terminals"] == 2
-        assert Element.from_detected_element(det_built) == built
-
-        masks = TileMasks(core_paste_xywh=(0, 0, 16, 16), no_text_core=np.ones((16, 16), dtype=np.uint8))
-        assert masks.no_text_core is not None
-        masks.release()
-        assert masks.no_text_core is None
 
     def test_junction_sheet_state_and_recognition_result(self) -> None:
         j = Junction.from_dict({"x": 15.2, "y": 25.4, "kind": "tee", "confidence": 0.88, "degree": 3, "net_name": "N1"})

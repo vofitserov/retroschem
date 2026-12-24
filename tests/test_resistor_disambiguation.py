@@ -41,7 +41,8 @@ from backend.ocr.common import _E24_BARE_RES_VALS
 from backend.ocr.extract import extract_ocr_tokens
 from backend.ocr.large_sheet import annotate_large_sheet_elements
 from backend.ocr.raw_box import _extract_tokens_from_raw_box
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from backend.recognition.core import Element
+from backend.vector_decomp.schema import AnnotatedTextToken
 from backend.vintage_library import parse_spice_value
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
@@ -86,8 +87,8 @@ def test_e24_bare_int_prior_and_non_e24_clipped_refdes_guard():
         assert info["extra"].get("is_bare_e24") is True
 
     # Adjacent electrolytic cap voltage guard: bare '16' or '50' right beside '47uF' / '10/' must be demoted
-    el_r = DetectedElement(id="r1", comp_type="res", bbox=(200, 100, 50, 22), cx=225.0, cy=111.0)
-    el_c = DetectedElement(id="c1", comp_type="polcap", bbox=(120, 100, 24, 34), cx=132.0, cy=117.0)
+    el_r = Element(id="r1", comp_type="res", bbox=(200, 100, 50, 22), cx=225.0, cy=111.0)
+    el_c = Element(id="c1", comp_type="polcap", bbox=(120, 100, 24, 34), cx=132.0, cy=117.0)
     toks = [
         AnnotatedTextToken("47u", "47uF", 160.0, 96.0, (144, 86, 32, 20), 0.90, "value", "polcap", 47e-6),
         AnnotatedTextToken("16", "16", 174.0, 118.0, (164, 108, 22, 20), 0.85, "value", None, 16.0),
@@ -183,10 +184,10 @@ def test_stage_local_clipped_refdes_recovery_and_e24_collision_promotion():
     # Case 1: Non-E24 '707' near R701..R720
     def _make_stage_700():
         els = [
-            DetectedElement(id="r1", comp_type="res", bbox=(100, 100, 48, 22), cx=124.0, cy=111.0),
-            DetectedElement(id="r2", comp_type="res", bbox=(260, 100, 48, 22), cx=284.0, cy=111.0),
-            DetectedElement(id="r3", comp_type="res", bbox=(420, 100, 48, 22), cx=444.0, cy=111.0),
-            DetectedElement(id="r4", comp_type="res", bbox=(580, 100, 48, 22), cx=604.0, cy=111.0),
+            Element(id="r1", comp_type="res", bbox=(100, 100, 48, 22), cx=124.0, cy=111.0),
+            Element(id="r2", comp_type="res", bbox=(260, 100, 48, 22), cx=284.0, cy=111.0),
+            Element(id="r3", comp_type="res", bbox=(420, 100, 48, 22), cx=444.0, cy=111.0),
+            Element(id="r4", comp_type="res", bbox=(580, 100, 48, 22), cx=604.0, cy=111.0),
         ]
         toks = (
             _extract_tokens_from_raw_box("R701", 104, 72, 148, 92, 0.90)
@@ -206,13 +207,13 @@ def test_stage_local_clipped_refdes_recovery_and_e24_collision_promotion():
         by_id = {e.id: e for e in ann}
         assert by_id["r2"].refdes == "R707", f"{solver.__name__}: expected R707, got {by_id['r2'].refdes}"
         assert by_id["r2"].value == "33k"
-        assert by_id["r2"].annotations.get("recovered_clipped_refdes") is True
+        assert by_id["r2"].labels is not None and by_id["r2"].labels.recovered_clipped_refdes is True
 
     # Case 2: E24-colliding '220' near R218..R225 when explicit '10K' is present -> R220 + 10k!
     els_200 = [
-        DetectedElement(id="a1", comp_type="res", bbox=(100, 100, 48, 22), cx=124.0, cy=111.0),
-        DetectedElement(id="a2", comp_type="res", bbox=(260, 100, 48, 22), cx=284.0, cy=111.0),
-        DetectedElement(id="a3", comp_type="res", bbox=(420, 100, 48, 22), cx=444.0, cy=111.0),
+        Element(id="a1", comp_type="res", bbox=(100, 100, 48, 22), cx=124.0, cy=111.0),
+        Element(id="a2", comp_type="res", bbox=(260, 100, 48, 22), cx=284.0, cy=111.0),
+        Element(id="a3", comp_type="res", bbox=(420, 100, 48, 22), cx=444.0, cy=111.0),
     ]
     toks_200 = (
         _extract_tokens_from_raw_box("R218", 104, 72, 148, 92, 0.90)
@@ -229,9 +230,9 @@ def test_stage_local_clipped_refdes_recovery_and_e24_collision_promotion():
 
     # Case 3: E24 bare '220' with NO other value token nearby must stay resistance value '220'
     els_solo = [
-        DetectedElement(id="s1", comp_type="res", bbox=(100, 100, 48, 22), cx=124.0, cy=111.0),
-        DetectedElement(id="s2", comp_type="res", bbox=(260, 100, 48, 22), cx=284.0, cy=111.0),
-        DetectedElement(id="s3", comp_type="res", bbox=(420, 100, 48, 22), cx=444.0, cy=111.0),
+        Element(id="s1", comp_type="res", bbox=(100, 100, 48, 22), cx=124.0, cy=111.0),
+        Element(id="s2", comp_type="res", bbox=(260, 100, 48, 22), cx=284.0, cy=111.0),
+        Element(id="s3", comp_type="res", bbox=(420, 100, 48, 22), cx=444.0, cy=111.0),
     ]
     toks_solo = (
         _extract_tokens_from_raw_box("R218", 104, 72, 148, 92, 0.90)
@@ -251,7 +252,7 @@ def test_anti_same_id_duplication_overlapping_vs_distinct_tokens():
     separate OCR tokens exist ('R220' above and a distinct '220' below).
     """
     # 1. Overlapping seam-clipped duplicate ('R220' covering '220') -> blocked in solver
-    el_ov = DetectedElement(id="r_ov", comp_type="res", bbox=(105, 100, 50, 22), cx=130.0, cy=111.0)
+    el_ov = Element(id="r_ov", comp_type="res", bbox=(105, 100, 50, 22), cx=130.0, cy=111.0)
     t_ref2 = AnnotatedTextToken("R220", "R220", 130.0, 82.0, (100, 72, 60, 20), 0.86, "refdes", "res")
     t_clip2 = AnnotatedTextToken("220", "220", 138.0, 82.0, (116, 72, 44, 20), 0.89, "value", None, 220.0)
     ann_ov, _, _ = annotate_elements_with_ocr([el_ov], [t_ref2, t_clip2])
@@ -259,7 +260,7 @@ def test_anti_same_id_duplication_overlapping_vs_distinct_tokens():
     assert ann_ov[0].value is None, f"Overlapping clipped '220' leaked onto R220 as value: {ann_ov[0].value!r}"
 
     # 2. Two physically distinct tokens ('R220' at y=72 and separate '220' at y=132) -> BOTH allowed!
-    el_sep = DetectedElement(id="r_sep", comp_type="res", bbox=(105, 100, 50, 22), cx=130.0, cy=111.0)
+    el_sep = Element(id="r_sep", comp_type="res", bbox=(105, 100, 50, 22), cx=130.0, cy=111.0)
     t_ref_sep = AnnotatedTextToken("R220", "R220", 130.0, 82.0, (100, 72, 60, 20), 0.90, "refdes", "res")
     t_val_sep = AnnotatedTextToken("220", "220", 130.0, 142.0, (110, 132, 40, 20), 0.88, "value", None, 220.0)
     ann_sep, _, _ = annotate_elements_with_ocr([el_sep], [t_ref_sep, t_val_sep])
@@ -274,8 +275,8 @@ def test_contextual_rkm_subohm_disambiguation():
     """
     # High-series R7xx: R721 + R47 right next to same resistor -> R721 = 0.47
     els_hi = [
-        DetectedElement(id="r1", comp_type="res", bbox=(100, 100, 48, 22), cx=124.0, cy=111.0),
-        DetectedElement(id="r2", comp_type="res", bbox=(260, 100, 48, 22), cx=284.0, cy=111.0),
+        Element(id="r1", comp_type="res", bbox=(100, 100, 48, 22), cx=124.0, cy=111.0),
+        Element(id="r2", comp_type="res", bbox=(260, 100, 48, 22), cx=284.0, cy=111.0),
     ]
     toks_hi = (
         _extract_tokens_from_raw_box("R721", 104, 66, 148, 86, 0.88)
@@ -292,9 +293,9 @@ def test_contextual_rkm_subohm_disambiguation():
 
     # Low-series R45..R48: R47 MUST stay RefDes 'R47'
     els_lo = [
-        DetectedElement(id="l1", comp_type="res", bbox=(100, 100, 48, 22), cx=124.0, cy=111.0),
-        DetectedElement(id="l2", comp_type="res", bbox=(240, 100, 48, 22), cx=264.0, cy=111.0),
-        DetectedElement(id="l3", comp_type="res", bbox=(380, 100, 48, 22), cx=404.0, cy=111.0),
+        Element(id="l1", comp_type="res", bbox=(100, 100, 48, 22), cx=124.0, cy=111.0),
+        Element(id="l2", comp_type="res", bbox=(240, 100, 48, 22), cx=264.0, cy=111.0),
+        Element(id="l3", comp_type="res", bbox=(380, 100, 48, 22), cx=404.0, cy=111.0),
     ]
     toks_lo = (
         _extract_tokens_from_raw_box("R46", 106, 72, 142, 92, 0.90)
@@ -317,7 +318,7 @@ def test_joint_dual_token_stack_scoring_and_explicit_unit_preference():
       2. Tightly stacked `(R309, 220)` and `(R310, 10K)` pairs bind cleanly without cross-swapping.
     """
     # 1. Explicit-unit preference over stray bare E24 integer
-    el = DetectedElement(id="r1", comp_type="res", bbox=(100, 100, 48, 22), cx=124.0, cy=111.0)
+    el = Element(id="r1", comp_type="res", bbox=(100, 100, 48, 22), cx=124.0, cy=111.0)
     toks_pref = (
         _extract_tokens_from_raw_box("R10", 108, 72, 142, 90, 0.92)
         + _extract_tokens_from_raw_box("22", 156, 102, 182, 120, 0.85)    # 14px away, unanchored bare E24
@@ -329,8 +330,8 @@ def test_joint_dual_token_stack_scoring_and_explicit_unit_preference():
 
     # 2. Tight stacked `(R309, 220)` and `(R310, 10K)` beside neighboring resistors without cross-swap
     els_pair = [
-        DetectedElement(id="ra", comp_type="res", bbox=(100, 140, 48, 22), cx=124.0, cy=151.0),
-        DetectedElement(id="rb", comp_type="res", bbox=(196, 140, 48, 22), cx=220.0, cy=151.0),
+        Element(id="ra", comp_type="res", bbox=(100, 140, 48, 22), cx=124.0, cy=151.0),
+        Element(id="rb", comp_type="res", bbox=(196, 140, 48, 22), cx=220.0, cy=151.0),
     ]
     toks_pair = (
         _extract_tokens_from_raw_box("R309", 104, 82, 148, 100, 0.90)

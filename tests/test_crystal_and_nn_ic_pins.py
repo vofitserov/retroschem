@@ -35,7 +35,8 @@ from backend.recognition.wires.tracer import trace_pin_connectivity
 from backend.recognition.ic.nn_pins import enrich_ic_elements_with_pins, extract_ic_pins_and_numbers
 from backend.ocr.associate import annotate_elements_with_ocr
 from backend.ocr.classify import classify_text_token
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
+from backend.recognition.core import Element, Pin
+from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
 from backend.vintage_library import (
     SYMBOL_LIBRARY,
     build_crystal_3pin_custom_pins,
@@ -261,7 +262,7 @@ def _make_circled_badge_dip_image():
 
 def test_nn_ic_pins_drive_primary_extraction_without_legacy_perimeter_scan(monkeypatch):
     gray, binary, nn_pins = _make_circled_badge_dip_image()
-    el = DetectedElement(
+    el = Element(
         id="ic_1",
         comp_type="ic",
         bbox=(104, 114, 212, 92),
@@ -280,23 +281,24 @@ def test_nn_ic_pins_drive_primary_extraction_without_legacy_perimeter_scan(monke
 
     enriched = enrich_ic_elements_with_pins(gray, binary, [el], ocr_tokens=[], vision_ic_pins=nn_pins)
     assert enriched == 1
-    assert el.annotations.get("ic_pin_source") == "nn"
-    assert el.annotations.get("has_circled_badges") is True
-    pins = el.annotations["ic_pins"]
+    assert el.ic is not None
+    assert el.ic.ic_pin_source == "nn"
+    assert el.ic.has_circled_badges is True
+    pins = el.ic.ic_pins or []
     assert len(pins) == 4
     # Every badge got badge_radius > 0 for kissing-badge masking in graph_tracer
-    assert all(float(p.get("badge_radius", 0.0)) >= 10.0 for p in pins)
+    assert all(float(p.badge_radius or 0.0) >= 10.0 for p in pins)
     # Side inference from (pin -> exit) vector
-    top_pins = [p for p in pins if p["side"] == "T"]
-    bot_pins = [p for p in pins if p["side"] == "B"]
+    top_pins = [p for p in pins if p.side == "T"]
+    bot_pins = [p for p in pins if p.side == "B"]
     assert len(top_pins) == 2 and len(bot_pins) == 2
     # Connected vs NC verified on wire ink
-    conn_count = sum(1 for p in pins if p.get("connected"))
-    nc_count = sum(1 for p in pins if not p.get("connected"))
+    conn_count = sum(1 for p in pins if p.connected)
+    nc_count = sum(1 for p in pins if not p.connected)
     assert conn_count == 3 and nc_count == 1
     # Wired ports emitted with NN source & exact exit coordinates
-    assert len(el.ports) == 3
-    assert all(p["source"] == "nn_ic_pin" for p in el.ports)
+    assert len(el.pins) == 3
+    assert all(p.source == "nn_ic_pin" for p in el.pins)
 
 
 def test_nn_ic_pins_on_triangular_opamp_and_legacy_fallback():
@@ -317,18 +319,20 @@ def test_nn_ic_pins_on_triangular_opamp_and_legacy_fallback():
         VisionDetection(IC_PIN_CLASS_ID, "ic_pin", (198, 118, 24, 24), 210.0, 130.0, 0.93,
                         keypoints=[VisionKeypoint("pin", 210.0, 130.0, 0.96), VisionKeypoint("exit", 222.0, 130.0, 0.93)]),
     ]
-    el_nn = DetectedElement("op_nn", "opamp", (80, 70, 130, 120), 145.0, 130.0, "R0", 0.92)
+    el_nn = Element("op_nn", "opamp", (80, 70, 130, 120), 145.0, 130.0, "R0", 0.92)
     _, pins_nn = extract_ic_pins_and_numbers(img, binary, el_nn, vision_ic_pins=nn_op_pins)
-    assert el_nn.annotations.get("ic_pin_source") == "nn"
-    assert el_nn.annotations.get("ic_shape") == "triangle"
+    assert el_nn.ic is not None
+    assert el_nn.ic.ic_pin_source == "nn"
+    assert el_nn.ic.ic_shape == "triangle"
     assert len(pins_nn) == 3
-    assert {p["side"] for p in pins_nn} == {"L", "R"}
-    assert all(p["connected"] for p in pins_nn)
+    assert {p.side for p in pins_nn} == {"L", "R"}
+    assert all(p.connected for p in pins_nn)
 
     # Legacy fallback when vision_ic_pins is None (older 24-class ONNX)
-    el_leg = DetectedElement("op_leg", "opamp", (80, 70, 130, 120), 145.0, 130.0, "R0", 0.92)
+    el_leg = Element("op_leg", "opamp", (80, 70, 130, 120), 145.0, 130.0, "R0", 0.92)
     _, pins_leg = extract_ic_pins_and_numbers(img, binary, el_leg, vision_ic_pins=None)
-    assert el_leg.annotations.get("ic_pin_source") == "legacy"
+    assert el_leg.ic is not None
+    assert el_leg.ic.ic_pin_source == "legacy"
     assert len(pins_leg) >= 3
 
 
@@ -358,9 +362,9 @@ def test_crystal_ocr_refdes_and_frequency_classification():
 
     # End-to-end OCR annotation: `T103` + `455K` bind to 2-pin crystal, `Z101` + `10.7MM` bind to 3-pin crystal,
     # while `Q1` stays on transistor (never stolen by crystal!)
-    xtal_2 = DetectedElement("e_x2", "crystal", (100, 120, 60, 32), 130.0, 136.0, "R90", 0.90)
-    xtal_3 = DetectedElement("e_x3", "crystal", (300, 120, 68, 56), 334.0, 148.0, "R0", 0.92)
-    q1 = DetectedElement("e_q1", "npn", (460, 120, 48, 48), 484.0, 144.0, "R0", 0.92)
+    xtal_2 = Element("e_x2", "crystal", (100, 120, 60, 32), 130.0, 136.0, "R90", 0.90)
+    xtal_3 = Element("e_x3", "crystal", (300, 120, 68, 56), 334.0, 148.0, "R0", 0.92)
+    q1 = Element("e_q1", "npn", (460, 120, 48, 48), 484.0, 144.0, "R0", 0.92)
 
     toks = [
         AnnotatedTextToken("T103", "T103", 130.0, 96.0, (110, 86, 40, 20), 0.95, "refdes", comp_hint="transformer"),
@@ -389,7 +393,7 @@ def test_crystal_vision_fusion_graph_tracing_and_exporters():
     vg = VectorGraph(width=440, height=260, avg_stroke_width=2.0)
     geom = fuse_vision_and_vector_geometry(vision_res=vres, vg=vg)
     assert len(geom.elements) == 2
-    by_terms = {int(el.annotations["crystal_terminals"]): el for el in geom.elements}
+    by_terms = {int(el.crystal_terminals or 0): el for el in geom.elements}
     assert set(by_terms.keys()) == {2, 3}
     assert all(el.comp_type == "crystal" for el in geom.elements)
 
@@ -414,22 +418,22 @@ def test_crystal_vision_fusion_graph_tracing_and_exporters():
     cv2.line(canvas, (290, 166), (290, 260), 0, 3)  # ground wire down!
 
     bin_img = (canvas < 180).astype(np.uint8) * 255
-    el2 = DetectedElement(
+    el2 = Element(
         "e_t103", "crystal", (96, 102, 48, 36), 120.0, 120.0, "R270", 0.92,
-        ports=[
-            {"name": "p0", "x": 96.0, "y": 120.0, "side": "L", "source": "vision"},
-            {"name": "p1", "x": 144.0, "y": 120.0, "side": "R", "source": "vision"},
+        pins=[
+            Pin(name="p0", x=96.0, y=120.0, side="L", source="vision"),
+            Pin(name="p1", x=144.0, y=120.0, side="R", source="vision"),
         ],
-        annotations={"crystal_terminals": 2},
+        crystal_terminals=2,
     )
-    el3 = DetectedElement(
+    el3 = Element(
         "e_z101", "crystal", (258, 120, 64, 60), 290.0, 150.0, "R0", 0.93,
-        ports=[
-            {"name": "p0", "x": 274.0, "y": 120.0, "side": "T", "source": "vision"},
-            {"name": "p1", "x": 306.0, "y": 120.0, "side": "T", "source": "vision"},
-            {"name": "gnd", "x": 290.0, "y": 180.0, "side": "B", "source": "vision"},
+        pins=[
+            Pin(name="p0", x=274.0, y=120.0, side="T", source="vision"),
+            Pin(name="p1", x=306.0, y=120.0, side="T", source="vision"),
+            Pin(name="gnd", x=290.0, y=180.0, side="B", source="vision"),
         ],
-        annotations={"crystal_terminals": 3},
+        crystal_terminals=3,
     )
     crystal_flags = [
         {"name": "IN", "cx": 30.0, "cy": 120.0, "is_ground": False, "is_external_port": True},

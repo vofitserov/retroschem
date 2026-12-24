@@ -54,7 +54,8 @@ from backend.vector_decomp.ic_geometry import (
     _pt_in_ic_interior,
     _seg_hits_ic_interior,
 )
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from backend.recognition.core.types import Element
+from backend.vector_decomp.schema import AnnotatedTextToken
 from backend.recognition.wires.net_naming import _is_global_rail_flag_name
 from backend.recognition.wires.schema import GraphTraceResult, _TRANSISTOR_TYPES
 from backend.vintage_library import GRID_SIZE, get_world_pins, snap_to_grid
@@ -1073,12 +1074,12 @@ def _emit_ground_labels(
     """GND "0" label per valid ground symbol, snapped onto a nearby ground wire end or pin."""
     gnd_wires = wire_idx.wires_by_net.get("0", [])
     for g in trace.valid_gnd_elements:
-        port = next((p for p in g.ports if p.get("name") == "gnd" or p.get("side") == "T"), None)
-        if port is None and g.ports:
-            port = g.ports[0]
+        port = next((p for p in g.pins if p.name == "gnd" or p.side == "T"), None)
+        if port is None and g.pins:
+            port = g.pins[0]
         gx, gy = (
-            px_to_sch(float(port["x"]), float(port["y"]))
-            if port and "x" in port and "y" in port
+            px_to_sch(float(port.x), float(port.y))
+            if port is not None and port.x is not None and port.y is not None
             else px_to_sch(g.cx, float(g.bbox[1]))
         )
         best_pt = (gx, gy)
@@ -2987,12 +2988,12 @@ def _build_net_route_specs(
     if (not components) or ("0" in valid_proj_nets):
         gnd_corr = corridor_by_net.get("0", [])
         for g in trace.valid_gnd_elements:
-            port = next((p for p in g.ports if p.get("name") == "gnd" or p.get("side") == "T"), None)
-            if port is None and g.ports:
-                port = g.ports[0]
+            port = next((p for p in g.pins if p.name == "gnd" or p.side == "T"), None)
+            if port is None and g.pins:
+                port = g.pins[0]
             raw_pt = (
-                px_to_sch(float(port["x"]), float(port["y"]))
-                if port and "x" in port and "y" in port
+                px_to_sch(float(port.x), float(port.y))
+                if port is not None and port.x is not None and port.y is not None
                 else px_to_sch(g.cx, float(g.bbox[1]))
             )
             clr = _nudge_anchor_off_obstacles(
@@ -3340,7 +3341,7 @@ def route_placed_components(
 
 def project_trace_to_schematic_grid(
     trace: GraphTraceResult,
-    comp_elements: List[DetectedElement],
+    comp_elements: List[Element],
     components: List[ComponentModel],
     net_flags: List[Dict[str, Any]],
     ocr_tokens: List[AnnotatedTextToken],

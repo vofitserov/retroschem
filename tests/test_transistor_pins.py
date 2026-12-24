@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from backend.ocr.associate import _refine_comp_type_from_evidence
-from backend.vector_decomp.schema import DetectedElement
+from backend.recognition.core import Element, Pin, PolarityInfo
 from backend.vector_decomp.transistor_pins import (
     best_rotation,
     resolve_transistor_pins,
@@ -18,7 +18,7 @@ def _t(x, y, net, port=None):
 
 
 def _kps(touches, conf=0.9):
-    return [{"name": t.port_name, "x": t.x, "y": t.y, "conf": conf} for t in touches if t.port_name]
+    return [Pin(name=t.port_name, x=float(t.x), y=float(t.y), conf=conf) for t in touches if t.port_name]
 
 
 @pytest.mark.parametrize("rot", ["R0", "R90", "R180", "R270", "M0", "M90", "M180", "M270"])
@@ -57,17 +57,15 @@ def test_unnamed_rim_leads_fit_orientation_and_assignment():
 
 def test_keypoint_without_touch_names_nearest_lead():
     touches = [_t(10, 50, "NB", "B"), _t(82, 12, "NX"), _t(82, 88, "NY")]
-    ports = _kps(touches) + [{"name": "E", "x": 78, "y": 18, "conf": 0.9}, {"name": "C", "x": 78, "y": 84, "conf": 0.9}]
+    ports = _kps(touches) + [Pin(name="E", x=78.0, y=18.0, conf=0.9), Pin(name="C", x=78.0, y=84.0, conf=0.9)]
     pins, rot = resolve_transistor_pins("npn", (50, 50), 100, touches, ports, lambda n: True, "R0")
     assert pins == {"B": "NB", "E": "NX", "C": "NY"}
     assert rot == "M180"
 
 
 def _el(ctype, arrow=None, votes=None):
-    ann = {"arrow_polarity": arrow} if arrow else {}
-    if votes:
-        ann["polarity_votes"] = votes
-    return DetectedElement(id="q", comp_type=ctype, bbox=(0, 0, 10, 10), cx=5.0, cy=5.0, annotations=ann)
+    pol = PolarityInfo(arrow_polarity=arrow, polarity_votes=votes) if (arrow or votes) else None
+    return Element(id="q", comp_type=ctype, bbox=(0, 0, 10, 10), cx=5.0, cy=5.0, polarity=pol)
 
 
 def test_part_number_polarity_weighed_against_pixel_evidence():
@@ -115,8 +113,11 @@ def test_weak_keypoints_and_corner_touches_left_to_circle_leads():
         _t(10222, 2507, "N187"), _t(10204, 2515, "N187"), _t(10159, 2504, "N187"), _t(10146, 2516, "N187"),
         _t(10372, 2623, "N251"), _t(10210, 2718, "N107"),
     ]
-    ports = [{"name": "B", "x": 10219, "y": 2612, "conf": 0.42}, {"name": "C", "x": 10190, "y": 2673, "conf": 0.30},
-             {"name": "E", "x": 10322, "y": 2592, "conf": 0.42}]
+    ports = [
+        Pin(name="B", x=10219.0, y=2612.0, conf=0.42),
+        Pin(name="C", x=10190.0, y=2673.0, conf=0.30),
+        Pin(name="E", x=10322.0, y=2592.0, conf=0.42),
+    ]
     pins, rot = resolve_transistor_pins("npn", (10258, 2615), 219, touches, ports, lambda n: True, "R0", ring=ring)
     assert pins == {"B": "N251", "C": "N187", "E": "N107"}
     assert rot == "M0"

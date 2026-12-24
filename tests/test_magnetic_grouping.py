@@ -30,7 +30,8 @@ from backend.vector_decomp.magnetic_grouping import (
     detect_and_annotate_magnetic_groups,
     get_magnetic_core_obstacles,
 )
-from backend.vector_decomp.schema import DetectedElement, VectorGraph
+from backend.recognition.core import CoilInfo, Element, Pin
+from backend.vector_decomp.schema import VectorGraph
 from backend.vintage_library import (
     GRID_SIZE,
     build_tapped_ind_custom_pins,
@@ -106,20 +107,27 @@ def _make_ind_el(
     bbox: Tuple[int, int, int, int],
     rotation: str,
     *,
-    ports: List[dict] | None = None,
+    pins: List[Pin] | None = None,
     taps: List[dict] | None = None,
     refdes: str = "",
-) -> DetectedElement:
+) -> Element:
     bx, by, bw, bh = bbox
-    ann: Dict[str, object] = {
+    axis = "H" if rotation in ("R90", "R270") else "V"
+    coil = CoilInfo(
+        winding_axis=axis,
+        is_tapped_coil=True if taps else None,
+        has_center_tap=True if taps else None,
+        coil_taps=[dict(t) for t in taps] if taps else None,
+    )
+    vec_ev: Dict[str, object] = {
         "source": "vision",
-        "winding_axis": "H" if rotation in ("R90", "R270") else "V",
+        "winding_axis": axis,
     }
     if taps:
-        ann["is_tapped_coil"] = True
-        ann["has_center_tap"] = True
-        ann["coil_taps"] = [dict(t) for t in taps]
-    return DetectedElement(
+        vec_ev["is_tapped_coil"] = True
+        vec_ev["has_center_tap"] = True
+        vec_ev["coil_taps"] = [dict(t) for t in taps]
+    return Element(
         id=el_id,
         comp_type="ind",
         bbox=bbox,
@@ -128,16 +136,17 @@ def _make_ind_el(
         rotation=rotation,
         confidence=0.90,
         refdes=refdes or None,
-        ports=list(ports or []),
-        vector_evidence=dict(ann),
-        annotations=ann,
+        pins=list(pins or []),
+        vector_evidence=vec_ev,
+        coil=coil,
+        extras={"source": "vision"},
     )
 
 
 def _make_ind_comp(
     comp_id: str,
     refdes: str,
-    el: DetectedElement,
+    el: Element,
     px_to_sch,
 ) -> ComponentModel:
     sx_c, sy_c = px_to_sch(el.cx, el.cy)
@@ -147,7 +156,7 @@ def _make_ind_comp(
     my = 0.5 * (min(p["y"] for p in pins0) + max(p["y"] for p in pins0))
     x0 = snap_to_grid(sx_c - mx)
     y0 = snap_to_grid(sy_c - my)
-    ann = dict(el.annotations or {})
+    ann = el.to_component_annotations()
     cpins = None
     cbbox = None
     if ann.get("coil_taps"):
@@ -250,9 +259,10 @@ def test_standalone_3pin_and_4pin_local_to_world_tap_coords_all_4_rotations(
     el = res.elements[0]
     assert el.comp_type == "ind"
     assert el.rotation == rot
-    assert el.annotations["is_tapped_coil"] is True
-    taps = el.annotations["coil_taps"]
-    assert len(taps) == 2
+    assert el.coil is not None
+    assert el.coil.is_tapped_coil is True
+    taps = el.coil.coil_taps
+    assert taps is not None and len(taps) == 2
     assert taps[0]["side"] == "L" and taps[0]["t"] == pytest.approx(0.35, abs=0.01)
     assert taps[1]["side"] == "R" and taps[1]["t"] == pytest.approx(0.70, abs=0.01)
 
@@ -261,7 +271,7 @@ def test_standalone_3pin_and_4pin_local_to_world_tap_coords_all_4_rotations(
     comp = ComponentModel(
         id="l1", refdes="L1", type="ind", value="10m",
         x=256, y=256, rotation=rot, custom_pins=cpins, custom_bbox=cbbox,
-        annotations=dict(el.annotations),
+        annotations=el.to_component_annotations(),
     )
     wp = {p["name"]: p for p in get_component_world_pins(comp)}
     assert set(wp.keys()) == {"1", "2", "TAP1", "TAP2"}
@@ -313,8 +323,8 @@ def test_fusion_filters_low_conf_ghost_tap_and_no_longer_absorbs_ind_into_transf
     )
     inds = [e for e in res.elements if e.comp_type == "ind"]
     assert len(inds) == 1
-    assert not inds[0].annotations.get("is_tapped_coil")
-    assert [p["name"] for p in inds[0].ports] == ["p0", "p1"]
+    assert not (inds[0].coil and inds[0].coil.is_tapped_coil)
+    assert [p.name for p in inds[0].pins] == ["p0", "p1"]
 
 
 # ---------------------------------------------------------------------------
@@ -354,34 +364,34 @@ def test_2winding_vertical_iron_transformer_grouping_alignment_zero_core_crossin
 
     el_l = _make_ind_el(
         "ind_pri", bb_l, "R0",
-        ports=[
-            {"name": "p0", "x": 150.0, "y": 100.0, "side": "T", "source": "vision"},
-            {"name": "p1", "x": 150.0, "y": 180.0, "side": "B", "source": "vision"},
+        pins=[
+            Pin(name="p0", x=150.0, y=100.0, side="T", source="vision"),
+            Pin(name="p1", x=150.0, y=180.0, side="B", source="vision"),
         ],
     )
     el_r = _make_ind_el(
         "ind_sec", bb_r, "R180",
-        ports=[
-            {"name": "p0", "x": 206.0, "y": 188.0, "side": "B", "source": "vision"},
-            {"name": "p1", "x": 206.0, "y": 108.0, "side": "T", "source": "vision"},
+        pins=[
+            Pin(name="p0", x=206.0, y=188.0, side="B", source="vision"),
+            Pin(name="p1", x=206.0, y=108.0, side="T", source="vision"),
         ],
     )
 
     # Add simple load resistors on far left and far right so wires are anchored
     cv2.rectangle(img, (50, 100), (70, 180), 255, 2)
     cv2.rectangle(img, (330, 108), (350, 188), 255, 2)
-    el_r1 = DetectedElement(
+    el_r1 = Element(
         id="r1", comp_type="res", bbox=(50, 100, 20, 80), cx=60.0, cy=140.0, rotation="R0",
-        ports=[
-            {"name": "p0", "x": 60.0, "y": 100.0, "side": "T", "source": "vision"},
-            {"name": "p1", "x": 60.0, "y": 180.0, "side": "B", "source": "vision"},
+        pins=[
+            Pin(name="p0", x=60.0, y=100.0, side="T", source="vision"),
+            Pin(name="p1", x=60.0, y=180.0, side="B", source="vision"),
         ],
     )
-    el_r2 = DetectedElement(
+    el_r2 = Element(
         id="r2", comp_type="res", bbox=(330, 108, 20, 80), cx=340.0, cy=148.0, rotation="R0",
-        ports=[
-            {"name": "p0", "x": 340.0, "y": 108.0, "side": "T", "source": "vision"},
-            {"name": "p1", "x": 340.0, "y": 188.0, "side": "B", "source": "vision"},
+        pins=[
+            Pin(name="p0", x=340.0, y=108.0, side="T", source="vision"),
+            Pin(name="p1", x=340.0, y=188.0, side="B", source="vision"),
         ],
     )
     elements = [el_r1, el_l, el_r, el_r2]
@@ -394,8 +404,8 @@ def test_2winding_vertical_iron_transformer_grouping_alignment_zero_core_crossin
     assert grp.core_type == "iron"
     assert grp.coupling_k == pytest.approx(0.99)
     assert mag_res.core_bar_mask is not None and np.any(mag_res.core_bar_mask)
-    assert el_l.annotations["magnetic_group_id"] == "MG1"
-    assert el_r.annotations["magnetic_group_id"] == "MG1"
+    assert el_l.coil is not None and el_l.coil.magnetic_group_id == "MG1"
+    assert el_r.coil is not None and el_r.coil.magnetic_group_id == "MG1"
 
     px_to_sch = lambda px, py: (snap_to_grid(px + 48.0), snap_to_grid(py + 48.0))
     c_r1 = ComponentModel(id="c1", refdes="R1", type="res", value="1k", x=96, y=128, rotation="R0")
@@ -532,10 +542,10 @@ def test_3winding_split_secondary_and_triple_parallel_if_cans_unified_group_and_
     # Primary has an ambiguous on-spine tap accidentally initialized to local "R" (into core!)
     el_p = _make_ind_el(
         "pri", bb_p, "R0",
-        ports=[
-            {"name": "p0", "x": 110.0, "y": 80.0, "side": "T", "source": "vision"},
-            {"name": "p1", "x": 110.0, "y": 180.0, "side": "B", "source": "vision"},
-            {"name": "tap", "x": 110.0, "y": 130.0, "side": "R", "lead_exit_dir": "R", "local_side": "R", "is_middle_tap": True, "source": "vision"},
+        pins=[
+            Pin(name="p0", x=110.0, y=80.0, side="T", source="vision"),
+            Pin(name="p1", x=110.0, y=180.0, side="B", source="vision"),
+            Pin(name="tap", x=110.0, y=130.0, side="R", lead_exit_dir="R", local_side="R", is_middle_tap=True, source="vision"),
         ],
         taps=[{"name": "tap", "t": 0.50, "side": "R", "world_side": "R", "x": 110.0, "y": 130.0, "lat_px": 0.5}],
     )
@@ -547,7 +557,7 @@ def test_3winding_split_secondary_and_triple_parallel_if_cans_unified_group_and_
     assert set(mag_a.groups[0].member_indices) == {0, 1, 2}
     assert mag_a.groups[0].core_type == "ferrite"
     # Ambiguous inward tap flipped cleanly outward to local "L" (world "L" away from core!)
-    assert el_p.annotations["coil_taps"][0]["side"] == "L"
+    assert el_p.coil is not None and el_p.coil.coil_taps is not None and el_p.coil.coil_taps[0]["side"] == "L"
 
     px_to_sch = lambda px, py: (snap_to_grid(px + 48.0), snap_to_grid(py + 48.0))
     c_p = _make_ind_comp("c1", "L1", el_p, px_to_sch)
@@ -629,11 +639,11 @@ def test_rare_5pin_perpendicular_spine_wire_fallback_attaches_tap3_and_rejects_p
         "ind_5pin",
         bbox,
         "R0",
-        ports=[
-            {"name": "p0", "x": 144.0, "y": 100.0, "side": "T", "source": "vision"},
-            {"name": "p1", "x": 144.0, "y": 220.0, "side": "B", "source": "vision"},
-            {"name": "tap1", "x": 140.0, "y": 130.0, "side": "L", "lead_exit_dir": "L", "local_side": "L", "tap_fraction": 0.25, "is_middle_tap": True, "source": "vision"},
-            {"name": "tap2", "x": 168.0, "y": 160.0, "side": "R", "lead_exit_dir": "R", "local_side": "R", "tap_fraction": 0.50, "is_middle_tap": True, "source": "vision"},
+        pins=[
+            Pin(name="p0", x=144.0, y=100.0, side="T", source="vision"),
+            Pin(name="p1", x=144.0, y=220.0, side="B", source="vision"),
+            Pin(name="tap1", x=140.0, y=130.0, side="L", lead_exit_dir="L", local_side="L", tap_fraction=0.25, is_middle_tap=True, source="vision"),
+            Pin(name="tap2", x=168.0, y=160.0, side="R", lead_exit_dir="R", local_side="R", tap_fraction=0.50, is_middle_tap=True, source="vision"),
         ],
         taps=[
             {"name": "tap1", "t": 0.25, "side": "L", "world_side": "L", "x": 140.0, "y": 130.0},
@@ -719,7 +729,7 @@ def test_non_coupled_distant_and_intervening_inductors_not_falsely_grouped():
     b_blk_b = _draw_v_coil(img2, x_spine=145, y0=80, n_loops=4, r=10, bulge="L")
     el_blk_a = _make_ind_el("blk_a", b_blk_a, "R0")
     el_blk_b = _make_ind_el("blk_b", b_blk_b, "R180")
-    el_cap = DetectedElement(id="c_mid", comp_type="cap", bbox=(105, 105, 16, 30), cx=113.0, cy=120.0, rotation="R0")
+    el_cap = Element(id="c_mid", comp_type="cap", bbox=(105, 105, 16, 30), cx=113.0, cy=120.0, rotation="R0")
     assert detect_and_annotate_magnetic_groups([el_blk_a, el_cap, el_blk_b], binary=img2).groups == []
 
     # 3. Same-facing (`R0` + `R0`) inductors ~50px apart with NO core bar and NO shield box

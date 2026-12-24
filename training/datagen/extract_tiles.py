@@ -95,7 +95,7 @@ from backend.recognition.ic.nn_pins import (
     enrich_ic_elements_with_pins,
 )
 from backend.ocr.extract import extract_ocr_tokens
-from backend.vector_decomp.schema import DetectedElement
+from backend.recognition.core.types import Element
 from backend.vision_model.detector import VisionDetector, get_detector
 from backend.vision_model.schema import CLASS_NAMES, ID_TO_CLASS, VisionDetection
 from backend.vision_model.tiler import (
@@ -2157,7 +2157,7 @@ def _harvest_one_tile(task: Dict[str, Any]) -> Dict[str, Any]:
     # 1. YOLOv11n-pose inference (classes 0..23 + keypoints + junctions/crossings/cap_plus)
     vres = _W_DETECTOR.detect(bgr, conf_threshold=0.22)
     det_records: List[Dict[str, Any]] = []
-    elems: List[DetectedElement] = []
+    elems: List[Element] = []
     class_counts: Counter[str] = Counter()
 
     if vres is not None:
@@ -2181,7 +2181,7 @@ def _harvest_one_tile(task: Dict[str, Any]) -> Dict[str, Any]:
                 }
             )
             elems.append(
-                DetectedElement(
+                Element(
                     id=f"det_{idx}",
                     comp_type=d.comp_type,
                     bbox=tuple(int(v) for v in d.bbox),
@@ -2189,8 +2189,8 @@ def _harvest_one_tile(task: Dict[str, Any]) -> Dict[str, Any]:
                     cy=float(d.cy),
                     rotation=d.rotation,
                     confidence=float(d.confidence),
-                    ports=d.to_ports(),
-                    annotations={"source": "vision"},
+                    pins=d.to_pins(),
+                    extras={"source": "vision"},
                     vector_evidence={"vision_class": d.comp_type},
                 )
             )
@@ -2226,7 +2226,7 @@ def _harvest_one_tile(task: Dict[str, Any]) -> Dict[str, Any]:
         )
         if not matched:
             elems.append(
-                DetectedElement(
+                Element(
                     id=f"cat_ic_{c_idx}",
                     comp_type=cic["comp_type"],
                     bbox=(cbx, cby, cbw, cbh),
@@ -2234,8 +2234,8 @@ def _harvest_one_tile(task: Dict[str, Any]) -> Dict[str, Any]:
                     cy=cby + 0.5 * cbh,
                     rotation="R0",
                     confidence=float(cic["confidence"]),
-                    ports=[],
-                    annotations={"source": "sheet_ic_catalog", "catalog_ic_id": cic["ic_id"]},
+                    pins=[],
+                    extras={"source": "sheet_ic_catalog", "catalog_ic_id": cic["ic_id"]},
                     vector_evidence={"vision_class": cic["comp_type"]},
                 )
             )
@@ -2260,25 +2260,25 @@ def _harvest_one_tile(task: Dict[str, Any]) -> Dict[str, Any]:
         for el in elems:
             if el.comp_type not in ("ic", "opamp", "opamp2"):
                 continue
-            raw_pins = el.annotations.get("ic_pins") or []
+            raw_pins = (el.ic.ic_pins if el.ic is not None else None) or []
             ex, ey, ew, eh = [int(v) for v in el.bbox]
             out_off = 8.0 if el.comp_type == "ic" else 6.0
             el_pins_clean: List[Dict[str, Any]] = []
 
             for p in raw_pins:
-                sd = str(p.get("side", "L"))
-                pin_x = float(p.get("x", 0.0))
-                pin_y = float(p.get("y", 0.0))
-                if "port_x" in p and "port_y" in p:
-                    port_x = float(p["port_x"])
-                    port_y = float(p["port_y"])
+                sd = str(p.side or "L")
+                pin_x = float(p.x if p.x is not None else 0.0)
+                pin_y = float(p.y if p.y is not None else 0.0)
+                if p.port_x is not None and p.port_y is not None:
+                    port_x = float(p.port_x)
+                    port_y = float(p.port_y)
                 else:
                     port_x = pin_x + (-out_off if sd == "L" else (out_off if sd == "R" else 0.0))
                     port_y = pin_y + (-out_off if sd == "T" else (out_off if sd == "B" else 0.0))
                 port_x = max(0.0, min(float(img_w - 1), port_x))
                 port_y = max(0.0, min(float(img_h - 1), port_y))
 
-                br = p.get("badge_radius")
+                br = p.badge_radius
                 if br is not None and float(br) > 0:
                     rad = float(br) + 4.0
                     pbx0 = max(0, int(math.floor(min(pin_x - rad, port_x - 4.0))))
@@ -2295,29 +2295,38 @@ def _harvest_one_tile(task: Dict[str, Any]) -> Dict[str, Any]:
                 pin_rec = {
                     "ic_element_id": el.id,
                     "ic_type": el.comp_type,
-                    "pin": str(p.get("pin", "")),
+                    "pin": str("" if p.pin is None else p.pin),
                     "side": sd,
-                    "connected": bool(p.get("connected", True)),
+                    "connected": bool(True if p.connected is None else p.connected),
                     "pin_x": round(pin_x, 1),
                     "pin_y": round(pin_y, 1),
                     "port_x": round(port_x, 1),
                     "port_y": round(port_y, 1),
                     "badge_radius": round(float(br), 1) if br is not None else None,
                     "bbox": [pbx0, pby0, max(4, pbx1 - pbx0), max(4, pby1 - pby0)],
-                    "source": str(p.get("source", "ic_pin_extractor")),
-                    "voltage": p.get("voltage"),
+                    "source": str(p.source or "ic_pin_extractor"),
+                    "voltage": p.voltage,
                 }
                 el_pins_clean.append(pin_rec)
                 ic_pin_candidates.append(pin_rec)
 
+            ic_shape = (
+                el.ic.ic_shape
+                if (el.ic is not None and el.ic.ic_shape is not None)
+                else ("rect" if el.comp_type == "ic" else "triangle")
+            )
+            has_circled = bool(
+                (el.ic is not None and el.ic.has_circled_badges)
+                or any(pr["badge_radius"] is not None for pr in el_pins_clean)
+            )
             ic_elements_out.append(
                 {
                     "id": el.id,
                     "comp_type": el.comp_type,
                     "bbox": [ex, ey, ew, eh],
                     "confidence": round(float(el.confidence), 4),
-                    "ic_shape": el.annotations.get("ic_shape", "rect" if el.comp_type == "ic" else "triangle"),
-                    "has_circled_badges": bool(el.annotations.get("has_circled_badges", False) or any(pr["badge_radius"] is not None for pr in el_pins_clean)),
+                    "ic_shape": ic_shape,
+                    "has_circled_badges": has_circled,
                     "pin_count": len(el_pins_clean),
                     "pins": el_pins_clean,
                 }

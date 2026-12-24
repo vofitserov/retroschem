@@ -982,14 +982,22 @@ def is_3pin_crystal(comp: Any) -> bool:
     cpins = getattr(comp, "custom_pins", None) or ()
     if len(cpins) >= 3:
         return True
+    try:
+        if int(getattr(comp, "crystal_terminals", 0) or 0) == 3:
+            return True
+    except (TypeError, ValueError):
+        pass
     ann = getattr(comp, "annotations", None) or {}
     try:
         if int(ann.get("crystal_terminals", 0)) == 3:
             return True
     except (TypeError, ValueError):
         pass
-    ports = getattr(comp, "ports", None) or ()
-    return any(str(p.get("name", "")).strip().lower() in ("gnd", "3") for p in ports)
+    pins = getattr(comp, "pins", None) or ()
+    return any(
+        str(getattr(p, "name", "") if not isinstance(p, dict) else p.get("name", "")).strip().lower() in ("gnd", "3")
+        for p in pins
+    )
 
 
 def parse_crystal_frequency_hz(text: str) -> Optional[float]:

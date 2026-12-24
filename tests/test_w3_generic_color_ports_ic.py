@@ -24,7 +24,8 @@ from backend.recognition.ic.pin_ocr import (
     _match_opamp_pin_cands,
     _match_rect_ic_pin_cands,
 )
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from backend.recognition.core import Element
+from backend.vector_decomp.schema import AnnotatedTextToken
 
 
 # ---------------------------------------------------------------------------
@@ -186,8 +187,8 @@ def test_external_ports_geometric_gnd_crystal_and_scale_relative_exclusion():
     assert _point_near_gnd_box(150.0, 110.0, big_gnd, margin_frac=0.65) is True
 
     # Detected crystal & ind boxes are directly excluded
-    xtal = DetectedElement("x1", "crystal", (200, 200, 60, 60), 230.0, 230.0)
-    ind_big = DetectedElement("l1", "ind", (400, 200, 80, 80), 440.0, 240.0)
+    xtal = Element("x1", "crystal", (200, 200, 60, 60), 230.0, 230.0)
+    ind_big = Element("l1", "ind", (400, 200, 80, 80), 440.0, 240.0)
     comp_boxes, mag_boxes, _, _ = _element_exclusion_boxes([xtal, ind_big], symbol_px=67.5)
     assert (200, 200, 60, 60) in comp_boxes and (200, 200, 60, 60) in mag_boxes
     assert (400, 200, 80, 80) in comp_boxes and (400, 200, 80, 80) in mag_boxes
@@ -196,7 +197,7 @@ def test_external_ports_geometric_gnd_crystal_and_scale_relative_exclusion():
     binary = np.zeros((400, 400), dtype=np.uint8)
     cv2.line(binary, (0, 200), (140, 200), 255, 2)
     gray = 255 - binary
-    gnd_el = DetectedElement("g1", "gnd", (30, 175, 30, 24), 45.0, 187.0)
+    gnd_el = Element("g1", "gnd", (30, 175, 30, 24), 45.0, 187.0)
     tok_on_gnd = AnnotatedTextToken("42", "42", 45.0, 187.0, (36, 179, 18, 16), 0.92, "other")
     ports = detect_external_edge_ports(
         gray, binary, elements=[gnd_el], ocr_tokens=[tok_on_gnd], enable_local_ocr=False

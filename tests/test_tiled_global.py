@@ -30,10 +30,19 @@ from backend.netlist import extract_topology
 from backend.recognition import pipeline as rec_pipeline
 from backend.recognition import report as rec_report
 from backend.recognition import tiling as tiled_layered
-from backend.recognition.core import PipelineConfig, StageContext, TileFrame, TileSpec
+from backend.recognition.core import (
+    CoilInfo,
+    Element,
+    IcInfo,
+    Pin,
+    PipelineConfig,
+    PolarityInfo,
+    StageContext,
+    TileFrame,
+    TileSpec,
+)
 from backend.recognition.stages import s2_ocr, s3_components, s4_outlines, s6_layout, s7_values
 from backend.recognition.ports.nn_ports import ExternalPort
-from backend.vector_decomp.schema import DetectedElement
 from backend.vision_model.schema import CLASS_TO_ID, VisionDetection, VisionKeypoint, VisionResult
 from backend.vision_model.tiler import LargeSheetTilePlan, TileWindow
 
@@ -119,7 +128,7 @@ def test_perceive_tile_runs_perception_only_without_layer4_or_stage5(monkeypatch
 
 def test_shift_element_and_cross_seam_dedup_helpers():
     """Verify shifting of EVERY pixel coordinate field and cross-seam deduplication across tiles."""
-    el = DetectedElement(
+    el = Element(
         id="e1",
         comp_type="npn",
         bbox=(100, 200, 60, 60),
@@ -127,16 +136,20 @@ def test_shift_element_and_cross_seam_dedup_helpers():
         cy=230.0,
         rotation="R0",
         confidence=0.91,
-        ports=[{"name": "B", "x": 100.0, "y": 230.0, "side": "L"}],
-        annotations={
-            "body_ring": [130.0, 230.0, 25.0, 0.92],
-            "tri_vertices": [[100.0, 200.0], [100.0, 260.0], [160.0, 230.0]],
-            "ic_pins": [{"pin": "1", "x": 100.0, "y": 210.0, "port_x": 96.0, "port_y": 210.0, "side": "L"}],
-            "coil_taps": [{"name": "tap1", "x": 130.0, "y": 230.0, "side": "R"}],
-            "plus_mark": {"x": 105.0, "y": 195.0, "side": "T"},
-            "arrow_anchors": [[100, 200, 60, 60], [150.0, 205.0], [150.0, 255.0], [1024, 1024]],
-            "magnetic_group_id": "M1",
-        },
+        pins=[Pin(name="B", x=100.0, y=230.0, side="L")],
+        ic=IcInfo(
+            tri_vertices=[[100.0, 200.0], [100.0, 260.0], [160.0, 230.0]],
+            ic_pins=[Pin(pin="1", x=100.0, y=210.0, port_x=96.0, port_y=210.0, side="L")],
+        ),
+        coil=CoilInfo(
+            coil_taps=[{"name": "tap1", "x": 130.0, "y": 230.0, "side": "R"}],
+            magnetic_group_id="M1",
+        ),
+        polarity=PolarityInfo(
+            body_ring=[130.0, 230.0, 25.0, 0.92],
+            plus_mark={"x": 105.0, "y": 195.0, "side": "T"},
+            arrow_anchors=[[100, 200, 60, 60], [150.0, 205.0], [150.0, 255.0], [1024, 1024]],
+        ),
         vector_evidence={"magnetic_group_id": "M1", "coil_taps": [{"name": "tap1", "x": 130.0, "y": 230.0}]},
     )
 
@@ -146,30 +159,37 @@ def test_shift_element_and_cross_seam_dedup_helpers():
     assert shifted.id == "t4_e1"
     assert shifted.bbox == (1100, 700, 60, 60)
     assert (shifted.cx, shifted.cy) == (1130.0, 730.0)
-    assert shifted.ports[0]["x"] == 1100.0 and shifted.ports[0]["y"] == 730.0
-    assert shifted.annotations["body_ring"] == [1130.0, 730.0, 25.0, 0.92]
-    assert shifted.annotations["tri_vertices"] == [[1100.0, 700.0], [1100.0, 760.0], [1160.0, 730.0]]
-    assert shifted.annotations["ic_pins"][0]["x"] == 1100.0 and shifted.annotations["ic_pins"][0]["port_x"] == 1096.0
-    assert shifted.annotations["coil_taps"][0]["x"] == 1130.0 and shifted.annotations["coil_taps"][0]["y"] == 730.0
-    assert shifted.annotations["plus_mark"]["x"] == 1105.0 and shifted.annotations["plus_mark"]["y"] == 695.0
-    assert shifted.annotations["arrow_anchors"][0] == [1100, 700, 60, 60]
-    assert shifted.annotations["arrow_anchors"][1] == [1150.0, 705.0]
-    assert shifted.annotations["arrow_anchors"][3] == [4000, 3000]
-    assert shifted.annotations["magnetic_group_id"] == "T4_M1"
+    assert shifted.pins[0].x == 1100.0 and shifted.pins[0].y == 730.0
+    assert shifted.polarity is not None
+    assert shifted.polarity.body_ring == [1130.0, 730.0, 25.0, 0.92]
+    assert shifted.ic is not None
+    assert shifted.ic.tri_vertices == [[1100.0, 700.0], [1100.0, 760.0], [1160.0, 730.0]]
+    assert shifted.ic.ic_pins is not None
+    assert shifted.ic.ic_pins[0].x == 1100.0 and shifted.ic.ic_pins[0].port_x == 1096.0
+    assert shifted.coil is not None
+    assert shifted.coil.coil_taps is not None
+    assert shifted.coil.coil_taps[0]["x"] == 1130.0 and shifted.coil.coil_taps[0]["y"] == 730.0
+    assert shifted.polarity.plus_mark is not None
+    assert shifted.polarity.plus_mark["x"] == 1105.0 and shifted.polarity.plus_mark["y"] == 695.0
+    assert shifted.polarity.arrow_anchors is not None
+    assert shifted.polarity.arrow_anchors[0] == [1100, 700, 60, 60]
+    assert shifted.polarity.arrow_anchors[1] == [1150.0, 705.0]
+    assert shifted.polarity.arrow_anchors[3] == [4000, 3000]
+    assert shifted.coil.magnetic_group_id == "T4_M1"
     assert shifted.vector_evidence["magnetic_group_id"] == "T4_M1"
 
     # Cross-seam dedup prefers IC-tile / more pins / higher confidence across different tiles
-    dup_low = DetectedElement(id="t0_ic", comp_type="ic", bbox=(500, 500, 120, 160), cx=560.0, cy=580.0, confidence=0.80)
-    dup_ic = DetectedElement(
+    dup_low = Element(id="t0_ic", comp_type="ic", bbox=(500, 500, 120, 160), cx=560.0, cy=580.0, confidence=0.80)
+    dup_ic = Element(
         id="t1_ic", comp_type="ic", bbox=(504, 502, 118, 158), cx=563.0, cy=581.0, confidence=0.78,
-        annotations={"ic_pins": [{"pin": "1", "x": 504, "y": 520}]},
+        ic=IcInfo(ic_pins=[Pin(pin="1", x=504.0, y=520.0)]),
     )
     kept_els = tiled_layered._dedupe_cross_seam_elements([dup_low, dup_ic], [0, 1], [False, True])
     assert len(kept_els) == 1 and kept_els[0].id == "t1_ic"
 
     # Ground, ExternalPort & junction dedup
-    g0 = DetectedElement(id="t0_g", comp_type="gnd", bbox=(400, 400, 30, 24), cx=415.0, cy=412.0, confidence=0.75)
-    g1 = DetectedElement(id="t1_g", comp_type="gnd", bbox=(404, 401, 30, 24), cx=419.0, cy=413.0, confidence=0.90)
+    g0 = Element(id="t0_g", comp_type="gnd", bbox=(400, 400, 30, 24), cx=415.0, cy=412.0, confidence=0.75)
+    g1 = Element(id="t1_g", comp_type="gnd", bbox=(404, 401, 30, 24), cx=419.0, cy=413.0, confidence=0.90)
     kept_g = tiled_layered._dedupe_cross_seam_grounds([g0, g1], [0, 1], [False, False])
     assert len(kept_g) == 1 and kept_g[0].id == "t1_g"
 

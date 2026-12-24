@@ -42,7 +42,7 @@ from backend.recognition.layout.router import (
 )
 from backend.recognition.wires.schema import GraphTraceResult, PinTouch, TraceSegment
 from backend.recognition.ic.nn_pins import enrich_ic_elements_with_pins
-from backend.vector_decomp.schema import DetectedElement
+from backend.recognition.core import Element
 from backend.vintage_library import get_world_pins, snap_to_grid
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -262,8 +262,8 @@ def test_project_trace_heals_grid_gap_and_drops_unconnected_lines():
         ComponentModel(id="c2", refdes="R2", type="res", value="10k", x=304, y=64, rotation="R0"),
     ]
     els = [
-        DetectedElement(id="e1", comp_type="res", bbox=(116, 80, 24, 80), cx=128.0, cy=120.0, rotation="R0"),
-        DetectedElement(id="e2", comp_type="res", bbox=(308, 80, 24, 80), cx=320.0, cy=120.0, rotation="R0"),
+        Element(id="e1", comp_type="res", bbox=(116, 80, 24, 80), cx=128.0, cy=120.0, rotation="R0"),
+        Element(id="e2", comp_type="res", bbox=(308, 80, 24, 80), cx=320.0, cy=120.0, rotation="R0"),
     ]
     segs = [
         # Top wire N001 with a 32u break between x=208 and x=240 + a 128u dead overhang past x=320!
@@ -367,7 +367,7 @@ def test_triangular_opamp_polarity_flip_and_ic_misclassification_rescue():
 
     # Simulate YOLO misclassifying the triangular op-amp as a rectangular 'ic'
     misclassified = [
-        DetectedElement(
+        Element(
             id="vis_1",
             comp_type="ic",
             bbox=(108, 68, 144, 144),
@@ -380,10 +380,11 @@ def test_triangular_opamp_polarity_flip_and_ic_misclassification_rescue():
     assert enriched == 1
     assert len(misclassified) == 1
     assert misclassified[0].comp_type == "opamp"
-    assert misclassified[0].annotations.get("ic_shape") == "triangle"
-    assert misclassified[0].annotations.get("apex_dir") == "R"
-    assert misclassified[0].annotations.get("invert_polarity_flipped") is True
-    assert len(misclassified[0].annotations.get("ic_pins", [])) == 5
+    assert misclassified[0].ic is not None
+    assert misclassified[0].ic.ic_shape == "triangle"
+    assert misclassified[0].ic.apex_dir == "R"
+    assert misclassified[0].ic.invert_polarity_flipped is True
+    assert len(misclassified[0].ic.ic_pins or []) == 5
 
 
 def test_triangular_opamp_asy_export_and_frontend_canvas_triangle_rendering():

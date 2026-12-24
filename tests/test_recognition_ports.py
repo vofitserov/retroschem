@@ -34,7 +34,8 @@ from backend.recognition.ports import (
     nn_ports,
     port_labels,
 )
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from backend.recognition.core import Element
+from backend.vector_decomp.schema import AnnotatedTextToken
 from backend.vision_model.schema import EXT_PORT_CLASS_ID, VisionDetection, VisionKeypoint
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -323,7 +324,7 @@ def test_nn_primary_rejects_ports_inside_component_or_ic_boxes() -> None:
     cv2.line(gray, (160, 160), (260, 160), 0, 2)
     binary = np.where(gray < 180, 255, 0).astype(np.uint8)
 
-    ic_el = DetectedElement(
+    ic_el = Element(
         id="ic1", comp_type="ic", bbox=(120, 120, 80, 80), cx=160.0, cy=160.0, rotation="R0"
     )
     ports = detect_external_edge_ports(
@@ -371,8 +372,8 @@ def test_port_labels_helpers_and_spice_disambiguation() -> None:
         radius=10.0,
         source="fused",
     )
-    el = ep.to_detected_element(idx=3)
+    el = ep.to_element(idx=3)
     assert el.id == "ext_port_3" and el.comp_type == "ext_port" and el.refdes == "PIN_25"
-    assert len(el.ports) == 1 and el.ports[0]["name"] == "1"
+    assert len(el.pins) == 1 and el.pins[0].name == "1"
     nf = ep.to_net_flag_dict()
     assert nf["name"] == "PIN_25" and nf["is_external_port"] is True and nf["is_ground"] is False

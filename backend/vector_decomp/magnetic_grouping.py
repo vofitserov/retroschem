@@ -28,6 +28,7 @@ Implements Phase 4.2 of the Independent Coil-Winding Decomposition architecture:
 
 from __future__ import annotations
 
+import copy
 import math
 import re
 from collections import defaultdict
@@ -36,6 +37,8 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 import cv2
 import numpy as np
+
+from backend.recognition.core.types import Element, Pin
 
 from ..models import ComponentModel
 from ..vintage_library import (
@@ -47,7 +50,6 @@ from ..vintage_library import (
     transform_side,
 )
 from .diode_verifier import extract_clean_black_ink
-from .schema import DetectedElement
 
 
 VALID_CORE_TYPES: frozenset[str] = frozenset({"iron", "ferrite", "tuning_slug", "air"})
@@ -80,7 +82,7 @@ class MagneticGroupingResult:
 # Internal Geometry & Booster Helpers
 # ---------------------------------------------------------------------------
 
-def _ind_axis_and_bulge(el: DetectedElement) -> Tuple[str, int]:
+def _ind_axis_and_bulge(el: Element) -> Tuple[str, int]:
     """
     Return `(axis, bulge_sign)` for an `ind` element:
       - `"V"` (`R0`/`R180`): `bulge_sign = +1` (`R0`, +x right), `-1` (`R180`, -x left)
@@ -95,7 +97,7 @@ def _ind_axis_and_bulge(el: DetectedElement) -> Tuple[str, int]:
         return "V", -1
     if rot in ("R0", "M0"):
         return "V", 1
-    ann_ax = str((el.annotations or {}).get("winding_axis") or "").upper()
+    ann_ax = str((el.coil.winding_axis if el.coil is not None else None) or "").upper()
     if ann_ax == "H":
         return "H", 1
     if ann_ax == "V":
@@ -103,7 +105,7 @@ def _ind_axis_and_bulge(el: DetectedElement) -> Tuple[str, int]:
     return ("H", 1) if el.bbox[2] > el.bbox[3] * 1.15 else ("V", 1)
 
 
-def _winding_span(el: DetectedElement, axis: str) -> Tuple[float, float, float, float]:
+def _winding_span(el: Element, axis: str) -> Tuple[float, float, float, float]:
     """Return `(ax0, ax1, lat0, lat1)` in image pixel coords for `el` along `axis`."""
     bx, by, bw, bh = el.bbox
     if axis == "V":
@@ -205,8 +207,8 @@ def _point_in_box(x: float, y: float, box: Tuple[float, float, float, float], pa
 
 
 def _share_shield_box(
-    el_a: DetectedElement,
-    el_b: DetectedElement,
+    el_a: Element,
+    el_b: Element,
     shield_boxes: Sequence[Tuple[float, float, float, float]],
 ) -> bool:
     for sb in shield_boxes:
@@ -216,8 +218,8 @@ def _share_shield_box(
 
 
 def _shared_magnetic_refdes(
-    el_a: DetectedElement,
-    el_b: DetectedElement,
+    el_a: Element,
+    el_b: Element,
     ocr_tokens: Optional[Sequence[Any]],
 ) -> Optional[str]:
     """Return a shared `T*`/`IT*`/`L*`/`F*` RefDes if both windings clearly share one."""
@@ -259,10 +261,10 @@ def _shared_magnetic_refdes(
 
 
 def _has_intervening_component(
-    el_a: DetectedElement,
-    el_b: DetectedElement,
+    el_a: Element,
+    el_b: Element,
     axis: str,
-    other_elements: Sequence[DetectedElement],
+    other_elements: Sequence[Element],
 ) -> bool:
     """Return True if a non-inductor component sits inside the gap strictly between `el_a` and `el_b`."""
     ax0_a, ax1_a, lat0_a, lat1_a = _winding_span(el_a, axis)
@@ -651,7 +653,7 @@ def classify_core_bar_strip(
 # ---------------------------------------------------------------------------
 
 def detect_and_annotate_magnetic_groups(
-    elements: Sequence[DetectedElement],
+    elements: Sequence[Element],
     *,
     binary: Optional[np.ndarray] = None,
     dotted_mask: Optional[np.ndarray] = None,
@@ -663,7 +665,7 @@ def detect_and_annotate_magnetic_groups(
     """
     Cluster coupled `ind` windings in working image coordinates, classify their
     magnetic core style (`"iron"`, `"ferrite"`, `"tuning_slug"`, `"air"`) from
-    gap-strip ink pixels, annotate all grouped `DetectedElement`s in place with:
+    gap-strip ink pixels, annotate all grouped `Element`s in place with:
       - `magnetic_group_id`
       - `core_type`
       - `magnetic_axis` (`"V"` or `"H"`)
@@ -909,13 +911,14 @@ def detect_and_annotate_magnetic_groups(
 
         coupling_k = 0.95 if best_core == "air" else 0.99
 
-        # Annotate every member element in place (both annotations and vector_evidence)
+        # Annotate every member element in place (both typed `coil` and `vector_evidence`)
         for idx in members:
             el = elements[idx]
-            el.annotations["magnetic_group_id"] = gid
-            el.annotations["core_type"] = best_core
-            el.annotations["magnetic_axis"] = axis
-            el.annotations["coupling_k"] = coupling_k
+            coil = el.ensure_coil()
+            coil.magnetic_group_id = gid
+            coil.core_type = best_core
+            coil.magnetic_axis = axis
+            coil.coupling_k = coupling_k
             if el.vector_evidence is not None:
                 el.vector_evidence["magnetic_group_id"] = gid
                 el.vector_evidence["core_type"] = best_core
@@ -945,7 +948,7 @@ def detect_and_annotate_magnetic_groups(
 
 
 def _ensure_outward_tap_clearance_px(
-    elements: Sequence[DetectedElement],
+    elements: Sequence[Element],
     members: Sequence[int],
     info: Dict[int, Dict[str, Any]],
     axis: str,
@@ -963,7 +966,7 @@ def _ensure_outward_tap_clearance_px(
 
     for idx in members:
         el = elements[idx]
-        taps = (el.annotations or {}).get("coil_taps")
+        taps = el.coil.coil_taps if el.coil is not None else None
         if not taps:
             continue
         rot = str(el.rotation or "R0").upper()
@@ -995,11 +998,11 @@ def _ensure_outward_tap_clearance_px(
                     tap["world_side"] = out_world
                     changed = True
                     tname = str(tap.get("name", ""))
-                    for p in el.ports or ():
-                        if p.get("is_middle_tap") and str(p.get("name", "")) == tname:
-                            p["side"] = out_world
-                            p["lead_exit_dir"] = out_world
-                            p["local_side"] = new_local
+                    for p in el.pins:
+                        if p.is_middle_tap and str(p.name or "") == tname:
+                            p.side = out_world
+                            p.lead_exit_dir = out_world
+                            p.local_side = new_local
         if changed and el.vector_evidence is not None:
             el.vector_evidence["coil_taps"] = [dict(t) for t in taps]
 
@@ -1051,7 +1054,7 @@ def _ind_has_tap_on_world_side(comp: ComponentModel, world_side: str) -> bool:
 def _check_outward_tap_against_trace(
     al: Any,
     c_idx: int,
-    el: DetectedElement,
+    el: Element,
     comp: ComponentModel,
     pa: Dict[str, str],
     inward_world_side: str,
@@ -1062,7 +1065,9 @@ def _check_outward_tap_against_trace(
     exiting outward; if so, flip its local exit side outward and rebuild `custom_pins`
     so the tap wire never crosses through the core bar!
     """
-    taps = (comp.annotations or {}).get("coil_taps") or (el.annotations or {}).get("coil_taps")
+    taps = (comp.annotations or {}).get("coil_taps") or (
+        el.coil.coil_taps if el.coil is not None else None
+    )
     if not taps:
         return
     rot = str(comp.rotation or el.rotation or "R0").upper()
@@ -1150,18 +1155,17 @@ def _check_outward_tap_against_trace(
         comp.custom_bbox = cbbox
         if comp.annotations is not None:
             comp.annotations["coil_taps"] = [dict(t) for t in taps]
-        if el.annotations is not None:
-            el.annotations["coil_taps"] = [dict(t) for t in taps]
+        el.ensure_coil().coil_taps = [dict(t) for t in taps]
 
 
 def align_magnetic_groups_on_grid(
     al: Any,
-    comp_elements: Sequence[DetectedElement],
+    comp_elements: Sequence[Element],
     components: Sequence[ComponentModel],
     comp_pin_tnet: Dict[str, Dict[str, str]],
 ) -> Set[int]:
     """
-    Snap every coupled magnetic group (`annotations["magnetic_group_id"]`) onto a
+    Snap every coupled magnetic group (`magnetic_group_id`) onto a
     shared H or V axis with canonical lateral spacing (`48u` or `64u`) BEFORE wire
     projection, while respecting locked IC obstacles and foreign pins.
 
@@ -1171,9 +1175,10 @@ def align_magnetic_groups_on_grid(
     for c_idx, (el, comp) in enumerate(zip(comp_elements, components)):
         if comp.type not in ("ind", "ind_tapped"):
             continue
+        el_gid = el.coil.magnetic_group_id if el.coil is not None else None
         gid = str(
             (comp.annotations or {}).get("magnetic_group_id")
-            or (el.annotations or {}).get("magnetic_group_id")
+            or el_gid
             or ""
         ).strip()
         if gid:
@@ -1187,9 +1192,11 @@ def align_magnetic_groups_on_grid(
         # Determine group axis
         axis = ""
         for idx in member_idxs:
+            el_i = comp_elements[idx]
+            el_ax = el_i.coil.magnetic_axis if el_i.coil is not None else None
             ax = str(
                 (components[idx].annotations or {}).get("magnetic_axis")
-                or (comp_elements[idx].annotations or {}).get("magnetic_axis")
+                or el_ax
                 or ""
             ).upper()
             if ax in ("V", "H"):
@@ -1479,7 +1486,7 @@ def get_magnetic_core_obstacles(
 
 def _attach_extra_ind_spine_taps(
     trace: Any,
-    comp_elements: Sequence[DetectedElement],
+    comp_elements: Sequence[Element],
     components: Sequence[ComponentModel],
 ) -> int:
     """
@@ -1490,7 +1497,6 @@ def _attach_extra_ind_spine_taps(
     rebuild `custom_pins`/`custom_bbox`, and bind its `PinTouch` before schematic projection.
     """
     from ..recognition.wires.schema import PinTouch
-    from ..vintage_library import build_tapped_ind_custom_pins, transform_point, transform_side
 
     if not trace.traced_segments or not comp_elements:
         return 0
@@ -1499,8 +1505,7 @@ def _attach_extra_ind_spine_taps(
     for c_idx, (el, comp) in enumerate(zip(comp_elements, components)):
         if el.comp_type != "ind" or comp.type != "ind":
             continue
-        el_ann = el.annotations or {}
-        existing_taps = list(el_ann.get("coil_taps") or [])
+        existing_taps = list((el.coil.coil_taps if el.coil is not None else None) or [])
         if len(existing_taps) < 2:
             # 2-pin and 3-pin coils are already within NN's 4-kpt capacity; only fire for 5+ pin fallback
             continue
@@ -1516,11 +1521,11 @@ def _attach_extra_ind_spine_taps(
         coil_len = float(max(12, bw if is_horiz else bh))
 
         # Locate end leads p0 -> p1
-        p0_port = next((p for p in (el.ports or ()) if str(p.get("name", "")).lower() in ("p0", "1") and "x" in p and "y" in p), None)
-        p1_port = next((p for p in (el.ports or ()) if str(p.get("name", "")).lower() in ("p1", "2") and "x" in p and "y" in p), None)
-        if p0_port is not None and p1_port is not None:
-            p0 = (float(p0_port["x"]), float(p0_port["y"]))
-            p1 = (float(p1_port["x"]), float(p1_port["y"]))
+        p0_pin = next((p for p in el.pins if str(p.name or "").lower() in ("p0", "1") and p.x is not None and p.y is not None), None)
+        p1_pin = next((p for p in el.pins if str(p.name or "").lower() in ("p1", "2") and p.x is not None and p.y is not None), None)
+        if p0_pin is not None and p1_pin is not None:
+            p0 = (float(p0_pin.x), float(p0_pin.y))
+            p1 = (float(p1_pin.x), float(p1_pin.y))
         else:
             ux_r, uy_r = transform_point(0, 1, rot)
             p0 = (el.cx - 0.5 * coil_len * ux_r, el.cy - 0.5 * coil_len * uy_r)
@@ -1694,29 +1699,31 @@ def _attach_extra_ind_spine_taps(
                 k: v for k, v in item.items() if not k.startswith("_")
             })
 
-        # Update existing tap port names & append new spine-fallback port(s)
-        new_ports: List[Dict[str, Any]] = []
-        for p in (el.ports or ()):
-            p_copy = dict(p)
-            pn = str(p_copy.get("name", ""))
+        # Update existing tap pin names & append new spine-fallback pin(s)
+        new_pins: List[Pin] = []
+        for p in el.pins:
+            p_copy = copy.deepcopy(p)
+            pn = str(p_copy.name or "")
             if pn in rename_map:
-                p_copy["name"] = rename_map[pn]
-            new_ports.append(p_copy)
+                p_copy.name = rename_map[pn]
+            new_pins.append(p_copy)
         for item in combined:
             if item.get("_is_new"):
-                new_ports.append({
-                    "name": item["name"],
-                    "x": item["x"],
-                    "y": item["y"],
-                    "conf": item["conf"],
-                    "side": item["world_side"],
-                    "lead_exit_dir": item["world_side"],
-                    "local_side": item["side"],
-                    "tap_fraction": item["t"],
-                    "is_middle_tap": True,
-                    "source": "spine_wire_fallback",
-                })
-        el.ports = new_ports
+                new_pins.append(
+                    Pin(
+                        name=item["name"],
+                        x=float(item["x"]),
+                        y=float(item["y"]),
+                        conf=float(item["conf"]),
+                        side=item["world_side"],
+                        lead_exit_dir=item["world_side"],
+                        local_side=item["side"],
+                        tap_fraction=float(item["t"]),
+                        is_middle_tap=True,
+                        source="spine_wire_fallback",
+                    )
+                )
+        el.pins = new_pins
 
         # Sync existing PinTouches & add new PinTouch(es) for spine-fallback tap(s)
         if rename_map:
@@ -1740,13 +1747,17 @@ def _attach_extra_ind_spine_taps(
                 trace.net_to_comp_indices.setdefault(net_nm, set()).add(c_idx)
         trace.comp_touches[c_idx] = touches
 
-        # Update annotations & rebuild custom_pins / custom_bbox for 5+ pin rendering & SPICE
+        # Update coil metadata & rebuild custom_pins / custom_bbox for 5+ pin rendering & SPICE
         cpins, cbbox = build_tapped_ind_custom_pins(final_taps)
         comp.custom_pins = cpins
         comp.custom_bbox = cbbox
+        coil = el.ensure_coil()
+        coil.is_tapped_coil = True
+        coil.has_center_tap = True
+        coil.coil_taps = [dict(t) for t in final_taps]
         if comp.annotations is None:
             comp.annotations = {}
-        for tgt_ann in (el.annotations, comp.annotations, el.vector_evidence):
+        for tgt_ann in (comp.annotations, el.vector_evidence):
             if tgt_ann is not None:
                 tgt_ann["is_tapped_coil"] = True
                 tgt_ann["has_center_tap"] = True

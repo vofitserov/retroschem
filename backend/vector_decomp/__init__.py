@@ -10,7 +10,6 @@ and specialized pixel/geometry helpers (``diode_verifier.py``, ``ic_geometry.py`
 
 from .schema import (
     AnnotatedTextToken,
-    DetectedElement,
     VecArc,
     VecCircle,
     VecJunction,
@@ -23,7 +22,6 @@ from .schema import (
 
 __all__ = [
     "AnnotatedTextToken",
-    "DetectedElement",
     "VecArc",
     "VecCircle",
     "VecJunction",

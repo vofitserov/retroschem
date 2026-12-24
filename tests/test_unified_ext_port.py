@@ -29,13 +29,14 @@ from backend.ltspice_asc import export_ltspice_asc
 from backend.models import ComponentModel, SchematicModel, WireModel
 from backend.netlist import extract_topology, generate_spice_netlist
 from backend.simulator import run_simulation
+from backend.recognition.core import Element, Pin
 from backend.recognition.ports.nn_ports import ExternalPort, detect_external_edge_ports
 from backend.recognition.stages.s2_ocr import extract_text_layer
 from backend.recognition.stages.s3_components import extract_components_layer
 from backend.recognition.stages.s4_outlines import BackgroundLayer
 from backend.recognition.stages.s6_layout import extract_line_layer
 from backend.recognition.stages.s7_values import label_circuit_from_layers
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from backend.vector_decomp.schema import AnnotatedTextToken
 from backend.vintage_library import GRID_SIZE, SYMBOL_LIBRARY, get_world_pins
 from backend.vision_model.detector import DEFAULT_WEIGHTS_PATH, VisionDetector
 from backend.vision_model.schema import (
@@ -177,13 +178,13 @@ def test_pass_through_and_edge_ext_port_line_layout_wiring():
     # Ensure R1 and R2 exist deterministically on this minimal synthetic test canvas
     if sum(1 for e in comp_layer.elements if e.comp_type == "res") < 2:
         comp_layer.elements = [
-            DetectedElement(
+            Element(
                 id="r1", comp_type="res", bbox=(110, 163, 20, 64), cx=120.0, cy=195.0, rotation="R0",
-                ports=[{"name": "p0", "x": 120.0, "y": 165.0, "side": "T"}, {"name": "p1", "x": 120.0, "y": 225.0, "side": "B"}],
+                pins=[Pin(name="p0", x=120.0, y=165.0, side="T"), Pin(name="p1", x=120.0, y=225.0, side="B")],
             ),
-            DetectedElement(
+            Element(
                 id="r2", comp_type="res", bbox=(510, 163, 20, 64), cx=520.0, cy=195.0, rotation="R0",
-                ports=[{"name": "p0", "x": 520.0, "y": 165.0, "side": "T"}, {"name": "p1", "x": 520.0, "y": 225.0, "side": "B"}],
+                pins=[Pin(name="p0", x=520.0, y=165.0, side="T"), Pin(name="p1", x=520.0, y=225.0, side="B")],
             ),
         ]
         comp_layer.external_ports = detect_external_edge_ports(
@@ -359,5 +360,5 @@ def test_circled_number_post_rotary_guard_and_base_label_disambiguation():
     assert len(e_ports) == 2, f"Expected 2 'E' posts, got {e_ports}"
     assert [p.label_name for p in e_ports] == ["E_1", "E_2"]
     assert all(p.base_label == "E" for p in e_ports)
-    assert all(p.to_detected_element(i).refdes == "E" for i, p in enumerate(e_ports, start=1))
+    assert all(p.to_element(i).refdes == "E" for i, p in enumerate(e_ports, start=1))
     assert [p.to_net_flag_dict()["name"] for p in e_ports] == ["E_1", "E_2"]

@@ -18,7 +18,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
-from backend.recognition.core import StageContext
+from backend.recognition.core import Element, StageContext
 from backend.recognition.stages.s2_ocr import TextLayer, heal_wire_intersections_across_mask
 from backend.recognition.wires.body_masks import (
     _build_component_body_masks,
@@ -26,7 +26,7 @@ from backend.recognition.wires.body_masks import (
     _is_valid_gnd_element,
 )
 from backend.recognition.wires.schema import compute_lattice_stride
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VecSegment, VectorGraph
+from backend.vector_decomp.schema import AnnotatedTextToken, VecSegment, VectorGraph
 from backend.vector_decomp.transistor_pins import TRANSISTOR_TYPES
 from backend.vector_decomp.wire_repair import (
     DottedDashedResult,
@@ -168,8 +168,8 @@ def _protect_crossing_wires_and_heal_outlines(
 def build_post_component_exclude_mask(
     shape: Tuple[int, int],
     *,
-    elements: Sequence[DetectedElement] = (),
-    grounds: Sequence[DetectedElement] = (),
+    elements: Sequence[Element] = (),
+    grounds: Sequence[Element] = (),
     ocr_tokens: Sequence[AnnotatedTextToken] = (),
     text_mask: Optional[np.ndarray] = None,
     stroke_w: float = 2.0,
@@ -248,8 +248,8 @@ def build_post_component_exclude_mask(
 def refine_dotted_outlines_post_components(
     orig_binary: np.ndarray,
     *,
-    elements: Sequence[DetectedElement] = (),
-    grounds: Sequence[DetectedElement] = (),
+    elements: Sequence[Element] = (),
+    grounds: Sequence[Element] = (),
     ocr_tokens: Sequence[AnnotatedTextToken] = (),
     stroke_w: Optional[float] = None,
     vg: Optional[VectorGraph] = None,
@@ -304,7 +304,7 @@ def refine_dotted_outlines_post_components(
 def extract_tile_outlines(
     bg_layer: BackgroundLayer,
     text_layer: TextLayer,
-    detected_elements: Sequence[DetectedElement],
+    detected_elements: Sequence[Element],
     vg: Optional[VectorGraph] = None,
     *,
     allow_neural: bool = True,
@@ -438,8 +438,8 @@ def stitch_sheet_outlines(
     global_dotted_mask: np.ndarray,
     has_dotted_mask: bool,
     work_bgr: np.ndarray,
-    comp_elements: Sequence[DetectedElement],
-    global_grounds: Sequence[DetectedElement],
+    comp_elements: Sequence[Element],
+    global_grounds: Sequence[Element],
     global_vg: VectorGraph,
     median_stroke_w: float,
     median_vg_stroke_w: float,

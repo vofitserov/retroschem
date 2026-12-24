@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+import copy
 from dataclasses import dataclass, field
 import logging
 import math
@@ -42,6 +43,7 @@ from backend.recognition.core import (
     CoordFrames,
     Element,
     Junction,
+    Pin,
     SheetState,
     StageContext,
     TileFrame,
@@ -51,7 +53,7 @@ from backend.recognition.core import (
 )
 from backend.recognition.ports import ExternalPort
 from backend.recognition.stages import s1_scan, s2_ocr, s3_components, s4_outlines, s5_wires
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
+from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
 from backend.vector_decomp.wire_repair import estimate_wire_stroke_width
 from backend.vintage_library import GRID_SIZE
 from backend.vision_model import tiler as _tiler_mod
@@ -592,8 +594,8 @@ def perceive_tile(
             idx=tile_spec.idx,
             tile_id=tile_spec.tile_id,
             is_ic_tile=False,
-            elements=[Element.from_detected_element(e) for e in comp_layer.elements],
-            grounds=[Element.from_detected_element(g) for g in comp_layer.grounds],
+            elements=list(comp_layer.elements),
+            grounds=list(comp_layer.grounds),
             external_ports=list(comp_layer.external_ports),
             junctions=[
                 Junction(x=j.x, y=j.y, kind=j.kind, confidence=j.confidence, source=j.source)
@@ -758,8 +760,8 @@ def perceive_tile(
         idx=tile_spec.idx,
         tile_id=tile_spec.tile_id,
         is_ic_tile=tile_spec.is_ic_tile,
-        elements=[Element.from_detected_element(e) for e in comp.elements],
-        grounds=[Element.from_detected_element(g) for g in comp.grounds],
+        elements=list(comp.elements),
+        grounds=list(comp.grounds),
         external_ports=list(comp.external_ports),
         junctions=[Junction.from_tuple(jt, kind="dot", source="fused") for jt in comp.junction_tuples],
         crossings=[Junction.from_tuple(ct, kind="crossing", source="fused") for ct in comp.crossing_tuples],
@@ -790,8 +792,6 @@ def perceive_tile(
         runtime_s=round(time.perf_counter() - t0, 2),
     )
     tile_res._child_ctx = child_ctx  # type: ignore[attr-defined]
-    tile_res._raw_elements = comp.elements  # type: ignore[attr-defined]
-    tile_res._raw_grounds = comp.grounds  # type: ignore[attr-defined]
     return tile_res
 
 
@@ -895,15 +895,35 @@ def _shift_port_dict(p: Dict[str, Any], dx: float, dy: float, sc: float) -> Dict
     return gp
 
 
+def _shift_pin(p: Pin, dx: float, dy: float, sc: float) -> Pin:
+    gp = copy.deepcopy(p)
+    if gp.x is not None:
+        gp.x = round(dx + float(gp.x) * sc, 2)
+    if gp.y is not None:
+        gp.y = round(dy + float(gp.y) * sc, 2)
+    if gp.port_x is not None:
+        gp.port_x = round(dx + float(gp.port_x) * sc, 2)
+    if gp.port_y is not None:
+        gp.port_y = round(dy + float(gp.port_y) * sc, 2)
+    if gp.extras:
+        for kx in ("x", "port_x", "badge_x"):
+            if kx in gp.extras and gp.extras[kx] is not None:
+                gp.extras[kx] = round(dx + float(gp.extras[kx]) * sc, 2)
+        for ky in ("y", "port_y", "badge_y"):
+            if ky in gp.extras and gp.extras[ky] is not None:
+                gp.extras[ky] = round(dy + float(gp.extras[ky]) * sc, 2)
+    return gp
+
+
 def _shift_element_to_global_work(
-    el: DetectedElement,
+    el: Element,
     tile_idx: int,
     dx_w: float,
     dy_w: float,
     sc_w: float,
     W_work: int,
     H_work: int,
-) -> DetectedElement:
+) -> Element:
     """Copy `el` and shift ALL pixel coordinates cleanly into global working coordinates."""
     bx, by, bw, bh = el.bbox
     gbbox = (
@@ -914,65 +934,81 @@ def _shift_element_to_global_work(
     )
     gcx = dx_w + float(el.cx) * sc_w
     gcy = dy_w + float(el.cy) * sc_w
-    gports = [_shift_port_dict(p, dx_w, dy_w, sc_w) for p in (el.ports or ())]
+    gpins = [_shift_pin(p, dx_w, dy_w, sc_w) for p in (el.pins or ())]
 
-    ann = dict(el.annotations or {})
-    if ann.get("ic_pins"):
-        ann["ic_pins"] = [_shift_port_dict(ip, dx_w, dy_w, sc_w) for ip in ann["ic_pins"]]
-    if ann.get("coil_taps"):
-        ann["coil_taps"] = [_shift_port_dict(tp, dx_w, dy_w, sc_w) for tp in ann["coil_taps"]]
-    if ann.get("ports"):
-        ann["ports"] = [_shift_port_dict(pt, dx_w, dy_w, sc_w) for pt in ann["ports"]]
-    if ann.get("tri_vertices"):
-        ann["tri_vertices"] = [
-            [round(dx_w + float(v[0]) * sc_w, 1), round(dy_w + float(v[1]) * sc_w, 1)]
-            for v in ann["tri_vertices"]
-            if isinstance(v, (list, tuple)) and len(v) >= 2
-        ]
-    if ann.get("body_ring") and len(ann["body_ring"]) >= 3:
-        br = ann["body_ring"]
-        shifted_br = [
-            round(dx_w + float(br[0]) * sc_w, 1),
-            round(dy_w + float(br[1]) * sc_w, 1),
-            round(float(br[2]) * sc_w, 1),
-        ]
-        if len(br) > 3:
-            shifted_br.extend(br[3:])
-        ann["body_ring"] = shifted_br
-    if isinstance(ann.get("plus_mark"), dict) and "x" in ann["plus_mark"] and "y" in ann["plus_mark"]:
-        pm = dict(ann["plus_mark"])
-        pm["x"] = round(dx_w + float(pm["x"]) * sc_w, 1)
-        pm["y"] = round(dy_w + float(pm["y"]) * sc_w, 1)
-        ann["plus_mark"] = pm
-    if isinstance(ann.get("arrow_anchors"), list) and len(ann["arrow_anchors"]) >= 3:
-        aa = ann["arrow_anchors"]
-        new_aa = list(aa)
-        if isinstance(aa[0], (list, tuple)) and len(aa[0]) == 4:
-            new_aa[0] = [
-                int(round(dx_w + float(aa[0][0]) * sc_w)),
-                int(round(dy_w + float(aa[0][1]) * sc_w)),
-                max(1, int(round(float(aa[0][2]) * sc_w))),
-                max(1, int(round(float(aa[0][3]) * sc_w))),
+    ic = copy.deepcopy(el.ic) if el.ic is not None else None
+    if ic is not None:
+        if ic.ic_pins:
+            ic.ic_pins = [
+                _shift_pin(ip, dx_w, dy_w, sc_w) if isinstance(ip, Pin) else _shift_pin(Pin.from_dict(ip), dx_w, dy_w, sc_w)
+                for ip in ic.ic_pins
             ]
-        for k_pt in (1, 2):
-            if isinstance(aa[k_pt], (list, tuple)) and len(aa[k_pt]) >= 2:
-                new_aa[k_pt] = [
-                    round(dx_w + float(aa[k_pt][0]) * sc_w, 2),
-                    round(dy_w + float(aa[k_pt][1]) * sc_w, 2),
-                ]
-        if len(new_aa) >= 4:
-            new_aa[3] = [int(W_work), int(H_work)]
-        ann["arrow_anchors"] = new_aa
-    if ann.get("magnetic_group_id"):
-        ann["magnetic_group_id"] = f"T{tile_idx}_{ann['magnetic_group_id']}"
+        if ic.tri_vertices:
+            ic.tri_vertices = [
+                [round(dx_w + float(v[0]) * sc_w, 1), round(dy_w + float(v[1]) * sc_w, 1)]
+                for v in ic.tri_vertices
+                if isinstance(v, (list, tuple)) and len(v) >= 2
+            ]
 
-    ev = dict(el.vector_evidence or {})
+    coil = copy.deepcopy(el.coil) if el.coil is not None else None
+    if coil is not None:
+        if coil.coil_taps:
+            coil.coil_taps = [_shift_port_dict(tp, dx_w, dy_w, sc_w) for tp in coil.coil_taps]
+        if coil.magnetic_group_id:
+            coil.magnetic_group_id = f"T{tile_idx}_{coil.magnetic_group_id}"
+
+    polarity = copy.deepcopy(el.polarity) if el.polarity is not None else None
+    if polarity is not None:
+        if polarity.body_ring and len(polarity.body_ring) >= 3:
+            br = polarity.body_ring
+            shifted_br = [
+                round(dx_w + float(br[0]) * sc_w, 1),
+                round(dy_w + float(br[1]) * sc_w, 1),
+                round(float(br[2]) * sc_w, 1),
+            ]
+            if len(br) > 3:
+                shifted_br.extend(br[3:])
+            polarity.body_ring = shifted_br
+        if isinstance(polarity.plus_mark, dict) and "x" in polarity.plus_mark and "y" in polarity.plus_mark:
+            pm = dict(polarity.plus_mark)
+            pm["x"] = round(dx_w + float(pm["x"]) * sc_w, 1)
+            pm["y"] = round(dy_w + float(pm["y"]) * sc_w, 1)
+            polarity.plus_mark = pm
+        if isinstance(polarity.arrow_anchors, list) and len(polarity.arrow_anchors) >= 3:
+            aa = polarity.arrow_anchors
+            new_aa = list(aa)
+            if isinstance(aa[0], (list, tuple)) and len(aa[0]) == 4:
+                new_aa[0] = [
+                    int(round(dx_w + float(aa[0][0]) * sc_w)),
+                    int(round(dy_w + float(aa[0][1]) * sc_w)),
+                    max(1, int(round(float(aa[0][2]) * sc_w))),
+                    max(1, int(round(float(aa[0][3]) * sc_w))),
+                ]
+            for k_pt in (1, 2):
+                if isinstance(aa[k_pt], (list, tuple)) and len(aa[k_pt]) >= 2:
+                    new_aa[k_pt] = [
+                        round(dx_w + float(aa[k_pt][0]) * sc_w, 2),
+                        round(dy_w + float(aa[k_pt][1]) * sc_w, 2),
+                    ]
+            if len(new_aa) >= 4:
+                new_aa[3] = [int(W_work), int(H_work)]
+            polarity.arrow_anchors = new_aa
+
+    labels = copy.deepcopy(el.labels) if el.labels is not None else None
+    extras = copy.deepcopy(el.extras) if el.extras else {}
+    if extras.get("ports"):
+        extras["ports"] = [
+            _shift_port_dict(pt, dx_w, dy_w, sc_w) if isinstance(pt, dict) else _shift_pin(pt, dx_w, dy_w, sc_w)
+            for pt in extras["ports"]
+        ]
+
+    ev = copy.deepcopy(el.vector_evidence) if el.vector_evidence else {}
     if ev.get("coil_taps"):
         ev["coil_taps"] = [_shift_port_dict(tp, dx_w, dy_w, sc_w) for tp in ev["coil_taps"]]
     if ev.get("magnetic_group_id"):
         ev["magnetic_group_id"] = f"T{tile_idx}_{ev['magnetic_group_id']}"
 
-    return DetectedElement(
+    return Element(
         id=f"t{tile_idx}_{el.id}",
         comp_type=el.comp_type,
         bbox=gbbox,
@@ -980,21 +1016,31 @@ def _shift_element_to_global_work(
         cy=gcy,
         rotation=el.rotation,
         confidence=float(el.confidence),
-        ports=gports,
+        pins=gpins,
         vector_evidence=ev,
         refdes=el.refdes,
         value=el.value,
         part_number=el.part_number,
-        annotations=ann,
+        crystal_terminals=el.crystal_terminals,
+        vision_type=el.vision_type,
+        vision_conf=el.vision_conf,
+        vision_alt_class=el.vision_alt_class,
+        vision_alt_conf=el.vision_alt_conf,
+        variable_symbol=el.variable_symbol,
+        ic=ic,
+        coil=coil,
+        polarity=polarity,
+        labels=labels,
+        extras=extras,
     )
 
 
 def _dedupe_cross_seam_elements(
-    elements: List[DetectedElement],
+    elements: List[Element],
     owner_tile: List[int],
     is_ic_tile: List[bool],
-) -> List[DetectedElement]:
-    """Drop duplicate DetectedElements emitted by adjacent tiles across a core boundary."""
+) -> List[Element]:
+    """Drop duplicate `Element`s emitted by adjacent tiles across a core boundary."""
     if len(elements) < 2:
         return elements
     from backend.vision_model.fusion import TYPE_FAMILY
@@ -1003,8 +1049,8 @@ def _dedupe_cross_seam_elements(
         range(len(elements)),
         key=lambda i: (
             1 if is_ic_tile[i] else 0,
-            len((elements[i].annotations or {}).get("ic_pins") or ()),
-            len(elements[i].ports or ()),
+            len((elements[i].ic.ic_pins if elements[i].ic is not None else None) or ()),
+            len(elements[i].pins or ()),
             float(elements[i].confidence or 0.0),
         ),
         reverse=True,
@@ -1055,11 +1101,11 @@ def _dedupe_cross_seam_elements(
 
 
 def _dedupe_cross_seam_grounds(
-    grounds: List[DetectedElement],
+    grounds: List[Element],
     owner_tile: List[int],
     is_ic_tile: List[bool],
     min_dist: float = 24.0,
-) -> List[DetectedElement]:
+) -> List[Element]:
     """Deduplicate ground symbols shifted slightly across a tile seam."""
     if len(grounds) < 2:
         return grounds
@@ -1230,7 +1276,7 @@ def _detect_sheet_non_circuit_blocks(
     inv_r = 1.0 / max(1e-6, R_eff)
     dets = []
     for item in elements_or_comps:
-        if isinstance(item, DetectedElement):
+        if isinstance(item, Element):
             ctype = item.comp_type
             if ctype == "ext_port" or not item.bbox or len(item.bbox) != 4:
                 continue
@@ -1491,11 +1537,11 @@ def stitch_tiles(
     tile_specs = plan.tiles
     ic_cores_px = plan.ic_cores_px
 
-    raw_elements: List[DetectedElement] = []
+    raw_elements: List[Element] = []
     el_owner_tile: List[int] = []
     el_is_ic_tile: List[bool] = []
 
-    raw_grounds: List[DetectedElement] = []
+    raw_grounds: List[Element] = []
     gnd_owner_tile: List[int] = []
     gnd_is_ic_tile: List[bool] = []
 
@@ -1544,12 +1590,8 @@ def stitch_tiles(
         for k_dc, v_dc in (tr.dotted_counts or {}).items():
             global_dotted_counts[str(k_dc)] += int(v_dc)
 
-        raw_tile_els: Sequence[DetectedElement] = getattr(tr, "_raw_elements", None) or [
-            e.to_detected_element() for e in tr.elements
-        ]
-        raw_tile_gnds: Sequence[DetectedElement] = getattr(tr, "_raw_grounds", None) or [
-            g.to_detected_element() for g in tr.grounds
-        ]
+        raw_tile_els: Sequence[Element] = tr.elements
+        raw_tile_gnds: Sequence[Element] = tr.grounds
 
         n_kept = 0
         for el in raw_tile_els:
@@ -1741,8 +1783,8 @@ def stitch_tiles(
 
     state = SheetState(
         frames=frames,
-        elements=[Element.from_detected_element(e) for e in global_elements],
-        grounds=[Element.from_detected_element(g) for g in global_grounds],
+        elements=list(global_elements),
+        grounds=list(global_grounds),
         external_ports=list(global_external_ports),
         junctions=[Junction.from_tuple(pt, kind="dot", source="fused") for pt in global_yolo_junctions],
         crossings=[Junction.from_tuple(pt, kind="crossing", source="fused") for pt in global_yolo_crossings],
@@ -1796,6 +1838,7 @@ __all__ = [
     "_scale_tokens_to_work",
     "_sheet_resize",
     "_shift_element_to_global_work",
+    "_shift_pin",
     "_shift_port_dict",
     "perceive_tile",
     "perceive_tiles",

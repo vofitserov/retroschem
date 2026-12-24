@@ -49,10 +49,17 @@ def main() -> int:
             el, comp, touches = a[1], a[2], a[3]
             if comp.type not in tb.TX_TYPES:
                 continue
+            pol = el.polarity
+            ev = {
+                "vision_type": el.vision_type,
+                "arrow_polarity": pol.arrow_polarity if pol is not None else None,
+                "arrow_emitter": pol.arrow_emitter if pol is not None else None,
+                "arrow_margin": pol.arrow_margin if pol is not None else None,
+            }
             print(f" EL {comp.type} rot={comp.rotation} bbox={el.bbox} conf={el.confidence:.2f} pn={el.part_number} "
-                  f"ev={ {k: el.annotations.get(k) for k in ('vision_type', 'arrow_polarity', 'arrow_emitter', 'arrow_margin')} }")
-            for p in el.ports:
-                print(f"    port {p.get('name')} ({p.get('x', 0):.0f},{p.get('y', 0):.0f}) conf={float(p.get('conf', 1)):.2f}")
+                  f"ev={ev}")
+            for p in el.pins:
+                print(f"    port {p.name} ({float(p.x or 0):.0f},{float(p.y or 0):.0f}) conf={float(1.0 if p.conf is None else p.conf):.2f}")
             for t in touches:
                 print(f"    touch net={t.net_name} ({t.x:.0f},{t.y:.0f}) kp={t.from_keypoint} port={t.port_name} d={t.dist:.1f}")
             print(f"    assign={res}")

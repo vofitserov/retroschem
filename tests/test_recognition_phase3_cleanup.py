@@ -25,6 +25,7 @@ from backend.ocr.text_remover import (
     should_erase_box,
     verify_and_clean_residual_text_pass2,
 )
+from backend.recognition.core import Element, Pin, PolarityInfo
 from backend.recognition.wires import (
     WireCostField,
     build_analytical_wire_cost_field,
@@ -38,7 +39,7 @@ from backend.vector_decomp import modules as modules_mod
 from backend.vector_decomp import transistor_arrow as tx_arrow_mod
 from backend.vector_decomp import vectorizer as vectorizer_mod
 from backend.vector_decomp import wire_repair as wire_repair_mod
-from backend.vector_decomp.schema import DetectedElement, VecSegment, VectorGraph
+from backend.vector_decomp.schema import VecSegment, VectorGraph
 from backend.vision_model import polarity_tta as polarity_tta_mod
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -233,10 +234,10 @@ def test_text_remover_pass2_public_contract_preserved() -> None:
 # ---------------------------------------------------------------------------
 
 
-def _make_res_h(eid: str, cx: int, cy: int) -> DetectedElement:
+def _make_res_h(eid: str, cx: int, cy: int) -> Element:
     w, h = 44, 18
     x0, y0 = cx - w // 2, cy - h // 2
-    return DetectedElement(
+    return Element(
         id=eid,
         comp_type="res",
         bbox=(x0, y0, w, h),
@@ -244,9 +245,9 @@ def _make_res_h(eid: str, cx: int, cy: int) -> DetectedElement:
         cy=float(cy),
         rotation="R0",
         confidence=0.95,
-        ports=[
-            {"name": "1", "x": float(x0), "y": float(cy), "side": "L", "source": "vision"},
-            {"name": "2", "x": float(x0 + w), "y": float(cy), "side": "R", "source": "vision"},
+        pins=[
+            Pin(name="1", x=float(x0), y=float(cy), side="L", source="vision"),
+            Pin(name="2", x=float(x0 + w), y=float(cy), side="R", source="vision"),
         ],
     )
 
@@ -377,9 +378,9 @@ def test_tracer_board_track_extension_handles_h_and_v_symmetrically() -> None:
     # Horizontal track at y=80 spanning x=20..160 with collinear terminal post at x=210 and crossing V wire at x=190
     cv2.line(solid, (165, 80), (208, 80), 255, 2)
     cv2.line(solid, (190, 50), (190, 110), 255, 2)
-    post_h = DetectedElement(
+    post_h = Element(
         id="P1", comp_type="ext_port", bbox=(204, 74, 12, 12), cx=210.0, cy=80.0,
-        annotations={"port_kind": "terminal_post"},
+        extras={"port_kind": "terminal_post"},
     )
     mask_h = tracer_mod._extend_board_tracks_across_terminal_posts(
         None, [("H", 80.0, 20.0, 160.0)], [post_h], solid, body, stroke_w=2.0
@@ -392,9 +393,9 @@ def test_tracer_board_track_extension_handles_h_and_v_symmetrically() -> None:
     solid_v = np.zeros((h, w), dtype=np.uint8)
     cv2.line(solid_v, (80, 165), (80, 208), 255, 2)
     cv2.line(solid_v, (50, 190), (110, 190), 255, 2)
-    post_v = DetectedElement(
+    post_v = Element(
         id="P2", comp_type="ext_port", bbox=(74, 204, 12, 12), cx=80.0, cy=210.0,
-        annotations={"port_kind": "terminal_post"},
+        extras={"port_kind": "terminal_post"},
     )
     mask_v = tracer_mod._extend_board_tracks_across_terminal_posts(
         None, [("V", 80.0, 20.0, 160.0)], [post_v], solid_v, body, stroke_w=2.0
@@ -439,32 +440,33 @@ def test_transistor_arrow_fits_body_ring_once_per_bjt_with_identical_results(
 
     monkeypatch.setattr(tx_arrow_mod, "_fit_ring", _spy_fit)
 
-    el = DetectedElement(
+    el = Element(
         id="Q1",
         comp_type="npn",
         bbox=bbox,
         cx=float(cx),
         cy=float(cy),
-        ports=[
-            {"name": "C", "x": c_pt[0], "y": c_pt[1], "conf": 0.95},
-            {"name": "E", "x": e_pt[0], "y": e_pt[1], "conf": 0.95},
+        pins=[
+            Pin(name="C", x=c_pt[0], y=c_pt[1], conf=0.95),
+            Pin(name="E", x=e_pt[0], y=e_pt[1], conf=0.95),
         ],
     )
     tx_arrow_mod.annotate_transistor_pixels([el], gray)
     assert fit_calls["count"] == 1, f"Expected single _fit_ring call per BJT, got {fit_calls['count']}"
-    assert el.annotations["body_ring"] == [round(v, 1) for v in expected_ring]
-    assert el.annotations["arrow_polarity"] == expected_verdict.polarity
-    assert el.annotations["arrow_emitter"] == expected_verdict.emitter
-    assert el.annotations["arrow_margin"] == round(expected_verdict.margin, 2)
+    assert el.polarity is not None
+    assert el.polarity.body_ring == [round(v, 1) for v in expected_ring]
+    assert el.polarity.arrow_polarity == expected_verdict.polarity
+    assert el.polarity.arrow_emitter == expected_verdict.emitter
+    assert el.polarity.arrow_margin == round(expected_verdict.margin, 2)
 
 
 def test_small_cleaned_modules_live_contracts() -> None:
     """Verify live contracts of `modules.py`, `wire_repair.py`, `vectorizer.py`, and `polarity_tta.py`."""
     # modules.cluster_detected_modules (using canonical common.geometry.UnionFind)
     els = [
-        DetectedElement(id="Q1", comp_type="npn", bbox=(100, 100, 40, 40), cx=120.0, cy=120.0, part_number="2SC1815"),
-        DetectedElement(id="R1", comp_type="res", bbox=(160, 100, 30, 15), cx=175.0, cy=108.0),
-        DetectedElement(id="R2", comp_type="res", bbox=(160, 140, 30, 15), cx=175.0, cy=148.0),
+        Element(id="Q1", comp_type="npn", bbox=(100, 100, 40, 40), cx=120.0, cy=120.0, part_number="2SC1815"),
+        Element(id="R1", comp_type="res", bbox=(160, 100, 30, 15), cx=175.0, cy=108.0),
+        Element(id="R2", comp_type="res", bbox=(160, 140, 30, 15), cx=175.0, cy=148.0),
     ]
     mods = modules_mod.cluster_detected_modules(els, 1000, 800, estimated_symbol_px=60.0)
     assert len(mods) == 1
@@ -488,6 +490,6 @@ def test_small_cleaned_modules_live_contracts() -> None:
     assert int(np.count_nonzero(vis[:, :, 0] != 26)) > 50
 
     # polarity_tta.part_number_overrides_polarity
-    assert polarity_tta_mod.part_number_overrides_polarity({"arrow_polarity": "npn"}, "npn", "pnp") is False
-    assert polarity_tta_mod.part_number_overrides_polarity({"arrow_polarity": "pnp"}, "npn", "pnp") is True
+    assert polarity_tta_mod.part_number_overrides_polarity(PolarityInfo(arrow_polarity="npn"), "npn", "pnp") is False
+    assert polarity_tta_mod.part_number_overrides_polarity(PolarityInfo(arrow_polarity="pnp"), "npn", "pnp") is True
     assert compute_lattice_stride(2.0) == 2

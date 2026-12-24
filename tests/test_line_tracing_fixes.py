@@ -43,7 +43,8 @@ from backend.recognition.stages.s3_components import extract_components_layer
 from backend.recognition.stages.s4_outlines import BackgroundLayer
 from backend.recognition.stages.s6_layout import extract_line_layer
 from backend.recognition.stages.s7_values import _update_component_type_preserving_pins
-from backend.vector_decomp.schema import DetectedElement, VectorGraph
+from backend.recognition.core import CoilInfo, Element, Pin
+from backend.vector_decomp.schema import VectorGraph
 from backend.vintage_library import build_tapped_ind_custom_pins, get_world_pins, snap_to_grid
 from tests.test_connected_wires_and_opamps import audit_strict_wire_connectivity
 
@@ -102,7 +103,7 @@ def test_2pin_signed_world_axis_never_swaps_sides_across_all_4_rotations(
 
     p0, p1 = wpins[0], wpins[1]
     is_horiz = abs(p1["x"] - p0["x"]) > abs(p1["y"] - p0["y"])
-    el = DetectedElement(
+    el = Element(
         id="e1",
         comp_type=comp_type,
         bbox=(200, 236, 80, 40) if is_horiz else (236, 200, 40, 80),
@@ -164,7 +165,7 @@ def test_2pin_projected_wires_never_cross_body_across_all_4_rotations(
     if is_horiz:
         cx_mid = 0.5 * (p_lo["x"] + p_hi["x"])
         cy_mid = float(p_lo["y"])
-        el = DetectedElement(
+        el = Element(
             id="e1", comp_type=comp_type,
             bbox=(int(p_lo["x"]), int(cy_mid - 16), int(p_hi["x"] - p_lo["x"]), 32),
             cx=cx_mid, cy=cy_mid, rotation=rotation,
@@ -184,7 +185,7 @@ def test_2pin_projected_wires_never_cross_body_across_all_4_rotations(
     else:
         cx_mid = float(p_lo["x"])
         cy_mid = 0.5 * (p_lo["y"] + p_hi["y"])
-        el = DetectedElement(
+        el = Element(
             id="e1", comp_type=comp_type,
             bbox=(int(cx_mid - 16), int(p_lo["y"]), 32, int(p_hi["y"] - p_lo["y"])),
             cx=cx_mid, cy=cy_mid, rotation=rotation,
@@ -229,7 +230,7 @@ def test_unverified_polcap_flips_180_to_match_traced_polarity():
     """An unverified polcap (no detected `+` mark) whose `+` touch opposes placed rotation flips 180°."""
     comp = ComponentModel(id="c1", refdes="C1", type="polcap", value="47u", x=256, y=256, rotation="R90")
     # R90 puts '+' at RIGHT (256, 272) and '-' at LEFT (192, 272)
-    el = DetectedElement(id="e1", comp_type="polcap", bbox=(192, 256, 64, 32), cx=224.0, cy=272.0, rotation="R90")
+    el = Element(id="e1", comp_type="polcap", bbox=(192, 256, 64, 32), cx=224.0, cy=272.0, rotation="R90")
     # Traced '+' is on LEFT, '-' is on RIGHT -> must flip R90 -> R270!
     touches = [
         PinTouch(x=192.0, y=272.0, net_name="VCC", port_name="pos", side="L", dist=0, from_keypoint=True),
@@ -293,19 +294,19 @@ def test_transistor_with_misaligned_keypoints_connects_all_3_pins(
     is_bjt = tr_type in ("npn", "pnp")
     n_ctrl, n_top, n_bot = ("B", "C", "E") if is_bjt else ("G", "D", "S")
     # Deliberately misaligned YOLO keypoints (±4..±9px off wire centerline / inside circle!)
-    ports = [
-        {"name": n_ctrl, "x": float(cx - rad + offset_dx), "y": float(cy + offset_dy), "side": "L", "conf": 0.92, "source": "vision"},
-        {"name": n_top, "x": float(cx + 12 - offset_dx), "y": float(cy - rad + abs(offset_dy)), "side": "T", "conf": 0.90, "source": "vision"},
-        {"name": n_bot, "x": float(cx + 12 + offset_dx), "y": float(cy + rad - abs(offset_dy)), "side": "B", "conf": 0.91, "source": "vision"},
+    pins = [
+        Pin(name=n_ctrl, x=float(cx - rad + offset_dx), y=float(cy + offset_dy), side="L", conf=0.92, source="vision"),
+        Pin(name=n_top, x=float(cx + 12 - offset_dx), y=float(cy - rad + abs(offset_dy)), side="T", conf=0.90, source="vision"),
+        Pin(name=n_bot, x=float(cx + 12 + offset_dx), y=float(cy + rad - abs(offset_dy)), side="B", conf=0.91, source="vision"),
     ]
-    el = DetectedElement(
+    el = Element(
         id="q1",
         comp_type=tr_type,
         bbox=(cx - rad - 2, cy - rad - 2, 2 * rad + 4, 2 * rad + 4),
         cx=float(cx),
         cy=float(cy),
         rotation="R0",
-        ports=ports,
+        pins=pins,
     )
     comp = ComponentModel(id="q1", refdes="Q1", type=tr_type, value="2SC945", x=160, y=144, rotation="R0")
 
@@ -359,14 +360,14 @@ def test_transistor_8way_chirality_alignment_selects_exact_mirror_rotation(
     """
     xs = [p[0] for p in pts.values()]
     ys = [p[1] for p in pts.values()]
-    el = DetectedElement(
+    el = Element(
         id="q1",
         comp_type=tr_type,
         bbox=(int(min(xs) - 10), int(min(ys) - 10), int(max(xs) - min(xs) + 20), int(max(ys) - min(ys) + 20)),
         cx=0.5 * (min(xs) + max(xs)),
         cy=0.5 * (min(ys) + max(ys)),
         rotation=init_rot,
-        ports=[{"name": k, "x": v[0], "y": v[1], "conf": 0.98, "source": "vision"} for k, v in pts.items()],
+        pins=[Pin(name=k, x=v[0], y=v[1], conf=0.98, source="vision") for k, v in pts.items()],
     )
     comp = ComponentModel(id="q1", refdes="Q1", type=tr_type, value="2SC945", x=256, y=256, rotation=init_rot)
     touches = [
@@ -414,18 +415,18 @@ def test_tapped_coil_3pin_assignment_and_grid_projection(rotation: str):
     p_hi = max((p1, p2), key=lambda p: (p["x"], p["y"]))
     is_horiz = p1["y"] == p2["y"]
 
-    el = DetectedElement(
+    el = Element(
         id="e_l1",
         comp_type="ind",
         bbox=(min(p["x"] for p in wps), min(p["y"] for p in wps), 80, 80),
         cx=0.5 * (p1["x"] + p2["x"]),
         cy=0.5 * (p1["y"] + p2["y"]),
         rotation=rotation,
-        annotations={"is_tapped_coil": True, "coil_taps": [{"name": "tap", "side": "R", "tap_fraction": 0.5}]},
-        ports=[
-            {"name": "p0", "x": float(p_lo["x"]), "y": float(p_lo["y"]), "source": "coil_detector"},
-            {"name": "p1", "x": float(p_hi["x"]), "y": float(p_hi["y"]), "source": "coil_detector"},
-            {"name": "tap", "x": float(ptap["x"]), "y": float(ptap["y"]), "is_middle_tap": True, "source": "coil_detector"},
+        coil=CoilInfo(is_tapped_coil=True, coil_taps=[{"name": "tap", "side": "R", "tap_fraction": 0.5}]),
+        pins=[
+            Pin(name="p0", x=float(p_lo["x"]), y=float(p_lo["y"]), source="coil_detector"),
+            Pin(name="p1", x=float(p_hi["x"]), y=float(p_hi["y"]), source="coil_detector"),
+            Pin(name="tap", x=float(ptap["x"]), y=float(ptap["y"]), is_middle_tap=True, source="coil_detector"),
         ],
     )
     touches = [

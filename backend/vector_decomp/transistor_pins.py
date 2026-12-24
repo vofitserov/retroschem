@@ -13,6 +13,8 @@ from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
+from backend.recognition.core.types import Pin
+
 from ..vintage_library import get_world_pins
 
 TRANSISTOR_TYPES = frozenset({"npn", "pnp", "njf", "pjf", "nmos", "pmos"})
@@ -125,14 +127,14 @@ def resolve_transistor_pins(
     center: Tuple[float, float],
     size: float,
     touches: Sequence,
-    ports: Sequence[dict],
+    pins: Sequence[Pin],
     is_anchored: Callable[[str], bool],
     cur_rot: str,
     ring: Optional[Sequence[float]] = None,
 ) -> Tuple[Dict[str, str], str]:
     """Bind traced nets to transistor pins by identity and pick the matching orientation.
 
-    `touches` carry (x, y, net_name, port_name, from_keypoint); `ports` are the vision keypoints
+    `touches` carry (x, y, net_name, port_name, from_keypoint); `pins` are the vision keypoints
     (name, x, y, conf). A role is NAMED by its keypoint touch, else by the lead touch nearest to its
     keypoint. Unnamed roles take the remaining lead nets by direction relative to the orientation
     implied by the named roles (with nothing named: the orientation + assignment fitting the leads
@@ -173,10 +175,11 @@ def resolve_transistor_pins(
         for n, pts in {**by_net, **lead_pts}.items()
     }
     kp = {}
-    for p in ports:
-        r = role_of(p.get("name"))
-        if r and "x" in p and "y" in p and float(p.get("conf", 1.0)) >= _MIN_NAMING_CONF and r not in kp:
-            kp[r] = (float(p["x"]), float(p["y"]), float(p.get("conf", 1.0)))
+    for p in pins:
+        r = role_of(p.name)
+        conf = 1.0 if p.conf is None else float(p.conf)
+        if r and p.x is not None and p.y is not None and conf >= _MIN_NAMING_CONF and r not in kp:
+            kp[r] = (float(p.x), float(p.y), conf)
 
     # 1. Named roles: keypoint touches first (a dead-end lead counts unless it is a speck next to an
     #    anchored lead), then the lead touch nearest to a keypoint whose own probe missed

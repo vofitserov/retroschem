@@ -39,7 +39,8 @@ from backend.recognition.wires import (
     tracer,
     voronoi_kruskal,
 )
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
+from backend.recognition.core import Element, Pin
+from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WIRES_DIR = REPO_ROOT / "backend" / "recognition" / "wires"
@@ -54,34 +55,34 @@ def _make_vg(h: int, w: int, stroke_w: float = 3.0) -> VectorGraph:
     return VectorGraph(width=w, height=h, avg_stroke_width=stroke_w)
 
 
-def _make_res_h(eid: str, cx: int, cy: int, w: int = 44, h: int = 18) -> DetectedElement:
+def _make_res_h(eid: str, cx: int, cy: int, w: int = 44, h: int = 18) -> Element:
     x0, y0 = cx - w // 2, cy - h // 2
-    return DetectedElement(
+    return Element(
         id=eid,
         comp_type="res",
         bbox=(x0, y0, w, h),
         cx=float(cx),
         cy=float(cy),
         rotation="R0",
-        ports=[
-            {"name": "1", "x": float(x0), "y": float(cy), "side": "L", "source": "vision"},
-            {"name": "2", "x": float(x0 + w), "y": float(cy), "side": "R", "source": "vision"},
+        pins=[
+            Pin(name="1", x=float(x0), y=float(cy), side="L", source="vision"),
+            Pin(name="2", x=float(x0 + w), y=float(cy), side="R", source="vision"),
         ],
     )
 
 
-def _make_res_v(eid: str, cx: int, cy: int, w: int = 18, h: int = 44) -> DetectedElement:
+def _make_res_v(eid: str, cx: int, cy: int, w: int = 18, h: int = 44) -> Element:
     x0, y0 = cx - w // 2, cy - h // 2
-    return DetectedElement(
+    return Element(
         id=eid,
         comp_type="res",
         bbox=(x0, y0, w, h),
         cx=float(cx),
         cy=float(cy),
         rotation="R90",
-        ports=[
-            {"name": "1", "x": float(cx), "y": float(y0), "side": "T", "source": "vision"},
-            {"name": "2", "x": float(cx), "y": float(y0 + h), "side": "B", "source": "vision"},
+        pins=[
+            Pin(name="1", x=float(cx), y=float(y0), side="T", source="vision"),
+            Pin(name="2", x=float(cx), y=float(y0 + h), side="B", source="vision"),
         ],
     )
 
@@ -91,7 +92,7 @@ def _draw_wire(bin_img: np.ndarray, gray_img: np.ndarray, p1: Tuple[int, int], p
     cv2.line(gray_img, p1, p2, 20, t, lineType=cv2.LINE_8)
 
 
-def _draw_body(bin_img: np.ndarray, gray_img: np.ndarray, el: DetectedElement, t: int = 2) -> None:
+def _draw_body(bin_img: np.ndarray, gray_img: np.ndarray, el: Element, t: int = 2) -> None:
     x0, y0, bw, bh = el.bbox
     cv2.rectangle(bin_img, (x0 + 3, y0 + 3), (x0 + bw - 3, y0 + bh - 3), 255, t)
     cv2.rectangle(gray_img, (x0 + 3, y0 + 3), (x0 + bw - 3, y0 + bh - 3), 20, t)

@@ -20,6 +20,7 @@ from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Set
 import cv2
 import numpy as np
 
+from backend.recognition.core.types import Element
 from ..common.color import chromatic_mask, dark_ink_mask
 from ..common.part_registry import E24_TWO_DIGIT, REFDES_PREFIX_TO_TYPE
 from .classify import electronics_domain_bonus
@@ -84,8 +85,8 @@ def direction_to_angle(direction: str) -> float:
     return 270.0 if direction == "V_DOWN" else (90.0 if direction == "V" else 0.0)
 
 
-def is_vertical_element(el: Any) -> bool:
-    """Return True when a ``DetectedElement`` is vertically oriented."""
+def is_vertical_element(el: Element) -> bool:
+    """Return True when an ``Element`` is vertically oriented."""
     _bx, _by, bw, bh = el.bbox
     rot = str(el.rotation or "R0").upper()
     if el.comp_type in ("res", "varres", "ind"):
@@ -93,8 +94,8 @@ def is_vertical_element(el: Any) -> bool:
     if el.comp_type in ("cap", "polcap", "varcap", "diode", "zener"):
         if rot in ("R0", "R180"):
             return True
-        tb = sum(1 for p in (el.ports or ()) if p.get("side") in ("T", "B"))
-        lr = sum(1 for p in (el.ports or ()) if p.get("side") in ("L", "R"))
+        tb = sum(1 for p in (el.pins or ()) if p.side in ("T", "B"))
+        lr = sum(1 for p in (el.pins or ()) if p.side in ("L", "R"))
         return tb > lr
     return bh > 1.25 * max(1, bw)
 

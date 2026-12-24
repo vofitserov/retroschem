@@ -25,7 +25,7 @@ from backend.recognition.layout.router import (
     project_trace_to_schematic_grid,
 )
 from backend.recognition.wires.schema import GraphTraceResult, PinTouch, TraceSegment
-from backend.vector_decomp.schema import DetectedElement
+from backend.recognition.core import Element, Pin
 from backend.vintage_library import get_world_pins, snap_to_grid
 
 REAL_DIR = Path(__file__).resolve().parent.parent / "schematics"
@@ -289,17 +289,17 @@ def test_project_trace_to_schematic_grid_large_sheet_path_smooth_junctions():
         ComponentModel(id="c3", refdes="R3", type="res", value="3k", x=368, y=64, rotation="R0"),
     ]
     comp_els = [
-        DetectedElement(id="e1", comp_type="res", bbox=(116, 80, 24, 80), cx=128.0, cy=120.0, rotation="R0"),
-        DetectedElement(id="e2", comp_type="res", bbox=(244, 80, 24, 80), cx=256.0, cy=120.0, rotation="R0"),
-        DetectedElement(id="e3", comp_type="res", bbox=(372, 80, 24, 80), cx=384.0, cy=120.0, rotation="R0"),
+        Element(id="e1", comp_type="res", bbox=(116, 80, 24, 80), cx=128.0, cy=120.0, rotation="R0"),
+        Element(id="e2", comp_type="res", bbox=(244, 80, 24, 80), cx=256.0, cy=120.0, rotation="R0"),
+        Element(id="e3", comp_type="res", bbox=(372, 80, 24, 80), cx=384.0, cy=120.0, rotation="R0"),
     ]
-    gnd_el = DetectedElement(
+    gnd_el = Element(
         id="g1",
         comp_type="gnd",
         bbox=(246, 192, 20, 18),
         cx=256.0,
         cy=200.0,
-        ports=[{"name": "gnd", "x": 256.0, "y": 192.0, "side": "T"}],
+        pins=[Pin(name="gnd", x=256.0, y=192.0, side="T")],
     )
     segs = [
         # Top VCC rail with 16u right overshoot past (384, 48)

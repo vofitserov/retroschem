@@ -24,7 +24,7 @@ from backend.vector_decomp.diode_verifier import (
 )
 from backend.ocr.associate import _refine_comp_type_from_evidence
 from backend.ocr.classify import classify_text_token
-from backend.vector_decomp.schema import DetectedElement
+from backend.recognition.core import Element
 from backend.vision_model.fusion import _reconcile_borderline_classes_with_ocr
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -111,7 +111,7 @@ def test_diode_zener_orientation_maps_are_exact_180_opposites():
 
 def test_ocr_and_fusion_diode_zener_refinement_preserves_cathode_polarity():
     # A diode pointing UP is R180; refining it to 'zener' MUST flip rotation to R0 (zener UP)!
-    el1 = DetectedElement(
+    el1 = Element(
         id="e1",
         comp_type="diode",
         bbox=(100, 100, 32, 32),
@@ -133,7 +133,7 @@ def test_ocr_and_fusion_diode_zener_refinement_preserves_cathode_polarity():
     assert rotation_to_cathode_dir(el1.comp_type, el1.rotation) == "U"
 
     # Also verify horizontal Left/Right via sync_diode_zener_rotation
-    el2 = DetectedElement(id="e2", comp_type="diode", bbox=(0, 0, 32, 32), cx=16.0, cy=16.0, rotation="R90")
+    el2 = Element(id="e2", comp_type="diode", bbox=(0, 0, 32, 32), cx=16.0, cy=16.0, rotation="R90")
     assert rotation_to_cathode_dir(el2.comp_type, el2.rotation) == "L"
     sync_diode_zener_rotation(el2, "zener")
     assert el2.comp_type == "zener"
@@ -224,7 +224,7 @@ def test_detect_synthetic_45deg_diamond_bridge_rectifier():
     found = detect_diagonal_bridge_diodes(diamond, existing_elements=[])
     assert len(found) == 4
     assert all(el.comp_type == "diode" for el in found)
-    assert all(len(el.ports) == 2 for el in found)
+    assert all(len(el.pins) == 2 for el in found)
 
 
 # ---------------------------------------------------------------------------

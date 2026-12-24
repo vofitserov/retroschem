@@ -31,7 +31,7 @@ from backend.recognition.layout.router import (
     route_schematic_nets_astar,
 )
 from backend.vector_decomp.ic_geometry import _seg_hits_ic_interior
-from backend.vector_decomp.schema import DetectedElement
+from backend.recognition.core import Element, IcInfo, Pin, PolarityInfo
 from backend.recognition.wires.schema import GraphTraceResult, PinTouch, TraceSegment
 from backend.vintage_library import get_world_pins, snap_to_grid
 from tests.test_connected_wires_and_opamps import audit_strict_wire_connectivity
@@ -398,24 +398,24 @@ def test_project_v2_eliminates_bucket_b_around_obstacle_and_zero_net0xx():
     split badges; A* detours cleanly around the blocker with ZERO `NET0xx` badges,
     ZERO unwired pins, ZERO dangling tips, and ZERO cross-net shorts!
     """
-    ic_el = DetectedElement(
+    ic_el = Element(
         id="e_ic",
         comp_type="ic",
         bbox=(400, 320, 192, 96),
         cx=496.0,
         cy=368.0,
         rotation="R0",
-        annotations={
-            "ic_pins": [
-                {"pin": "1", "side": "T", "x": 432.0, "y": 320.0, "connected": True},
-                {"pin": "2", "side": "T", "x": 496.0, "y": 320.0, "connected": True},
-                {"pin": "3", "side": "B", "x": 496.0, "y": 416.0, "connected": True},
+        ic=IcInfo(
+            ic_pins=[
+                Pin(pin="1", side="T", x=432.0, y=320.0, connected=True),
+                Pin(pin="2", side="T", x=496.0, y=320.0, connected=True),
+                Pin(pin="3", side="B", x=496.0, y=416.0, connected=True),
             ]
-        },
+        ),
     )
     ic_comp = ComponentModel(
         id="ic1", refdes="Q5", type="ic", value="HA1137", x=496, y=368, rotation="R0",
-        annotations=dict(ic_el.annotations),
+        annotations=ic_el.to_component_annotations(),
     )
     # R1 top/bot pins at (496, 64) and (496, 144) — 176u above IC pin 2 at (496, 320)!
     r1 = ComponentModel(id="r1", refdes="R1", type="res", value="10k", x=480, y=48, rotation="R0")
@@ -424,20 +424,20 @@ def test_project_v2_eliminates_bucket_b_around_obstacle_and_zero_net0xx():
     r_blk = ComponentModel(id="rb", refdes="R2", type="res", value="4.7k", x=432, y=240, rotation="R270")
     # R3 connects to IC pin 1 at x=432
     r3 = ComponentModel(id="r3", refdes="R3", type="res", value="1k", x=416, y=48, rotation="R0")
-    gnd_el = DetectedElement(
+    gnd_el = Element(
         id="g1",
         comp_type="gnd",
         bbox=(486, 448, 20, 18),
         cx=496.0,
         cy=456.0,
-        ports=[{"name": "gnd", "x": 496.0, "y": 448.0, "side": "T"}],
+        pins=[Pin(name="gnd", x=496.0, y=448.0, side="T")],
     )
 
     els = [
         ic_el,
-        DetectedElement(id="e_r1", comp_type="res", bbox=(484, 64, 24, 80), cx=496.0, cy=104.0, rotation="R0"),
-        DetectedElement(id="e_rb", comp_type="res", bbox=(448, 212, 80, 24), cx=488.0, cy=224.0, rotation="R270"),
-        DetectedElement(id="e_r3", comp_type="res", bbox=(420, 64, 24, 80), cx=432.0, cy=104.0, rotation="R0"),
+        Element(id="e_r1", comp_type="res", bbox=(484, 64, 24, 80), cx=496.0, cy=104.0, rotation="R0"),
+        Element(id="e_rb", comp_type="res", bbox=(448, 212, 80, 24), cx=488.0, cy=224.0, rotation="R270"),
+        Element(id="e_r3", comp_type="res", bbox=(420, 64, 24, 80), cx=432.0, cy=104.0, rotation="R0"),
     ]
     comps = [ic_comp, r1, r_blk, r3]
 
@@ -541,16 +541,16 @@ def test_project_v2_gnd_spatial_clustering_avoids_cross_sheet_spiderweb():
     r_left = ComponentModel(id="r1", refdes="R1", type="res", value="1k", x=96, y=64, rotation="R0")
     r_right = ComponentModel(id="r2", refdes="R2", type="res", value="1k", x=896, y=560, rotation="R0")
     els = [
-        DetectedElement(id="e1", comp_type="res", bbox=(100, 80, 24, 80), cx=112.0, cy=120.0, rotation="R0"),
-        DetectedElement(id="e2", comp_type="res", bbox=(900, 576, 24, 80), cx=912.0, cy=616.0, rotation="R0"),
+        Element(id="e1", comp_type="res", bbox=(100, 80, 24, 80), cx=112.0, cy=120.0, rotation="R0"),
+        Element(id="e2", comp_type="res", bbox=(900, 576, 24, 80), cx=912.0, cy=616.0, rotation="R0"),
     ]
-    g_left = DetectedElement(
+    g_left = Element(
         id="g1", comp_type="gnd", bbox=(102, 192, 20, 18), cx=112.0, cy=200.0,
-        ports=[{"name": "gnd", "x": 112.0, "y": 192.0, "side": "T"}],
+        pins=[Pin(name="gnd", x=112.0, y=192.0, side="T")],
     )
-    g_right = DetectedElement(
+    g_right = Element(
         id="g2", comp_type="gnd", bbox=(902, 688, 20, 18), cx=912.0, cy=696.0,
-        ports=[{"name": "gnd", "x": 912.0, "y": 688.0, "side": "T"}],
+        pins=[Pin(name="gnd", x=912.0, y=688.0, side="T")],
     )
     segs = [
         TraceSegment(id=1, orient="V", x1=112.0, y1=160.0, x2=112.0, y2=192.0, hw=2.0, net_name="0"),
@@ -592,10 +592,10 @@ def test_project_v2_transistor_and_ic_routing_quality_zero_off_axis_elbows():
 
     comps = [q1, r_top, r_bot, r_base]
     els = [
-        DetectedElement(id="e1", comp_type="npn", bbox=(240, 176, 64, 96), cx=272.0, cy=224.0, rotation="R0"),
-        DetectedElement(id="e2", comp_type="res", bbox=(308, 48, 24, 80), cx=320.0, cy=88.0, rotation="R0"),
-        DetectedElement(id="e3", comp_type="res", bbox=(308, 320, 24, 80), cx=320.0, cy=360.0, rotation="R0"),
-        DetectedElement(id="e4", comp_type="res", bbox=(128, 196, 80, 24), cx=168.0, cy=208.0, rotation="R270"),
+        Element(id="e1", comp_type="npn", bbox=(240, 176, 64, 96), cx=272.0, cy=224.0, rotation="R0"),
+        Element(id="e2", comp_type="res", bbox=(308, 48, 24, 80), cx=320.0, cy=88.0, rotation="R0"),
+        Element(id="e3", comp_type="res", bbox=(308, 320, 24, 80), cx=320.0, cy=360.0, rotation="R0"),
+        Element(id="e4", comp_type="res", bbox=(128, 196, 80, 24), cx=168.0, cy=208.0, rotation="R270"),
     ]
     segs = [
         TraceSegment(id=1, orient="V", x1=320.0, y1=128.0, x2=320.0, y2=160.0, hw=2.0, net_name="NET_C"),
@@ -637,7 +637,7 @@ def test_project_v2_transistor_and_ic_routing_quality_zero_off_axis_elbows():
 def test_project_v2_preserves_tile_seam_boundary_wires():
     """Nets reaching `seam_sch_bounds` route cleanly to the seam edge without being pruned."""
     r1 = ComponentModel(id="r1", refdes="R1", type="res", value="10k", x=112, y=64, rotation="R0")
-    el1 = DetectedElement(id="e1", comp_type="res", bbox=(116, 80, 24, 80), cx=128.0, cy=120.0, rotation="R0")
+    el1 = Element(id="e1", comp_type="res", bbox=(116, 80, 24, 80), cx=128.0, cy=120.0, rotation="R0")
     segs = [
         TraceSegment(id=1, orient="H", x1=128.0, y1=80.0, x2=320.0, y2=80.0, hw=2.0, net_name="N_SEAM"),
         TraceSegment(id=2, orient="H", x1=0.0, y1=240.0, x2=320.0, y2=240.0, hw=2.0, net_name="N_PASS"),
@@ -727,11 +727,11 @@ def test_project_v2_separates_overlapping_collinear_series_diodes():
 
     comps = [d1, d2, r_top, r_mid, r_bot]
     els = [
-        DetectedElement(id="e_d1", comp_type="diode", bbox=(292, 224, 24, 64), cx=304.0, cy=256.0, rotation="R0"),
-        DetectedElement(id="e_d2", comp_type="diode", bbox=(292, 256, 24, 64), cx=304.0, cy=288.0, rotation="R0"),
-        DetectedElement(id="e_r1", comp_type="res", bbox=(160, 148, 80, 24), cx=200.0, cy=160.0, rotation="R270"),
-        DetectedElement(id="e_r2", comp_type="res", bbox=(432, 260, 80, 24), cx=472.0, cy=272.0, rotation="R270"),
-        DetectedElement(id="e_r3", comp_type="res", bbox=(160, 340, 80, 24), cx=200.0, cy=352.0, rotation="R270"),
+        Element(id="e_d1", comp_type="diode", bbox=(292, 224, 24, 64), cx=304.0, cy=256.0, rotation="R0"),
+        Element(id="e_d2", comp_type="diode", bbox=(292, 256, 24, 64), cx=304.0, cy=288.0, rotation="R0"),
+        Element(id="e_r1", comp_type="res", bbox=(160, 148, 80, 24), cx=200.0, cy=160.0, rotation="R270"),
+        Element(id="e_r2", comp_type="res", bbox=(432, 260, 80, 24), cx=472.0, cy=272.0, rotation="R270"),
+        Element(id="e_r3", comp_type="res", bbox=(160, 340, 80, 24), cx=200.0, cy=352.0, rotation="R270"),
     ]
     segs = [
         TraceSegment(id=1, orient="H", x1=240.0, y1=160.0, x2=304.0, y2=160.0, hw=2.0, net_name="N_TOP"),
@@ -785,31 +785,31 @@ def test_project_v2_reconciles_partial_border_transistor_and_single_port_crystal
 
     comps = [q1, r_b, r_c, x1, r_x]
     els = [
-        DetectedElement(
+        Element(
             id="e_q1",
             comp_type="npn",
             bbox=(64, 160, 64, 80),
             cx=96.0,
             cy=200.0,
             rotation="R180",
-            ports=[
-                {"name": "B", "x": 124.0, "y": 200.0, "side": "R", "conf": 0.98, "source": "vision"},
-                {"name": "C", "x": 96.0, "y": 176.0, "side": "T", "conf": 0.36, "source": "vision"},
+            pins=[
+                Pin(name="B", x=124.0, y=200.0, side="R", conf=0.98, source="vision"),
+                Pin(name="C", x=96.0, y=176.0, side="T", conf=0.36, source="vision"),
             ],
-            annotations={"body_ring": [96.0, 200.0, 28.0, 6.0]},
+            polarity=PolarityInfo(body_ring=[96.0, 200.0, 28.0, 6.0]),
         ),
-        DetectedElement(id="e_rb", comp_type="res", bbox=(256, 212, 80, 24), cx=296.0, cy=224.0, rotation="R270"),
-        DetectedElement(id="e_rc", comp_type="res", bbox=(180, 96, 24, 80), cx=192.0, cy=136.0, rotation="R0"),
-        DetectedElement(
+        Element(id="e_rb", comp_type="res", bbox=(256, 212, 80, 24), cx=296.0, cy=224.0, rotation="R270"),
+        Element(id="e_rc", comp_type="res", bbox=(180, 96, 24, 80), cx=192.0, cy=136.0, rotation="R0"),
+        Element(
             id="e_x1",
             comp_type="crystal",
             bbox=(480, 224, 32, 64),
             cx=496.0,
             cy=256.0,
             rotation="R0",
-            ports=[{"name": "p0", "x": 496.0, "y": 240.0, "side": "L", "source": "vision"}],
+            pins=[Pin(name="p0", x=496.0, y=240.0, side="L", source="vision")],
         ),
-        DetectedElement(id="e_rx", comp_type="res", bbox=(368, 180, 80, 24), cx=408.0, cy=192.0, rotation="R270"),
+        Element(id="e_rx", comp_type="res", bbox=(368, 180, 80, 24), cx=408.0, cy=192.0, rotation="R270"),
     ]
     segs = [
         TraceSegment(id=1, orient="H", x1=128.0, y1=224.0, x2=256.0, y2=224.0, hw=2.0, net_name="N_BASE"),

@@ -28,7 +28,9 @@ from backend.ocr import associate as ocr_associate_mod
 from backend.ocr import large_sheet as ocr_large_sheet_mod
 from backend.recognition import recognize
 from backend.recognition.core import (
+    Element,
     PipelineConfig,
+    PolarityInfo,
     StageContext,
     StageDegradationError,
     VerifierFlags,
@@ -36,7 +38,7 @@ from backend.recognition.core import (
 from backend.recognition.stages import s3_components, s5_wires
 from backend.recognition.stages.s2_ocr import TextLayer
 from backend.recognition.stages.s4_outlines import BackgroundLayer
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
+from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
 from backend.vision_model import fusion as fusion_mod
 from backend.vision_model.fusion import (
     VERIFIER_PIPELINE,
@@ -139,9 +141,9 @@ def test_vision_to_elements_is_pure_without_pixel_verifiers():
     cap_el = next(e for e in pure.elements if e.comp_type == "cap")
     npn_el = next(e for e in pure.elements if e.comp_type == "npn")
     # No verifier mutations applied
-    assert "plus_mark" not in cap_el.annotations
-    assert "polarity_votes" not in npn_el.annotations
-    assert "arrow_polarity" not in npn_el.annotations
+    assert cap_el.polarity is None or cap_el.polarity.plus_mark is None
+    assert npn_el.polarity is None or npn_el.polarity.polarity_votes is None
+    assert npn_el.polarity is None or npn_el.polarity.arrow_polarity is None
     assert len(pure.junctions) == 1
     assert pure.dot_junctions == pure.junctions
     assert pure.t_junctions == []
@@ -158,10 +160,10 @@ def test_verifier_flag_diode_pixel_toggle(monkeypatch: pytest.MonkeyPatch):
     """Toggling `VerifierFlags.diode_pixel` independently enables/skips pixel diode verification & bridge diodes."""
     calls = {"diag": 0, "reconcile": 0}
 
-    def _spy_diag(binary: np.ndarray, **kw: Any) -> List[DetectedElement]:
+    def _spy_diag(binary: np.ndarray, **kw: Any) -> List[Element]:
         calls["diag"] += 1
         return [
-            DetectedElement(
+            Element(
                 id="",
                 comp_type="diode",
                 bbox=(80, 80, 32, 32),
@@ -169,15 +171,15 @@ def test_verifier_flag_diode_pixel_toggle(monkeypatch: pytest.MonkeyPatch):
                 cy=96.0,
                 rotation="R0",
                 confidence=0.85,
-                annotations={"diagonal_bridge_diode": True},
+                polarity=PolarityInfo(diagonal_bridge_diode=True),
             )
         ]
 
-    def _spy_reconcile(binary: np.ndarray, elements: List[DetectedElement], **kw: Any) -> None:
+    def _spy_reconcile(binary: np.ndarray, elements: List[Element], **kw: Any) -> None:
         calls["reconcile"] += 1
         for el in elements:
             if el.comp_type == "diode":
-                el.annotations["pixel_verified_diode"] = True
+                el.ensure_polarity().pixel_verified_diode = True
 
     monkeypatch.setattr(fusion_mod, "detect_diagonal_bridge_diodes", _spy_diag)
     monkeypatch.setattr(fusion_mod, "reconcile_diodes_and_polcaps_pixel", _spy_reconcile)
@@ -198,7 +200,8 @@ def test_verifier_flag_diode_pixel_toggle(monkeypatch: pytest.MonkeyPatch):
     assert calls == {"diag": 1, "reconcile": 1}
     assert "diode_pixel" in res_on.stats["verifiers_run"]
     assert len(res_on.elements) == 1
-    assert res_on.elements[0].annotations.get("pixel_verified_diode") is True
+    assert res_on.elements[0].polarity is not None
+    assert res_on.elements[0].polarity.pixel_verified_diode is True
 
 
 def test_verifier_flag_polcap_plus_toggle():
@@ -229,7 +232,7 @@ def test_verifier_flag_polcap_plus_toggle():
     )
     assert "polcap_plus" not in res_off.stats["verifiers_run"]
     assert res_off.elements[0].comp_type == "cap"
-    assert "plus_mark" not in res_off.elements[0].annotations
+    assert res_off.elements[0].polarity is None or res_off.elements[0].polarity.plus_mark is None
     assert res_off.stats["cap_plus_attached"] == 0
 
     res_on = fuse_vision_and_vector_geometry(
@@ -238,7 +241,9 @@ def test_verifier_flag_polcap_plus_toggle():
     assert "polcap_plus" in res_on.stats["verifiers_run"]
     assert res_on.elements[0].comp_type == "polcap"
     assert res_on.elements[0].rotation == "R0"
-    assert res_on.elements[0].annotations["plus_mark"]["side"] == "T"
+    assert res_on.elements[0].polarity is not None
+    assert res_on.elements[0].polarity.plus_mark is not None
+    assert res_on.elements[0].polarity.plus_mark["side"] == "T"
     assert res_on.stats["cap_plus_attached"] == 1
     assert res_on.stats["cap_plus_promoted_polcaps"] == 1
 
@@ -302,8 +307,8 @@ def test_verifier_flag_bjt_polarity_tta_toggle():
     assert det_off.calls == 0
     assert "bjt_polarity_tta" not in res_off.stats["verifiers_run"]
     assert res_off.elements[0].comp_type == "npn"
-    assert "polarity_votes" not in res_off.elements[0].annotations
-    assert "arrow_polarity" not in res_off.elements[0].annotations
+    assert res_off.elements[0].polarity is None or res_off.elements[0].polarity.polarity_votes is None
+    assert res_off.elements[0].polarity is None or res_off.elements[0].polarity.arrow_polarity is None
 
     det_on = _FlipToPnpDetector()
     res_on = fuse_vision_and_vector_geometry(
@@ -312,7 +317,8 @@ def test_verifier_flag_bjt_polarity_tta_toggle():
     assert det_on.calls >= 1
     assert "bjt_polarity_tta" in res_on.stats["verifiers_run"]
     assert res_on.elements[0].comp_type == "pnp"
-    assert "polarity_votes" in res_on.elements[0].annotations
+    assert res_on.elements[0].polarity is not None
+    assert res_on.elements[0].polarity.polarity_votes is not None
 
 
 def test_verifier_flag_junction_dot_vs_tee_toggle():
@@ -385,22 +391,24 @@ def test_verifier_flag_ind_tap_sides_toggle():
         vres, vg, binary=binary, verifiers=VerifierFlags(ind_tap_sides=False)
     )
     assert "ind_tap_sides" not in res_off.stats["verifiers_run"]
-    assert res_off.elements[0].annotations["coil_taps"][0]["side"] == "L"
+    assert res_off.elements[0].coil is not None and res_off.elements[0].coil.coil_taps is not None
+    assert res_off.elements[0].coil.coil_taps[0]["side"] == "L"
 
     res_on = fuse_vision_and_vector_geometry(
         vres, vg, binary=binary, verifiers=VerifierFlags(ind_tap_sides=True)
     )
     assert "ind_tap_sides" in res_on.stats["verifiers_run"]
-    assert res_on.elements[0].annotations["coil_taps"][0]["side"] == "R"
+    assert res_on.elements[0].coil is not None and res_on.elements[0].coil.coil_taps is not None
+    assert res_on.elements[0].coil.coil_taps[0]["side"] == "R"
 
 
 def test_verifier_flag_ocr_type_reconcile_toggle_and_lightweight_contract():
     """`ocr_type_reconcile` updates ambiguous types only when enabled, and NEVER stamps refdes/value/part_number."""
     def _make_scene():
         els = [
-            DetectedElement(id="e1", comp_type="res", bbox=(80, 80, 48, 20), cx=104.0, cy=90.0, rotation="R90", confidence=0.86),
-            DetectedElement(id="e2", comp_type="cap", bbox=(280, 80, 28, 40), cx=294.0, cy=100.0, rotation="R0", confidence=0.72),
-            DetectedElement(id="e3", comp_type="diode", bbox=(480, 80, 28, 40), cx=494.0, cy=100.0, rotation="R0", confidence=0.80),
+            Element(id="e1", comp_type="res", bbox=(80, 80, 48, 20), cx=104.0, cy=90.0, rotation="R90", confidence=0.86),
+            Element(id="e2", comp_type="cap", bbox=(280, 80, 28, 40), cx=294.0, cy=100.0, rotation="R0", confidence=0.72),
+            Element(id="e3", comp_type="diode", bbox=(480, 80, 28, 40), cx=494.0, cy=100.0, rotation="R0", confidence=0.80),
         ]
         toks = [
             AnnotatedTextToken("VR702", "VR702", 104.0, 62.0, (86, 54, 36, 16), 0.95, "refdes", "varres"),

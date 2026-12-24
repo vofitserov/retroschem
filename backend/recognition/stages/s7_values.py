@@ -25,7 +25,22 @@ from backend.ocr import associate as _ocr_associate
 from backend.ocr import classify as _ocr_classify
 from backend.ocr import large_sheet as _ocr_large_sheet
 from backend.ocr import subscript_refdes as _ocr_subscript
-from backend.recognition.core import StageContext
+from backend.recognition.core import (
+    CoilInfo,
+    Element,
+    IcInfo,
+    LabelInfo,
+    Pin,
+    PolarityInfo,
+    StageContext,
+)
+from backend.recognition.core.types import (
+    _COIL_ANNOTATION_KEYS,
+    _ELEMENT_VISION_KEYS,
+    _IC_ANNOTATION_KEYS,
+    _LABEL_ANNOTATION_KEYS,
+    _POLARITY_ANNOTATION_KEYS,
+)
 from backend.recognition.stages.s2_ocr import TextLayer
 from backend.recognition.stages.s3_components import (
     ComponentsLayer,
@@ -34,7 +49,7 @@ from backend.recognition.stages.s3_components import (
 from backend.recognition.stages.s4_outlines import BackgroundLayer
 from backend.recognition.ic import bind_traced_nets_to_ic_pins
 from backend.recognition.stages.s6_layout import LineLayer, merge_element_annotations
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from backend.vector_decomp.schema import AnnotatedTextToken
 from backend.vector_decomp.transistor_pins import TRANSISTOR_TYPES, rotation_preserving_roles
 from backend.vintage_library import (
     GRID_SIZE,
@@ -260,10 +275,66 @@ def update_component_type_preserving_pins(
 _update_component_type_preserving_pins = update_component_type_preserving_pins
 
 
+def _element_from_component_model(comp: ComponentModel) -> Element:
+    """Reconstruct a typed `Element` from a routed multi-tile `ComponentModel`."""
+    bx, by, bw, bh = (int(v) for v in comp.source_bbox)
+    ann = dict(comp.annotations or {})
+    for k in ("token_roles", "shared_legend", "ocr_confidence", "orig_refdes"):
+        ann.pop(k, None)
+    raw_ev = ann.pop("vector_evidence", None)
+    vector_evidence = copy.deepcopy(raw_ev) if isinstance(raw_ev, dict) else {}
+
+    ic_kwargs: Dict[str, Any] = {}
+    coil_kwargs: Dict[str, Any] = {}
+    pol_kwargs: Dict[str, Any] = {}
+    lbl_kwargs: Dict[str, Any] = {}
+    el_kwargs: Dict[str, Any] = {}
+    extras: Dict[str, Any] = {}
+
+    for k, v in ann.items():
+        if v is None:
+            extras[k] = None
+            continue
+        if k == "crystal_terminals" or k in _ELEMENT_VISION_KEYS:
+            el_kwargs[k] = copy.deepcopy(v)
+        elif k in _IC_ANNOTATION_KEYS:
+            if k == "ic_pins" and isinstance(v, list):
+                ic_kwargs["ic_pins"] = [
+                    p if isinstance(p, Pin) else Pin.from_dict(p) for p in v
+                ]
+            else:
+                ic_kwargs[k] = copy.deepcopy(v)
+        elif k in _COIL_ANNOTATION_KEYS:
+            coil_kwargs[k] = copy.deepcopy(v)
+        elif k in _POLARITY_ANNOTATION_KEYS:
+            pol_kwargs[k] = copy.deepcopy(v)
+        elif k in _LABEL_ANNOTATION_KEYS:
+            lbl_kwargs[k] = copy.deepcopy(v)
+        else:
+            extras[k] = copy.deepcopy(v)
+
+    return Element(
+        id=comp.id,
+        comp_type=comp.type,
+        bbox=(bx, by, bw, bh),
+        cx=bx + 0.5 * bw,
+        cy=by + 0.5 * bh,
+        rotation=comp.rotation,
+        confidence=float(comp.confidence or 0.8),
+        vector_evidence=vector_evidence,
+        ic=IcInfo(**ic_kwargs) if ic_kwargs else None,
+        coil=CoilInfo(**coil_kwargs) if coil_kwargs else None,
+        polarity=PolarityInfo(**pol_kwargs) if pol_kwargs else None,
+        labels=LabelInfo(**lbl_kwargs) if lbl_kwargs else None,
+        extras=extras,
+        **el_kwargs,
+    )
+
+
 def _finalize_labeled_components(
     components: List[ComponentModel],
-    element_pairs: Sequence[Tuple[ComponentModel, DetectedElement]],
-    ext_port_pairs: Sequence[Tuple[ComponentModel, DetectedElement]],
+    element_pairs: Sequence[Tuple[ComponentModel, Element]],
+    ext_port_pairs: Sequence[Tuple[ComponentModel, Element]],
     tokens: Sequence[AnnotatedTextToken],
     wires: Optional[List[WireModel]],
     px_to_sch: Callable[[float, float], Tuple[int, int]],
@@ -286,7 +357,7 @@ def _finalize_labeled_components(
     values_assigned = 0
     part_numbers_assigned = 0
 
-    valid_pairs: List[Tuple[ComponentModel, DetectedElement, Any]] = []
+    valid_pairs: List[Tuple[ComponentModel, Element, Any]] = []
     for comp, el in element_pairs:
         prev_type = comp.type
         new_rot = el.rotation
@@ -414,7 +485,7 @@ def label_sheet_components(
     wires: List[WireModel],
     tokens: List[AnnotatedTextToken],
     px_to_sch: Callable[[float, float], Tuple[int, int]],
-    comp_elements: Optional[List[DetectedElement]] = None,
+    comp_elements: Optional[List[Element]] = None,
     is_tiled: bool = False,
     enable_ocr: bool = True,
     search_radius: float = 95.0,
@@ -453,8 +524,19 @@ def label_sheet_components(
                         el.refdes = src_el.refdes
                         el.value = src_el.value
                         el.part_number = src_el.part_number
-                        el.annotations = dict(src_el.annotations)
-                        el.ports = list(src_el.ports)
+                        el.crystal_terminals = src_el.crystal_terminals
+                        el.vision_type = src_el.vision_type
+                        el.vision_conf = src_el.vision_conf
+                        el.vision_alt_class = src_el.vision_alt_class
+                        el.vision_alt_conf = src_el.vision_alt_conf
+                        el.variable_symbol = src_el.variable_symbol
+                        el.ic = copy.deepcopy(src_el.ic)
+                        el.coil = copy.deepcopy(src_el.coil)
+                        el.polarity = copy.deepcopy(src_el.polarity)
+                        el.labels = copy.deepcopy(src_el.labels)
+                        el.extras = dict(src_el.extras)
+                        el.vector_evidence = dict(src_el.vector_evidence)
+                        el.pins = list(src_el.pins)
             except Exception as exc:
                 if ctx is not None:
                     ctx.degrade("s7_values", "OCR element association failed", exc=exc)
@@ -491,25 +573,12 @@ def label_sheet_components(
             "notes_emitted": 0,
         }
 
-    circuit_pairs_mt: List[Tuple[ComponentModel, DetectedElement]] = []
-    elements_mt: List[DetectedElement] = []
+    circuit_pairs_mt: List[Tuple[ComponentModel, Element]] = []
+    elements_mt: List[Element] = []
     for comp in components:
         if comp.type == "ext_port" or not comp.source_bbox or len(comp.source_bbox) != 4:
             continue
-        bx, by, bw, bh = (int(v) for v in comp.source_bbox)
-        ann = dict(comp.annotations or {})
-        for k in ("token_roles", "shared_legend", "ocr_confidence", "orig_refdes"):
-            ann.pop(k, None)
-        el = DetectedElement(
-            id=comp.id,
-            comp_type=comp.type,
-            bbox=(bx, by, bw, bh),
-            cx=bx + 0.5 * bw,
-            cy=by + 0.5 * bh,
-            rotation=comp.rotation,
-            confidence=float(comp.confidence or 0.8),
-            annotations=ann,
-        )
+        el = _element_from_component_model(comp)
         circuit_pairs_mt.append((comp, el))
         elements_mt.append(el)
 

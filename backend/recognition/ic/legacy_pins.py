@@ -29,7 +29,8 @@ import cv2
 import numpy as np
 
 from backend.common.scale import px as _spx
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from backend.recognition.core.types import Element
+from backend.vector_decomp.schema import AnnotatedTextToken
 
 from .frame_snap import (
     _SnapCache,
@@ -680,7 +681,7 @@ def _complete_nn_triangle_ic_leads(
 
 def _extract_legacy_opamp_leads(
     clean_bin: np.ndarray,
-    element: DetectedElement,
+    element: Element,
     bbox: Tuple[int, int, int, int],
 ) -> Tuple[Tuple[int, int, int, int], List[Dict[str, Any]], _TriInfo]:
     """
@@ -690,7 +691,7 @@ def _extract_legacy_opamp_leads(
     retained for 3 active no-vision unit tests (`test_crystal_and_nn_ic_pins`,
     `test_iter1_algo_fixes`, `test_connected_wires_and_opamps`).
     """
-    element.annotations["ic_pin_source"] = "legacy"
+    element.ensure_ic().ic_pin_source = "legacy"
     leads, tri_info = _detect_opamp_perimeter_leads(clean_bin, bbox)
     _annotate_opamp_triangle(element, clean_bin, tri_info, leads)
     return bbox, leads, tri_info
@@ -868,7 +869,7 @@ def _discover_opamp_exterior_digit_cands(
 def _maybe_reclassify_boxed_opamp_as_ic(
     gray: np.ndarray,
     clean_bin: np.ndarray,
-    el: DetectedElement,
+    el: Element,
     snap_cache: Optional[_SnapCache] = None,
 ) -> None:
     """
@@ -896,8 +897,9 @@ def _maybe_reclassify_boxed_opamp_as_ic(
     el.cx = snapped_sq[0] + 0.5 * snapped_sq[2]
     el.cy = snapped_sq[1] + 0.5 * snapped_sq[3]
     el.rotation = "R0" if snapped_sq[2] >= snapped_sq[3] else "R90"
-    el.annotations.pop("ic_shape", None)
-    el.annotations.pop("apex_dir", None)
+    if el.ic is not None:
+        el.ic.ic_shape = None
+        el.ic.apex_dir = None
 
 
 # ---------------------------------------------------------------------------
@@ -1009,7 +1011,7 @@ def _detect_opamp_input_polarities(
 
 
 def _annotate_opamp_triangle(
-    element: DetectedElement,
+    element: Element,
     clean_bin: np.ndarray,
     tri_info: _TriInfo,
     leads: List[Dict[str, Any]],
@@ -1017,18 +1019,19 @@ def _annotate_opamp_triangle(
     """Detect input polarities on `leads` and record triangle geometry on `element`."""
     va_t, vb_t, vapex_t, apex_dir_t = tri_info
     pol_flipped = _detect_opamp_input_polarities(clean_bin, va_t, vb_t, vapex_t, apex_dir_t, leads)
-    element.annotations["ic_shape"] = "triangle"
-    element.annotations["apex_dir"] = apex_dir_t
-    element.annotations["tri_vertices"] = _round_tri_vertices(va_t, vb_t, vapex_t)
+    ic = element.ensure_ic()
+    ic.ic_shape = "triangle"
+    ic.apex_dir = apex_dir_t
+    ic.tri_vertices = _round_tri_vertices(va_t, vb_t, vapex_t)
     element.vector_evidence["ic_shape"] = "triangle"
     element.vector_evidence["apex_dir"] = apex_dir_t
     if pol_flipped is not None:
-        element.annotations["invert_polarity_flipped"] = bool(pol_flipped)
+        ic.invert_polarity_flipped = bool(pol_flipped)
 
 
 def _promote_triangular_multi_pin_ic(
     clean_bin: np.ndarray,
-    el: DetectedElement,
+    el: Element,
     bw: Any,
     bh: Any,
     has_nn_ic_pins: Union[bool, Callable[[], bool]],
@@ -1074,9 +1077,10 @@ def _promote_triangular_multi_pin_ic(
     el.cx = tx0_c + 0.5 * (tx1_c - tx0_c)
     el.cy = ty0_c + 0.5 * (ty1_c - ty0_c)
     el.rotation = {"R": "R0", "L": "M0", "D": "R90", "U": "R270"}[tri_dir_c]
-    el.annotations["ic_shape"] = "triangle"
-    el.annotations["apex_dir"] = tri_dir_c
-    el.annotations["tri_vertices"] = _round_tri_vertices(va_c, vb_c, vapex_c)
+    ic = el.ensure_ic()
+    ic.ic_shape = "triangle"
+    ic.apex_dir = tri_dir_c
+    ic.tri_vertices = _round_tri_vertices(va_c, vb_c, vapex_c)
     el.vector_evidence["ic_shape"] = "triangle"
     el.vector_evidence["apex_dir"] = tri_dir_c
     if max(tw_c, th_c) < 240:

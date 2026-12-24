@@ -22,7 +22,8 @@ from backend.recognition.wires.schema import (
     TracedCrossing,
     TracedJunction,
 )
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from backend.recognition.core.types import Element
+from backend.vector_decomp.schema import AnnotatedTextToken
 
 PIPELINE_ORDER: Tuple[str, ...] = (
     "original",
@@ -234,7 +235,7 @@ def build_layers_catalog(
     ocr_tokens: Sequence[Any],
     comp_summary: Dict[str, Any],
     components: Sequence[ComponentModel],
-    comp_elements: Sequence[DetectedElement],
+    comp_elements: Sequence[Element],
     plus_marks: Sequence[Dict[str, Any]],
     dot_junctions: Sequence[Any],
     t_junctions: Sequence[Any],
@@ -348,8 +349,12 @@ def build_layers_catalog(
         ref_str = (comp.refdes or "").strip()
         ref_src = str(ann.get("refdes_source") or ("ocr" if ref_str else "none"))
         bbox_list = list(comp.source_bbox) if comp.source_bbox else (list(el.bbox) if el is not None else [0, 0, 0, 0])
-        ports_list = ann.get("ports") or (el.ports if el is not None else [])
-        ic_pins_list = ann.get("ic_pins") or []
+        ports_list = ann.get("ports") or ([p.to_dict() for p in el.pins] if el is not None else [])
+        ic_pins_list = ann.get("ic_pins") or (
+            [p.to_dict() for p in el.ic.ic_pins]
+            if (el is not None and el.ic is not None and el.ic.ic_pins)
+            else []
+        )
         port_cnt = len(ic_pins_list) if ic_pins_list else len(ports_list)
 
         comp_items.append(
@@ -589,7 +594,7 @@ def build_layers_meta(
     ocr_tokens: Sequence[Any],
     comp_summary: Dict[str, Any],
     components: Sequence[ComponentModel],
-    comp_elements: Sequence[DetectedElement],
+    comp_elements: Sequence[Element],
     plus_marks: Sequence[Dict[str, Any]],
     dot_junctions: Sequence[Any],
     t_junctions: Sequence[Any],

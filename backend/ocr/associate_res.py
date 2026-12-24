@@ -6,7 +6,8 @@ import math
 import re
 from typing import Dict, List, Optional, Sequence, Set, Tuple
 
-from ..vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from backend.recognition.core.types import Element
+from ..vector_decomp.schema import AnnotatedTextToken
 from .common import (
     _CAP_VOLT_RATINGS,
     _E24_BARE_RES_VALS,
@@ -22,7 +23,7 @@ from .common import (
 
 
 def _res_series_neighborhood_radius(
-    elements: Sequence[DetectedElement],
+    elements: Sequence[Element],
     *,
     med_span: Optional[float] = None,
 ) -> float:
@@ -268,7 +269,7 @@ def _find_res_refdes_value_pairs(
 
 
 def _resolve_contextual_rkm_subohm(
-    elements: Sequence[DetectedElement],
+    elements: Sequence[Element],
     tokens: Sequence[AnnotatedTextToken],
     *,
     search_radius: float,
@@ -375,7 +376,7 @@ def _resolve_contextual_rkm_subohm(
 
 
 def _recover_clipped_resistor_refdes(
-    elements: Sequence[DetectedElement],
+    elements: Sequence[Element],
     tokens: Sequence[AnnotatedTextToken],
     *,
     search_radius: float,
@@ -436,7 +437,7 @@ def _recover_clipped_resistor_refdes(
     ]
 
     # Collect candidate promotions: (priority_tier, d_ce, el, tok, n_val)
-    cands: List[Tuple[int, float, DetectedElement, AnnotatedTextToken, int]] = []
+    cands: List[Tuple[int, float, Element, AnnotatedTextToken, int]] = []
     span = float(med_span) if (med_span is not None and med_span > 0.0) else _median_element_span(elements)
     series_radius = _res_series_neighborhood_radius(elements, med_span=span)
     max_d = min(search_radius, max(95.0, 2.0 * span))
@@ -528,9 +529,11 @@ def _recover_clipped_resistor_refdes(
         _set_token_extra(tok, {"recovered_clipped_refdes": True})
 
         el.refdes = rec_ref
-        el.annotations["recovered_clipped_refdes"] = True
+        lbl = el.ensure_labels()
+        lbl.recovered_clipped_refdes = True
         refdes_anchor[el.id] = tok
         assigned_scores[el.id].append(tok.score)
-        roles = el.annotations.setdefault("token_roles", [])
-        if "refdes" not in roles:
-            roles.append("refdes")
+        if lbl.token_roles is None:
+            lbl.token_roles = []
+        if "refdes" not in lbl.token_roles:
+            lbl.token_roles.append("refdes")

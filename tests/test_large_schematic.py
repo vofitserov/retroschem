@@ -25,7 +25,8 @@ from backend.models import CVOptions
 from backend.netlist import extract_topology, generate_spice_netlist
 from backend.recognition.layout.router import project_trace_to_schematic_grid
 from backend.ocr.large_sheet import annotate_large_sheet_elements
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
+from backend.recognition.core import Element, Pin
+from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
 from backend.recognition.wires.tracer import trace_pin_connectivity
 from backend.vision_model import (
     CLASS_TO_ID,
@@ -325,10 +326,10 @@ def test_merge_adjacent_rects_does_not_bridge_trimmed_disjoint_tiles():
 def test_local_ocr_spatial_partitioning_linear_time_and_no_cross_module_collisions():
     """Verify locality-partitioned annotation avoids cross-module RefDes collisions and runs in O(N) time."""
     # Part A: Two distinct modules on a large sheet that BOTH reuse RefDes R1 & Q1
-    el_mod_a_r = DetectedElement(id="modA_r", comp_type="res", bbox=(180, 180, 60, 24), cx=210.0, cy=192.0)
-    el_mod_a_q = DetectedElement(id="modA_q", comp_type="npn", bbox=(300, 170, 56, 56), cx=328.0, cy=198.0)
-    el_mod_b_r = DetectedElement(id="modB_r", comp_type="res", bbox=(3180, 2180, 60, 24), cx=3210.0, cy=2192.0)
-    el_mod_b_q = DetectedElement(id="modB_q", comp_type="pnp", bbox=(3300, 2170, 56, 56), cx=3328.0, cy=2198.0)
+    el_mod_a_r = Element(id="modA_r", comp_type="res", bbox=(180, 180, 60, 24), cx=210.0, cy=192.0)
+    el_mod_a_q = Element(id="modA_q", comp_type="npn", bbox=(300, 170, 56, 56), cx=328.0, cy=198.0)
+    el_mod_b_r = Element(id="modB_r", comp_type="res", bbox=(3180, 2180, 60, 24), cx=3210.0, cy=2192.0)
+    el_mod_b_q = Element(id="modB_q", comp_type="pnp", bbox=(3300, 2170, 56, 56), cx=3328.0, cy=2198.0)
 
     tokens_ab = [
         # Module A labels
@@ -353,7 +354,7 @@ def test_local_ocr_spatial_partitioning_linear_time_and_no_cross_module_collisio
     assert by_id["modB_q"].refdes == "Q1" and by_id["modB_q"].part_number == "2SA733"
 
     # Part B: Linear-time scaling on 400 elements / 800 tokens across 20 modules
-    large_els: List[DetectedElement] = []
+    large_els: List[Element] = []
     large_toks: List[AnnotatedTextToken] = []
     for m in range(20):
         ox = (m % 5) * 1800
@@ -364,7 +365,7 @@ def test_local_ocr_spatial_partitioning_linear_time_and_no_cross_module_collisio
             ref = f"R{k + 1}"
             val = f"{(k + 1) * 10}k"
             large_els.append(
-                DetectedElement(
+                Element(
                     id=f"m{m}_r{k}",
                     comp_type="res",
                     bbox=(ex - 28, ey - 12, 56, 24),
@@ -423,21 +424,21 @@ def test_portal_wire_stitches_adjacent_tiles_and_preserves_insulated_crossing():
     cv2.rectangle(no_text_bin, (788, 480), (812, 560), 255, 2)
 
     els = [
-        DetectedElement(
+        Element(
             id="r_left", comp_type="res", bbox=(140, 308, 80, 24), cx=180.0, cy=320.0, rotation="R90",
-            ports=[{"name": "1", "x": 140.0, "y": 320.0, "side": "L"}, {"name": "2", "x": 220.0, "y": 320.0, "side": "R"}],
+            pins=[Pin(name="1", x=140.0, y=320.0, side="L"), Pin(name="2", x=220.0, y=320.0, side="R")],
         ),
-        DetectedElement(
+        Element(
             id="r_right", comp_type="res", bbox=(1380, 308, 80, 24), cx=1420.0, cy=320.0, rotation="R90",
-            ports=[{"name": "1", "x": 1380.0, "y": 320.0, "side": "L"}, {"name": "2", "x": 1460.0, "y": 320.0, "side": "R"}],
+            pins=[Pin(name="1", x=1380.0, y=320.0, side="L"), Pin(name="2", x=1460.0, y=320.0, side="R")],
         ),
-        DetectedElement(
+        Element(
             id="r_top", comp_type="res", bbox=(788, 80, 24, 80), cx=800.0, cy=120.0, rotation="R0",
-            ports=[{"name": "1", "x": 800.0, "y": 80.0, "side": "T"}, {"name": "2", "x": 800.0, "y": 160.0, "side": "B"}],
+            pins=[Pin(name="1", x=800.0, y=80.0, side="T"), Pin(name="2", x=800.0, y=160.0, side="B")],
         ),
-        DetectedElement(
+        Element(
             id="r_bot", comp_type="res", bbox=(788, 480, 24, 80), cx=800.0, cy=520.0, rotation="R0",
-            ports=[{"name": "1", "x": 800.0, "y": 480.0, "side": "T"}, {"name": "2", "x": 800.0, "y": 560.0, "side": "B"}],
+            pins=[Pin(name="1", x=800.0, y=480.0, side="T"), Pin(name="2", x=800.0, y=560.0, side="B")],
         ),
     ]
     gray = 255 - no_text_bin
@@ -487,18 +488,18 @@ def test_portal_wire_corridor_bridging_and_global_ground_unification():
         cv2.line(no_text_bin, (gx - 5, 306), (gx + 5, 306), 255, 3)
 
     els = [
-        DetectedElement(
+        Element(
             id="r_src", comp_type="res", bbox=(140, 148, 80, 24), cx=180.0, cy=160.0, rotation="R90",
-            ports=[{"name": "1", "x": 140.0, "y": 160.0, "side": "L"}, {"name": "2", "x": 220.0, "y": 160.0, "side": "R"}],
+            pins=[Pin(name="1", x=140.0, y=160.0, side="L"), Pin(name="2", x=220.0, y=160.0, side="R")],
         ),
-        DetectedElement(
+        Element(
             id="r_dst", comp_type="res", bbox=(1380, 148, 80, 24), cx=1420.0, cy=160.0, rotation="R90",
-            ports=[{"name": "1", "x": 1380.0, "y": 160.0, "side": "L"}, {"name": "2", "x": 1460.0, "y": 160.0, "side": "R"}],
+            pins=[Pin(name="1", x=1380.0, y=160.0, side="L"), Pin(name="2", x=1460.0, y=160.0, side="R")],
         ),
     ]
     gnds = [
-        DetectedElement(id="g_l", comp_type="gnd", bbox=(82, 286, 36, 24), cx=100.0, cy=298.0, ports=[{"name": "1", "x": 100.0, "y": 290.0, "side": "T"}]),
-        DetectedElement(id="g_r", comp_type="gnd", bbox=(1482, 286, 36, 24), cx=1500.0, cy=298.0, ports=[{"name": "1", "x": 1500.0, "y": 290.0, "side": "T"}]),
+        Element(id="g_l", comp_type="gnd", bbox=(82, 286, 36, 24), cx=100.0, cy=298.0, pins=[Pin(name="1", x=100.0, y=290.0, side="T")]),
+        Element(id="g_r", comp_type="gnd", bbox=(1482, 286, 36, 24), cx=1500.0, cy=298.0, pins=[Pin(name="1", x=1500.0, y=290.0, side="T")]),
     ]
     gray = 255 - no_text_bin
     bgr = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
@@ -589,13 +590,13 @@ def test_portal_wire_interior_core_portal_does_not_jump_intentional_gap():
     cv2.rectangle(no_text_bin, (980, 228), (1060, 252), 255, 2)
     cv2.line(no_text_bin, (640, 240), (980, 240), 255, 3)
     els = [
-        DetectedElement(
+        Element(
             id="r1", comp_type="res", bbox=(140, 228, 80, 24), cx=180.0, cy=240.0, rotation="R90",
-            ports=[{"name": "1", "x": 140.0, "y": 240.0, "side": "L"}, {"name": "2", "x": 220.0, "y": 240.0, "side": "R"}],
+            pins=[Pin(name="1", x=140.0, y=240.0, side="L"), Pin(name="2", x=220.0, y=240.0, side="R")],
         ),
-        DetectedElement(
+        Element(
             id="r2", comp_type="res", bbox=(980, 228, 80, 24), cx=1020.0, cy=240.0, rotation="R90",
-            ports=[{"name": "1", "x": 980.0, "y": 240.0, "side": "L"}, {"name": "2", "x": 1060.0, "y": 240.0, "side": "R"}],
+            pins=[Pin(name="1", x=980.0, y=240.0, side="L"), Pin(name="2", x=1060.0, y=240.0, side="R")],
         ),
     ]
     gray = 255 - no_text_bin

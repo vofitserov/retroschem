@@ -200,28 +200,6 @@ class VectorGraph:
 
 
 @dataclass
-class DetectedElement:
-    """Unified recognized analog circuit element produced from VectorGraph primitives."""
-    id: str
-    comp_type: str              # res, cap, polcap, ind, transformer, antenna, diode, zener,
-                                # npn, pnp, njf, pjf, nmos, pmos, opamp, opamp2, ic,
-                                # voltage, current, gnd
-    bbox: Tuple[int, int, int, int]  # (x, y, w, h) in working image coordinates
-    cx: float
-    cy: float
-    rotation: str = "R0"
-    confidence: float = 0.75
-    ports: List[Dict[str, Any]] = field(default_factory=list)
-    vector_evidence: Dict[str, Any] = field(default_factory=dict)
-
-    # Populated by Stage 4 (ocr_annotator.py)
-    refdes: Optional[str] = None         # Schematic number: R1, C2, Q1, TR1, U1A, IC1, L1, T1, ANT1
-    value: Optional[str] = None          # Component value: 100k, 3.3k, 10n, 47u, 10mH, 5.6V
-    part_number: Optional[str] = None    # Semiconductor/IC part number: BC109, 2SA726, NE5532, HA1137, TA7136P
-    annotations: Dict[str, Any] = field(default_factory=dict)
-
-
-@dataclass
 class AnnotatedTextToken:
     """OCR text token extracted from the schematic with semantic electronics role & direction."""
     text: str

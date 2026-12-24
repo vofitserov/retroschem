@@ -12,10 +12,12 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from typing import Any, Dict, List, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
+
+from backend.recognition.core.types import Element, PolarityInfo
 
 _BJT = ("npn", "pnp")
 _CANVAS = 640
@@ -24,17 +26,21 @@ _CONTEXT = 1.5
 _PART_NUMBER_VOTE = 4.0  # a polarity-bearing part number (2SA/2SB vs 2SC/2SD) ~ four detector views
 
 
-def part_number_overrides_polarity(annotations: Dict[str, Any], old: str, hint: str) -> bool:
+def part_number_overrides_polarity(
+    polarity: Optional[PolarityInfo], old: str, hint: str
+) -> bool:
     """May a part-number polarity (often bound to a neighbouring device) replace the polarity read
     from the symbol pixels? Only if it outweighs the multi-view votes; without votes, unless the
     arrowhead check confirms the current polarity."""
-    votes = annotations.get("polarity_votes")
+    if polarity is None:
+        return True
+    votes = polarity.polarity_votes
     if votes:
         return float(votes.get(hint, 0.0)) + _PART_NUMBER_VOTE > float(votes.get(old, 0.0))
-    return annotations.get("arrow_polarity") != old
+    return polarity.arrow_polarity != old
 
 
-def _views(image: np.ndarray, el: Any, size: int) -> List[Tuple[np.ndarray, Tuple[float, float]]]:
+def _views(image: np.ndarray, el: Element, size: int) -> List[Tuple[np.ndarray, Tuple[float, float]]]:
     """(crop, symbol center in crop) for the plain and mirrored view at one symbol size."""
     bx, by, bw, bh = (int(v) for v in el.bbox)
     span = float(max(bw, bh, 4))
@@ -50,7 +56,7 @@ def _views(image: np.ndarray, el: Any, size: int) -> List[Tuple[np.ndarray, Tupl
     return [(crop, (cx, cy)), (cv2.flip(crop, 1), (crop.shape[1] - cx, cy))]
 
 
-def refine_bjt_polarity(image: np.ndarray, elements: Sequence[Any], detector: Any) -> None:
+def refine_bjt_polarity(image: np.ndarray, elements: Sequence[Element], detector: Any) -> None:
     """Re-read npn/pnp of every BJT element in place (records `polarity_votes`, `type_refined_from`)."""
     bjts = [el for el in elements if el.comp_type in _BJT]
     if not bjts or detector is None or not getattr(detector, "is_available", False):
@@ -87,11 +93,14 @@ def refine_bjt_polarity(image: np.ndarray, elements: Sequence[Any], detector: An
         if not v:
             continue
         v[el.comp_type] += float(el.confidence)
-        arrow = el.annotations.get("arrow_polarity")
+        pol = el.ensure_polarity()
+        arrow = pol.arrow_polarity
         if arrow in _BJT:
             v[arrow] += 1.0  # the emitter-arrowhead pixel check counts as one more view
-        el.annotations["polarity_votes"] = {k: round(x, 3) for k, x in v.items()}
+        pol.polarity_votes = {k: round(x, 3) for k, x in v.items()}
         best_type = max(v, key=v.get)
         if best_type != el.comp_type:
-            el.annotations.setdefault("type_refined_from", el.comp_type)
+            lbl = el.ensure_labels()
+            if lbl.type_refined_from is None:
+                lbl.type_refined_from = el.comp_type
             el.comp_type = best_type

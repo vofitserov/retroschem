@@ -15,7 +15,7 @@ import cv2
 import numpy as np
 
 from backend.common.geometry import point_to_segment_dist
-from backend.vector_decomp.schema import DetectedElement
+from backend.recognition.core.types import Element
 
 from .body_masks import _line_hits_mask
 from .schema import (
@@ -371,7 +371,7 @@ def _promote_boundary_ports(
     seg_to_root: Dict[int, int],
     terminals: Sequence[_Terminal],
     flags_list: Sequence[Dict[str, Any]],
-    valid_gnds: Sequence[DetectedElement],
+    valid_gnds: Sequence[Element],
     comp_roots: Set[int],
     uf: _IntUnionFind,
     flag_to_root: Dict[int, int],
@@ -461,7 +461,7 @@ def _promote_boundary_ports(
 
 
 def _border_edge_for_port(
-    el: DetectedElement,
+    el: Element,
     pside: str,
     px_p: float,
     py_p: float,
@@ -493,14 +493,14 @@ def _border_edge_for_port(
 
 
 def _promote_border_exiting_leads(
-    comp_elements: Sequence[DetectedElement],
+    comp_elements: Sequence[Element],
     terminals: List[_Terminal],
     active_term_ids: Set[int],
     trace_segs: List[TraceSegment],
     seg_to_root: Dict[int, int],
     flags_list: Sequence[Dict[str, Any]],
     promoted_boundary_flags: List[Dict[str, Any]],
-    valid_gnds: Sequence[DetectedElement],
+    valid_gnds: Sequence[Element],
     flag_to_root: Dict[int, int],
     comp_roots: Set[int],
     uf: _IntUnionFind,
@@ -541,21 +541,21 @@ def _promote_border_exiting_leads(
 
     next_sid = max((s.id for s in trace_segs), default=-1) + 1
     for c_idx, el in enumerate(comp_elements):
-        if el.comp_type in ("ext_port", "gnd") or not el.ports:
+        if el.comp_type in ("ext_port", "gnd") or not el.pins:
             continue
         cur_active = active_by_comp.get(c_idx, [])
         own_mask = el_masks[c_idx]
-        for p in el.ports:
-            if "x" not in p or "y" not in p:
+        for p in el.pins:
+            if p.x is None or p.y is None:
                 continue
-            pname = p.get("name")
-            px_p, py_p = float(p["x"]), float(p["y"])
+            pname = p.name
+            px_p, py_p = float(p.x), float(p.y)
             if any(
                 (pname is not None and t.port_name == pname) or math.hypot(t.x - px_p, t.y - py_p) <= 14.0
                 for t in cur_active
             ):
                 continue
-            pside = str(p.get("side") or "").upper()
+            pside = str(p.side or "").upper()
             cand_edge = _border_edge_for_port(el, pside, px_p, py_p, w, h, border_reach)
             if cand_edge is None:
                 continue
@@ -841,7 +841,7 @@ def _emit_junctions_and_crossings(
 
 
 def _build_pin_touches_and_nets(
-    comp_elements: Sequence[DetectedElement],
+    comp_elements: Sequence[Element],
     terminals: Sequence[_Terminal],
     active_term_ids: Set[int],
     root_to_name: Dict[int, str],
@@ -904,7 +904,7 @@ def _build_pin_touches_and_nets(
             element_pin_nets[el_t.id][t.port_name] = tnet
 
         if t.from_keypoint and el_t.comp_type in _TRANSISTOR_TYPES and t.seed_cells:
-            ring_t = (el_t.annotations or {}).get("body_ring")
+            ring_t = el_t.polarity.body_ring if el_t.polarity is not None else None
             if ring_t is not None and len(ring_t) >= 3 and float(ring_t[2]) > 4.0:
                 rcx_t, rcy_t, r_rad_t = float(ring_t[0]), float(ring_t[1]), float(ring_t[2])
                 if math.hypot(t.x - rcx_t, t.y - rcy_t) < 0.78 * r_rad_t:

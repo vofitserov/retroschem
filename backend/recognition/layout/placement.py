@@ -42,7 +42,7 @@ from backend.vector_decomp.magnetic_grouping import (
     align_magnetic_groups_on_grid,
     attach_extra_ind_spine_taps,
 )
-from backend.vector_decomp.schema import DetectedElement
+from backend.recognition.core.types import Element, Pin
 from backend.vector_decomp.transistor_pins import (
     TRANSISTOR_TYPES,
     best_rotation,
@@ -72,9 +72,17 @@ from backend.vintage_library import (
 SchPt = Tuple[int, int]  # Schematic grid coordinates (x, y) in multiples of GRID_SIZE (16)
 
 
+def _get_ic_pins(el: Element, comp: ComponentModel) -> List[Pin]:
+    """Return typed `Pin` list for an IC / multi-pin op-amp from `el.ic` or `comp.annotations`."""
+    if el.ic is not None and el.ic.ic_pins:
+        return [p if isinstance(p, Pin) else Pin.from_dict(p) for p in el.ic.ic_pins]
+    raw = (comp.annotations or {}).get("ic_pins") or ()
+    return [p if isinstance(p, Pin) else Pin.from_dict(p) for p in raw]
+
+
 def _set_rotation_preserving_pin_midpoint(
     comp: ComponentModel,
-    el: DetectedElement,
+    el: Element,
     new_rot: str,
 ) -> None:
     """Update `comp.rotation` (and sync `el.rotation`) while preserving the schematic pin midpoint."""
@@ -120,7 +128,7 @@ _FLIP_180: Dict[str, str] = {
 
 def _align_two_pin_orientation(
     c_idx: int,
-    el: DetectedElement,
+    el: Element,
     comp: ComponentModel,
     touches: Sequence[PinTouch],
     wpins: List[Dict[str, Any]],
@@ -132,19 +140,19 @@ def _align_two_pin_orientation(
     """
     phys_h = trace.two_pin_is_horiz.get(c_idx)
     ann = comp.annotations or {}
-    el_ann = el.annotations or {}
+    el_pol = el.polarity
     has_verified_pol = bool(
         ann.get("plus_mark")
-        or el_ann.get("plus_mark")
+        or (el_pol is not None and el_pol.plus_mark)
         or ann.get("diode_verified")
-        or el_ann.get("diode_verified")
+        or (el_pol is not None and el_pol.diode_verified)
         or comp.type in ("diode", "zener")
         or (
             comp.type == "ind"
             and sum(
                 1
-                for p in (el.ports or ())
-                if p.get("source") == "vision" and str(p.get("name", "")).lower() in ("p0", "p1")
+                for p in (el.pins or ())
+                if p.source == "vision" and str(p.name or "").lower() in ("p0", "p1")
             )
             >= 2
         )
@@ -176,7 +184,7 @@ def _align_two_pin_orientation(
             wdx = float(p1["x"] - p0["x"])
             wdy = float(p1["y"] - p0["y"])
 
-    if comp.type == "polcap" and not (ann.get("plus_mark") or el_ann.get("plus_mark")):
+    if comp.type == "polcap" and not (ann.get("plus_mark") or (el_pol is not None and el_pol.plus_mark)):
         wlen = math.hypot(wdx, wdy) or 1.0
         wux, wuy = wdx / wlen, wdy / wlen
         pos_t = next(
@@ -197,7 +205,7 @@ def _align_two_pin_orientation(
 
 def _bind_transistor_pins(
     c_idx: int,
-    el: DetectedElement,
+    el: Element,
     comp: ComponentModel,
     touches: Sequence[PinTouch],
     trace: GraphTraceResult,
@@ -205,13 +213,13 @@ def _bind_transistor_pins(
     """Identity-based traced net per transistor pin + chirality-matched orientation (all 8 transforms)
     plus inline-collector / inline-emitter custom pin geometry when traced leads exit opposite Base."""
     tr_size = float(max(1, min(el.bbox[2], el.bbox[3])))
-    ring = (el.annotations or {}).get("body_ring")
+    ring = el.polarity.body_ring if el.polarity is not None else None
     pin_nets, rot = resolve_transistor_pins(
         comp.type,
         (float(el.cx), float(el.cy)),
         tr_size,
         touches,
-        el.ports or (),
+        el.pins or (),
         lambda n: _is_anchored_net(n, c_idx, trace.net_to_comp_indices),
         (comp.rotation or "R0").upper(),
         ring=ring,
@@ -236,14 +244,15 @@ def _bind_transistor_pins(
             comp.annotations = {}
         comp.annotations["bjt_inline_c"] = bool(inline_c)
         comp.annotations["bjt_inline_e"] = bool(inline_e)
-        el.annotations["bjt_inline_c"] = bool(inline_c)
-        el.annotations["bjt_inline_e"] = bool(inline_e)
+        pol = el.ensure_polarity()
+        pol.bjt_inline_c = bool(inline_c)
+        pol.bjt_inline_e = bool(inline_e)
     return pin_nets
 
 
 def _align_component_orientations_to_trace(
     trace: GraphTraceResult,
-    comp_elements: List[DetectedElement],
+    comp_elements: List[Element],
     components: List[ComponentModel],
     *,
     bind_transistor_fn: Optional[Callable[..., Dict[str, str]]] = None,
@@ -276,7 +285,7 @@ def _align_component_orientations_to_trace(
 
 
 def _assign_2pin_along_world_axis(
-    el: DetectedElement,
+    el: Element,
     p0: Dict[str, Any],
     p1: Dict[str, Any],
     touches: List[PinTouch],
@@ -357,7 +366,7 @@ def _assign_2pin_along_world_axis(
 
 
 def _assign_axial_plus_side_pins(
-    el: DetectedElement,
+    el: Element,
     wpins: List[Dict[str, Any]],
     touches: List[PinTouch],
     side_pin_names: Sequence[str],
@@ -390,16 +399,16 @@ def _assign_axial_plus_side_pins(
             continue
         sp_ports = [
             p
-            for p in (el.ports or ())
-            if "x" in p
-            and "y" in p
+            for p in (el.pins or ())
+            if p.x is not None
+            and p.y is not None
             and (
-                name_map.get(str(p.get("name") or ""), str(p.get("name") or "")).upper() == sp_up
-                or (sp_up == "TAP" and bool(p.get("is_middle_tap")))
+                name_map.get(str(p.name or ""), str(p.name or "")).upper() == sp_up
+                or (sp_up == "TAP" and bool(p.is_middle_tap))
             )
         ]
         if sp_ports:
-            wx_p, wy_p = float(sp_ports[0]["x"]), float(sp_ports[0]["y"])
+            wx_p, wy_p = float(sp_ports[0].x), float(sp_ports[0].y)
             cand_s = [
                 t for t in touches if not (t.from_keypoint and str(t.port_name or "") in ("p0", "p1", "1", "2"))
             ] or touches
@@ -451,8 +460,8 @@ def _assign_axial_plus_side_pins(
             pin_assign["W"] = best_w.net_name
         else:
             has_explicit_w_kp = any(
-                name_map.get(str(p.get("name") or ""), str(p.get("name") or "")).upper() == "W"
-                for p in (el.ports or ())
+                name_map.get(str(p.name or ""), str(p.name or "")).upper() == "W"
+                for p in (el.pins or ())
             )
             if (not has_explicit_w_kp) and pin_assign.get("2"):
                 pin_assign["W"] = pin_assign["2"]
@@ -463,7 +472,7 @@ def _assign_axial_plus_side_pins(
 
 
 def _assign_3pin_crystal_pins(
-    el: DetectedElement,
+    el: Element,
     wpins: List[Dict[str, Any]],
     touches: List[PinTouch],
     name_map: Dict[str, str],
@@ -497,13 +506,13 @@ def _assign_3pin_crystal_pins(
     else:
         g_ports = [
             p
-            for p in (el.ports or ())
-            if "x" in p
-            and "y" in p
-            and name_map.get(str(p.get("name") or ""), str(p.get("name") or "")).upper() in ("GND", "3")
+            for p in (el.pins or ())
+            if p.x is not None
+            and p.y is not None
+            and name_map.get(str(p.name or ""), str(p.name or "")).upper() in ("GND", "3")
         ]
         if g_ports:
-            gx, gy = float(g_ports[0]["x"]), float(g_ports[0]["y"])
+            gx, gy = float(g_ports[0].x), float(g_ports[0].y)
             cand_g = [
                 t for t in touches if not (t.from_keypoint and str(t.port_name or "") in ("p0", "p1", "1", "2"))
             ] or touches
@@ -572,16 +581,19 @@ def _pt_to_segment_dist(px_f: float, py_f: float, seg: TraceSegment) -> float:
 
 
 def _assign_custom_ic_pins(
-    el: DetectedElement,
+    el: Element,
     wpins: List[Dict[str, Any]],
     touches: List[PinTouch],
-    ic_pins_meta: Sequence[Dict[str, Any]],
+    ic_pins_meta: Sequence[Any],
     traced_segments: Optional[Sequence[TraceSegment]],
 ) -> Dict[str, str]:
     """Multi-pin IC / hybrid op-amp: named touches, else nearest touch / wire to the ic_pin port."""
     pin_assign_ic: Dict[str, str] = {}
-    ic_pin_by_name: Dict[str, Dict[str, Any]] = {
-        str(ip.get("pin", "")).strip(): ip for ip in ic_pins_meta if str(ip.get("pin", "")).strip()
+    pins_norm = [ip if isinstance(ip, Pin) else Pin.from_dict(ip) for ip in ic_pins_meta]
+    ic_pin_by_name: Dict[str, Pin] = {
+        str("" if ip.pin is None else ip.pin).strip(): ip
+        for ip in pins_norm
+        if str("" if ip.pin is None else ip.pin).strip()
     }
     by_port_name: Dict[str, List[PinTouch]] = defaultdict(list)
     for t in touches:
@@ -602,8 +614,8 @@ def _assign_custom_ic_pins(
             continue
         ip = ic_pin_by_name.get(pname)
         if ip is not None:
-            ix = float(ip.get("port_x", ip.get("x", el.cx)))
-            iy = float(ip.get("port_y", ip.get("y", el.cy)))
+            ix = float(ip.port_x if ip.port_x is not None else (ip.x if ip.x is not None else el.cx))
+            iy = float(ip.port_y if ip.port_y is not None else (ip.y if ip.y is not None else el.cy))
             if touches:
                 best_t = min(touches, key=lambda t: math.hypot(t.x - ix, t.y - iy))
                 if math.hypot(best_t.x - ix, best_t.y - iy) <= 28.0:
@@ -631,7 +643,7 @@ def _assign_custom_ic_pins(
 
 
 def _assign_named_keypoint_touches(
-    el: DetectedElement,
+    el: Element,
     comp: ComponentModel,
     wpins: List[Dict[str, Any]],
     touches: List[PinTouch],
@@ -669,7 +681,7 @@ def _assign_named_keypoint_touches(
 
 def _assign_remaining_pins_by_geometry(
     c_idx: int,
-    el: DetectedElement,
+    el: Element,
     wpins: List[Dict[str, Any]],
     touches: List[PinTouch],
     net_to_comp_set: Dict[str, Set[int]],
@@ -735,7 +747,7 @@ def _assign_remaining_pins_by_geometry(
 
 def _assign_touches_to_world_pins(
     c_idx: int,
-    el: DetectedElement,
+    el: Element,
     comp: ComponentModel,
     wpins: List[Dict[str, Any]],
     touches: List[PinTouch],
@@ -755,7 +767,7 @@ def _assign_touches_to_world_pins(
         return {}
 
     name_map = _VISION_PIN_TO_LTSPICE.get(comp.type, {})
-    ic_pins_meta = (el.annotations or {}).get("ic_pins") or (comp.annotations or {}).get("ic_pins") or []
+    ic_pins_meta = _get_ic_pins(el, comp)
 
     # Tapped coils with custom pins skip this and use the axial+side matcher below
     if getattr(comp, "custom_pins", None) and (
@@ -1112,7 +1124,7 @@ class _WireTrackAligner:
     def pin_img_pos(
         self,
         c_idx: int,
-        el: DetectedElement,
+        el: Element,
         comp: ComponentModel,
         pname: str,
         tnet: Optional[str],
@@ -1129,9 +1141,9 @@ class _WireTrackAligner:
                     sum(t.x for t in use) / float(len(use)),
                     sum(t.y for t in use) / float(len(use)),
                 )
-        for p in (el.ports or ()):
-            if "x" in p and "y" in p and name_map.get(str(p.get("name") or ""), str(p.get("name") or "")) == pname:
-                return float(p["x"]), float(p["y"])
+        for p in (el.pins or ()):
+            if p.x is not None and p.y is not None and name_map.get(str(p.name or ""), str(p.name or "")) == pname:
+                return float(p.x), float(p.y)
         return el.cx, el.cy
 
     def apply_best_shift(self, comp: ComponentModel, dx: int, dy: int, pa: Dict[str, str]) -> None:
@@ -1146,7 +1158,7 @@ class _WireTrackAligner:
     def best_vote(
         self,
         c_idx: int,
-        el: DetectedElement,
+        el: Element,
         comp: ComponentModel,
         pa: Dict[str, str],
         pin_names: Sequence[str],
@@ -1177,7 +1189,7 @@ class _WireTrackAligner:
 
 def _anchor_ic_pins_to_tracks(
     al: _WireTrackAligner,
-    comp_elements: Sequence[DetectedElement],
+    comp_elements: Sequence[Element],
     components: Sequence[ComponentModel],
     px_to_sch: Callable[[float, float], Tuple[int, int]],
 ) -> None:
@@ -1185,7 +1197,7 @@ def _anchor_ic_pins_to_tracks(
     for c_idx, (el, comp) in enumerate(zip(comp_elements, components)):
         if not comp.custom_pins or comp.type not in ("ic", "opamp", "opamp2"):
             continue
-        ic_pins_meta = (el.annotations or {}).get("ic_pins") or (comp.annotations or {}).get("ic_pins") or []
+        ic_pins_meta = _get_ic_pins(el, comp)
         if not ic_pins_meta:
             continue
         pin_assign = al.comp_pin_tnet.get(comp.id, {})
@@ -1194,12 +1206,12 @@ def _anchor_ic_pins_to_tracks(
         pin_targets: Dict[Tuple[str, str], int] = {}
 
         for idx_p, ip in enumerate(ic_pins_meta, start=1):
-            if ip.get("connected") is False:
+            if ip.connected is False:
                 continue
-            pname = str(ip.get("pin", "")).strip() or str(idx_p)
-            ix = float(ip.get("port_x", ip.get("x", el.cx)))
-            iy = float(ip.get("port_y", ip.get("y", el.cy)))
-            side = str(ip.get("side") or "").upper()
+            pname = str("" if ip.pin is None else ip.pin).strip() or str(idx_p)
+            ix = float(ip.port_x if ip.port_x is not None else (ip.x if ip.x is not None else el.cx))
+            iy = float(ip.port_y if ip.port_y is not None else (ip.y if ip.y is not None else el.cy))
+            side = str(ip.side or "").upper()
             if side not in ("T", "B", "L", "R"):
                 dists = {"T": abs(iy - by), "B": abs(iy - (by + bh)), "L": abs(ix - bx), "R": abs(ix - (bx + bw))}
                 side = min(dists, key=dists.get)  # type: ignore[arg-type]
@@ -1210,7 +1222,10 @@ def _anchor_ic_pins_to_tracks(
                     tnet = near_t.net_name
             if not tnet:
                 continue
-            raw_gx, raw_gy = px_to_sch(float(ip.get("x", ix)), float(ip.get("y", iy)))
+            raw_gx, raw_gy = px_to_sch(
+                float(ip.x if ip.x is not None else ix),
+                float(ip.y if ip.y is not None else iy),
+            )
             want_v = side in ("T", "B")
             hit = al.best_track_for_pin(
                 tnet,
@@ -1231,7 +1246,7 @@ def _anchor_ic_pins_to_tracks(
 def _transistor_track_shift(
     al: _WireTrackAligner,
     c_idx: int,
-    el: DetectedElement,
+    el: Element,
     comp: ComponentModel,
     pa: Dict[str, str],
     ctrl_nm: str,
@@ -1288,7 +1303,7 @@ def _transistor_track_shift(
 
 def _align_transistors_to_tracks(
     al: _WireTrackAligner,
-    comp_elements: Sequence[DetectedElement],
+    comp_elements: Sequence[Element],
     components: Sequence[ComponentModel],
 ) -> None:
     """3-pin transistors: lock C/E (D/S) onto their wire track and B (G) onto its orthogonal track
@@ -1352,7 +1367,7 @@ def _align_transistors_to_tracks(
 def _two_pin_track_shift(
     al: _WireTrackAligner,
     c_idx: int,
-    el: DetectedElement,
+    el: Element,
     comp: ComponentModel,
     pa: Dict[str, str],
     wpins: Sequence[Dict[str, Any]],
@@ -1410,7 +1425,7 @@ def _two_pin_track_shift(
 
 def _align_two_pins_to_tracks(
     al: _WireTrackAligner,
-    comp_elements: Sequence[DetectedElement],
+    comp_elements: Sequence[Element],
     components: Sequence[ComponentModel],
     locked_indices: Optional[Set[int]] = None,
 ) -> None:
@@ -1440,7 +1455,7 @@ def _align_two_pins_to_tracks(
 
 def _align_ext_ports_to_tracks(
     al: _WireTrackAligner,
-    comp_elements: Sequence[DetectedElement],
+    comp_elements: Sequence[Element],
     components: Sequence[ComponentModel],
 ) -> None:
     """1-pin ext_ports: snap pin "1" onto the line or corner of its incoming wire(s)."""
@@ -1475,7 +1490,7 @@ def _align_ext_ports_to_tracks(
 
 def _align_components_to_wire_tracks(
     trace: GraphTraceResult,
-    comp_elements: Sequence[DetectedElement],
+    comp_elements: Sequence[Element],
     components: Sequence[ComponentModel],
     comp_pin_tnet: Dict[str, Dict[str, str]],
     seg_grid_map: Dict[int, Tuple[int, int, int, int]],
@@ -1501,13 +1516,13 @@ def _align_components_to_wire_tracks(
 
 def _reconcile_partial_border_components(
     trace: GraphTraceResult,
-    comp_elements: Sequence[DetectedElement],
+    comp_elements: Sequence[Element],
     components: Sequence[ComponentModel],
     comp_pin_tnet: Dict[str, Dict[str, str]],
     px_to_sch: Callable[[float, float], Tuple[int, int]],
 ) -> None:
     """Cleanly reconcile pin binding / mirror chirality on border-clipped components:
-    1. Single-port 2-pin crystals (`len(pin_map) == 1`, `len(el.ports) == 1`): bind the
+    1. Single-port 2-pin crystals (`len(pin_map) == 1`, `len(el.pins) == 1`): bind the
        single traced net to whichever of the two world pins (`1`/`2`) lies closer in
        schematic space to that single detected port (avoids arbitrary axis-midpoint flips).
     2. Partial 2-lead transistors (`B` + one of `C`/`E`, missing the other): if a vision
@@ -1521,12 +1536,12 @@ def _reconcile_partial_border_components(
             continue
 
         # 1. Single-port 2-pin crystal (e.g. border-clipped crystal with 1 visible lead)
-        if comp.type == "crystal" and len(pin_map) == 1 and len(el.ports) == 1:
-            p0 = el.ports[0]
-            if "x" in p0 and "y" in p0:
+        if comp.type == "crystal" and len(pin_map) == 1 and len(el.pins) == 1:
+            p0 = el.pins[0]
+            if p0.x is not None and p0.y is not None:
                 wps = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
                 if len(wps) == 2:
-                    sx, sy = px_to_sch(float(p0["x"]), float(p0["y"]))
+                    sx, sy = px_to_sch(float(p0.x), float(p0.y))
                     best_wp = min(wps, key=lambda wp: (float(wp["x"]) - sx) ** 2 + (float(wp["y"]) - sy) ** 2)
                     cur_pn, cur_net = next(iter(pin_map.items()))
                     tgt_pn = str(best_wp["name"])
@@ -1549,20 +1564,20 @@ def _reconcile_partial_border_components(
                 continue
             assigned_role = "C" if has_c else "E"
             missing_role = "E" if has_c else "C"
-            kp_missing = [p for p in el.ports if role_of(p.get("name")) == missing_role and "x" in p and "y" in p]
-            kp_assigned = [p for p in el.ports if role_of(p.get("name")) == assigned_role and "x" in p and "y" in p]
+            kp_missing = [p for p in el.pins if role_of(p.name) == missing_role and p.x is not None and p.y is not None]
+            kp_assigned = [p for p in el.pins if role_of(p.name) == assigned_role and p.x is not None and p.y is not None]
             if not kp_missing or kp_assigned:
                 continue
-            kp_b = [p for p in el.ports if role_of(p.get("name")) == "B" and "x" in p and "y" in p]
+            kp_b = [p for p in el.pins if role_of(p.name) == "B" and p.x is not None and p.y is not None]
             if not kp_b:
                 continue
-            ring = (el.annotations or {}).get("body_ring")
+            ring = el.polarity.body_ring if el.polarity is not None else None
             cx, cy = (float(ring[0]), float(ring[1])) if (ring and len(ring) >= 2) else (float(el.cx), float(el.cy))
             _, assigned_net = roles_map[assigned_role]
             touches = [t for t in trace.comp_touches.get(c_idx, []) if t.net_name == assigned_net]
             if not touches:
                 continue
-            mx, my = float(kp_missing[0]["x"]) - cx, float(kp_missing[0]["y"]) - cy
+            mx, my = float(kp_missing[0].x) - cx, float(kp_missing[0].y) - cy
             mn = math.hypot(mx, my)
             if mn < 1.0:
                 continue
@@ -1571,7 +1586,7 @@ def _reconcile_partial_border_components(
             tn = math.hypot(tx_avg, ty_avg)
             if tn < 1.0 or (mx * tx_avg + my * ty_avg) / (mn * tn) < 0.70:
                 continue
-            bx_d, by_d = float(kp_b[0]["x"]) - cx, float(kp_b[0]["y"]) - cy
+            bx_d, by_d = float(kp_b[0].x) - cx, float(kp_b[0].y) - cy
             new_rot, _ = best_rotation(
                 comp.type,
                 {"B": (bx_d, by_d), missing_role: (tx_avg, ty_avg)},
@@ -1752,7 +1767,7 @@ def _index_projected_pins(
 
 def _assign_component_pin_nets(
     trace: GraphTraceResult,
-    comp_elements: Sequence[DetectedElement],
+    comp_elements: Sequence[Element],
     components: Sequence[ComponentModel],
     tr_pins: Optional[Dict[int, Dict[str, str]]] = None,
 ) -> Dict[str, Dict[str, str]]:
@@ -1790,7 +1805,7 @@ class GridPlacementResult:
 
 def place_components_on_grid(
     trace: GraphTraceResult,
-    comp_elements: List[DetectedElement],
+    comp_elements: List[Element],
     components: List[ComponentModel],
     px_to_sch: Callable[[float, float], Tuple[int, int]],
     *,

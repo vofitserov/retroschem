@@ -14,9 +14,9 @@ import numpy as np
 
 from backend.common.geometry import encode_png_b64
 from backend.models import ComponentModel, JunctionModel, WireModel
+from backend.recognition.core.types import Element
 from backend.vector_decomp.schema import (
     AnnotatedTextToken,
-    DetectedElement,
     VecJunction,
     VecRect,
     VecSegment,
@@ -103,7 +103,7 @@ def _draw_plus_badge(
 def populate_diagnostic_vector_graph(
     vg: VectorGraph,
     trace_result: GraphTraceResult,
-    elements: Sequence[DetectedElement],
+    elements: Sequence[Element],
 ) -> VectorGraph:
     """Populate `vg` from traced wires/junctions and component boxes for SVG & diagnostic previews."""
     wire_segs: List[VecSegment] = []
@@ -144,7 +144,7 @@ def populate_diagnostic_vector_graph(
             h=int(el.bbox[3]),
             aspect=round(float(max(1, el.bbox[2])) / float(max(1, el.bbox[3])), 2),
             fill_ratio=0.0,
-            pin_count=len(el.ports),
+            pin_count=len(el.pins),
             is_dashed=False,
         )
         for idx, el in enumerate(elements)
@@ -162,7 +162,7 @@ def render_layer_previews(
     no_text_gray: Optional[np.ndarray] = None,
     no_text_binary: Optional[np.ndarray] = None,
     ocr_tokens: Optional[Sequence[AnnotatedTextToken]] = None,
-    elements: Optional[Sequence[DetectedElement]] = None,
+    elements: Optional[Sequence[Element]] = None,
     plus_marks: Optional[Sequence[Dict[str, Any]]] = None,
     dot_junctions: Optional[Sequence[Any]] = None,
     t_junctions: Optional[Sequence[Any]] = None,
@@ -284,12 +284,12 @@ def render_layer_previews(
         elif el.comp_type in ("diode", "zener"):
             col = (40, 175, 240)
         cv2.rectangle(vis_comp, (bx, by), (bx + bw_b, by + bh_b), col, 2)
-        for p in el.ports:
-            if "x" in p and "y" in p:
-                px_i, py_i = int(round(float(p["x"]))), int(round(float(p["y"])))
+        for p in el.pins:
+            if p.x is not None and p.y is not None:
+                px_i, py_i = int(round(float(p.x))), int(round(float(p.y)))
                 cv2.circle(vis_comp, (px_i, py_i), 3, (0, 215, 255), -1)
                 cv2.circle(vis_comp, (px_i, py_i), 4, (20, 20, 20), 1)
-        pm_el = (el.annotations or {}).get("plus_mark")
+        pm_el = el.polarity.plus_mark if el.polarity is not None else None
         if isinstance(pm_el, dict) and "x" in pm_el and "y" in pm_el:
             _draw_plus_badge(vis_comp, drawn_plus, float(pm_el["x"]), float(pm_el["y"]), str(pm_el.get("side") or ""))
         ref_clean = (el.refdes or "").strip()
@@ -406,7 +406,7 @@ def build_diagnostic_previews(
     gray: np.ndarray,
     binary: np.ndarray,
     vg: VectorGraph,
-    elements: Sequence[DetectedElement],
+    elements: Sequence[Element],
     ocr_tokens: Sequence[AnnotatedTextToken],
     *,
     trace_result: Optional[GraphTraceResult] = None,
@@ -489,7 +489,7 @@ def build_diagnostic_previews(
     for el in elements:
         bx, by, bw_b, bh_b = el.bbox
         is_vision = (el.vector_evidence or {}).get("source") == "vision" or any(
-            p.get("source") == "vision" for p in el.ports
+            p.source == "vision" for p in el.pins
         )
         if el.comp_type == "antenna":
             col = (40, 200, 235)
@@ -512,27 +512,29 @@ def build_diagnostic_previews(
         cv2.rectangle(det_vis, (bx, by), (bx + bw_b, by + bh_b), col, 2)
 
         # Render pin keypoint dots (magenta/cyan rings for exact pin keypoints)
-        ic_pins = (el.annotations or {}).get("ic_pins") or []
+        ic_pins = (el.ic.ic_pins if el.ic is not None else None) or []
         if ic_pins:
             for ip in ic_pins:
-                px_i, py_i = int(round(float(ip["x"]))), int(round(float(ip["y"])))
-                pcol = (20, 220, 255) if ip.get("connected", True) else (150, 150, 150)
+                if ip.x is None or ip.y is None:
+                    continue
+                px_i, py_i = int(round(float(ip.x))), int(round(float(ip.y)))
+                pcol = (20, 220, 255) if (ip.connected is not False) else (150, 150, 150)
                 cv2.circle(det_vis, (px_i, py_i), 4, pcol, -1)
                 cv2.circle(det_vis, (px_i, py_i), 5, (20, 20, 20), 1)
-                pnum = str(ip.get("pin", ""))
-                sd = ip.get("side", "T")
+                pnum = str("" if ip.pin is None else ip.pin)
+                sd = ip.side or "T"
                 tx = px_i - 6 if sd in ("T", "B") else (px_i - 18 if sd == "L" else px_i + 7)
                 ty = py_i + 15 if sd == "T" else (py_i - 7 if sd == "B" else py_i + 4)
                 cv2.putText(det_vis, pnum, (tx, ty), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (200, 30, 180), 1, cv2.LINE_AA)
         else:
-            for p in el.ports:
-                if "x" in p and "y" in p:
-                    px_i, py_i = int(round(float(p["x"]))), int(round(float(p["y"])))
-                    pin_col = (0, 215, 255) if p.get("source") == "vision" else (255, 200, 40)
+            for p in el.pins:
+                if p.x is not None and p.y is not None:
+                    px_i, py_i = int(round(float(p.x))), int(round(float(p.y)))
+                    pin_col = (0, 215, 255) if p.source == "vision" else (255, 200, 40)
                     cv2.circle(det_vis, (px_i, py_i), 3, pin_col, -1)
                     cv2.circle(det_vis, (px_i, py_i), 4, (20, 20, 20), 1)
 
-        pm_el = (el.annotations or {}).get("plus_mark")
+        pm_el = el.polarity.plus_mark if el.polarity is not None else None
         if isinstance(pm_el, dict) and "x" in pm_el and "y" in pm_el:
             _draw_plus_badge(det_vis, drawn_plus, float(pm_el["x"]), float(pm_el["y"]), str(pm_el.get("side") or ""))
 

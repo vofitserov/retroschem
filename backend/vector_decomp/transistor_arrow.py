@@ -17,6 +17,8 @@ from typing import Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
+from backend.recognition.core.types import Element, Pin
+
 Pt = Tuple[float, float]
 
 
@@ -217,21 +219,24 @@ def bjt_arrow_verdict(
     return ArrowVerdict(pol, emitter, g, (mc, me))
 
 
-def anchor_points(ports: Sequence[dict], min_conf: float = 0.25) -> Tuple[Optional[Pt], Optional[Pt]]:
-    """(collector, emitter) anchor points from vision ports (C/E or D/S names)."""
+def anchor_points(pins: Sequence[Pin], min_conf: float = 0.25) -> Tuple[Optional[Pt], Optional[Pt]]:
+    """(collector, emitter) anchor points from vision pins (C/E or D/S names)."""
     c = e = None
-    for p in ports:
-        if "x" not in p or "y" not in p or float(p.get("conf", 1.0)) < min_conf:
+    for p in pins:
+        if p.x is None or p.y is None:
             continue
-        nm = str(p.get("name") or "").upper()
+        conf = 1.0 if p.conf is None else float(p.conf)
+        if conf < min_conf:
+            continue
+        nm = str(p.name or "").upper()
         if nm in ("C", "D") and c is None:
-            c = (float(p["x"]), float(p["y"]))
+            c = (float(p.x), float(p.y))
         elif nm in ("E", "S") and e is None:
-            e = (float(p["x"]), float(p["y"]))
+            e = (float(p.x), float(p.y))
     return c, e
 
 
-def annotate_transistor_pixels(elements: Sequence, gray: Optional[np.ndarray]) -> None:
+def annotate_transistor_pixels(elements: Sequence[Element], gray: Optional[np.ndarray]) -> None:
     """Record pixel evidence on transistor elements: the fitted body circle (`body_ring`, all
     transistors) and, for npn/pnp with C and E anchors, the arrowhead verdict."""
     if gray is None:
@@ -243,15 +248,18 @@ def annotate_transistor_pixels(elements: Sequence, gray: Optional[np.ndarray]) -
         crop_ring = _crop_and_ring(gray, bbox)
         _, x0, y0, ring_local = crop_ring
         if ring_local is not None:
-            el.annotations["body_ring"] = [round(v, 1) for v in (ring_local[0] + x0, ring_local[1] + y0, ring_local[2], ring_local[3])]
+            el.ensure_polarity().body_ring = [
+                round(v, 1) for v in (ring_local[0] + x0, ring_local[1] + y0, ring_local[2], ring_local[3])
+            ]
         if el.comp_type not in ("npn", "pnp"):
             continue
-        c_pt, e_pt = anchor_points(el.ports or ())
+        c_pt, e_pt = anchor_points(el.pins)
         if c_pt is None or e_pt is None:
             continue
         v = bjt_arrow_verdict(gray, bbox, c_pt, e_pt, _crop_ring=crop_ring)
-        el.annotations["arrow_polarity"] = v.polarity
-        el.annotations["arrow_emitter"] = v.emitter
-        el.annotations["arrow_margin"] = round(v.margin, 2)
-        el.annotations["vision_type"] = el.comp_type
-        el.annotations["arrow_anchors"] = [list(el.bbox), list(c_pt), list(e_pt), [gray.shape[1], gray.shape[0]]]
+        pol = el.ensure_polarity()
+        pol.arrow_polarity = v.polarity
+        pol.arrow_emitter = v.emitter
+        pol.arrow_margin = round(v.margin, 2)
+        el.vision_type = el.comp_type
+        pol.arrow_anchors = [list(el.bbox), list(c_pt), list(e_pt), [gray.shape[1], gray.shape[0]]]

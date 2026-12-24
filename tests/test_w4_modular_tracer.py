@@ -29,8 +29,9 @@ from backend.recognition.stages import s5_wires
 from backend.recognition.wires import body_masks as wire_body_masks
 from backend.recognition.wires import schema as wire_schema
 from backend.recognition.wires import tracer as wire_tracer
+from backend.recognition.core import Element
 from backend.vector_decomp import ic_geometry, magnetic_grouping
-from backend.vector_decomp.schema import DetectedElement, VectorGraph
+from backend.vector_decomp.schema import VectorGraph
 
 
 # ---------------------------------------------------------------------------
@@ -95,7 +96,7 @@ def test_tracer_and_router_injection_hooks_survive_split(monkeypatch):
         called_tx["n"] += 1
         return real_bind(*args, **kwargs)
 
-    el = DetectedElement(id="q1", comp_type="npn", bbox=(40, 40, 40, 40), cx=60.0, cy=60.0)
+    el = Element(id="q1", comp_type="npn", bbox=(40, 40, 40, 40), cx=60.0, cy=60.0)
     comp = ComponentModel(id="q1", type="npn", refdes="Q1", x=160, y=160, rotation="R0")
     trace = wire_schema.GraphTraceResult(
         comp_elements=[el],

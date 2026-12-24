@@ -9,15 +9,16 @@ from typing import Any, Dict, List, Sequence, Tuple
 import numpy as np
 from scipy.spatial import cKDTree
 
+from backend.recognition.core.types import Element
+
 from ..common.geometry import UnionFind
-from .schema import DetectedElement
 
 
 _TRANSISTOR_TYPES = ("npn", "pnp", "njf", "pjf", "nmos", "pmos")
 
 
 def _name_module_from_composition(
-    cl_els: Sequence[DetectedElement],
+    cl_els: Sequence[Element],
     mod_idx: int,
 ) -> str:
     """Derive a generic semantic module name from component-type composition and detected part numbers."""
@@ -34,7 +35,7 @@ def _name_module_from_composition(
         )
         return (pref or unique_pns)[:limit]
 
-    has_coupled = any((el.annotations or {}).get("magnetic_group_id") for el in cl_els)
+    has_coupled = any(el.coil is not None and el.coil.magnetic_group_id for el in cl_els)
     n_ind = type_counts["ind"] + type_counts["ind_tapped"]
     n_diodes = type_counts["diode"] + type_counts["zener"]
     n_tx = sum(type_counts[t] for t in _TRANSISTOR_TYPES)
@@ -78,7 +79,7 @@ def _name_module_from_composition(
 
 
 def cluster_detected_modules(
-    elements: Sequence[DetectedElement],
+    elements: Sequence[Element],
     img_w: int,
     img_h: int,
     *,

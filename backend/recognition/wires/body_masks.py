@@ -12,7 +12,8 @@ import cv2
 import numpy as np
 
 from backend.common.color import chromatic_mask
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
+from backend.recognition.core.types import Element
+from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
 
 from .schema import _MaskLike, _TRANSISTOR_TYPES, px_to_lat
 
@@ -22,35 +23,34 @@ from .schema import _MaskLike, _TRANSISTOR_TYPES, px_to_lat
 # ---------------------------------------------------------------------------
 
 
-def _is_tapped_coil(el: DetectedElement) -> bool:
+def _is_tapped_coil(el: Element) -> bool:
     """Return True if ``el`` is a middle-tapped / 3+-pin inductor."""
     if el.comp_type == "ind_tapped":
         return True
     if el.comp_type != "ind":
         return False
-    ann = el.annotations or {}
-    if ann.get("is_tapped_coil") or ann.get("coil_taps"):
+    if el.coil is not None and (el.coil.is_tapped_coil or el.coil.coil_taps):
         return True
     return any(
-        bool(p.get("is_middle_tap"))
-        or str(p.get("name", "")).strip().lower().startswith("tap")
-        or str(p.get("name", "")).strip().upper() == "CT"
-        for p in (el.ports or ())
+        bool(p.is_middle_tap)
+        or str(p.name or "").strip().lower().startswith("tap")
+        or str(p.name or "").strip().upper() == "CT"
+        for p in (el.pins or ())
     )
 
 
-def _is_3pin_crystal(el: DetectedElement) -> bool:
+def _is_3pin_crystal(el: Element) -> bool:
     return (
-        int((el.annotations or {}).get("crystal_terminals", 0) or 0) == 3
-        or any(str(p.get("name", "")).strip().lower() in ("gnd", "3") for p in (el.ports or ()))
+        int(el.crystal_terminals or 0) == 3
+        or any(str(p.name or "").strip().lower() in ("gnd", "3") for p in (el.pins or ()))
     )
 
 
-def _is_diagonal_element(el: DetectedElement) -> bool:
+def _is_diagonal_element(el: Element) -> bool:
     """Return True if a diode/zener is oriented diagonally (~45 deg bridge arm)."""
-    if (el.annotations or {}).get("diagonal_bridge_diode"):
+    if el.polarity is not None and el.polarity.diagonal_bridge_diode:
         return True
-    pts = [(float(p["x"]), float(p["y"])) for p in (el.ports or ()) if "x" in p and "y" in p]
+    pts = [(float(p.x), float(p.y)) for p in (el.pins or ()) if p.x is not None and p.y is not None]
     if len(pts) >= 2:
         dx = abs(pts[1][0] - pts[0][0])
         dy = abs(pts[1][1] - pts[0][1])
@@ -110,20 +110,20 @@ def _line_hits_mask(
 # ---------------------------------------------------------------------------
 
 
-def _gnd_anchor_px(g: DetectedElement) -> Tuple[int, int]:
+def _gnd_anchor_px(g: Element) -> Tuple[int, int]:
     """Pixel anchor of a ground symbol's connection point (its ``gnd``/top port, else bbox top)."""
-    port = next((p for p in g.ports if p.get("name") == "gnd" or p.get("side") == "T"), None)
-    if port is None and g.ports:
-        port = g.ports[0]
-    tx = int(round(float(port["x"]))) if port else int(round(g.cx))
-    ty = int(round(float(port["y"]))) if port else g.bbox[1]
+    pin = next((p for p in g.pins if p.name == "gnd" or p.side == "T"), None)
+    if pin is None and g.pins:
+        pin = g.pins[0]
+    tx = int(round(float(pin.x))) if (pin is not None and pin.x is not None) else int(round(g.cx))
+    ty = int(round(float(pin.y))) if (pin is not None and pin.y is not None) else g.bbox[1]
     return tx, ty
 
 
 def _is_valid_gnd_element(
-    el: DetectedElement,
+    el: Element,
     solid_bin: np.ndarray,
-    non_gnd_elements: List[DetectedElement],
+    non_gnd_elements: List[Element],
 ) -> bool:
     """Filter out false-positive ground detections (floating bar fragments with no
     incoming wire, 2-bar cap plates, or symbols overlapping another component)
@@ -131,7 +131,7 @@ def _is_valid_gnd_element(
     """
     bx, by, bw, bh = el.bbox
     ev = el.vector_evidence or {}
-    is_vision = ev.get("source") == "vision" or any(p.get("source") == "vision" for p in el.ports)
+    is_vision = ev.get("source") == "vision" or any(p.source == "vision" for p in el.pins)
 
     el_area = max(1, bw * bh)
     for other in non_gnd_elements:
@@ -144,12 +144,12 @@ def _is_valid_gnd_element(
                 return False
 
     h, w = solid_bin.shape
-    port = next((p for p in el.ports if p.get("name") == "gnd" or p.get("side") == "T"), None)
-    if port is None and el.ports:
-        port = el.ports[0]
-    tx = int(round(float(port["x"]))) if port else int(round(el.cx))
-    ty = int(round(float(port["y"]))) if port else by
-    side = (port.get("side") if port else "T") or "T"
+    pin = next((p for p in el.pins if p.name == "gnd" or p.side == "T"), None)
+    if pin is None and el.pins:
+        pin = el.pins[0]
+    tx = int(round(float(pin.x))) if (pin is not None and pin.x is not None) else int(round(el.cx))
+    ty = int(round(float(pin.y))) if (pin is not None and pin.y is not None) else by
+    side = (pin.side if pin is not None else "T") or "T"
 
     def _lead_cov(dx0: int, dx1: int, dy0: int, dy1: int, axis: int) -> float:
         xa, xb = max(0, min(w, tx + dx0)), max(0, min(w, tx + dx1))
@@ -181,7 +181,7 @@ def _is_valid_gnd_element(
     return False
 
 
-def _infer_2pin_is_horiz(el: DetectedElement, solid_bin: np.ndarray) -> bool:
+def _infer_2pin_is_horiz(el: Element, solid_bin: np.ndarray) -> bool:
     """Determine whether a 2-terminal element's electrical leads exit horizontally (L/R)
     or vertically (T/B). Checks physical incoming wire probes AND well-separated
     keypoints so noisy YOLO keypoints never flip a vertical cap/polcap into horizontal.
@@ -208,9 +208,9 @@ def _infer_2pin_is_horiz(el: DetectedElement, solid_bin: np.ndarray) -> bool:
 
     if el.comp_type in ("ind", "ind_tapped"):
         end_pts = [
-            (float(p["x"]), float(p["y"]))
-            for p in (el.ports or ())
-            if str(p.get("name", "")).lower() in ("p0", "p1", "1", "2") and "x" in p and "y" in p
+            (float(p.x), float(p.y))
+            for p in (el.pins or ())
+            if str(p.name or "").lower() in ("p0", "p1", "1", "2") and p.x is not None and p.y is not None
         ]
         if len(end_pts) == 2:
             dx = abs(end_pts[1][0] - end_pts[0][0])
@@ -218,10 +218,10 @@ def _infer_2pin_is_horiz(el: DetectedElement, solid_bin: np.ndarray) -> bool:
             min_sep = max(10.0, 0.38 * min(bw, bh))
             if max(dx, dy) >= min_sep and abs(dx - dy) >= 3.0:
                 return dx > dy
-    vis_ports = [p for p in el.ports if p.get("source") == "vision" and "x" in p and "y" in p]
-    cand_ports = vis_ports if len(vis_ports) == 2 else (el.ports if len(el.ports) == 2 else [])
-    if len(cand_ports) == 2:
-        pts = [(float(p["x"]), float(p["y"])) for p in cand_ports if "x" in p and "y" in p]
+    vis_pins = [p for p in el.pins if p.source == "vision" and p.x is not None and p.y is not None]
+    cand_pins = vis_pins if len(vis_pins) == 2 else (el.pins if len(el.pins) == 2 else [])
+    if len(cand_pins) == 2:
+        pts = [(float(p.x), float(p.y)) for p in cand_pins if p.x is not None and p.y is not None]
         if len(pts) == 2:
             dx = abs(pts[1][0] - pts[0][0])
             dy = abs(pts[1][1] - pts[0][1])
@@ -232,15 +232,15 @@ def _infer_2pin_is_horiz(el: DetectedElement, solid_bin: np.ndarray) -> bool:
     if abs(lr_score - tb_score) >= 0.35:
         return lr_score > tb_score
 
-    port_sides = {p.get("side") for p in el.ports if p.get("side") in ("L", "R", "T", "B")}
+    port_sides = {p.side for p in el.pins if p.side in ("L", "R", "T", "B")}
     has_lr_pair = ("L" in port_sides) and ("R" in port_sides)
     has_tb_pair = ("T" in port_sides) and ("B" in port_sides)
     if has_lr_pair and not has_tb_pair:
         return True
     if has_tb_pair and not has_lr_pair:
         return False
-    lr_cnt = sum(1 for p in el.ports if p.get("side") in ("L", "R"))
-    tb_cnt = sum(1 for p in el.ports if p.get("side") in ("T", "B"))
+    lr_cnt = sum(1 for p in el.pins if p.side in ("L", "R"))
+    tb_cnt = sum(1 for p in el.pins if p.side in ("T", "B"))
     if lr_cnt > 0 and tb_cnt == 0:
         return True
     if tb_cnt > 0 and lr_cnt == 0:
@@ -432,15 +432,15 @@ def _expand_plate_edges(
     return x0, x1, y0, y1
 
 
-def _ic_pin_badges_bounds(el: DetectedElement, h: int, w: int) -> Optional[Tuple[int, int, int, int]]:
+def _ic_pin_badges_bounds(el: Element, h: int, w: int) -> Optional[Tuple[int, int, int, int]]:
     """Return clipped ``(x0, y0, x1, y1)`` covering all circled IC pin badges, or ``None``."""
     bx0, by0, bx1, by1 = w, h, 0, 0
     found = False
-    for pin_d in ((el.annotations or {}).get("ic_pins") or ()):
-        br = float(pin_d.get("badge_radius", 0.0) or 0.0)
-        if br > 0.0 and "x" in pin_d and "y" in pin_d:
-            cx_b = int(round(float(pin_d["x"])))
-            cy_b = int(round(float(pin_d["y"])))
+    for pin_p in ((el.ic.ic_pins if el.ic is not None else None) or ()):
+        br = float(pin_p.badge_radius or 0.0)
+        if br > 0.0 and pin_p.x is not None and pin_p.y is not None:
+            cx_b = int(round(float(pin_p.x)))
+            cy_b = int(round(float(pin_p.y)))
             rad_b = int(round(br + 2.0))
             bx0 = min(bx0, max(0, cx_b - rad_b - 1))
             by0 = min(by0, max(0, cy_b - rad_b - 1))
@@ -452,24 +452,24 @@ def _ic_pin_badges_bounds(el: DetectedElement, h: int, w: int) -> Optional[Tuple
     return (bx0, by0, bx1, by1)
 
 
-def _paint_ic_pin_badges(m: np.ndarray, el: DetectedElement, *, x_off: int = 0, y_off: int = 0) -> None:
+def _paint_ic_pin_badges(m: np.ndarray, el: Element, *, x_off: int = 0, y_off: int = 0) -> None:
     """Mask circled pin badges ``(x, y, badge_radius)`` so touching badge outlines never short pins."""
-    for pin_d in ((el.annotations or {}).get("ic_pins") or ()):
-        br = float(pin_d.get("badge_radius", 0.0) or 0.0)
-        if br > 0.0 and "x" in pin_d and "y" in pin_d:
+    for pin_p in ((el.ic.ic_pins if el.ic is not None else None) or ()):
+        br = float(pin_p.badge_radius or 0.0)
+        if br > 0.0 and pin_p.x is not None and pin_p.y is not None:
             cv2.circle(
                 m,
-                (int(round(float(pin_d["x"]))) - x_off, int(round(float(pin_d["y"]))) - y_off),
+                (int(round(float(pin_p.x))) - x_off, int(round(float(pin_p.y))) - y_off),
                 int(round(br + 2.0)),
                 255,
                 -1,
             )
 
 
-def _triangle_body_polygon(el: DetectedElement) -> np.ndarray:
+def _triangle_body_polygon(el: Element) -> np.ndarray:
     """Op-amp triangle: annotated vertices, else bbox triangle by rotation."""
     bx, by, bw, bh = el.bbox
-    tri_verts_ann = (el.annotations or {}).get("tri_vertices")
+    tri_verts_ann = el.ic.tri_vertices if el.ic is not None else None
     if isinstance(tri_verts_ann, (list, tuple)) and len(tri_verts_ann) == 3:
         return np.round(np.asarray(tri_verts_ann, dtype=np.float32)).astype(np.int32)
     rot = (el.rotation or "R0").upper()
@@ -482,7 +482,7 @@ def _triangle_body_polygon(el: DetectedElement) -> np.ndarray:
     return np.array([[bx, by], [bx, by + bh], [bx + bw, int(round(el.cy))]], dtype=np.int32)
 
 
-def _paint_triangle_body(h: int, w: int, el: DetectedElement, stroke_w: float) -> _CroppedMask:
+def _paint_triangle_body(h: int, w: int, el: Element, stroke_w: float) -> _CroppedMask:
     """Filled op-amp triangle, dilated past thick borders, plus circled pin badges."""
     pts = _triangle_body_polygon(el)
     dk = max(7, int(math.ceil(stroke_w * 3.2)) | 1)
@@ -508,7 +508,7 @@ def _paint_triangle_body(h: int, w: int, el: DetectedElement, stroke_w: float) -
 
 
 def _paint_round_body(
-    h: int, w: int, el: DetectedElement, pad_stroke: int
+    h: int, w: int, el: Element, pad_stroke: int
 ) -> _CroppedMask:
     """Transistors and voltage/current sources: inscribed ellipse, circle, or bbox."""
     bx, by, bw, bh = el.bbox
@@ -545,27 +545,27 @@ def _paint_round_body(
     return _CroppedMask.from_rect(h, w, bx, by, bx + max(2, bw), by + max(2, bh))
 
 
-def _vision_pin_points(el: DetectedElement) -> List[Tuple[float, float]]:
+def _vision_pin_points(el: Element) -> List[Tuple[float, float]]:
     if el.comp_type in ("ind", "ind_tapped"):
         end_vis = [
-            (float(p["x"]), float(p["y"]))
-            for p in (el.ports or ())
-            if p.get("source") == "vision"
-            and str(p.get("name", "")).lower() in ("p0", "p1", "1", "2")
-            and "x" in p
-            and "y" in p
+            (float(p.x), float(p.y))
+            for p in (el.pins or ())
+            if p.source == "vision"
+            and str(p.name or "").lower() in ("p0", "p1", "1", "2")
+            and p.x is not None
+            and p.y is not None
         ]
         if len(end_vis) == 2:
             return end_vis
     return [
-        (float(p["x"]), float(p["y"]))
-        for p in el.ports[:2]
-        if p.get("source") == "vision" and "x" in p and "y" in p
+        (float(p.x), float(p.y))
+        for p in el.pins[:2]
+        if p.source == "vision" and p.x is not None and p.y is not None
     ]
 
 
 def _paint_capacitor_body(
-    el: DetectedElement, solid_bin: np.ndarray, is_horiz: bool, stroke_w: float, pad_stroke: int
+    el: Element, solid_bin: np.ndarray, is_horiz: bool, stroke_w: float, pad_stroke: int
 ) -> _CroppedMask:
     """Capacitor plates fully covered (never inset along plate faces), keypoint-limited transversely."""
     h, w = solid_bin.shape[:2]
@@ -592,7 +592,7 @@ def _paint_capacitor_body(
 
 
 def _paint_axial_body(
-    el: DetectedElement, solid_bin: np.ndarray, is_horiz: bool, stroke_w: float, pad_stroke: int
+    el: Element, solid_bin: np.ndarray, is_horiz: bool, stroke_w: float, pad_stroke: int
 ) -> _CroppedMask:
     """Resistors, inductors and diodes: bbox (keypoint-limited transversely); diodes expand to plates."""
     h, w = solid_bin.shape[:2]
@@ -641,7 +641,7 @@ def _paint_axial_body(
 
 
 def _paint_crystal_body(
-    h: int, w: int, el: DetectedElement, is_horiz: Optional[bool], pad_stroke: int
+    h: int, w: int, el: Element, is_horiz: Optional[bool], pad_stroke: int
 ) -> _CroppedMask:
     """Mask the piezo slab + electrode bars, leaving every lead tip exposed (``is_horiz`` None = 3-pin)."""
     bx, by, bw, bh = el.bbox
@@ -666,7 +666,7 @@ def _paint_crystal_body(
 
 
 def _paint_ic_box_body(
-    el: DetectedElement, solid_bin: np.ndarray, stroke_w: float, pad_stroke: int
+    el: Element, solid_bin: np.ndarray, stroke_w: float, pad_stroke: int
 ) -> _CroppedMask:
     """IC box grown past thick frame walls (ink coverage >= 0.30) + 1px clearance, plus pin badges."""
     h, w = solid_bin.shape[:2]
@@ -723,8 +723,8 @@ def _paint_ic_box_body(
 def _build_component_body_masks(
     h: int,
     w: int,
-    comp_elements: List[DetectedElement],
-    valid_gnds: List[DetectedElement],
+    comp_elements: List[Element],
+    valid_gnds: List[Element],
     vg: VectorGraph,
     solid_bin: np.ndarray,
     stroke_w: float,
@@ -746,7 +746,7 @@ def _build_component_body_masks(
         bx, by, bw, bh = el.bbox
         ctype = el.comp_type
         if ctype in ("opamp", "opamp2") or (
-            ctype == "ic" and str((el.annotations or {}).get("ic_shape") or "").lower() == "triangle"
+            ctype == "ic" and str((el.ic.ic_shape if el.ic is not None else None) or "").lower() == "triangle"
         ):
             m = _paint_triangle_body(h, w, el, stroke_w)
         elif ctype in ("npn", "pnp", "njf", "pjf", "nmos", "pmos", "voltage", "current"):
@@ -906,7 +906,7 @@ def _build_text_box_mask(
 def _build_diag_zone_mask(
     h: int,
     w: int,
-    comp_elements: Sequence[DetectedElement],
+    comp_elements: Sequence[Element],
     stride: int,
     lh: int,
     lw: int,

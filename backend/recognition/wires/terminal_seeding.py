@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 
 from backend.common.scale import param as _sp, px as _spx
-from backend.vector_decomp.schema import DetectedElement
+from backend.recognition.core.types import Element, Pin
 
 from .body_masks import _gnd_anchor_px, _is_tapped_coil
 from .schema import (
@@ -35,25 +35,25 @@ _K9 = np.ones((9, 9), dtype=np.uint8)
 # ---------------------------------------------------------------------------
 
 
-def _transistor_control_side(el: DetectedElement) -> Optional[str]:
-    for pt_c in el.ports:
-        if str(pt_c.get("name", "")).upper() in ("B", "G") and pt_c.get("side") in _DIR_VECS:
-            return str(pt_c["side"])
+def _transistor_control_side(el: Element) -> Optional[str]:
+    for pt_c in el.pins:
+        if str(pt_c.name or "").upper() in ("B", "G") and pt_c.side in _DIR_VECS:
+            return str(pt_c.side)
     return None
 
 
 def _port_probe_directions(
-    el: DetectedElement,
-    port: Dict[str, Any],
+    el: Element,
+    port: Pin,
     is_transistor: bool,
     tr_ctrl_side: Optional[str],
 ) -> List[Tuple[float, float]]:
     """Deduplicated outward probe directions for one keypoint/port."""
-    px_f = float(port["x"])
-    py_f = float(port["y"])
-    pname = port.get("name")
-    pside = port.get("side")
-    exit_dir = port.get("lead_exit_dir")
+    px_f = float(port.x) if port.x is not None else float(el.cx)
+    py_f = float(port.y) if port.y is not None else float(el.cy)
+    pname = port.name
+    pside = port.side
+    exit_dir = port.lead_exit_dir
     dx_o = px_f - el.cx
     dy_o = py_f - el.cy
     dlen = math.hypot(dx_o, dy_o)
@@ -61,7 +61,7 @@ def _port_probe_directions(
 
     cand_dirs: List[Tuple[float, float]] = []
     is_ind_tap = el.comp_type in ("ind", "ind_tapped") and (
-        bool(port.get("is_middle_tap"))
+        bool(port.is_middle_tap)
         or str(pname or "").strip().lower().startswith("tap")
         or str(pname or "").strip().upper() == "CT"
     )
@@ -375,7 +375,7 @@ def _continuing_wire_len(
 
 def _seed_ext_port_terminal(
     c_idx: int,
-    el: DetectedElement,
+    el: Element,
     ext_port_infos: Sequence[Tuple[int, float, float, float]],
     cf: WireCostField,
     comp_owner: np.ndarray,
@@ -389,11 +389,11 @@ def _seed_ext_port_terminal(
     lh, lw = cf.shape
     stride = cf.stride
     _, _, bw, bh = el.bbox
-    port0 = el.ports[0] if el.ports else {"name": "1", "x": el.cx, "y": el.cy, "side": "C"}
-    px_f = float(port0.get("x", el.cx))
-    py_f = float(port0.get("y", el.cy))
-    is_vis = port0.get("source") in ("vision", "fused")
-    rad_ep = max(6.0, float((el.annotations or {}).get("radius") or 0.5 * max(bw, bh)))
+    port0 = el.pins[0] if el.pins else None
+    px_f = float(port0.x) if (port0 is not None and port0.x is not None) else float(el.cx)
+    py_f = float(port0.y) if (port0 is not None and port0.y is not None) else float(el.cy)
+    is_vis = port0 is not None and port0.source in ("vision", "fused")
+    rad_ep = max(6.0, float(el.extras.get("radius") or 0.5 * max(bw, bh)))
     step_out = max(12, int(math.ceil(rad_ep)) + max(6, int(round(stroke_w * 2.5))))
     perp_ep = max(3, min(6, int(round(max(stroke_w * 1.4, rad_ep * 0.30)))))
     other_eps = [(ox_e, oy_e, or_e) for ci_e, ox_e, oy_e, or_e in ext_port_infos if ci_e != c_idx]
@@ -407,7 +407,7 @@ def _seed_ext_port_terminal(
                 return True
         return False
 
-    port_kind_ep = str((el.annotations or {}).get("port_kind") or "")
+    port_kind_ep = str(el.extras.get("port_kind") or "")
     cxi_ep = max(0, min(w - 1, int(round(el.cx))))
     cyi_ep = max(0, min(h - 1, int(round(el.cy))))
     center_is_hollow = (
@@ -476,7 +476,7 @@ def _seed_ext_port_terminal(
 
 def _seed_component_keypoint_ports(
     c_idx: int,
-    el: DetectedElement,
+    el: Element,
     is_transistor: bool,
     tr_ctrl_side: Optional[str],
     base_step_out: int,
@@ -494,17 +494,17 @@ def _seed_component_keypoint_ports(
     kp_seeded_pts: List[Tuple[float, float]] = []
     tr_weak_kps: List[Tuple[float, float]] = []
 
-    for port in el.ports:
-        if "x" not in port or "y" not in port:
+    for port in el.pins:
+        if port.x is None or port.y is None:
             continue
-        px_f = float(port["x"])
-        py_f = float(port["y"])
-        pname = port.get("name")
-        pside = port.get("side")
-        is_vis = port.get("source") == "vision"
+        px_f = float(port.x)
+        py_f = float(port.y)
+        pname = port.name
+        pside = port.side
+        is_vis = port.source == "vision"
         uniq_dirs = _port_probe_directions(el, port, is_transistor, tr_ctrl_side)
         is_ind_tap = el.comp_type in ("ind", "ind_tapped") and (
-            bool(port.get("is_middle_tap"))
+            bool(port.is_middle_tap)
             or str(pname or "").strip().lower().startswith("tap")
             or str(pname or "").strip().upper() == "CT"
         )
@@ -614,7 +614,7 @@ def _find_smeared_rim_exit_cell(
     rim_x: float,
     rim_y: float,
     c_idx: int,
-    el: DetectedElement,
+    el: Element,
     cf: WireCostField,
     comp_owner: np.ndarray,
     ink_px: np.ndarray,
@@ -681,7 +681,7 @@ def _find_smeared_rim_exit_cell(
 
 def _seed_component_rim_fallbacks(
     c_idx: int,
-    el: DetectedElement,
+    el: Element,
     el_mask: _MaskLike,
     is_2pin: bool,
     is_coil: bool,
@@ -705,27 +705,31 @@ def _seed_component_rim_fallbacks(
     stride = cf.stride
     bx, by, bw, bh = el.bbox
     expected_min = 2 if is_2pin else 3
-    tr_ring = (el.annotations or {}).get("body_ring") if is_transistor else None
+    tr_ring = (el.polarity.body_ring if el.polarity is not None else None) if is_transistor else None
     needs_rim = (
         el.comp_type in ("opamp", "opamp2", "ic", "crystal", "varres")
         or is_coil
         or (is_transistor and (len(kp_seeded_pts) < 3 or bool(tr_weak_kps)))
         or _is_tapped_coil(el)
-        or len(kp_seeded_pts) < max(expected_min, len(el.ports))
+        or len(kp_seeded_pts) < max(expected_min, len(el.pins))
     )
     if not needs_rim:
         return
 
     tr_target_kps: List[Tuple[float, float]] = list(tr_weak_kps)
     tr_has_all3_high_conf = False
-    if is_transistor and len(el.ports) >= 3:
+    if is_transistor and len(el.pins) >= 3:
         hc_ports = [
-            p for p in el.ports if "x" in p and "y" in p and float(p.get("conf", 1.0)) >= 0.70
+            p
+            for p in el.pins
+            if p.x is not None
+            and p.y is not None
+            and (1.0 if p.conf is None else float(p.conf)) >= 0.70
         ]
         if len(hc_ports) >= 3:
             tr_has_all3_high_conf = True
             for p in hc_ports:
-                px_u, py_u = float(p["x"]), float(p["y"])
+                px_u, py_u = float(p.x), float(p.y)
                 if not any(math.hypot(px_u - kx, py_u - ky) <= 3.0 for kx, ky in kp_seeded_pts):
                     tr_target_kps.append((px_u, py_u))
 
@@ -827,7 +831,7 @@ def _seed_component_rim_fallbacks(
 
 
 def _seed_ground_terminals(
-    valid_gnds: Sequence[DetectedElement],
+    valid_gnds: Sequence[Element],
     cf: WireCostField,
     comp_owner: np.ndarray,
     ink_px: np.ndarray,
@@ -1056,10 +1060,10 @@ def _seed_border_and_seam_terminals(
 
 
 def _seed_all_terminals(
-    comp_elements: Sequence[DetectedElement],
+    comp_elements: Sequence[Element],
     el_masks: Sequence[_MaskLike],
     two_pin_is_horiz: Dict[int, bool],
-    valid_gnds: Sequence[DetectedElement],
+    valid_gnds: Sequence[Element],
     net_flags: Sequence[Dict[str, Any]],
     cf: WireCostField,
     comp_owner: np.ndarray,
@@ -1096,7 +1100,7 @@ def _seed_all_terminals(
             ci_ep,
             float(el_ep.cx),
             float(el_ep.cy),
-            max(6.0, float((el_ep.annotations or {}).get("radius") or 0.5 * max(el_ep.bbox[2], el_ep.bbox[3]))),
+            max(6.0, float(el_ep.extras.get("radius") or 0.5 * max(el_ep.bbox[2], el_ep.bbox[3]))),
         )
         for ci_ep, el_ep in enumerate(comp_elements)
         if el_ep.comp_type == "ext_port"

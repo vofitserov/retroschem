@@ -26,7 +26,8 @@ from backend.recognition.ports.nn_ports import ExternalPort, detect_external_edg
 from backend.recognition.wires.schema import PinTouch, TraceSegment
 from backend.recognition.wires.tracer import trace_pin_connectivity
 from backend.ocr.extract import extract_ocr_tokens
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
+from backend.recognition.core import Element, Pin
+from backend.vector_decomp.schema import AnnotatedTextToken, VectorGraph
 from backend.vector_decomp.wire_repair import DottedDashedResult
 from training.datagen.synth.outline_teacher import (
     build_dotted_dashed_outline_mask,
@@ -502,17 +503,17 @@ def test_v2_reconnects_faint_broken_wires_l_bends_and_pin_to_pin_links():
     binary = _binarize_clean(gray, thresh=120)
     assert int(np.sum(binary[78:83, 215:245] > 0)) == 0, "Faint bridge should be absent in hard binary"
 
-    def _res(eid: str, x0: int, y0: int, w_r: int = 44, h_r: int = 20) -> DetectedElement:
+    def _res(eid: str, x0: int, y0: int, w_r: int = 44, h_r: int = 20) -> Element:
         cy = y0 + h_r / 2.0
-        return DetectedElement(
+        return Element(
             id=eid,
             comp_type="res",
             bbox=(x0, y0, w_r, h_r),
             cx=x0 + w_r / 2.0,
             cy=cy,
-            ports=[
-                {"name": "p0", "side": "L", "x": float(x0), "y": cy, "source": "vision"},
-                {"name": "p1", "side": "R", "x": float(x0 + w_r), "y": cy, "source": "vision"},
+            pins=[
+                Pin(name="p0", side="L", x=float(x0), y=cy, source="vision"),
+                Pin(name="p1", side="R", x=float(x0 + w_r), y=cy, source="vision"),
             ],
         )
 
@@ -577,21 +578,21 @@ def test_v2_strictly_refuses_foreign_wire_shorts_bodies_dotted_and_white_gaps(mo
     dotted_mask = np.zeros_like(binary)
     cv2.line(dotted_mask, (182, 260), (228, 260), 255, 5)
 
-    def _res_h(eid: str, x0: int, y0: int) -> DetectedElement:
-        return DetectedElement(
+    def _res_h(eid: str, x0: int, y0: int) -> Element:
+        return Element(
             id=eid, comp_type="res", bbox=(x0, y0, 36, 18), cx=x0 + 18.0, cy=y0 + 9.0,
-            ports=[
-                {"name": "p0", "side": "L", "x": float(x0), "y": y0 + 9.0, "source": "vision"},
-                {"name": "p1", "side": "R", "x": float(x0 + 36), "y": y0 + 9.0, "source": "vision"},
+            pins=[
+                Pin(name="p0", side="L", x=float(x0), y=y0 + 9.0, source="vision"),
+                Pin(name="p1", side="R", x=float(x0 + 36), y=y0 + 9.0, source="vision"),
             ],
         )
 
-    def _res_v(eid: str, x0: int, y0: int) -> DetectedElement:
-        return DetectedElement(
+    def _res_v(eid: str, x0: int, y0: int) -> Element:
+        return Element(
             id=eid, comp_type="res", bbox=(x0, y0, 18, 28), cx=x0 + 9.0, cy=y0 + 14.0,
-            ports=[
-                {"name": "p0", "side": "T", "x": x0 + 9.0, "y": float(y0), "source": "vision"},
-                {"name": "p1", "side": "B", "x": x0 + 9.0, "y": float(y0 + 28), "source": "vision"},
+            pins=[
+                Pin(name="p0", side="T", x=x0 + 9.0, y=float(y0), source="vision"),
+                Pin(name="p1", side="B", x=x0 + 9.0, y=float(y0 + 28), source="vision"),
             ],
         )
 

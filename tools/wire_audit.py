@@ -272,23 +272,24 @@ def _match_world_pins_to_element_ports(
         return ((float(wx) - float(offset_x)) / gs, (float(wy) - float(offset_y)) / gs)
 
     out: Dict[str, Dict[str, Any]] = {}
-    ports = list(getattr(el, "ports", None) or ())
-    ic_pins = list(((getattr(el, "annotations", None) or {}).get("ic_pins")) or ())
+    pins = list(getattr(el, "pins", None) or ())
+    el_ic = getattr(el, "ic", None)
+    ic_pins = list((el_ic.ic_pins if el_ic is not None and el_ic.ic_pins else None) or ())
 
     # Case 1: IC / custom-pin component with `ic_pins` metadata
     if ic_pins and getattr(comp, "custom_pins", None):
-        by_pin_num = {str(ip.get("pin", "")): ip for ip in ic_pins}
-        port_by_name = {str(p.get("name", "")): p for p in ports}
+        by_pin_num = {str(ip.pin if ip.pin is not None else ""): ip for ip in ic_pins}
+        port_by_name = {str(p.name or ""): p for p in pins}
         for wp in wpins:
             pname = str(wp["name"])
             ip = by_pin_num.get(pname)
             ep = port_by_name.get(f"pin{pname}") or port_by_name.get(pname)
-            if ip is not None:
-                px_v, py_v = float(ip["x"]), float(ip["y"])
-                sd = ip.get("side")
-            elif ep is not None:
-                px_v, py_v = float(ep["x"]), float(ep["y"])
-                sd = ep.get("side")
+            if ip is not None and ip.x is not None and ip.y is not None:
+                px_v, py_v = float(ip.x), float(ip.y)
+                sd = ip.side
+            elif ep is not None and ep.x is not None and ep.y is not None:
+                px_v, py_v = float(ep.x), float(ep.y)
+                sd = ep.side
             else:
                 px_v, py_v = _inv_sch(wp["x"], wp["y"])
                 sd = wp.get("side")
@@ -296,15 +297,15 @@ def _match_world_pins_to_element_ports(
                 "px": px_v,
                 "py": py_v,
                 "side": sd,
-                "port_name": str(ep["name"]) if ep is not None else f"pin{pname}",
+                "port_name": str(ep.name or "") if ep is not None else f"pin{pname}",
             }
         return out
 
-    # Pre-project element ports into schematic space for geometric matching
-    port_sch: List[Tuple[int, Dict[str, Any], float, float]] = []
-    for idx, p in enumerate(ports):
-        if "x" in p and "y" in p:
-            sx, sy = px_to_sch(float(p["x"]), float(p["y"]))
+    # Pre-project element pins into schematic space for geometric matching
+    port_sch: List[Tuple[int, Any, float, float]] = []
+    for idx, p in enumerate(pins):
+        if p.x is not None and p.y is not None:
+            sx, sy = px_to_sch(float(p.x), float(p.y))
             port_sch.append((idx, p, float(sx), float(sy)))
 
     used_port_idxs: Set[int] = set()
@@ -320,8 +321,8 @@ def _match_world_pins_to_element_ports(
                 for idx, p, sx, sy in port_sch
                 if idx not in used_port_idxs
                 and (
-                    str(p.get("name", "")) == wname
-                    or name_map.get(str(p.get("name", ""))) == wname
+                    str(p.name or "") == wname
+                    or name_map.get(str(p.name or "")) == wname
                 )
             ]
             if cands:
@@ -331,10 +332,10 @@ def _match_world_pins_to_element_ports(
                 )
                 used_port_idxs.add(idx)
                 out[wname] = {
-                    "px": float(p["x"]),
-                    "py": float(p["y"]),
-                    "side": p.get("side"),
-                    "port_name": str(p.get("name", "")),
+                    "px": float(p.x),
+                    "py": float(p.y),
+                    "side": p.side,
+                    "port_name": str(p.name or ""),
                 }
 
     # Case 3: Geometric matching (handles symmetric 2-pin under any rotation & any remaining pins)
@@ -355,10 +356,10 @@ def _match_world_pins_to_element_ports(
         pairs = [(w0, p0), (w1, p1)] if d_same <= d_swap else [(w0, p1), (w1, p0)]
         for wp, p in pairs:
             out[str(wp["name"])] = {
-                "px": float(p["x"]),
-                "py": float(p["y"]),
-                "side": p.get("side"),
-                "port_name": str(p.get("name", "")),
+                "px": float(p.x),
+                "py": float(p.y),
+                "side": p.side,
+                "port_name": str(p.name or ""),
             }
         remaining_wpins = []
     elif remaining_wpins and remaining_ports:
@@ -373,13 +374,13 @@ def _match_world_pins_to_element_ports(
             )
             _, p, _, _ = avail.pop(best_i)
             out[str(wp["name"])] = {
-                "px": float(p["x"]),
-                "py": float(p["y"]),
-                "side": p.get("side"),
-                "port_name": str(p.get("name", "")),
+                "px": float(p.x),
+                "py": float(p.y),
+                "side": p.side,
+                "port_name": str(p.name or ""),
             }
 
-    # Fallback: inverse schematic transform for any pin with no `el.ports` match
+    # Fallback: inverse schematic transform for any pin with no `el.pins` match
     for wp in wpins:
         wname = str(wp["name"])
         if wname not in out:
@@ -721,9 +722,9 @@ def _extract_shift_tile_snapshot(
     ha1137_info: Dict[str, Any] = {"found": False}
     if ic_pair is not None:
         ic_c, ic_el = ic_pair
-        ic_pins = (ic_el.annotations or {}).get("ic_pins") or []
-        top_pins = [str(ip.get("pin")) for ip in ic_pins if ip.get("side") == "T"]
-        bot_pins = [str(ip.get("pin")) for ip in ic_pins if ip.get("side") == "B"]
+        ic_pins = (ic_el.ic.ic_pins if ic_el.ic is not None and ic_el.ic.ic_pins else None) or []
+        top_pins = [str(ip.pin) for ip in ic_pins if ip.side == "T"]
+        bot_pins = [str(ip.pin) for ip in ic_pins if ip.side == "B"]
         top_states = {p: _pin_wire_state(ic_c, p) for p in top_pins}
         ha1137_info = {
             "found": True,

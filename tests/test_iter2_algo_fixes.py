@@ -19,7 +19,7 @@ from backend.ocr.associate import annotate_elements_with_ocr
 from backend.ocr.classify import classify_text_token
 from backend.ocr.common import _set_token_extra
 from backend.vector_decomp.schema import AnnotatedTextToken
-from backend.vector_decomp.schema import DetectedElement
+from backend.recognition.core import Element
 from backend.vector_decomp.vectorizer import VectorGraph
 from backend.vision_model.fusion import _filter_and_dedup_vision_detections
 from backend.vision_model.schema import CLASS_TO_ID, VisionDetection, VisionKeypoint
@@ -52,7 +52,7 @@ def test_nn_ic_pin_slanted_triangle_and_valid_frame_association():
     cv2.polylines(clean_bin, [tri], isClosed=True, color=255, thickness=4)
     # Slanted top-edge midpoint (220, 160) is 60px inside the rectangular bbox top edge (y=100)!
     # Slanted bottom-edge midpoint (220, 280) is 60px inside the rectangular bbox bottom edge (y=340)!
-    op_el = DetectedElement(
+    op_el = Element(
         id="op1", comp_type="opamp", bbox=(100, 100, 240, 240), cx=220.0, cy=220.0, rotation="R0"
     )
     nn_pins = [
@@ -68,7 +68,7 @@ def test_nn_ic_pin_slanted_triangle_and_valid_frame_association():
     # Case B: validated 4-walled DIP rectangle must reject stray NN pins 150px away
     dip_bin = np.zeros((400, 700), dtype=np.uint8)
     cv2.rectangle(dip_bin, (220, 140), (540, 220), 255, 3)
-    dip_el = DetectedElement(
+    dip_el = Element(
         id="ic1", comp_type="ic", bbox=(220, 140, 320, 80), cx=380.0, cy=180.0, rotation="R0"
     )
     dip_pins = [
@@ -133,17 +133,18 @@ def test_nn_badge_detector_and_dip_hybrid_completion_monotonic_ordering():
             )
         )
 
-    el = DetectedElement(
+    el = Element(
         id="ic_dip16", comp_type="ic", bbox=(x0, y0, bw, bh), cx=x0 + bw / 2.0, cy=y0 + bh / 2.0, rotation="R0"
     )
     _, pins = extract_ic_pins_and_numbers(
         gray, clean_bin, el, ocr_tokens, vision_ic_pins=partial_nn
     )
-    assert el.annotations.get("ic_pin_source") == "nn"
-    assert not el.annotations.get("has_circled_badges")
+    assert el.ic is not None
+    assert el.ic.ic_pin_source == "nn"
+    assert not el.ic.has_circled_badges
     assert len(pins) == 16, f"Hybrid completion expected 16 pins, got {len(pins)}: {pins}"
-    t_nums = [int(p["pin"]) for p in sorted([p for p in pins if p["side"] == "T"], key=lambda p: p["x"])]
-    b_nums = [int(p["pin"]) for p in sorted([p for p in pins if p["side"] == "B"], key=lambda p: p["x"])]
+    t_nums = [int(p.pin) for p in sorted([p for p in pins if p.side == "T"], key=lambda p: p.x or 0.0)]
+    b_nums = [int(p.pin) for p in sorted([p for p in pins if p.side == "B"], key=lambda p: p.x or 0.0)]
     assert t_nums == list(range(1, 9)), f"Top DIP wall not monotonic 1..8: {t_nums}"
     assert b_nums == list(range(9, 17)), f"Bottom DIP wall not monotonic 9..16: {b_nums}"
 
@@ -155,7 +156,7 @@ def test_tiny_single_circle_badge_ic_rejected():
     cv2.line(clean_bin, (150, 164), (150, 240), 255, 2)
     gray = 255 - clean_bin
 
-    fake_ic = DetectedElement(
+    fake_ic = Element(
         id="vec_1", comp_type="ic", bbox=(132, 132, 36, 36), cx=150.0, cy=150.0, rotation="R0"
     )
     elements = [fake_ic]
@@ -205,14 +206,14 @@ def test_cross_class_nms_crystal_and_stacked_cap_dedup():
 
 def test_3pin_crystal_pin_assignment_ignores_extra_gnd_rim_touch():
     """Target 3: extra non-keypoint GND-side rim touch must NEVER steal crystal pin 1 onto GND."""
-    el = DetectedElement(
+    el = Element(
         id="z101",
         comp_type="crystal",
         bbox=(200, 840, 160, 160),
         cx=280.0,
         cy=920.0,
         rotation="R0",
-        annotations={"crystal_terminals": 3},
+        crystal_terminals=3,
     )
     wpins = [
         {"name": "1", "x": 200.0, "y": 890.0},
@@ -286,7 +287,7 @@ def test_ocr_crystal_dc_voltage_filter_bad_cap_rkm_and_vertical_pair():
     assert f1a_info["role"] != "refdes", f"Fuse rating 'F1A' misclassified as refdes: {f1a_info}"
 
     # 3. Crystal F1 must reject '1.5V' (dc_voltage_callout) & '1.5K' (< 15kHz) while accepting '10.7M' -> '10.7MHz'
-    el_f1 = DetectedElement(id="x1", comp_type="crystal", bbox=(200, 200, 120, 120), cx=260.0, cy=260.0, rotation="R0")
+    el_f1 = Element(id="x1", comp_type="crystal", bbox=(200, 200, 120, 120), cx=260.0, cy=260.0, rotation="R0")
     t_f1 = AnnotatedTextToken(
         text="F1", raw_text="F1", role="refdes", comp_hint="crystal",
         bbox=(240, 155, 40, 32), cx=260.0, cy=171.0, score=0.96,
@@ -310,7 +311,7 @@ def test_ocr_crystal_dc_voltage_filter_bad_cap_rkm_and_vertical_pair():
     assert not el_f1.value, f"Crystal F1 falsely bound DC voltage / <15kHz value: {el_f1.value!r}"
 
     # Verify genuine shorthand crystal frequency '10.7M' still binds cleanly as '10.7MHz'
-    el_z1 = DetectedElement(id="x2", comp_type="crystal", bbox=(200, 200, 120, 120), cx=260.0, cy=260.0, rotation="R0")
+    el_z1 = Element(id="x2", comp_type="crystal", bbox=(200, 200, 120, 120), cx=260.0, cy=260.0, rotation="R0")
     m107 = classify_text_token("10.7M")
     t_107 = AnnotatedTextToken(
         text=m107["text"], raw_text="10.7M", role=m107["role"], comp_hint=m107["comp_hint"],
@@ -322,7 +323,7 @@ def test_ocr_crystal_dc_voltage_filter_bad_cap_rkm_and_vertical_pair():
     assert el_z1.value == "10.7MHz", f"Expected '10.7MHz' on crystal, got {el_z1.value!r}"
 
     # 4. Inline vertical paired label ('R16' + '330' rotated 90-deg CCW) wins over unpaired floating '1.5K'
-    el_r16 = DetectedElement(id="r16", comp_type="res", bbox=(769, 411, 43, 63), cx=790.5, cy=442.5, rotation="R0")
+    el_r16 = Element(id="r16", comp_type="res", bbox=(769, 411, 43, 63), cx=790.5, cy=442.5, rotation="R0")
     t_r16 = AnnotatedTextToken(
         text="R16", raw_text="R16", role="refdes", comp_hint="res",
         bbox=(726, 594, 59, 65), cx=755.5, cy=626.5, score=0.96, direction="V",

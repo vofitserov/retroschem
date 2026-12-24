@@ -177,7 +177,8 @@ class TestWireFieldRuntime(unittest.TestCase):
 @unittest.skipUnless(HAS_SCIPY, "scipy required for wire_tracer graph tracing")
 class TestNeuralCostFieldTracing(unittest.TestCase):
     def _make_cross_fixture(self):
-        from backend.vector_decomp.schema import DetectedElement, VectorGraph
+        from backend.recognition.core import Element, Pin
+        from backend.vector_decomp.schema import VectorGraph
 
         h, w = 240, 400
         bgr = np.full((h, w, 3), 255, dtype=np.uint8)
@@ -190,21 +191,21 @@ class TestNeuralCostFieldTracing(unittest.TestCase):
         no_text_bin[40:200, 199:202] = 255
 
         elements = [
-            DetectedElement(
+            Element(
                 id="R1", comp_type="res", bbox=(20, 108, 40, 24), cx=40.0, cy=120.0, rotation="R90",
-                ports=[{"name": "1", "x": 60.0, "y": 120.0, "side": "R", "source": "vision"}],
+                pins=[Pin(name="1", x=60.0, y=120.0, side="R", source="vision")],
             ),
-            DetectedElement(
+            Element(
                 id="R2", comp_type="res", bbox=(340, 108, 40, 24), cx=360.0, cy=120.0, rotation="R90",
-                ports=[{"name": "1", "x": 340.0, "y": 120.0, "side": "L", "source": "vision"}],
+                pins=[Pin(name="1", x=340.0, y=120.0, side="L", source="vision")],
             ),
-            DetectedElement(
+            Element(
                 id="R3", comp_type="res", bbox=(188, 10, 24, 30), cx=200.0, cy=25.0, rotation="R0",
-                ports=[{"name": "1", "x": 200.0, "y": 40.0, "side": "B", "source": "vision"}],
+                pins=[Pin(name="1", x=200.0, y=40.0, side="B", source="vision")],
             ),
-            DetectedElement(
+            Element(
                 id="R4", comp_type="res", bbox=(188, 200, 24, 30), cx=200.0, cy=215.0, rotation="R0",
-                ports=[{"name": "1", "x": 200.0, "y": 200.0, "side": "T", "source": "vision"}],
+                pins=[Pin(name="1", x=200.0, y=200.0, side="T", source="vision")],
             ),
         ]
         vg = VectorGraph(width=w, height=h, avg_stroke_width=2.0)
@@ -831,9 +832,10 @@ class TestWireField6ChRuntimeIntegration(unittest.TestCase):
         from types import SimpleNamespace
         from unittest import mock
 
+        from backend.recognition.core import Element, Pin
         from backend.recognition.report import render_layer_previews
         from backend.recognition.stages import s2_ocr, s3_components, s4_outlines, s6_layout
-        from backend.vector_decomp.schema import DetectedElement, VectorGraph
+        from backend.vector_decomp.schema import VectorGraph
         from backend.vision_model import wire_field as wf
 
         h, w = 320, 420
@@ -871,13 +873,13 @@ class TestWireField6ChRuntimeIntegration(unittest.TestCase):
         sess = _Counting6ChDividerSession()
         pred = WireFieldPredictor(session=sess, input_name="input", output_name="logits")
 
-        r1 = DetectedElement(
+        r1 = Element(
             id="R1", comp_type="res", bbox=(20, 148, 40, 24), cx=40.0, cy=160.0, rotation="R90",
-            ports=[{"name": "p1", "x": 60.0, "y": 160.0, "side": "R", "source": "vision"}],
+            pins=[Pin(name="p1", x=60.0, y=160.0, side="R", source="vision")],
         )
-        r2 = DetectedElement(
+        r2 = Element(
             id="R2", comp_type="res", bbox=(340, 148, 40, 24), cx=360.0, cy=160.0, rotation="R90",
-            ports=[{"name": "p0", "x": 340.0, "y": 160.0, "side": "L", "source": "vision"}],
+            pins=[Pin(name="p0", x=340.0, y=160.0, side="L", source="vision")],
         )
 
         bg = s4_outlines.BackgroundLayer.from_scan(gray, binary, bgr=bgr)

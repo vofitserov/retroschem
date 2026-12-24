@@ -10,7 +10,10 @@ single source of truth.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Tuple
+
+if TYPE_CHECKING:
+    from backend.recognition.core.types import Pin
 
 
 # ---------------------------------------------------------------------------
@@ -156,21 +159,29 @@ class VisionDetection:
         x, y, w, h = self.bbox
         return (x, y, x + w, y + h)
 
-    def to_ports(self, min_conf: float = 0.25) -> List[Dict[str, Any]]:
-        """Convert visible keypoints into DetectedElement-compatible port dicts."""
-        ports: List[Dict[str, Any]] = []
+    def to_pins(self, min_conf: float = 0.25) -> List[Pin]:
+        """Convert visible keypoints into typed Element-compatible `Pin` objects."""
+        from backend.recognition.core.types import Pin
+
+        pins: List[Pin] = []
         for kp in self.keypoints:
             if kp.conf < min_conf:
                 continue
-            ports.append({
-                "name": kp.name,
-                "x": float(kp.x),
-                "y": float(kp.y),
-                "conf": float(kp.conf),
-                "side": infer_port_side(kp.x, kp.y, self.bbox),
-                "source": "vision",
-            })
-        return ports
+            pins.append(
+                Pin(
+                    name=kp.name,
+                    x=float(kp.x),
+                    y=float(kp.y),
+                    conf=float(kp.conf),
+                    side=infer_port_side(kp.x, kp.y, self.bbox),
+                    source="vision",
+                )
+            )
+        return pins
+
+    def to_ports(self, min_conf: float = 0.25) -> List[Dict[str, Any]]:
+        """Convert visible keypoints into Element-compatible port dicts."""
+        return [p.to_dict() for p in self.to_pins(min_conf=min_conf)]
 
 
 @dataclass
