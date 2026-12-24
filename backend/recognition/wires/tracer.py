@@ -21,7 +21,6 @@ from .analytical_cost import build_analytical_wire_cost_field
 from .body_masks import (
     _build_comp_owner_image,
     _build_component_body_masks,
-    _build_dot_ink_mask,
     _fill_small_pinholes,
     _gnd_anchor_px,
     _is_valid_gnd_element,
@@ -126,44 +125,26 @@ def _extend_board_tracks_across_terminal_posts(
             if ext_hi <= ext_lo:
                 continue
             if bo == "H":
-                ca = (
-                    np.any(solid_bin[ea0:ea1, ext_lo:ext_hi] > 0, axis=0)
-                    if ea1 > ea0
-                    else np.zeros(ext_hi - ext_lo, dtype=np.bool_)
-                )
-                cb = (
-                    np.any(solid_bin[eb0:eb1, ext_lo:ext_hi] > 0, axis=0)
-                    if eb1 > eb0
-                    else np.zeros(ext_hi - ext_lo, dtype=np.bool_)
-                )
-                keep = np.zeros(ext_hi - ext_lo, dtype=np.bool_)
-                for ci in np.flatnonzero(ca | cb):
-                    keep[max(0, int(ci) - cross_pad) : min(ext_hi - ext_lo, int(ci) + cross_pad + 1)] = True
-                safe = (
-                    (~keep)[np.newaxis, :]
-                    & (comp_body_mask[pa0:pa1, ext_lo:ext_hi] == 0)
-                    & (solid_bin[pa0:pa1, ext_lo:ext_hi] > 0)
-                )
+                sb_a, sb_b = solid_bin[ea0:ea1, ext_lo:ext_hi], solid_bin[eb0:eb1, ext_lo:ext_hi]
+                sb_band = solid_bin[pa0:pa1, ext_lo:ext_hi]
+                cb_band = comp_body_mask[pa0:pa1, ext_lo:ext_hi]
+                reduce_ax = 0
+            else:
+                sb_a, sb_b = solid_bin[ext_lo:ext_hi, ea0:ea1], solid_bin[ext_lo:ext_hi, eb0:eb1]
+                sb_band = solid_bin[ext_lo:ext_hi, pa0:pa1]
+                cb_band = comp_body_mask[ext_lo:ext_hi, pa0:pa1]
+                reduce_ax = 1
+            span_len = ext_hi - ext_lo
+            ca = np.any(sb_a > 0, axis=reduce_ax) if ea1 > ea0 else np.zeros(span_len, dtype=np.bool_)
+            cb = np.any(sb_b > 0, axis=reduce_ax) if eb1 > eb0 else np.zeros(span_len, dtype=np.bool_)
+            keep = np.zeros(span_len, dtype=np.bool_)
+            for ci in np.flatnonzero(ca | cb):
+                keep[max(0, int(ci) - cross_pad) : min(span_len, int(ci) + cross_pad + 1)] = True
+            keep_2d = (~keep)[np.newaxis, :] if bo == "H" else (~keep)[:, np.newaxis]
+            safe = keep_2d & (cb_band == 0) & (sb_band > 0)
+            if bo == "H":
                 r_mask[pa0:pa1, ext_lo:ext_hi][safe] = 255
             else:
-                ca = (
-                    np.any(solid_bin[ext_lo:ext_hi, ea0:ea1] > 0, axis=1)
-                    if ea1 > ea0
-                    else np.zeros(ext_hi - ext_lo, dtype=np.bool_)
-                )
-                cb = (
-                    np.any(solid_bin[ext_lo:ext_hi, eb0:eb1] > 0, axis=1)
-                    if eb1 > eb0
-                    else np.zeros(ext_hi - ext_lo, dtype=np.bool_)
-                )
-                keep = np.zeros(ext_hi - ext_lo, dtype=np.bool_)
-                for ci in np.flatnonzero(ca | cb):
-                    keep[max(0, int(ci) - cross_pad) : min(ext_hi - ext_lo, int(ci) + cross_pad + 1)] = True
-                safe = (
-                    (~keep)[:, np.newaxis]
-                    & (comp_body_mask[ext_lo:ext_hi, pa0:pa1] == 0)
-                    & (solid_bin[ext_lo:ext_hi, pa0:pa1] > 0)
-                )
                 r_mask[ext_lo:ext_hi, pa0:pa1][safe] = 255
     return r_mask
 
@@ -231,9 +212,6 @@ def _resolve_wire_cost_field(
     el_masks: Sequence[_MaskLike],
     comp_body_mask: np.ndarray,
     solid_bin: np.ndarray,
-    dt: np.ndarray,
-    dot_bin: Optional[np.ndarray],
-    dt_dot: Optional[np.ndarray],
     stroke_w: float,
     *,
     gray: Optional[np.ndarray],
@@ -254,13 +232,14 @@ def _resolve_wire_cost_field(
 
     h, w = no_text_bin.shape[:2]
     resolved_dotted_mask: Optional[np.ndarray] = None
+    heuristic_dotted_resolved = False
     cf: Optional[WireCostField] = None
     wf_mode = os.environ.get("RETROSCHEM_WIRE_FIELD", "auto").strip().lower()
-    neural_attempted = False
 
     if wf_mode not in ("off", "0", "false", "none") and (bgr is not None or gray is not None):
         try:
-            # Optional on-demand ML hook so importing `backend.recognition.wires` never eagerly loads ONNX.
+            # Intentional on-demand ML hook: keeps `backend.recognition.wires` cycle-free
+            # (wire_field imports analytical_cost) and avoids eagerly loading ONNX/vision_model.
             from backend.vision_model.wire_field import (
                 build_neural_wire_cost_field,
                 is_neural_outlines_enabled,
@@ -268,7 +247,6 @@ def _resolve_wire_cost_field(
             )
 
             if is_wire_field_available():
-                neural_attempted = True
                 if not is_neural_outlines_enabled():
                     resolved_dotted_mask, resolved_dotted_counts = _resolve_heuristic_dotted_mask(
                         solid_bin,
@@ -281,6 +259,7 @@ def _resolve_wire_cost_field(
                         dotted_counts=dotted_counts,
                         detect_dotted_fn=detect_dotted_fn,
                     )
+                    heuristic_dotted_resolved = True
                 bgr_in = (
                     bgr
                     if (bgr is not None and bgr.ndim == 3 and bgr.shape[:2] == (h, w))
@@ -306,7 +285,7 @@ def _resolve_wire_cost_field(
             cf = None
 
     if cf is None:
-        if not neural_attempted or resolved_dotted_mask is None:
+        if not heuristic_dotted_resolved:
             resolved_dotted_mask, resolved_dotted_counts = _resolve_heuristic_dotted_mask(
                 solid_bin,
                 vg,
@@ -331,9 +310,6 @@ def _resolve_wire_cost_field(
             core_bar_mask=core_bar_mask,
             dotted_mask=resolved_dotted_mask,
             solid_bin=solid_bin,
-            dt=dt,
-            dot_bin=dot_bin,
-            dt_dot=dt_dot,
         )
 
     return cf, resolved_dotted_counts
@@ -411,8 +387,6 @@ def trace_pin_connectivity(
 
     # 1. Solid ink, valid grounds, component body masks
     solid_bin = _fill_small_pinholes(no_text_bin, max_area=10)
-    dt = cv2.distanceTransform(solid_bin, cv2.DIST_L2, 5)
-    dot_bin, dt_dot = _build_dot_ink_mask(solid_bin, gray, bgr)
 
     comp_elements = [el for el in elements if el.comp_type != "gnd"]
     raw_gnds = [el for el in elements if el.comp_type == "gnd"]
@@ -432,9 +406,6 @@ def trace_pin_connectivity(
         el_masks,
         comp_body_mask,
         solid_bin,
-        dt,
-        dot_bin,
-        dt_dot,
         stroke_w,
         gray=gray,
         bgr=bgr,

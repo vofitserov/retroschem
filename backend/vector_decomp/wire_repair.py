@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Sequence, Set, Tuple
 
 import numpy as np
+from scipy.spatial import cKDTree
 
 from ..common.geometry import stroke_width
 from .schema import VecSegment
@@ -65,7 +66,6 @@ def find_2d_stipple_dot_ids(
     """
     if len(tiny_ids) < min_total:
         return set()
-    from scipy.spatial import cKDTree
 
     pts = np.asarray(tiny_pts, dtype=np.float32)
     tree = cKDTree(pts)

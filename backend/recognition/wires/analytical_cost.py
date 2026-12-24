@@ -413,10 +413,9 @@ def build_analytical_wire_cost_field(
     lh = (h + stride - 1) // stride
     lw = (w + stride - 1) // stride
 
+    _ = dt  # retained in signature for backward compatibility; crossing DT uses solid_despeckled_u8
     if solid_bin is None:
         solid_bin = _fill_small_pinholes(no_text_bin, max_area=10)
-    if dt is None:
-        dt = cv2.distanceTransform(solid_bin, cv2.DIST_L2, 5)
     if dot_bin is None and bgr is not None:
         dot_bin, dt_dot = _build_dot_ink_mask(solid_bin, gray, bgr)
 

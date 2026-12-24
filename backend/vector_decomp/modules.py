@@ -9,32 +9,8 @@ from typing import Any, Dict, List, Sequence, Tuple
 import numpy as np
 from scipy.spatial import cKDTree
 
+from ..common.geometry import UnionFind
 from .schema import DetectedElement
-
-
-class _UnionFind:
-    def __init__(self) -> None:
-        self.parent: Dict[int, int] = {}
-
-    def add(self, x: int) -> None:
-        if x not in self.parent:
-            self.parent[x] = x
-
-    def find(self, x: int) -> int:
-        root = x
-        while self.parent.get(root, root) != root:
-            root = self.parent[root]
-        cur = x
-        while self.parent.get(cur, cur) != root:
-            nxt = self.parent[cur]
-            self.parent[cur] = root
-            cur = nxt
-        return root
-
-    def union(self, a: int, b: int) -> None:
-        ra, rb = self.find(a), self.find(b)
-        if ra != rb:
-            self.parent[rb] = ra
 
 
 _TRANSISTOR_TYPES = ("npn", "pnp", "njf", "pjf", "nmos", "pmos")
@@ -121,7 +97,7 @@ def cluster_detected_modules(
     tree = cKDTree(pts)
     nbrs = tree.query_ball_point(pts, r=cluster_r)
 
-    uf = _UnionFind()
+    uf: UnionFind[int] = UnionFind()
     for i in range(len(comps)):
         uf.add(i)
     for i, js in enumerate(nbrs):

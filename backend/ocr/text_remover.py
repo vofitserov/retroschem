@@ -14,9 +14,9 @@ canvases while strictly preserving:
      frames on Toshiba/Yamaha color scans, strictly whitening red ink only while
      keeping black circuit wires 100% untouched).
 
-Supports Pass-1 removal (`ocr_annotator.extract_ocr_tokens`), lightweight closed-loop
-Pass-2 verify-and-clean (`layers.extract_text_layer`), and tile-local & preview text
-masking (`large_sheet_pipeline.py`).
+Supports Pass-1 removal (`ocr/extract.py`), lightweight closed-loop
+Pass-2 verify-and-clean (`recognition/stages/s2_ocr.py`), and tile-local & preview text
+masking (`recognition/tiling.py`).
 
 Zero `rapidocr` dependencies.
 """
@@ -38,9 +38,6 @@ from . import engine as _ocr_engine_mod
 from .classify import classify_text_token
 from .ocr_recall_config import OCRRecallConfig
 from .preprocess import _is_red_ink_bbox
-import logging
-
-_log = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Public Dataclasses
@@ -643,59 +640,43 @@ def _build_local_external_wire_masks(
     # past the box!). A thin `h_open` bar bridging two DISTINCT `ext_v` components (or a
     # thin `v_open` bar bridging two DISTINCT `ext_h` components) is always a circuit wire.
     max_conn_thick = max(7, int(round(stroke_w * 2.5)))
-    if np.any(h_open) and np.any(ext_v):
-        nv_e, ev_lbl = cv2.connectedComponents(ext_v, connectivity=8)
-        if nv_e >= 3:
-            nh2, h2_lbl, h2_st, _ = cv2.connectedComponentsWithStats(h_open, connectivity=8)
-            for cid in range(1, nh2):
-                hx = int(h2_st[cid, cv2.CC_STAT_LEFT])
-                hy = int(h2_st[cid, cv2.CC_STAT_TOP])
-                hw_c = int(h2_st[cid, cv2.CC_STAT_WIDTH])
-                hh_c = int(h2_st[cid, cv2.CC_STAT_HEIGHT])
-                if hw_c < k_local or hh_c > max_conn_thick:
-                    continue
-                hx1 = hx + hw_c
-                y0_p = max(0, hy - 2)
-                y1_p = min(wh, hy + hh_c + 2)
-                l_ids = {
-                    int(v)
-                    for v in np.unique(ev_lbl[y0_p:y1_p, max(0, hx - 3) : min(ww, hx + 4)])
-                    if int(v) > 0
-                }
-                r_ids = {
-                    int(v)
-                    for v in np.unique(ev_lbl[y0_p:y1_p, max(0, hx1 - 4) : min(ww, hx1 + 3)])
-                    if int(v) > 0
-                }
-                if l_ids and r_ids and (l_ids != r_ids or len(l_ids | r_ids) >= 2):
-                    ext_h[h2_lbl == cid] = 255
 
-    if np.any(v_open) and np.any(ext_h):
-        nh_e, eh_lbl = cv2.connectedComponents(ext_h, connectivity=8)
-        if nh_e >= 3:
-            nv2, v2_lbl, v2_st, _ = cv2.connectedComponentsWithStats(v_open, connectivity=8)
-            for cid in range(1, nv2):
-                vx = int(v2_st[cid, cv2.CC_STAT_LEFT])
-                vy = int(v2_st[cid, cv2.CC_STAT_TOP])
-                vw_c = int(v2_st[cid, cv2.CC_STAT_WIDTH])
-                vh_c = int(v2_st[cid, cv2.CC_STAT_HEIGHT])
-                if vh_c < k_local or vw_c > max_conn_thick:
-                    continue
-                vy1 = vy + vh_c
-                x0_p = max(0, vx - 2)
-                x1_p = min(ww, vx + vw_c + 2)
-                t_ids = {
-                    int(v)
-                    for v in np.unique(eh_lbl[max(0, vy - 3) : min(wh, vy + 4), x0_p:x1_p])
-                    if int(v) > 0
-                }
-                b_ids = {
-                    int(v)
-                    for v in np.unique(eh_lbl[max(0, vy1 - 4) : min(wh, vy1 + 3), x0_p:x1_p])
-                    if int(v) > 0
-                }
-                if t_ids and b_ids and (t_ids != b_ids or len(t_ids | b_ids) >= 2):
-                    ext_v[v2_lbl == cid] = 255
+    def _protect_interwire_connectors(
+        axis_open: np.ndarray,
+        cross_ext: np.ndarray,
+        out_ext: np.ndarray,
+        *,
+        horizontal: bool,
+    ) -> None:
+        if not (np.any(axis_open) and np.any(cross_ext)):
+            return
+        n_ce, ce_lbl = cv2.connectedComponents(cross_ext, connectivity=8)
+        if n_ce < 3:
+            return
+        n_ax, ax_lbl, ax_st, _ = cv2.connectedComponentsWithStats(axis_open, connectivity=8)
+        for cid in range(1, n_ax):
+            ax = int(ax_st[cid, cv2.CC_STAT_LEFT])
+            ay = int(ax_st[cid, cv2.CC_STAT_TOP])
+            aw = int(ax_st[cid, cv2.CC_STAT_WIDTH])
+            ah = int(ax_st[cid, cv2.CC_STAT_HEIGHT])
+            span, thick = (aw, ah) if horizontal else (ah, aw)
+            if span < k_local or thick > max_conn_thick:
+                continue
+            if horizontal:
+                y0_p, y1_p = max(0, ay - 2), min(wh, ay + ah + 2)
+                p1 = ce_lbl[y0_p:y1_p, max(0, ax - 3) : min(ww, ax + 4)]
+                p2 = ce_lbl[y0_p:y1_p, max(0, ax + aw - 4) : min(ww, ax + aw + 3)]
+            else:
+                x0_p, x1_p = max(0, ax - 2), min(ww, ax + aw + 2)
+                p1 = ce_lbl[max(0, ay - 3) : min(wh, ay + 4), x0_p:x1_p]
+                p2 = ce_lbl[max(0, ay + ah - 4) : min(wh, ay + ah + 3), x0_p:x1_p]
+            ids1 = {int(v) for v in np.unique(p1) if int(v) > 0}
+            ids2 = {int(v) for v in np.unique(p2) if int(v) > 0}
+            if ids1 and ids2 and (ids1 != ids2 or len(ids1 | ids2) >= 2):
+                out_ext[ax_lbl == cid] = 255
+
+    _protect_interwire_connectors(h_open, ext_v, ext_h, horizontal=True)
+    _protect_interwire_connectors(v_open, ext_h, ext_v, horizontal=False)
 
     # Pass 4: 45° / 135° external diagonal wire protection (protects diode bridge arms,
     # op-amp diagonal walls, varres/varcap arrows, transistor slanted legs extending outside box!)
@@ -1052,7 +1033,7 @@ def _erase_single_box(
 
     erased_bin_px = 0
     if np.any(unprot[pby0:pby1, pbx0:pbx1] > 0):
-        n_cc, cc_lbl, cc_stats, _ = cv2.connectedComponentsWithStats(unprot, connectivity=8)
+        _, cc_lbl, cc_stats, _ = cv2.connectedComponentsWithStats(unprot, connectivity=8)
         roi_lbl = cc_lbl[pby0:pby1, pbx0:pbx1]
         uniq_ids = np.unique(roi_lbl)
 
@@ -1285,7 +1266,7 @@ def _erase_single_box(
         cand_gray = vis_ink & (~surv_local_dil) & (~prot_dil)
 
         if np.any(cand_gray[pby0:pby1, pbx0:pbx1]):
-            ng, glbl, gst, _ = cv2.connectedComponentsWithStats(cand_gray.astype(np.uint8) * 255, connectivity=8)
+            _, glbl, gst, _ = cv2.connectedComponentsWithStats(cand_gray.astype(np.uint8) * 255, connectivity=8)
             g_roi = glbl[pby0:pby1, pbx0:pbx1]
             sub_g_erase = gray_erase_mask[wy0:wy1, wx0:wx1]
             for gid_np in np.unique(g_roi):
@@ -1315,6 +1296,28 @@ def _erase_single_box(
 # ---------------------------------------------------------------------------
 
 
+def _empty_removal_result(
+    bin_u8: np.ndarray,
+    *,
+    boxes_in: int = 0,
+) -> TextRemovalResult:
+    """Return a no-op `TextRemovalResult` copying `bin_u8` with zero erased pixels."""
+    h, w = bin_u8.shape[:2]
+    return TextRemovalResult(
+        no_text_binary=bin_u8.copy(),
+        bin_erase_mask=np.zeros((h, w), dtype=np.uint8),
+        gray_erase_mask=np.zeros((h, w), dtype=np.uint8),
+        erased_boxes=[],
+        stats={
+            "boxes_in": boxes_in,
+            "boxes_eligible": 0,
+            "boxes_erased": 0,
+            "bin_pixels_erased": 0,
+            "gray_extra_pixels": 0,
+        },
+    )
+
+
 def remove_text_from_schematic(
     binary: np.ndarray,
     boxes: Sequence[TextRemovalBox],
@@ -1335,23 +1338,9 @@ def remove_text_from_schematic(
     """
     bin_u8 = np.where(binary > 0, 255, 0).astype(np.uint8)
     h, w = bin_u8.shape[:2]
-    no_text_bin = bin_u8.copy()
-    gray_erase_mask = np.zeros((h, w), dtype=np.uint8)
 
     if not boxes or not np.any(bin_u8):
-        return TextRemovalResult(
-            no_text_binary=no_text_bin,
-            bin_erase_mask=np.zeros((h, w), dtype=np.uint8),
-            gray_erase_mask=gray_erase_mask,
-            erased_boxes=[],
-            stats={
-                "boxes_in": len(boxes),
-                "boxes_eligible": 0,
-                "boxes_erased": 0,
-                "bin_pixels_erased": 0,
-                "gray_extra_pixels": 0,
-            },
-        )
+        return _empty_removal_result(bin_u8, boxes_in=len(boxes))
 
     eff_cfg = cfg if cfg is not None else OCRRecallConfig()
     sw = float(stroke_w) if (stroke_w is not None and stroke_w > 0.0) else stroke_width(bin_u8)
@@ -1393,20 +1382,10 @@ def remove_text_from_schematic(
         eligible_pairs.append((box, is_single))
 
     if not eligible_pairs:
-        return TextRemovalResult(
-            no_text_binary=no_text_bin,
-            bin_erase_mask=np.zeros((h, w), dtype=np.uint8),
-            gray_erase_mask=gray_erase_mask,
-            erased_boxes=[],
-            stats={
-                "boxes_in": len(boxes),
-                "boxes_eligible": 0,
-                "boxes_erased": 0,
-                "bin_pixels_erased": 0,
-                "gray_extra_pixels": 0,
-            },
-        )
+        return _empty_removal_result(bin_u8, boxes_in=len(boxes))
 
+    no_text_bin = bin_u8.copy()
+    gray_erase_mask = np.zeros((h, w), dtype=np.uint8)
     yolo_symbols, frame_walls, symbol_boxes = _build_coarse_yolo_symbol_protection(gray, bin_u8, sw)
 
     # Process eligible boxes in top-to-bottom reading order so when stacked labels touch by 1-2px
@@ -1414,8 +1393,6 @@ def remove_text_from_schematic(
     eligible_pairs.sort(key=lambda pair: (pair[0].y0, pair[0].x0))
 
     erased_boxes: List[Tuple[int, int, int, int]] = []
-    total_bin_erased = 0
-    total_gray_extra = 0
 
     for box, is_single in eligible_pairs:
         if (
@@ -1448,8 +1425,6 @@ def remove_text_from_schematic(
         )
         if eb > 0 or eg > 0:
             erased_boxes.append((box.x0, box.y0, box.x1, box.y1))
-            total_bin_erased += eb
-            total_gray_extra += eg
 
     no_text_bin = cv2.bitwise_and(no_text_bin, bin_u8)
     bin_erase_mask = ((bin_u8 > 0) & (no_text_bin == 0)).astype(np.uint8) * 255
@@ -1541,13 +1516,7 @@ def verify_and_clean_residual_text_pass2(
     """
     bin_u8 = np.where(no_text_binary > 0, 255, 0).astype(np.uint8)
     h, w = bin_u8.shape[:2]
-    empty_res = TextRemovalResult(
-        no_text_binary=bin_u8.copy(),
-        bin_erase_mask=np.zeros((h, w), dtype=np.uint8),
-        gray_erase_mask=np.zeros((h, w), dtype=np.uint8),
-        erased_boxes=[],
-        stats={"boxes_in": 0, "boxes_eligible": 0, "boxes_erased": 0, "bin_pixels_erased": 0, "gray_extra_pixels": 0},
-    )
+    empty_res = _empty_removal_result(bin_u8)
     telem: Dict[str, Any] = {
         "pass2_ran": False,
         "pass2_detected": 0,

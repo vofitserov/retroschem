@@ -14,6 +14,7 @@ import math
 from dataclasses import dataclass
 from typing import Optional, Sequence, Tuple
 
+import cv2
 import numpy as np
 
 Pt = Tuple[float, float]
@@ -146,8 +147,6 @@ def _arrow_on_profile(p: np.ndarray, r: float, s_in: int, stroke: float) -> Tupl
 
 def _crop_ink(gray: np.ndarray, bbox: Tuple[int, int, int, int]):
     """(ink mask of the bbox + half a symbol of margin, crop x0, crop y0), Otsu-thresholded locally."""
-    import cv2
-
     bx, by, bw, bh = bbox
     pad = int(0.5 * max(bw, bh)) + 4
     H, W = gray.shape[:2]
@@ -162,13 +161,18 @@ def _crop_ink(gray: np.ndarray, bbox: Tuple[int, int, int, int]):
     return binv > 0, x0, y0
 
 
-def body_ring(gray: np.ndarray, bbox: Tuple[int, int, int, int]) -> Optional[Tuple[float, float, float, float]]:
-    """(cx, cy, R, half-width) of a transistor's body circle in image coordinates, None if uncircled."""
+def _crop_and_ring(gray: np.ndarray, bbox: Tuple[int, int, int, int]):
     ink, x0, y0 = _crop_ink(gray, bbox)
     if ink is None:
-        return None
+        return None, x0, y0, None
     bx, by, bw, bh = bbox
     ring = _fit_ring(ink, bx - x0 + 0.5 * bw, by - y0 + 0.5 * bh, 0.5 * float(max(8, min(bw, bh))))
+    return ink, x0, y0, ring
+
+
+def body_ring(gray: np.ndarray, bbox: Tuple[int, int, int, int]) -> Optional[Tuple[float, float, float, float]]:
+    """(cx, cy, R, half-width) of a transistor's body circle in image coordinates, None if uncircled."""
+    _, x0, y0, ring = _crop_and_ring(gray, bbox)
     return None if ring is None else (ring[0] + x0, ring[1] + y0, ring[2], ring[3])
 
 
@@ -177,20 +181,19 @@ def bjt_arrow_verdict(
     bbox: Tuple[int, int, int, int],
     c_pt: Pt,
     e_pt: Pt,
+    *,
+    _crop_ring: Optional[Tuple[Optional[np.ndarray], int, int, Optional[Tuple[float, float, float, float]]]] = None,
 ) -> ArrowVerdict:
     """Arrow check for one BJT given the grayscale image (dark ink) and its C/E anchor points."""
-    ink, x0, y0 = _crop_ink(gray, bbox)
+    ink, x0, y0, ring = _crop_and_ring(gray, bbox) if _crop_ring is None else _crop_ring
     if ink is None:
         return ArrowVerdict(None, None, 0.0, (0.0, 0.0))
     bx, by, bw, bh = bbox
     bx, by = bx - x0, by - y0
     c_pt = (c_pt[0] - x0, c_pt[1] - y0)
     e_pt = (e_pt[0] - x0, e_pt[1] - y0)
-    r = 0.5 * float(max(8, min(bw, bh)))
+    r = ring[2] if ring else 0.5 * float(max(8, min(bw, bh)))
     center = (bx + 0.5 * bw, by + 0.5 * bh)
-    ring = _fit_ring(ink, center[0], center[1], r)
-    if ring:
-        r = ring[2]
     profs = []
     for X in (c_pt, e_pt):
         u = _lead_direction(ink, X, center, r, ring)
@@ -237,15 +240,16 @@ def annotate_transistor_pixels(elements: Sequence, gray: Optional[np.ndarray]) -
         if el.comp_type not in ("npn", "pnp", "njf", "pjf", "nmos", "pmos"):
             continue
         bbox = tuple(int(v) for v in el.bbox)
-        ring = body_ring(gray, bbox)
-        if ring is not None:
-            el.annotations["body_ring"] = [round(v, 1) for v in ring]
+        crop_ring = _crop_and_ring(gray, bbox)
+        _, x0, y0, ring_local = crop_ring
+        if ring_local is not None:
+            el.annotations["body_ring"] = [round(v, 1) for v in (ring_local[0] + x0, ring_local[1] + y0, ring_local[2], ring_local[3])]
         if el.comp_type not in ("npn", "pnp"):
             continue
         c_pt, e_pt = anchor_points(el.ports or ())
         if c_pt is None or e_pt is None:
             continue
-        v = bjt_arrow_verdict(gray, bbox, c_pt, e_pt)
+        v = bjt_arrow_verdict(gray, bbox, c_pt, e_pt, _crop_ring=crop_ring)
         el.annotations["arrow_polarity"] = v.polarity
         el.annotations["arrow_emitter"] = v.emitter
         el.annotations["arrow_margin"] = round(v.margin, 2)
