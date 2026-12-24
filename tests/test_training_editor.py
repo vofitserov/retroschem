@@ -874,6 +874,10 @@ def test_training_frontend_assets_include_editor_controls(isolated_env):
     ):
         assert f'id="{elem_id}"' in html
 
+    r_tokens_css = client.get("/css/tokens.css")
+    assert r_tokens_css.status_code == 200
+    assert "--teal:" in r_tokens_css.text
+
     r_css = client.get("/training.css")
     assert r_css.status_code == 200
     assert ".editor-toolbar" in r_css.text
@@ -883,12 +887,13 @@ def test_training_frontend_assets_include_editor_controls(isolated_env):
     assert r_js.status_code == 200
     assert "./training/label_editor.js" in r_js.text
 
-    for submod in ("state.js", "gallery.js", "stage.js"):
+    for submod in ("state.js", "gallery.js", "stage.js", "editor_pointer.js"):
         r_sub = client.get(f"/js/training/{submod}")
         assert r_sub.status_code == 200
 
     r_editor_js = client.get("/js/training/label_editor.js")
     assert r_editor_js.status_code == 200
+    assert "./editor_pointer.js" in r_editor_js.text
     assert "api.training.saveLabels" in r_editor_js.text
     assert "api.training.revertLabels" in r_editor_js.text
 
