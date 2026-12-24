@@ -29,6 +29,7 @@ from .associate import (
     annotate_elements_with_ocr,
 )
 from .associate_res import _guard_adjacent_cap_voltage_tokens, _res_series_neighborhood_radius
+from .classify import classify_text_token
 
 
 def _bisect_large_cluster(
@@ -759,7 +760,6 @@ def reconcile_polcap_diode_spatial(
     """
     if not elements or not ocr_tokens:
         return
-    from .classify import classify_text_token
 
     def _el_tok_dist(el: DetectedElement, tok: AnnotatedTextToken) -> float:
         ex, ey, ew, eh = el.bbox

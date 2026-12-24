@@ -5,23 +5,26 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Optional, Tuple
 
 from ..common.part_registry import E24_BARE_RES_VALS, E24_TWO_DIGIT, match_part_number
-from ..vintage_library import format_si_value, parse_spice_value
+from ..vintage_library import format_frequency_hz, format_si_value, parse_spice_value
 from ..vector_decomp.schema import AnnotatedTextToken
 from .common import (
+    RE_CLEAN_REFDES,
     _CAP_VOLT_RATINGS,
     _PROSE_STOPWORDS,
     _RE_ANT_BARE,
     _RE_NET_LABEL,
     _RE_REFDES,
+    _RE_SHORT_NUM_OR_VOLT,
+    _RE_SPACE_DECIMAL_SI,
+    _VALID_SINGLE_SCHEMATIC_LETTERS,
     _canonicalize_refdes,
     _has_ascii_alnum,
     _load_ocr_normalizations,
     _strip_edge_noise,
 )
-from .primitives import electronics_domain_bonus as _quick_domain_bonus
 from .repair import _parse_refdes_sequence, _repair_noisy_refdes_pair, _repair_part_number_ocr
 
 
@@ -67,8 +70,6 @@ def _match_part_number(token_str: str) -> Optional[Tuple[str, str, Optional[str]
 def _format_normalized_value(val: float, raw_unit: str, comp_hint: Optional[str]) -> str:
     """Format a parsed component value into clean SPICE/schematic notation."""
     if comp_hint == "crystal" or raw_unit == "Hz":
-        from ..vintage_library import format_frequency_hz
-
         return format_frequency_hz(val)
     if comp_hint == "zener" or raw_unit == "V":
         num_str = str(int(round(val))) if abs(val - round(val)) < 1e-6 else f"{val:.3g}"
@@ -1039,3 +1040,104 @@ def classify_token_category(tok: AnnotatedTextToken) -> str:
     if re.fullmatch(r"\d{1,2}", txt_u):
         return "external_connection"
     return "label"
+
+
+# ---------------------------------------------------------------------------
+# Single Electronics Domain-Grammar Bonus Scorer
+# ---------------------------------------------------------------------------
+
+_RE_COMPACT_NUMBER = re.compile(r"^[+-]?\d{1,4}(?:\.\d{1,3})?$")
+_RE_COMPACT_PWR_OR_VI = re.compile(r"^[+-]?\d+(?:\.\d+)?(?:V|MV|MA|UA|μA|A|W|HZ|KHZ|MHZ)$", re.IGNORECASE)
+_RE_COMPACT_3SK = re.compile(r"^3SK\d+[A-Z0-9-]*$", re.IGNORECASE)
+_COMPACT_NET_TAGS: FrozenSet[str] = frozenset(
+    {
+        "GND", "IN", "OUT", "+B", "-B", "B+", "B-", "T.P.", "TP", "NC", "COM",
+        "VCC", "VEE", "VDD", "VSS", "AC", "DC", "AM", "FM", "IF", "RF", "AF",
+        "CH", "AUX", "MIC", "TAPE", "PHONO", "MONO", "STEREO", "REC", "PB",
+        "ANT", "OSC", "DET", "AGC", "AFC", "MPX", "SW", "SP", "PWR",
+    }
+)
+_COMPACT_SINGLE_LETTERS: FrozenSet[str] = frozenset("BECGDSLRAKP")
+_COMPACT_BAD_LEAD: FrozenSet[str] = frozenset({"/", ",", ")", ":"})
+_COMPACT_BAD_TRAIL: FrozenSet[str] = frozenset({"/", ",", "("})
+
+
+def electronics_domain_bonus(
+    text: str,
+    *,
+    classify_fn: Optional[Callable[[str], Dict[str, Any]]] = None,
+    compact: bool = False,
+) -> float:
+    """Score how strongly ``text`` matches valid electronics schematic grammar.
+
+    - ``compact=False`` (default): full-range bonus in ``[-0.50, +0.48]`` using
+      ``classify_fn`` (defaulting to ``classify_text_token``) across raw,
+      compacted, and whitespace-split sub-tokens.
+    - ``compact=True``: lighter strict orientation/sub-view prior in ``[-0.25, +0.20]``
+      using canonical ``part_registry.match_part_number`` & ``RE_CLEAN_REFDES``
+      (no fuzzy repair, so clean reads strictly beat garbled ones).
+    """
+    raw = (text or "").strip()
+    compact_raw = re.sub(r"\s+", "", raw) if raw else ""
+    if not compact_raw:
+        return -0.25 if compact else -0.50
+
+    if classify_fn is None:
+        classify_fn = classify_text_token
+
+    if compact:
+        cu = compact_raw.upper()
+        if cu[0] in _COMPACT_BAD_LEAD or cu[-1] in _COMPACT_BAD_TRAIL:
+            return -0.06 if any(ch.isalnum() for ch in cu) else -0.15
+        if match_part_number(cu) is not None or _RE_COMPACT_3SK.fullmatch(cu):
+            return 0.20
+        if RE_CLEAN_REFDES.fullmatch(cu):
+            return 0.18
+        if _RE_COMPACT_PWR_OR_VI.fullmatch(cu):
+            return 0.18
+        if cu in _COMPACT_NET_TAGS:
+            return 0.15
+        info = classify_fn(compact_raw)
+        role = info.get("role", "other")
+        hint = info.get("comp_hint")
+        extra = info.get("extra") or {}
+        if role == "value" and not extra.get("recovered_micro_unit"):
+            return 0.16 if hint is not None else 0.08
+        if _RE_COMPACT_NUMBER.fullmatch(cu):
+            return 0.08
+        if len(cu) == 1 and cu in _COMPACT_SINGLE_LETTERS:
+            return 0.06
+        return 0.02 if any(ch.isalnum() for ch in cu) else -0.15
+
+    cands: List[str] = [raw]
+    if compact_raw != raw:
+        cands.append(compact_raw)
+    parts = [p for p in re.split(r"\s+", raw) if p]
+    if len(parts) >= 2:
+        cands.extend(parts)
+
+    best = 0.0
+    for c in cands:
+        info = classify_fn(c)
+        role = info.get("role", "other")
+        hint = info.get("comp_hint")
+        if role in ("part_number", "multi_refdes"):
+            best = max(best, 0.48)
+        elif role == "refdes":
+            best = max(best, 0.38)
+        elif role == "value":
+            best = max(best, 0.36 if hint is not None else 0.18)
+        elif role == "net":
+            best = max(best, 0.22)
+        else:
+            cu = c.strip().upper()
+            if _RE_SPACE_DECIMAL_SI.fullmatch(c.strip()):
+                best = max(best, 0.36)
+            elif _RE_SHORT_NUM_OR_VOLT.fullmatch(cu):
+                best = max(best, 0.14)
+            elif cu in _VALID_SINGLE_SCHEMATIC_LETTERS:
+                best = max(best, 0.10)
+    return best
+
+
+_quick_domain_bonus = electronics_domain_bonus

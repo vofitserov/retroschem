@@ -11,8 +11,9 @@ import cv2
 import numpy as np
 
 from ..common.part_registry import E24_BARE_RES_VALS, E24_TWO_DIGIT
-from ..vector_decomp.ocr_recall_config import OCRRecallConfig
 from ..vector_decomp.schema import AnnotatedTextToken
+from . import electronics_ocr as _electronics_ocr
+from .ocr_recall_config import OCRRecallConfig
 from .parts import _KNOWN_PART_HINTS
 from .common import (
     _RE_ANT_BARE,
@@ -26,7 +27,7 @@ from .common import (
     _set_token_extra,
     _strip_edge_noise,
 )
-from .primitives import electronics_domain_bonus, erase_long_wires
+from .primitives import electronics_domain_bonus, erase_long_wires, recover_missing_decimal_dot
 from .repair import _repair_part_number_ocr, _split_glued_refdes_value
 from .classify import (
     _is_prose_banner,
@@ -1044,14 +1045,7 @@ def _split_merged_raw_boxes_with_eocr(
         return list(raw_items)
 
     try:
-        from ..vector_decomp.electronics_ocr import (
-            is_electronics_ocr_available,
-            recognize_general_dual_orientation,
-            recognize_general_ocr_crops,
-        )
-        from ..vector_decomp.vertical_ocr import recover_missing_decimal_dot
-
-        if not is_electronics_ocr_available():
+        if not _electronics_ocr.is_electronics_ocr_available():
             return list(raw_items)
     except Exception:
         return list(raw_items)
@@ -1069,10 +1063,16 @@ def _split_merged_raw_boxes_with_eocr(
 
     replacements: Dict[int, List[_RawItem5]] = {}
     if h_jobs:
-        _read_h_split_jobs(raw_items, h_jobs, replacements, recognize_general_ocr_crops, recover_missing_decimal_dot)
+        _read_h_split_jobs(
+            raw_items, h_jobs, replacements, _electronics_ocr.recognize_general_ocr_crops, recover_missing_decimal_dot
+        )
     if v_jobs:
         _read_v_split_jobs(
-            raw_items, v_jobs, replacements, recognize_general_dual_orientation, recover_missing_decimal_dot
+            raw_items,
+            v_jobs,
+            replacements,
+            _electronics_ocr.recognize_general_dual_orientation,
+            recover_missing_decimal_dot,
         )
 
     if not replacements:

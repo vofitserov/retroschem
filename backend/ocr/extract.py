@@ -13,9 +13,10 @@ import numpy as np
 
 from ..common.part_registry import E24_MANTISSAS
 from ..common.scale import param as _sp
-from ..vector_decomp.ocr_recall_config import OCRRecallConfig, get_ocr_recall_config
 from ..vector_decomp.schema import AnnotatedTextToken
-from .engine import _get_ocr_engine
+from . import electronics_ocr as _electronics_ocr
+from . import engine as _ocr_engine_mod
+from .ocr_recall_config import OCRRecallConfig, get_ocr_recall_config
 from .parts import _KNOWN_PART_HINTS
 from .common import (
     _RE_SHORT_NUM_OR_VOLT,
@@ -36,6 +37,7 @@ from .primitives import (
     direction_to_angle,
     electronics_domain_bonus,
     erase_long_wires,
+    recover_missing_decimal_dot,
     strip_colored_highlights_for_ocr,
 )
 from .repair import _repair_part_number_ocr
@@ -53,8 +55,11 @@ from .preprocess import (
     _resolve_color_bgr,
 )
 from .associate import _link_stacked_multi_refdes
+from .schematic_ocr_engine import TextBoxDet, snap_and_expand_text_box
+from .subscript_refdes import rescue_subscript_refdes_tokens
+from .text_remover import TextRemovalBox, remove_text_from_schematic
 
-_log = logging.getLogger("backend.vector_decomp.ocr_annotator")
+_log = logging.getLogger(__name__)
 
 
 _RE_DECIMAL_RECOVERY_CAND = re.compile(
@@ -160,8 +165,6 @@ def _native_fallback_engine_pass(
 def _native_snap_weak_boxes(eng: Any, gray: np.ndarray, recognized: List[_NativeRec]) -> None:
     """Ink-guided clipped-glyph snapping ONLY on weak/clipped/subscript-stub boxes (in place)."""
     try:
-        from ..vector_decomp.schematic_ocr_engine import snap_and_expand_text_box
-
         snap_idxs: List[int] = []
         snap_dets: List[Any] = []
         for i, (det, txt, sc, _tdir) in enumerate(recognized):
@@ -317,8 +320,6 @@ def _native_extend_hyphen_stubs(
     if not recognized:
         return
     try:
-        from ..vector_decomp.schematic_ocr_engine import TextBoxDet
-
         hyp_idxs: List[int] = []
         hyp_dets: List[Any] = []
         for idx_h, (det_h, txt_h, _sc_h, _dir_h) in enumerate(recognized):
@@ -516,8 +517,6 @@ def _native_union_split_fragments(
     if len(recognized) < 2:
         return recognized
     try:
-        from ..vector_decomp.schematic_ocr_engine import TextBoxDet
-
         n_rec = len(recognized)
         roles_r = [
             classify_text_token(str(recognized[k][1] or "").strip()).get("role", "other")
@@ -544,8 +543,6 @@ def _native_build_output(
 ) -> List[Tuple[List[List[float]], str, float, str, Dict[str, Any]]]:
     """Pixel-verified decimal-dot recovery on eligible H & V detections ('47M'->'4.7M',
     '82K'->'8.2K') and conversion to raw OCR items."""
-    from ..vector_decomp.vertical_ocr import recover_missing_decimal_dot
-
     out: List[Tuple[List[List[float]], str, float, str, Dict[str, Any]]] = []
     for det, raw_txt, sc, tdir in recognized:
         txt_s = (raw_txt or "").strip()
@@ -1146,15 +1143,7 @@ def _extract_cc_residual_raw_items(
     if not cfg.enable_cc_residual_pass or ocr_rgb is None or ocr_rgb.size == 0:
         return []
 
-    try:
-        from ..vector_decomp.electronics_ocr import (
-            is_electronics_ocr_available,
-            recognize_general_dual_orientation,
-            recognize_general_ocr_crops,
-        )
-    except Exception:
-        return []
-    if not is_electronics_ocr_available():
+    if not _electronics_ocr.is_electronics_ocr_available():
         return []
 
     h, w = ocr_rgb.shape[:2]
@@ -1184,7 +1173,10 @@ def _extract_cc_residual_raw_items(
     kept_props = _cc_nms_proposals(raw_props, cfg)
 
     recognized = _cc_recognize_proposals(
-        kept_props, clean_gray, recognize_general_ocr_crops, recognize_general_dual_orientation
+        kept_props,
+        clean_gray,
+        _electronics_ocr.recognize_general_ocr_crops,
+        _electronics_ocr.recognize_general_dual_orientation,
     )
     return _cc_precision_gate(recognized, cfg, scale.med_txt_h)
 
@@ -1201,9 +1193,7 @@ def _rescue_single_letter_subscript_probes(
     probes = [t for t in tokens if _get_token_extra(t).get("_subscript_probe_only") and t.role == "other"]
     if probes and src_gray is not None and src_gray.size > 0:
         try:
-            from ..vector_decomp.electronics_ocr import is_electronics_ocr_available, recognize_refdes_crops
-
-            if is_electronics_ocr_available():
+            if _electronics_ocr.is_electronics_ocr_available():
                 h_g, w_g = src_gray.shape[:2]
                 for t in probes:
                     pref = re.sub(r"[^A-Za-z]", "", (t.raw_text or t.text or "")).upper()[:1]
@@ -1220,7 +1210,7 @@ def _rescue_single_letter_subscript_probes(
                     cands_imgs = [patch]
                     if t.direction in ("V", "V_DOWN") or th >= tw:
                         cands_imgs.append(cv2.rotate(patch, cv2.ROTATE_90_CLOCKWISE))
-                    res_list = recognize_refdes_crops(
+                    res_list = _electronics_ocr.recognize_refdes_crops(
                         cands_imgs,
                         allowed_prefixes=[pref],
                         strip_borders=True,
@@ -1465,7 +1455,7 @@ def _collect_raw_ocr_items(
     """
     raw_ocr_items: List[_RawOcrItem] = []
     try:
-        ocr = _get_ocr_engine()
+        ocr = _ocr_engine_mod._get_ocr_engine()
 
         # Primary pure-ONNX 5-class YOLOv11n-Text + electronics_ocr pass (H & V natively)
         primary_items = _run_native_schematic_ocr_pass(ocr, ocr_rgb, cfg)
@@ -1569,8 +1559,6 @@ def _erase_only_removal_box(
     src_tag: str,
     is_prose: bool,
 ) -> Any:
-    from ..vector_decomp.text_remover import TextRemovalBox
-
     is_red = bool(
         ctx.color_bgr is not None
         and _is_red_ink_bbox(ctx.color_bgr, bx0, by0, bx1, by1, src_w=ctx.w, src_h=ctx.h)
@@ -1663,8 +1651,6 @@ def _token_removal_box(
     eff_dir: str,
     src_tag: str,
 ) -> Any:
-    from ..vector_decomp.text_remover import TextRemovalBox
-
     color_bgr = ctx.color_bgr
     is_red_box = any(bool(_get_token_extra(t).get("is_red_ink")) for t in new_toks) or bool(
         color_bgr is not None and _is_red_ink_bbox(color_bgr, bx0, by0, bx1, by1, src_w=ctx.w, src_h=ctx.h)
@@ -1774,14 +1760,12 @@ def _rescue_subscript_refdes(
     """Rescue vintage lowered-subscript RefDes tokens garbled into role='other' or suspicious
     aliases (e.g. 'RsT'->'R57', 'Cns'->'C75', 'R12!'->'R121') in place."""
     try:
-        from ..vector_decomp.subscript_refdes import rescue_subscript_refdes_tokens
-
         src_g_sub = cv2.cvtColor(gray, cv2.COLOR_BGR2GRAY) if gray.ndim == 3 else gray
         rescue_subscript_refdes_tokens(
             src_g_sub,
             tokens,
             bgr=color_bgr,
-            eng=_get_ocr_engine(),
+            eng=_ocr_engine_mod._get_ocr_engine(),
             classify_fn=classify_text_token,
             classify_cat_fn=classify_token_category,
         )
@@ -2089,13 +2073,9 @@ def _rescue_clipped_part_numbers(
         return
 
     try:
-        from ..vector_decomp.electronics_ocr import recognize_general_ocr_crops
-
-        preds = recognize_general_ocr_crops([c[4] for c in cands])
+        preds = _electronics_ocr.recognize_general_ocr_crops([c[4] for c in cands])
     except Exception:
         return
-
-    from ..vector_decomp.text_remover import TextRemovalBox
 
     for (tok, t_up, side, (ex0, ey0, ex1, ey1), _sub), (pred, conf) in zip(cands, preds):
         min_conf = 0.85 if side == "right" else 0.80
@@ -2145,8 +2125,6 @@ def _append_upgraded_probe_removal_boxes(
     removal_boxes: List[Any],
 ) -> None:
     """Include subscript probes that were upgraded to verified RefDes in text removal."""
-    from ..vector_decomp.text_remover import TextRemovalBox
-
     for p_tok, px0, py0, px1, py1, p_raw, p_sc, p_dconf, p_dir, p_src in probe_box_meta:
         if p_tok.role == "refdes":
             removal_boxes.append(
@@ -2177,8 +2155,6 @@ def _forward_suppressed_raw_boxes_for_erasure(
 ) -> None:
     """Forward high-confidence native / upscale raw boxes that `_dedup_raw_ocr_boxes` suppressed
     (e.g. '1' overlapping '1S2076') ONLY for text erasure, never as emitted tokens."""
-    from ..vector_decomp.text_remover import TextRemovalBox
-
     existing_rem_rects = [(b.x0, b.y0, b.x1, b.y1) for b in removal_boxes]
     for r_box, r_txt, r_sc, r_dir, r_meta in raw_ocr_items:
         r_src = str(r_meta.get("source") or "yolo_text")
@@ -2298,8 +2274,6 @@ def extract_ocr_tokens(
             # Link stacked standalone 'multi_refdes' / single 'refdes' legends with adjacent 'part_number'
             _link_stacked_multi_refdes(out_toks)
         return out_toks, rem
-
-    from ..vector_decomp.text_remover import remove_text_from_schematic
 
     src_g_prb = cv2.cvtColor(gray, cv2.COLOR_BGR2GRAY) if gray.ndim == 3 else gray
     tokens, removal_boxes = _finalize_items(

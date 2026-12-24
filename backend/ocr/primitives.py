@@ -1,10 +1,11 @@
-"""Unified low-level OCR primitives shared across ``backend/ocr`` and ``backend/vector_decomp``.
+"""Unified low-level OCR primitives shared across ``backend/ocr``.
 
 Consolidates:
   - Canonical RefDes prefix sets & regexes derived from ``backend.common.part_registry``.
   - Single electronics domain-grammar bonus scorer (``electronics_domain_bonus``).
   - Single batched dual-orientation (``"V"`` vs ``"V_DOWN"``) vertical OCR runner
     (``recognize_dual_orientation_batch``).
+  - Pixel-level decimal-dot recovery (``recover_missing_decimal_dot``).
   - Single colored-highlight stripping helper delegating to ``backend.common.color``
     (``strip_colored_highlights_for_ocr``).
   - Shared morphological long-wire erasure, wire-erased ROI masking, CC text-line
@@ -20,36 +21,20 @@ import cv2
 import numpy as np
 
 from ..common.color import chromatic_mask, dark_ink_mask
-from ..common.part_registry import REFDES_PREFIX_TO_TYPE, match_part_number
-from .common import _RE_SHORT_NUM_OR_VOLT, _VALID_SINGLE_SCHEMATIC_LETTERS
+from ..common.part_registry import E24_TWO_DIGIT, REFDES_PREFIX_TO_TYPE
+from .classify import electronics_domain_bonus
+from .common import (
+    REFDES_TWO_LETTER_PREFIXES,
+    RE_CLEAN_REFDES,
+    RE_VALID_REFDES,
+    _RE_SPACE_DECIMAL_SI,
+)
 
 BBox = Tuple[int, int, int, int]
 
 # ---------------------------------------------------------------------------
 # 1. Canonical RefDes Prefix Sets & Regexes (Single-Sourced from part_registry)
 # ---------------------------------------------------------------------------
-
-_NON_COMPONENT_TWO_LETTER_PREFS: FrozenSet[str] = frozenset({"CF", "SW", "TP"})
-REFDES_TWO_LETTER_PREFIXES: FrozenSet[str] = frozenset(
-    p for p in REFDES_PREFIX_TO_TYPE if len(p) == 2 and p not in _NON_COMPONENT_TWO_LETTER_PREFS
-)
-
-_VALID_SINGLE_REFDES_TYPES: FrozenSet[str] = frozenset(
-    {"res", "cap", "npn", "ind", "diode", "transformer", "opamp", "njf"}
-)
-_TWO_LETTER_ALT: str = "|".join(p for p in REFDES_PREFIX_TO_TYPE if p in REFDES_TWO_LETTER_PREFIXES)
-_VALID_SINGLE_PREFS: str = "".join(
-    p for p, t in REFDES_PREFIX_TO_TYPE.items() if len(p) == 1 and t in _VALID_SINGLE_REFDES_TYPES
-)
-_CLEAN_EXTRA_PREFS: str = "".join(p for p in ("X", "Z", "S") if p in REFDES_PREFIX_TO_TYPE)
-
-RE_VALID_REFDES: re.Pattern[str] = re.compile(
-    rf"^({_TWO_LETTER_ALT}|[{_VALID_SINGLE_PREFS}])([1-9]\d{{0,2}})([A-DLR])?$"
-)
-RE_CLEAN_REFDES: re.Pattern[str] = re.compile(
-    rf"^(?:{_TWO_LETTER_ALT}|[{_VALID_SINGLE_PREFS}{_CLEAN_EXTRA_PREFS}])[1-9]\d{{0,3}}[A-DLR]?$",
-    re.IGNORECASE,
-)
 
 # Canonical type -> <=2-letter prefixes (single-letter primary first) directly from REFDES_PREFIX_TO_TYPE
 _PREFIXES_BY_CANON_TYPE: Dict[str, Tuple[str, ...]] = {}
@@ -128,104 +113,170 @@ def to_gray_uint8(img: np.ndarray) -> np.ndarray:
 
 
 # ---------------------------------------------------------------------------
-# 2. Single Electronics Domain-Grammar Bonus Scorer
+# 2. Pixel-Level Decimal-Dot Recovery (Shared by raw_box, extract & vertical_ocr)
 # ---------------------------------------------------------------------------
 
-_RE_SPACE_DECIMAL_SI = re.compile(r"^([1-9])\s+([0-9])([KkMmUuPpNn])$")
-_RE_COMPACT_NUMBER = re.compile(r"^[+-]?\d{1,4}(?:\.\d{1,3})?$")
-_RE_COMPACT_PWR_OR_VI = re.compile(r"^[+-]?\d+(?:\.\d+)?(?:V|MV|MA|UA|μA|A|W|HZ|KHZ|MHZ)$", re.IGNORECASE)
-_RE_COMPACT_3SK = re.compile(r"^3SK\d+[A-Z0-9-]*$", re.IGNORECASE)
-_COMPACT_NET_TAGS: FrozenSet[str] = frozenset(
-    {
-        "GND", "IN", "OUT", "+B", "-B", "B+", "B-", "T.P.", "TP", "NC", "COM",
-        "VCC", "VEE", "VDD", "VSS", "AC", "DC", "AM", "FM", "IF", "RF", "AF",
-        "CH", "AUX", "MIC", "TAPE", "PHONO", "MONO", "STEREO", "REC", "PB",
-        "ANT", "OSC", "DET", "AGC", "AFC", "MPX", "SW", "SP", "PWR",
-    }
-)
-_COMPACT_SINGLE_LETTERS: FrozenSet[str] = frozenset("BECGDSLRAKP")
-_COMPACT_BAD_LEAD: FrozenSet[str] = frozenset({"/", ",", ")", ":"})
-_COMPACT_BAD_TRAIL: FrozenSet[str] = frozenset({"/", ",", "("})
+# Standard E24 two-digit mantissas (`1.0 .. 9.1`) eligible for pixel decimal-dot recovery
+_E24_DECIMAL_PAIRS: FrozenSet[str] = frozenset(str(v) for v in E24_TWO_DIGIT)
+
+# Patterns eligible for pixel-verified decimal dot insertion between d1 and d2
+_RE_TWO_DIGIT_SI = re.compile(r"^([1-9])([0-9])([KkMmUuPpNn])$")
+_RE_GLUED_REF_TWO_DIGIT_SI = re.compile(r"^([RrCcLl]\d{1,2})([1-9])([0-9])([KkMm])$")
+_RE_ELEC_TWO_DIGIT = re.compile(r"^([1-9])([0-9])/(\d{1,3}V?)$", re.IGNORECASE)
 
 
-def electronics_domain_bonus(
-    text: str,
+def _has_pixel_decimal_between_pair(
+    tight_bgr: np.ndarray,
     *,
-    classify_fn: Optional[Callable[[str], Dict[str, Any]]] = None,
-    compact: bool = False,
-) -> float:
-    """Score how strongly ``text`` matches valid electronics schematic grammar.
-
-    - ``compact=False`` (default): full-range bonus in ``[-0.50, +0.48]`` using
-      ``classify_fn`` (defaulting lazily to ``classify_text_token``) across raw,
-      compacted, and whitespace-split sub-tokens.
-    - ``compact=True``: lighter strict orientation/sub-view prior in ``[-0.25, +0.20]``
-      using canonical ``part_registry.match_part_number`` & ``RE_CLEAN_REFDES``
-      (no fuzzy repair, so clean reads strictly beat garbled ones).
+    pair_from_right: int = 3,
+    explicit_space_seen: bool = False,
+) -> bool:
     """
-    raw = (text or "").strip()
-    compact_raw = re.sub(r"\s+", "", raw) if raw else ""
-    if not compact_raw:
-        return -0.25 if compact else -0.50
+    Verify directly in crop pixels whether a decimal point sits between the two digits
+    of a 2-digit mantissa (`d1`, `d2`) followed by a unit/slash (`pair_from_right`
+    glyphs from the right end: e.g. `47M` -> 3 glyphs `4,7,M`; `47/35` -> 5 glyphs).
 
-    if classify_fn is None:
-        from .classify import classify_text_token
+    Triggered ONLY by strong pixel evidence:
+      A. Explicit small circular dot CC on the lower baseline strictly between `d1` and `d2`.
+      B. Significantly widened inter-digit kerning gap (`gap(d1,d2) >= 1.85 * gap(d2,unit)`)
+         paired with either a faint low-baseline grayscale dip in the gap
+         (`min_gray < bg_gray - 22`) OR an explicit CRNN-detected space (`'8 2K'`).
+    """
+    if tight_bgr is None or tight_bgr.size == 0:
+        return False
+    h, w = tight_bgr.shape[:2]
+    if h < 10 or w < 18:
+        return False
 
-        classify_fn = classify_text_token
+    gray = cv2.cvtColor(tight_bgr, cv2.COLOR_BGR2GRAY) if tight_bgr.ndim == 3 else tight_bgr
+    bg_gray = float(np.percentile(gray, 90))
+    thr = min(185, max(120, int(round(bg_gray - 45))))
+    bw = (gray < thr).astype(np.uint8)
+    n_l, _, st, cent = cv2.connectedComponentsWithStats(bw, connectivity=8)
 
-    if compact:
-        cu = compact_raw.upper()
-        if cu[0] in _COMPACT_BAD_LEAD or cu[-1] in _COMPACT_BAD_TRAIL:
-            return -0.06 if any(ch.isalnum() for ch in cu) else -0.15
-        if match_part_number(cu) is not None or _RE_COMPACT_3SK.fullmatch(cu):
-            return 0.20
-        if RE_CLEAN_REFDES.fullmatch(cu):
-            return 0.18
-        if _RE_COMPACT_PWR_OR_VI.fullmatch(cu):
-            return 0.18
-        if cu in _COMPACT_NET_TAGS:
-            return 0.15
-        info = classify_fn(compact_raw)
-        role = info.get("role", "other")
-        hint = info.get("comp_hint")
-        extra = info.get("extra") or {}
-        if role == "value" and not extra.get("recovered_micro_unit"):
-            return 0.16 if hint is not None else 0.08
-        if _RE_COMPACT_NUMBER.fullmatch(cu):
-            return 0.08
-        if len(cu) == 1 and cu in _COMPACT_SINGLE_LETTERS:
-            return 0.06
-        return 0.02 if any(ch.isalnum() for ch in cu) else -0.15
+    # Separate full-height glyph CCs from small candidate dot CCs
+    all_ccs: List[Tuple[int, int, int, int, int, float, float]] = []
+    for cid in range(1, n_l):
+        x = int(st[cid, cv2.CC_STAT_LEFT])
+        y = int(st[cid, cv2.CC_STAT_TOP])
+        wc = int(st[cid, cv2.CC_STAT_WIDTH])
+        hc = int(st[cid, cv2.CC_STAT_HEIGHT])
+        area = int(st[cid, cv2.CC_STAT_AREA])
+        if area < 3 or wc > int(0.75 * w):
+            continue
+        all_ccs.append((x, y, wc, hc, area, float(cent[cid][0]), float(cent[cid][1])))
 
-    cands: List[str] = [raw]
-    if compact_raw != raw:
-        cands.append(compact_raw)
-    parts = [p for p in re.split(r"\s+", raw) if p]
-    if len(parts) >= 2:
-        cands.extend(parts)
+    if len(all_ccs) < 3:
+        return False
 
-    best = 0.0
-    for c in cands:
-        info = classify_fn(c)
-        role = info.get("role", "other")
-        hint = info.get("comp_hint")
-        if role in ("part_number", "multi_refdes"):
-            best = max(best, 0.48)
-        elif role == "refdes":
-            best = max(best, 0.38)
-        elif role == "value":
-            best = max(best, 0.36 if hint is not None else 0.18)
-        elif role == "net":
-            best = max(best, 0.22)
-        else:
-            cu = c.strip().upper()
-            if _RE_SPACE_DECIMAL_SI.fullmatch(c.strip()):
-                best = max(best, 0.36)
-            elif _RE_SHORT_NUM_OR_VOLT.fullmatch(cu):
-                best = max(best, 0.14)
-            elif cu in _VALID_SINGLE_SCHEMATIC_LETTERS:
-                best = max(best, 0.10)
-    return best
+    max_h = max(c[3] for c in all_ccs)
+    if max_h < 9:
+        return False
+
+    # Full-height glyphs (height >= 0.50 * max_h)
+    glyphs = [c for c in all_ccs if c[3] >= 0.50 * max_h]
+    glyphs.sort(key=lambda c: c[0])
+    if len(glyphs) < pair_from_right:
+        return False
+
+    # Target triple `(d1, d2, next_glyph)` counting from the right end
+    d1 = glyphs[-pair_from_right]
+    d2 = glyphs[-pair_from_right + 1]
+    u_g = glyphs[-pair_from_right + 2]
+
+    text_h = float(np.median([d1[3], d2[3], u_g[3]]))
+    baseline_y = float(max(d1[1] + d1[3], d2[1] + d2[3]))
+
+    d1_x0, d1_x1 = d1[0], d1[0] + d1[2]
+    d2_x0, d2_x1 = d2[0], d2[0] + d2[2]
+    u_x0 = u_g[0]
+
+    # --- Criterion A: Explicit isolated low-baseline dot CC between d1 and d2 ---
+    dot_x_lo = d1_x0 + 0.60 * d1[2]
+    dot_x_hi = d2_x0 + 0.35 * d2[2]
+    dot_y_lo = baseline_y - 0.40 * text_h
+    dot_y_hi = baseline_y + max(3.0, 0.14 * text_h)
+
+    for cx0, cy0, wc, hc, area, cx_m, cy_m in all_ccs:
+        if hc >= 0.38 * text_h or wc >= 0.42 * text_h:
+            continue
+        if area < 4 or wc < 2 or hc < 2:
+            continue
+        if max(wc, hc) / float(max(1, min(wc, hc))) > 2.4:
+            continue
+        if dot_x_lo <= cx_m <= dot_x_hi and dot_y_lo <= cy_m <= dot_y_hi:
+            # Must not be above the midline (rules out quotes/specks)
+            if (cy0 + hc) >= baseline_y - 0.30 * text_h:
+                return True
+
+    # --- Criterion B: Widened inter-digit kerning gap + baseline gray dip / CRNN space ---
+    gap12 = float(d2_x0 - d1_x1)
+    gap2u = float(u_x0 - d2_x1)
+    if gap12 >= max(5.0, 0.36 * text_h) and gap12 >= 1.85 * max(2.0, gap2u):
+        if explicit_space_seen:
+            return True
+        gx0 = max(0, d1_x1 + 1)
+        gx1 = min(w, d2_x0)
+        gy0 = max(0, int(round(baseline_y - 0.38 * text_h)))
+        gy1 = min(h, int(round(baseline_y + 2.0)))
+        if gx1 > gx0 and gy1 > gy0:
+            patch_min = float(gray[gy0:gy1, gx0:gx1].min())
+            if patch_min < bg_gray - 22.0:
+                return True
+
+    return False
+
+
+def recover_missing_decimal_dot(text: str, tight_bgr: np.ndarray) -> str:
+    """
+    Restore a dropped vintage decimal point (`47M` -> `4.7M`, `82K` -> `8.2K`,
+    `8 2K` -> `8.2K`, `R247M` -> `R2 4.7M`, `47/35` -> `4.7/35`) ONLY when pixel
+    evidence in `tight_bgr` confirms a real dot or widened decimal gap AND the
+    resulting mantissa is a standard E24 value.
+    """
+    s = (text or "").strip()
+    if not s or "." in s or tight_bgr is None or tight_bgr.size == 0:
+        return s
+
+    # 1. Explicit CRNN space between two single digits + SI unit (e.g. Yamaha '8 2K' -> '8.2K')
+    m_sp = _RE_SPACE_DECIMAL_SI.fullmatch(s)
+    if m_sp:
+        d1, d2, unit = m_sp.group(1), m_sp.group(2), m_sp.group(3)
+        if (d1 + d2) in _E24_DECIMAL_PAIRS and _has_pixel_decimal_between_pair(
+            tight_bgr, pair_from_right=3, explicit_space_seen=True
+        ):
+            return f"{d1}.{d2}{unit}"
+
+    # 2. Compact 2-digit SI value (e.g. Pioneer '47M' -> '4.7M', Yamaha '82K' -> '8.2K')
+    m_si = _RE_TWO_DIGIT_SI.fullmatch(s)
+    if m_si:
+        d1, d2, unit = m_si.group(1), m_si.group(2), m_si.group(3)
+        if (d1 + d2) in _E24_DECIMAL_PAIRS and _has_pixel_decimal_between_pair(
+            tight_bgr, pair_from_right=3, explicit_space_seen=False
+        ):
+            return f"{d1}.{d2}{unit}"
+
+    # 3. Glued RefDes + 2-digit SI value (e.g. 'R247M' -> 'R2 4.7M')
+    m_glued = _RE_GLUED_REF_TWO_DIGIT_SI.fullmatch(s)
+    if m_glued:
+        ref_p, d1, d2, unit = m_glued.group(1), m_glued.group(2), m_glued.group(3), m_glued.group(4)
+        if (d1 + d2) in _E24_DECIMAL_PAIRS and _has_pixel_decimal_between_pair(
+            tight_bgr, pair_from_right=3, explicit_space_seen=False
+        ):
+            return f"{ref_p} {d1}.{d2}{unit}"
+
+    # 4. Electrolytic rating with dropped decimal (e.g. '47/35' -> '4.7/35')
+    m_el = _RE_ELEC_TWO_DIGIT.fullmatch(s)
+    if m_el:
+        d1, d2, volt = m_el.group(1), m_el.group(2), m_el.group(3)
+        # Count glyphs from right: digits of `volt` + `/` + `d2` + `d1`
+        n_right = len(volt) + 3
+        if (d1 + d2) in _E24_DECIMAL_PAIRS and _has_pixel_decimal_between_pair(
+            tight_bgr, pair_from_right=n_right, explicit_space_seen=False
+        ):
+            return f"{d1}.{d2}/{volt}"
+
+    return s
 
 
 # ---------------------------------------------------------------------------
