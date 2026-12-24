@@ -13,7 +13,7 @@ import io
 import logging
 import math
 import re
-from typing import Any, Callable, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import cv2
 import numpy as np
@@ -145,59 +145,39 @@ def rotate_image_ccw(img: np.ndarray, deg: int) -> np.ndarray:
     return img
 
 
-def detect_page_orientation_90(
-    bgr: np.ndarray,
+_ORIENT_SCHEM_WORDS_RE = re.compile(
+    r"(?:SCHEM(?:ATIC)?|DIAGRAM|TRANSIS(?:TOR)?|DIODE|RESISTOR|CAPACITOR|INDUCTOR|POWER|SUPPLY|"
+    r"TUNER|AMPLIF(?:IER)?|AMP|DRIVER|SWITCH|SELECTOR|VOLTAGE|CURRENT|POINT|MODEL|SERIAL|NOTE|"
+    r"CAUTION|SECTION|CIRCUIT|BOARD|BLOCK|STEREO|MONO|PHONO|TAPE|AUX|SPEAKER|PRE|MAIN|TONE|"
+    r"CONTROL|VOLUME|BALANCE|FILTER|GENERAL|MUTING|PROTECT|RELAY|METER|LAMP|FUSE|GROUND|"
+    r"INPUT|OUTPUT|CHASSIS|FRONT|REAR|RECEIVER|CONNECTION|CONNECT|TERMINAL|PART|VALUE|TYPE|"
+    r"UNIT|WATT|OHM|VOLT|FREQ|SIGNAL|STAGE|BIAS|REGULAT|OSCILLAT)"
+)
+_ORIENT_SCHEM_SUBTOK_RE = re.compile(
+    r"(?:^|[^A-Z0-9])(?:"
+    r"(?:XTAL|ANT|VR|RV|VC|TC|TR|ZD|CR|IC|CF|SW|TP)[1-9]\d{0,3}[A-Z]?"
+    r"|[RCLQDU][1-9]\d{0,3}[A-Z]?"
+    r"|[TJXYZ][1-9]\d{1,3}[A-Z]?"
+    r"|\d+(?:\.\d+)?(?:GHZ|MHZ|KHZ|HZ|[UNPM]F|PF|NF|UF|UH|MH|MV|KV|MA|UA|OHM|MEG|[KMGV])"
+    r"|GND|VCC|VDD|VEE|VSS|VIN|VOUT|OUT|IN|AC|DC"
+    r")(?=$|[^A-Z0-9])"
+)
+
+_OrientBox = Tuple[float, int, int, int, int, int]
+
+
+def _collect_orientation_axis_boxes(
+    small: np.ndarray,
+    ocr: Any,
     *,
     ctx: Optional[StageContext] = None,
-) -> int:
-    """
-    Fast (<250ms), high-confidence 90°/180°/270° page orientation detector for large
-    scanned schematics (e.g. sideways service-manual foldouts scanned in portrait).
-
-    Uses the native ONNX schematic text detector (`SchematicOCREngine.detect_boxes`)
-    on a compact whole-page overview to measure the dominant text axis (horizontal vs
-    vertical), then evaluates native full-resolution text-line crops at 0° vs 180°
-    in ONE batched `electronics_ocr` call (zero RapidOCR `text_cls`).
-    Returns CCW degrees needed to make the page upright (0, 90, 180, or 270).
-    Conservatively returns 0 whenever evidence is not overwhelming.
-    """
-    try:
-        from backend.ocr.classify import _quick_domain_bonus
-        from backend.ocr.electronics_ocr import (
-            is_electronics_ocr_available,
-            recognize_general_ocr_crops,
-        )
-        from backend.ocr.engine import _get_ocr_engine
-
-        ocr = _get_ocr_engine()
-        if ocr is None or not hasattr(ocr, "detect_boxes") or not is_electronics_ocr_available():
-            return 0
-    except Exception as exc:
-        if ctx is not None:
-            ctx.degrade("s1_scan", "page orientation OCR unavailable", exc=exc)
-        return 0
-
-    h, w = bgr.shape[:2]
-    max_s = max(h, w)
-    if max_s < 400:
-        return 0
-
-    scale = 1600.0 / float(max_s) if max_s > 1600 else 1.0
-    if scale < 1.0:
-        small = cv2.resize(
-            bgr,
-            (max(64, int(round(w * scale))), max(64, int(round(h * scale)))),
-            interpolation=cv2.INTER_AREA,
-        )
-    else:
-        small = bgr
-
+) -> Tuple[float, float, List[_OrientBox], List[_OrientBox]]:
+    """Run text-box detection on the downscaled page overview and partition weighted H vs V lines."""
     sh, sw = small.shape[:2]
     h_weight = 0.0
     v_weight = 0.0
-    h_boxes: List[Tuple[float, int, int, int, int, int]] = []
-    v_boxes: List[Tuple[float, int, int, int, int, int]] = []
-
+    h_boxes: List[_OrientBox] = []
+    v_boxes: List[_OrientBox] = []
     try:
         dets = ocr.detect_boxes(
             small,
@@ -208,9 +188,10 @@ def detect_page_orientation_90(
     except Exception as exc:
         if ctx is not None:
             ctx.degrade("s1_scan", "page orientation box detection failed", exc=exc)
-        return 0
+        return 0.0, 0.0, [], []
     if not dets:
-        return 0
+        return 0.0, 0.0, [], []
+
     for d in dets:
         x0, y0, bw, bh = d.bbox
         x0 = max(0, int(x0))
@@ -234,20 +215,18 @@ def detect_page_orientation_90(
                 v_weight += w_val
                 if asp <= 10.0:
                     v_boxes.append((w_val, x0, y0, x1, y1, bw_i))
+    return h_weight, v_weight, h_boxes, v_boxes
 
-    # Rotate 90°/270° when vertical text clearly outweighs horizontal (>= 1.15x;
-    # upright schematics sit at 0.02-0.20x, while sideways pages sit >= 1.4x) and
-    # the upright OCR readability vote below confirms 90° vs 270°.
-    need_90 = (v_weight >= 1.15 * max(1.0, h_weight)) and (len(v_boxes) >= 6)
-    pool = v_boxes if need_90 else h_boxes
-    if pool:
-        med_line_h = float(np.median([p[5] for p in pool]))
-        pool = [p for p in pool if p[5] <= max(med_line_h * 1.85, 22.0)]
-    chosen = sorted(pool, key=lambda t: t[0], reverse=True)[:32]
-    if len(chosen) < 4:
-        return 0
 
-    # Extract crisp native-resolution crops for 0° vs 180° electronics_ocr orientation voting
+def _extract_orientation_crops(
+    bgr: np.ndarray,
+    chosen: Sequence[_OrientBox],
+    *,
+    scale: float,
+    need_90: bool,
+) -> List[np.ndarray]:
+    """Extract padded native-resolution line crops (rotated 90 deg CCW when `need_90` is set)."""
+    h, w = bgr.shape[:2]
     inv_s = 1.0 / scale
     crops: List[np.ndarray] = []
     for _, x0, y0, x1, y1, _ in chosen:
@@ -261,79 +240,62 @@ def detect_page_orientation_90(
         if need_90:
             crop = cv2.rotate(crop, cv2.ROTATE_90_COUNTERCLOCKWISE)
         crops.append(crop)
+    return crops
 
-    n = len(crops)
-    if n < 4:
-        return 0
 
-    try:
-        crops_180 = [cv2.rotate(c, cv2.ROTATE_180) for c in crops]
-        preds = recognize_general_ocr_crops(crops + crops_180, strip_borders=True)
-    except Exception as exc:
-        if ctx is not None:
-            ctx.degrade("s1_scan", "page orientation crop OCR failed", exc=exc)
-        return 0
-
-    if len(preds) < 2 * n:
-        return 0
-
-    _schem_words = re.compile(
-        r"(?:SCHEM(?:ATIC)?|DIAGRAM|TRANSIS(?:TOR)?|DIODE|RESISTOR|CAPACITOR|INDUCTOR|POWER|SUPPLY|"
-        r"TUNER|AMPLIF(?:IER)?|AMP|DRIVER|SWITCH|SELECTOR|VOLTAGE|CURRENT|POINT|MODEL|SERIAL|NOTE|"
-        r"CAUTION|SECTION|CIRCUIT|BOARD|BLOCK|STEREO|MONO|PHONO|TAPE|AUX|SPEAKER|PRE|MAIN|TONE|"
-        r"CONTROL|VOLUME|BALANCE|FILTER|GENERAL|MUTING|PROTECT|RELAY|METER|LAMP|FUSE|GROUND|"
-        r"INPUT|OUTPUT|CHASSIS|FRONT|REAR|RECEIVER|CONNECTION|CONNECT|TERMINAL|PART|VALUE|TYPE|"
-        r"UNIT|WATT|OHM|VOLT|FREQ|SIGNAL|STAGE|BIAS|REGULAT|OSCILLAT)"
+def _score_upright_text(
+    txt: str,
+    conf: float,
+    quick_domain_bonus_fn: Callable[[str], float],
+) -> float:
+    """Score OCR readability of a single candidate text line to distinguish upright vs 180-deg inverted text."""
+    s = (
+        (txt or "")
+        .strip()
+        .replace("\u00b5", "U")
+        .replace("\u03bc", "U")
+        .replace("\u2126", "OHM")
+        .replace("\u03a9", "OHM")
+        .upper()
     )
-    _schem_subtok = re.compile(
-        r"(?:^|[^A-Z0-9])(?:"
-        r"(?:XTAL|ANT|VR|RV|VC|TC|TR|ZD|CR|IC|CF|SW|TP)[1-9]\d{0,3}[A-Z]?"
-        r"|[RCLQDU][1-9]\d{0,3}[A-Z]?"
-        r"|[TJXYZ][1-9]\d{1,3}[A-Z]?"
-        r"|\d+(?:\.\d+)?(?:GHZ|MHZ|KHZ|HZ|[UNPM]F|PF|NF|UF|UH|MH|MV|KV|MA|UA|OHM|MEG|[KMGV])"
-        r"|GND|VCC|VDD|VEE|VSS|VIN|VOUT|OUT|IN|AC|DC"
-        r")(?=$|[^A-Z0-9])"
-    )
-
-    def _upright_read_score(txt: str, conf: float) -> float:
-        s = (
-            (txt or "")
-            .strip()
-            .replace("\u00b5", "U")
-            .replace("\u03bc", "U")
-            .replace("\u2126", "OHM")
-            .replace("\u03a9", "OHM")
-            .upper()
+    alnum = re.sub(r"[^A-Z0-9]", "", s)
+    if len(alnum) < 2 or all(ch in "018HINOXSZ" for ch in alnum):
+        return 0.0
+    bonus = min(0.35, quick_domain_bonus_fn(s))
+    is_word_hit = bool(_ORIENT_SCHEM_WORDS_RE.search(s))
+    if is_word_hit:
+        bonus = max(bonus, 0.50)
+    n_sub = len(_ORIENT_SCHEM_SUBTOK_RE.findall(s))
+    if n_sub:
+        bonus = max(bonus, min(0.45, 0.25 * n_sub))
+    # Upside-down text produces alternating digit/letter gibberish like '8L17LJ7S', '9LLS1K1', 'WA3HOSE'
+    if not is_word_hit and n_sub == 0 and len(alnum) >= 5:
+        transitions = sum(
+            1 for k in range(len(alnum) - 1) if alnum[k].isdigit() != alnum[k + 1].isdigit()
         )
-        alnum = re.sub(r"[^A-Z0-9]", "", s)
-        if len(alnum) < 2 or all(ch in "018HINOXSZ" for ch in alnum):
-            return 0.0
-        bonus = min(0.35, _quick_domain_bonus(s))
-        is_word_hit = bool(_schem_words.search(s))
-        if is_word_hit:
-            bonus = max(bonus, 0.50)
-        n_sub = len(_schem_subtok.findall(s))
-        if n_sub:
-            bonus = max(bonus, min(0.45, 0.25 * n_sub))
-        # Upside-down text produces alternating digit/letter gibberish like '8L17LJ7S', '9LLS1K1', 'WA3HOSE'
-        if not is_word_hit and n_sub == 0 and len(alnum) >= 5:
-            transitions = sum(
-                1 for k in range(len(alnum) - 1) if alnum[k].isdigit() != alnum[k + 1].isdigit()
-            )
-            if transitions >= 3:
-                bonus -= 0.30
-            elif transitions == 2 and any(ch.isdigit() for ch in alnum) and any(ch.isalpha() for ch in alnum):
-                bonus -= 0.15
-        lf = min(1.0, len(alnum) / 4.0)
-        return max(0.0, (float(conf) + bonus) * (0.65 + 0.35 * lf))
+        if transitions >= 3:
+            bonus -= 0.30
+        elif transitions == 2 and any(ch.isdigit() for ch in alnum) and any(ch.isalpha() for ch in alnum):
+            bonus -= 0.15
+    lf = min(1.0, len(alnum) / 4.0)
+    return max(0.0, (float(conf) + bonus) * (0.65 + 0.35 * lf))
 
+
+def _tally_orientation_votes(
+    preds: Sequence[Tuple[str, float]],
+    n: int,
+    *,
+    need_90: bool,
+    quick_domain_bonus_fn: Callable[[str], float],
+) -> int:
+    """Compare 0-deg vs 180-deg OCR readability votes and return conservative CCW rotation (0/90/180/270)."""
     v0 = 0.0
     v180 = 0.0
     c0 = 0
     c180 = 0
     for i in range(n):
-        s0 = _upright_read_score(preds[i][0], preds[i][1])
-        s180 = _upright_read_score(preds[n + i][0], preds[n + i][1])
+        s0 = _score_upright_text(preds[i][0], preds[i][1], quick_domain_bonus_fn)
+        s180 = _score_upright_text(preds[n + i][0], preds[n + i][1], quick_domain_bonus_fn)
         if s0 >= 0.65 and s0 >= s180 + 0.05:
             v0 += 0.50 + min(0.40, s0 - s180)
             c0 += 1
@@ -350,6 +312,109 @@ def detect_page_orientation_90(
     if v180 > v0 * 1.8 and c180 >= 5:
         return 180
     return 0
+
+
+def _load_orientation_ocr_deps(
+    ctx: Optional[StageContext],
+) -> Optional[Tuple[Any, Callable[..., Any], Callable[[str], float]]]:
+    """Lazily resolve OCR engine, crop recognizer, and domain-bonus helper for page orientation."""
+    try:
+        from backend.ocr.classify import _quick_domain_bonus
+        from backend.ocr.electronics_ocr import (
+            is_electronics_ocr_available,
+            recognize_general_ocr_crops,
+        )
+        from backend.ocr.engine import _get_ocr_engine
+
+        ocr = _get_ocr_engine()
+        if ocr is None or not hasattr(ocr, "detect_boxes") or not is_electronics_ocr_available():
+            return None
+        return ocr, recognize_general_ocr_crops, _quick_domain_bonus
+    except Exception as exc:
+        if ctx is not None:
+            ctx.degrade("s1_scan", "page orientation OCR unavailable", exc=exc)
+        return None
+
+
+def _select_orientation_boxes(
+    h_weight: float,
+    v_weight: float,
+    h_boxes: List[_OrientBox],
+    v_boxes: List[_OrientBox],
+) -> Tuple[bool, List[_OrientBox]]:
+    """Choose dominant text axis (90/270 vs 0/180) and top 32 line boxes filtered by median height."""
+    # Rotate 90°/270° when vertical text clearly outweighs horizontal (>= 1.15x;
+    # upright schematics sit at 0.02-0.20x, while sideways pages sit >= 1.4x) and
+    # the upright OCR readability vote confirms 90° vs 270°.
+    need_90 = (v_weight >= 1.15 * max(1.0, h_weight)) and (len(v_boxes) >= 6)
+    pool = v_boxes if need_90 else h_boxes
+    if pool:
+        med_line_h = float(np.median([p[5] for p in pool]))
+        pool = [p for p in pool if p[5] <= max(med_line_h * 1.85, 22.0)]
+    return need_90, sorted(pool, key=lambda t: t[0], reverse=True)[:32]
+
+
+def detect_page_orientation_90(
+    bgr: np.ndarray,
+    *,
+    ctx: Optional[StageContext] = None,
+) -> int:
+    """
+    Fast (<250ms), high-confidence 90°/180°/270° page orientation detector for large
+    scanned schematics (e.g. sideways service-manual foldouts scanned in portrait).
+
+    Uses the native ONNX schematic text detector (`SchematicOCREngine.detect_boxes`)
+    on a compact whole-page overview to measure the dominant text axis (horizontal vs
+    vertical), then evaluates native full-resolution text-line crops at 0° vs 180°
+    in ONE batched `electronics_ocr` call (zero RapidOCR `text_cls`).
+    Returns CCW degrees needed to make the page upright (0, 90, 180, or 270).
+    Conservatively returns 0 whenever evidence is not overwhelming.
+    """
+    deps = _load_orientation_ocr_deps(ctx)
+    if deps is None:
+        return 0
+    ocr, recognize_crops_fn, quick_domain_bonus_fn = deps
+
+    h, w = bgr.shape[:2]
+    max_s = max(h, w)
+    if max_s < 400:
+        return 0
+
+    scale = 1600.0 / float(max_s) if max_s > 1600 else 1.0
+    small = (
+        cv2.resize(
+            bgr,
+            (max(64, int(round(w * scale))), max(64, int(round(h * scale)))),
+            interpolation=cv2.INTER_AREA,
+        )
+        if scale < 1.0
+        else bgr
+    )
+
+    h_weight, v_weight, h_boxes, v_boxes = _collect_orientation_axis_boxes(small, ocr, ctx=ctx)
+    if not h_boxes and not v_boxes:
+        return 0
+
+    need_90, chosen = _select_orientation_boxes(h_weight, v_weight, h_boxes, v_boxes)
+    if len(chosen) < 4:
+        return 0
+
+    crops = _extract_orientation_crops(bgr, chosen, scale=scale, need_90=need_90)
+    n = len(crops)
+    if n < 4:
+        return 0
+
+    try:
+        crops_180 = [cv2.rotate(c, cv2.ROTATE_180) for c in crops]
+        preds = recognize_crops_fn(crops + crops_180, strip_borders=True)
+    except Exception as exc:
+        if ctx is not None:
+            ctx.degrade("s1_scan", "page orientation crop OCR failed", exc=exc)
+        return 0
+
+    if len(preds) < 2 * n:
+        return 0
+    return _tally_orientation_votes(preds, n, need_90=need_90, quick_domain_bonus_fn=quick_domain_bonus_fn)
 
 
 def remove_halftone_stipple_bands(

@@ -227,34 +227,125 @@ def build_background_items(
     return bg_items
 
 
-def build_layers_catalog(
+_STAGE_SPECS: Dict[str, Dict[str, Any]] = {
+    "layer_background": {
+        "id": "layer_background",
+        "stage": 1,
+        "execution_step": 4,
+        "title": "Non-Wire Outlines",
+        "short_label": "Outlines",
+        "description": (
+            "Post-YOLO 6-channel wire_field.onnx (ch 5) non-wire outline segmentation on original BGR. "
+            "Outlines are soft-blocked along their axis during wire tracing and used for terminal-post / shield-box grouping — never erased before OCR or YOLO."
+        ),
+        "input_source": "Original BGR + Step 3 component body masks",
+        "engine": "wire_field.onnx (6-ch CNN, ch 5 non_wire_outline)",
+        "diagnose_hint": "Check if a real wire was wrongly marked orange (false block) or a dashed border / shield box was missed.",
+        "preview_key": "layer_background",
+    },
+    "layer_text": {
+        "id": "layer_text",
+        "stage": 2,
+        "execution_step": 2,
+        "title": "Text & OCR",
+        "short_label": "OCR",
+        "description": "Multi-orientation OCR (H/V) on the untouched original scan (dotted lines intact), plus wire-safe glyph masking for YOLO's input.",
+        "input_source": "Original grayscale scan (dotted lines & text intact)",
+        "engine": "Multi-orientation OCR + wire-safe text masker",
+        "diagnose_hint": "Missing or misread RefDes, values, or vertical labels originate here. Magenta marks glyphs masked for Step 3 YOLO input.",
+        "preview_key": "layer_text",
+    },
+    "layer_components": {
+        "id": "layer_components",
+        "stage": 3,
+        "execution_step": 3,
+        "title": "Components, Pins & Topology",
+        "short_label": "Components",
+        "description": "YOLOv11n-pose symbol detection on text-masked grayscale (dotted lines intact), IC pin digits read on original scan, plus junctions, crossings, and external ports.",
+        "input_source": "Text-masked grayscale (dotted lines intact); IC pins & ports read original scan",
+        "engine": "YOLOv11n-pose + fusion + IC pin reader + external ports",
+        "diagnose_hint": "Missing symbols, wrong type/rotation, or misplaced pins/junctions originate here.",
+        "preview_key": "layer_components",
+    },
+    "layer_lines": {
+        "id": "layer_lines",
+        "stage": 4,
+        "execution_step": 5,
+        "title": "Wire Tracing & Nets",
+        "short_label": "Wire Tracing",
+        "description": "Crossing-aware soft-cost tracer fusing cached 6-channel wire_field probabilities (with directional outline soft-blocking) and text-masked binary ink into connected nets.",
+        "input_source": "Cached 6-ch wire_field probs + text-masked binary + external ports",
+        "engine": "Soft-cost 2-layer Dijkstra + Kruskal + Steiner A* router",
+        "diagnose_hint": "Unwired pins, shorts across dashed dividers/crossings, or wrong net merges originate here.",
+        "preview_key": "layer_lines",
+    },
+    "detections": {
+        "id": "detections",
+        "stage": 5,
+        "execution_step": 6,
+        "title": "Labeled Schematic",
+        "short_label": "Labeling",
+        "description": "Proximity-labeled components with diagram RefDes (no auto-numbers), nominal values, part numbers, and notes.",
+        "input_source": "Step 3 components + Step 2 OCR tokens + Step 5 routed nets",
+        "engine": "Proximity RefDes / value / part-# association",
+        "diagnose_hint": "Wrong RefDes or value attached to a component (when Step 2 OCR read it right) originates here.",
+        "preview_key": "detections",
+    },
+}
+
+
+def _build_stage_entry(
+    stage_key: str,
     *,
-    bg_summary: Dict[str, Any],
-    bg_items: List[Dict[str, Any]],
-    text_summary: Dict[str, Any],
-    ocr_tokens: Sequence[Any],
-    comp_summary: Dict[str, Any],
-    components: Sequence[ComponentModel],
-    comp_elements: Sequence[Element],
-    plus_marks: Sequence[Dict[str, Any]],
-    dot_junctions: Sequence[Any],
-    t_junctions: Sequence[Any],
-    plain_crossings: Sequence[Any],
-    external_ports: Sequence[Any],
-    lines_summary: Dict[str, Any],
-    trace_result: GraphTraceResult,
-    labeling_summary: Dict[str, Any],
-    notes: Sequence[TextNoteModel],
-) -> List[Dict[str, Any]]:
-    """Build the canonical 5-stage `meta['layers']['catalog']` array shared identically
-    between single-tile and multi-tile pipelines (storefront & training viewer contract).
-    """
-    # ---- Stage 1: Neural Non-Wire Outlines (kept at stage=1 for API compatibility; executes at Step 4 post-YOLO) ----
+    item_count: int,
+    summary: Dict[str, Any],
+    items: Any,
+    title: Optional[str] = None,
+    short_label: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Assemble one canonical catalog stage dict from `_STAGE_SPECS`."""
+    entry = dict(_STAGE_SPECS[stage_key])
+    if title is not None:
+        entry["title"] = title
+    if short_label is not None:
+        entry["short_label"] = short_label
+    entry["item_count"] = int(item_count)
+    entry["summary"] = summary
+    entry["items"] = items
+    return entry
+
+
+def _make_lines_summary(
+    *,
+    wire_count: int = 0,
+    traced_segments: int = 0,
+    traced_junctions: int = 0,
+    traced_crossings: int = 0,
+    schematic_junctions: int = 0,
+    net_count: int = 0,
+    dangling_tips_remaining: int = 0,
+    floating_segments_dropped: int = 0,
+) -> Dict[str, int]:
+    """Canonical `meta['layers']['lines']` summary schema shared across single-tile and tiled flows."""
+    return {
+        "wire_count": int(wire_count),
+        "traced_segments": int(traced_segments),
+        "traced_junctions": int(traced_junctions),
+        "traced_crossings": int(traced_crossings),
+        "schematic_junctions": int(schematic_junctions),
+        "net_count": int(net_count),
+        "dangling_tips_remaining": int(dangling_tips_remaining),
+        "floating_segments_dropped": int(floating_segments_dropped),
+    }
+
+
+def _build_background_stage_summary(bg_summary: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
+    """Build Stage 1 (`layer_background`) summary payload and neural-outline flag."""
     is_neural_bg = bool(
         bg_summary.get("neural_outlines_used")
         or (bg_summary.get("counts_by_kind") or {}).get("neural_outline", 0) > 0
     )
-    s1_summary = {
+    summary = {
         "dotted_pixels_masked": int(bg_summary.get("dotted_pixels_masked", 0)),
         "dotted_tracks": int(bg_summary.get("dotted_tracks", 0)),
         "border_segments": int(bg_summary.get("border_segments", 0)),
@@ -265,26 +356,14 @@ def build_layers_catalog(
         "neural_outlines_used": is_neural_bg,
         "deferred_post_yolo": True,
     }
-    stage1 = {
-        "id": "layer_background",
-        "stage": 1,
-        "execution_step": 4,
-        "title": "Neural Non-Wire Outlines" if is_neural_bg else "Non-Wire Outlines",
-        "short_label": "Outlines (NN)" if is_neural_bg else "Outlines",
-        "description": (
-            "Post-YOLO 6-channel wire_field.onnx (ch 5) non-wire outline segmentation on original BGR. "
-            "Outlines are soft-blocked along their axis during wire tracing and used for terminal-post / shield-box grouping — never erased before OCR or YOLO."
-        ),
-        "input_source": "Original BGR + Step 3 component body masks",
-        "engine": "wire_field.onnx (6-ch CNN, ch 5 non_wire_outline)",
-        "diagnose_hint": "Check if a real wire was wrongly marked orange (false block) or a dashed border / shield box was missed.",
-        "preview_key": "layer_background",
-        "item_count": len(bg_items),
-        "summary": s1_summary,
-        "items": list(bg_items),
-    }
+    return is_neural_bg, summary
 
-    # ---- Stage 2: Text & OCR Labels ----
+
+def _build_text_items(
+    ocr_tokens: Sequence[Any],
+    text_summary: Dict[str, Any],
+) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Build Stage 2 (`layer_text`) itemized OCR token entries and summary payload."""
     text_items: List[Dict[str, Any]] = []
     used_toks = 0
     for t in ocr_tokens:
@@ -306,7 +385,7 @@ def build_layers_catalog(
                 "comp_hint": t.comp_hint,
             }
         )
-    s2_summary = {
+    summary = {
         "total": len(text_items),
         "used": used_toks,
         "unassigned": max(0, len(text_items) - used_toks),
@@ -315,83 +394,39 @@ def build_layers_catalog(
         "by_category": dict(text_summary.get("counts_by_category") or {}),
         "by_direction": dict(text_summary.get("counts_by_direction") or {}),
     }
-    stage2 = {
-        "id": "layer_text",
-        "stage": 2,
-        "execution_step": 2,
-        "title": "Text & OCR",
-        "short_label": "OCR",
-        "description": "Multi-orientation OCR (H/V) on the untouched original scan (dotted lines intact), plus wire-safe glyph masking for YOLO's input.",
-        "input_source": "Original grayscale scan (dotted lines & text intact)",
-        "engine": "Multi-orientation OCR + wire-safe text masker",
-        "diagnose_hint": "Missing or misread RefDes, values, or vertical labels originate here. Magenta marks glyphs masked for Step 3 YOLO input.",
-        "preview_key": "layer_text",
-        "item_count": len(text_items),
-        "summary": s2_summary,
-        "items": text_items,
+    return text_items, summary
+
+
+def _extract_comp_catalog_fields(comp: ComponentModel, el: Optional[Element]) -> Dict[str, Any]:
+    """Extract normalized component metadata shared by Stage 3 and Stage 5 catalog items."""
+    ann = comp.annotations or {}
+    pm = ann.get("plus_mark")
+    plus_side = ann.get("positive_terminal_side") or (pm.get("side") if isinstance(pm, dict) else None)
+    ref_str = (comp.refdes or "").strip()
+    bbox_list = list(comp.source_bbox) if comp.source_bbox else (list(el.bbox) if el is not None else [0, 0, 0, 0])
+    ports_list = ann.get("ports") or ([p.to_dict() for p in el.pins] if el is not None else [])
+    ic_pins_list = ann.get("ic_pins") or (
+        [p.to_dict() for p in el.ic.ic_pins]
+        if (el is not None and el.ic is not None and el.ic.ic_pins)
+        else []
+    )
+    return {
+        "el_id": el.id if el is not None else comp.id,
+        "ref_str": ref_str,
+        "ref_src": str(ann.get("refdes_source") or ("ocr" if ref_str else "none")),
+        "bbox": [int(v) for v in bbox_list],
+        "plus_side": plus_side,
+        "has_plus": isinstance(pm, dict),
+        "var_sym": bool(ann.get("variable_symbol")) or comp.type in ("varres", "varcap"),
+        "port_cnt": len(ic_pins_list) if ic_pins_list else len(ports_list),
     }
 
-    # ---- Stage 3: Components, Polarity & Topology ----
-    comp_by_type = Counter(c.type for c in components)
-    el_id_to_comp: Dict[str, ComponentModel] = {}
-    comp_items: List[Dict[str, Any]] = []
-    labeled_comp_items: List[Dict[str, Any]] = []
 
-    for idx_c, comp in enumerate(components):
-        el = comp_elements[idx_c] if idx_c < len(comp_elements) else None
-        el_id = el.id if el is not None else comp.id
-        el_id_to_comp[el_id] = comp
-        ann = comp.annotations or {}
-        pm = ann.get("plus_mark")
-        plus_side = ann.get("positive_terminal_side") or (pm.get("side") if isinstance(pm, dict) else None)
-        has_plus = isinstance(pm, dict)
-        var_sym = bool(ann.get("variable_symbol")) or comp.type in ("varres", "varcap")
-        ref_str = (comp.refdes or "").strip()
-        ref_src = str(ann.get("refdes_source") or ("ocr" if ref_str else "none"))
-        bbox_list = list(comp.source_bbox) if comp.source_bbox else (list(el.bbox) if el is not None else [0, 0, 0, 0])
-        ports_list = ann.get("ports") or ([p.to_dict() for p in el.pins] if el is not None else [])
-        ic_pins_list = ann.get("ic_pins") or (
-            [p.to_dict() for p in el.ic.ic_pins]
-            if (el is not None and el.ic is not None and el.ic.ic_pins)
-            else []
-        )
-        port_cnt = len(ic_pins_list) if ic_pins_list else len(ports_list)
-
-        comp_items.append(
-            {
-                "id": comp.id,
-                "element_id": el_id,
-                "type": comp.type,
-                "refdes": ref_str,
-                "refdes_source": ref_src,
-                "value": comp.value,
-                "part_number": comp.part_number,
-                "rotation": comp.rotation,
-                "confidence": round(float(comp.confidence), 3),
-                "bbox": [int(v) for v in bbox_list],
-                "port_count": int(port_cnt),
-                "plus_side": plus_side,
-                "has_plus_mark": has_plus,
-                "variable_symbol": var_sym,
-            }
-        )
-        labeled_comp_items.append(
-            {
-                "id": comp.id,
-                "refdes": ref_str,
-                "refdes_source": ref_src,
-                "type": comp.type,
-                "value": comp.value,
-                "part_number": comp.part_number,
-                "model": comp.model,
-                "rotation": comp.rotation,
-                "confidence": round(float(comp.confidence), 3),
-                "bbox": [int(v) for v in bbox_list],
-                "plus_side": plus_side,
-                "variable_symbol": var_sym,
-            }
-        )
-
+def _build_plus_mark_items(
+    plus_marks: Sequence[Dict[str, Any]],
+    el_id_to_comp: Dict[str, ComponentModel],
+) -> List[Dict[str, Any]]:
+    """Build serialized polarity plus-mark entries linked back to their component."""
     pm_items: List[Dict[str, Any]] = []
     for pm in plus_marks:
         if not isinstance(pm, dict):
@@ -403,24 +438,72 @@ def build_layers_catalog(
             {
                 "element_id": el_id,
                 "comp_id": matched_c.id if matched_c is not None else str(pm.get("comp_id") or ""),
-                "refdes": (matched_c.refdes or "").strip() if matched_c is not None else str(pm.get("refdes") or "").strip(),
+                "refdes": (
+                    (matched_c.refdes or "").strip()
+                    if matched_c is not None
+                    else str(pm.get("refdes") or "").strip()
+                ),
                 "x": round(float(pm.get("x", 0.0)), 2),
                 "y": round(float(pm.get("y", 0.0)), 2),
-                "bbox": [int(round(float(v))) for v in bb_pm] if isinstance(bb_pm, (list, tuple)) and len(bb_pm) == 4 else [],
+                "bbox": (
+                    [int(round(float(v))) for v in bb_pm]
+                    if isinstance(bb_pm, (list, tuple)) and len(bb_pm) == 4
+                    else []
+                ),
                 "side": str(pm.get("side") or ""),
                 "confidence": round(float(pm.get("confidence", 0.9)), 3),
             }
         )
+    return pm_items
 
-    junc_items: List[Dict[str, Any]] = [
-        _junction_dict(j, "dot") for j in dot_junctions
-    ] + [
-        _junction_dict(j, "tee") for j in t_junctions
-    ]
-    cross_items: List[Dict[str, Any]] = [_junction_dict(c, "crossing") for c in plain_crossings]
-    port_items: List[Dict[str, Any]] = [_port_item_dict(ep) for ep in external_ports]
 
-    s3_summary = {
+def _build_component_items(
+    components: Sequence[ComponentModel],
+    comp_elements: Sequence[Element],
+    plus_marks: Sequence[Dict[str, Any]],
+    dot_junctions: Sequence[Any],
+    t_junctions: Sequence[Any],
+    plain_crossings: Sequence[Any],
+    external_ports: Sequence[Any],
+    comp_summary: Dict[str, Any],
+) -> Tuple[Dict[str, List[Dict[str, Any]]], Dict[str, Any]]:
+    """Build Stage 3 (`layer_components`) items dict and summary payload."""
+    comp_by_type = Counter(c.type for c in components)
+    el_id_to_comp: Dict[str, ComponentModel] = {}
+    comp_items: List[Dict[str, Any]] = []
+
+    for idx_c, comp in enumerate(components):
+        el = comp_elements[idx_c] if idx_c < len(comp_elements) else None
+        fields = _extract_comp_catalog_fields(comp, el)
+        el_id_to_comp[fields["el_id"]] = comp
+        comp_items.append(
+            {
+                "id": comp.id,
+                "element_id": fields["el_id"],
+                "type": comp.type,
+                "refdes": fields["ref_str"],
+                "refdes_source": fields["ref_src"],
+                "value": comp.value,
+                "part_number": comp.part_number,
+                "rotation": comp.rotation,
+                "confidence": round(float(comp.confidence), 3),
+                "bbox": fields["bbox"],
+                "port_count": int(fields["port_cnt"]),
+                "plus_side": fields["plus_side"],
+                "has_plus_mark": fields["has_plus"],
+                "variable_symbol": fields["var_sym"],
+            }
+        )
+
+    items = {
+        "components": comp_items,
+        "plus_marks": _build_plus_mark_items(plus_marks, el_id_to_comp),
+        "junctions": [_junction_dict(j, "dot") for j in dot_junctions]
+        + [_junction_dict(j, "tee") for j in t_junctions],
+        "crossings": [_junction_dict(c, "crossing") for c in plain_crossings],
+        "external_ports": [_port_item_dict(ep) for ep in external_ports],
+    }
+    summary = {
         "components": len(components),
         "grounds": int(comp_summary.get("ground_count", 0)),
         "by_type": dict(comp_by_type),
@@ -428,36 +511,23 @@ def build_layers_catalog(
         "varcap": int(comp_by_type.get("varcap", 0)),
         "crystal": int(comp_by_type.get("crystal", 0)),
         "polcaps": int(comp_by_type.get("polcap", 0)),
-        "cap_plus_marks": len(pm_items),
+        "cap_plus_marks": len(items["plus_marks"]),
         "plus_junctions_suppressed": int(comp_summary.get("plus_junctions_suppressed", 0)),
         "dot_junctions": len(dot_junctions),
         "t_junctions": len(t_junctions),
-        "plain_crossings": len(cross_items),
-        "external_ports": len(port_items),
+        "plain_crossings": len(items["crossings"]),
+        "external_ports": len(items["external_ports"]),
     }
-    stage3 = {
-        "id": "layer_components",
-        "stage": 3,
-        "execution_step": 3,
-        "title": "Components, Pins & Topology",
-        "short_label": "Components",
-        "description": "YOLOv11n-pose symbol detection on text-masked grayscale (dotted lines intact), IC pin digits read on original scan, plus junctions, crossings, and external ports.",
-        "input_source": "Text-masked grayscale (dotted lines intact); IC pins & ports read original scan",
-        "engine": "YOLOv11n-pose + fusion + IC pin reader + external ports",
-        "diagnose_hint": "Missing symbols, wrong type/rotation, or misplaced pins/junctions originate here.",
-        "preview_key": "layer_components",
-        "item_count": len(comp_items) + len(pm_items) + len(junc_items) + len(cross_items) + len(port_items),
-        "summary": s3_summary,
-        "items": {
-            "components": comp_items,
-            "plus_marks": pm_items,
-            "junctions": junc_items,
-            "crossings": cross_items,
-            "external_ports": port_items,
-        },
-    }
+    return items, summary
 
-    # ---- Stage 4: Connected Wire Lines & Nets ----
+
+def _build_line_items(
+    components: Sequence[ComponentModel],
+    comp_elements: Sequence[Element],
+    trace_result: GraphTraceResult,
+    lines_summary: Dict[str, Any],
+) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Build Stage 4 (`layer_lines`) per-net connectivity items and summary payload."""
     seg_counts_by_net: Counter[str] = Counter()
     for ts in getattr(trace_result, "traced_segments", ()) or ():
         nname = (ts.net_name or "").strip()
@@ -489,15 +559,12 @@ def build_layers_catalog(
     comp_touches = getattr(trace_result, "comp_touches", None) or {}
     for idx_c, comp in enumerate(components):
         el = comp_elements[idx_c] if idx_c < len(comp_elements) else None
-        # 1. Bound IC/opamp pins
         for ip in (comp.annotations or {}).get("ic_pins") or []:
             if isinstance(ip, dict) and ip.get("net"):
                 _add_net_pin(str(ip["net"]), comp, str(ip.get("pin") or "pin"))
-        # 2. Named element pin-to-net bindings
         if el is not None and el.id in el_pin_nets:
             for pname, nname in (el_pin_nets.get(el.id) or {}).items():
                 _add_net_pin(str(nname), comp, str(pname))
-        # 3. Direct traced pin touches
         for touch in comp_touches.get(idx_c, ()) or ():
             if touch.net_name:
                 _add_net_pin(str(touch.net_name), comp, str(touch.port_name or touch.side or "pin"))
@@ -507,20 +574,17 @@ def build_layers_catalog(
         if nname:
             all_net_names.add(str(nname))
 
-    net_items: List[Dict[str, Any]] = []
-    for nname in sorted(all_net_names, key=net_sort_key):
-        cpins = pins_by_net.get(nname, [])
-        net_items.append(
-            {
-                "net_name": nname,
-                "is_ground": nname.upper() in ("0", "GND", "EARTH"),
-                "segment_count": int(seg_counts_by_net.get(nname, 0)),
-                "connected_pin_count": len(cpins),
-                "connected_pins": cpins,
-            }
-        )
-
-    s4_summary = {
+    net_items = [
+        {
+            "net_name": nname,
+            "is_ground": nname.upper() in ("0", "GND", "EARTH"),
+            "segment_count": int(seg_counts_by_net.get(nname, 0)),
+            "connected_pin_count": len(pins_by_net.get(nname, [])),
+            "connected_pins": pins_by_net.get(nname, []),
+        }
+        for nname in sorted(all_net_names, key=net_sort_key)
+    ]
+    summary = {
         "segments": int(lines_summary.get("traced_segments", len(getattr(trace_result, "traced_segments", ()) or ()))),
         "wires": int(lines_summary.get("wire_count", 0)),
         "nets": len(net_items),
@@ -529,33 +593,44 @@ def build_layers_catalog(
         "dangling_endpoints": int(lines_summary.get("dangling_tips_remaining", 0)),
         "floating_segments_dropped": int(lines_summary.get("floating_segments_dropped", 0)),
     }
-    stage4 = {
-        "id": "layer_lines",
-        "stage": 4,
-        "execution_step": 5,
-        "title": "Wire Tracing & Nets",
-        "short_label": "Wire Tracing",
-        "description": "Crossing-aware soft-cost tracer fusing cached 6-channel wire_field probabilities (with directional outline soft-blocking) and text-masked binary ink into connected nets.",
-        "input_source": "Cached 6-ch wire_field probs + text-masked binary + external ports",
-        "engine": "Soft-cost 2-layer Dijkstra + Kruskal + Steiner A* router",
-        "diagnose_hint": "Unwired pins, shorts across dashed dividers/crossings, or wrong net merges originate here.",
-        "preview_key": "layer_lines",
-        "item_count": len(net_items),
-        "summary": s4_summary,
-        "items": net_items,
-    }
+    return net_items, summary
 
-    # ---- Stage 5: Final Annotated Schematic ----
-    labeled_ref_cnt = sum(1 for c in components if (c.refdes or "").strip())
-    unlabeled_ref_cnt = len(components) - labeled_ref_cnt
-    note_items: List[Dict[str, Any]] = [
-        {"id": n.id, "text": n.text, "x": int(n.x), "y": int(n.y)}
-        for n in notes
-    ]
-    s5_summary = {
+
+def _build_label_items(
+    components: Sequence[ComponentModel],
+    comp_elements: Sequence[Element],
+    notes: Sequence[TextNoteModel],
+    labeling_summary: Dict[str, Any],
+) -> Tuple[Dict[str, List[Dict[str, Any]]], Dict[str, Any]]:
+    """Build Stage 5 (`detections`) labeled-component and note items plus summary payload."""
+    labeled_comp_items: List[Dict[str, Any]] = []
+    labeled_ref_cnt = 0
+    for idx_c, comp in enumerate(components):
+        el = comp_elements[idx_c] if idx_c < len(comp_elements) else None
+        fields = _extract_comp_catalog_fields(comp, el)
+        if fields["ref_str"]:
+            labeled_ref_cnt += 1
+        labeled_comp_items.append(
+            {
+                "id": comp.id,
+                "refdes": fields["ref_str"],
+                "refdes_source": fields["ref_src"],
+                "type": comp.type,
+                "value": comp.value,
+                "part_number": comp.part_number,
+                "model": comp.model,
+                "rotation": comp.rotation,
+                "confidence": round(float(comp.confidence), 3),
+                "bbox": fields["bbox"],
+                "plus_side": fields["plus_side"],
+                "variable_symbol": fields["var_sym"],
+            }
+        )
+    note_items = [{"id": n.id, "text": n.text, "x": int(n.x), "y": int(n.y)} for n in notes]
+    summary = {
         "total_components": len(components),
         "labeled_refdes": labeled_ref_cnt,
-        "unlabeled_refdes": unlabeled_ref_cnt,
+        "unlabeled_refdes": len(components) - labeled_ref_cnt,
         "values_assigned": int(labeling_summary.get("values_assigned", 0)),
         "part_numbers_assigned": int(
             labeling_summary.get("part_numbers_assigned", sum(1 for c in components if c.part_number))
@@ -563,26 +638,63 @@ def build_layers_catalog(
         "types_refined": int(labeling_summary.get("types_refined", 0)),
         "notes_emitted": len(note_items),
     }
-    stage5 = {
-        "id": "detections",
-        "stage": 5,
-        "execution_step": 6,
-        "title": "Labeled Schematic",
-        "short_label": "Labeling",
-        "description": "Proximity-labeled components with diagram RefDes (no auto-numbers), nominal values, part numbers, and notes.",
-        "input_source": "Step 3 components + Step 2 OCR tokens + Step 5 routed nets",
-        "engine": "Proximity RefDes / value / part-# association",
-        "diagnose_hint": "Wrong RefDes or value attached to a component (when Step 2 OCR read it right) originates here.",
-        "preview_key": "detections",
-        "item_count": len(labeled_comp_items) + len(note_items),
-        "summary": s5_summary,
-        "items": {
-            "labeled_components": labeled_comp_items,
-            "notes": note_items,
-        },
-    }
+    return {"labeled_components": labeled_comp_items, "notes": note_items}, summary
 
-    return [stage1, stage2, stage3, stage4, stage5]
+
+def build_layers_catalog(
+    *,
+    bg_summary: Dict[str, Any],
+    bg_items: List[Dict[str, Any]],
+    text_summary: Dict[str, Any],
+    ocr_tokens: Sequence[Any],
+    comp_summary: Dict[str, Any],
+    components: Sequence[ComponentModel],
+    comp_elements: Sequence[Element],
+    plus_marks: Sequence[Dict[str, Any]],
+    dot_junctions: Sequence[Any],
+    t_junctions: Sequence[Any],
+    plain_crossings: Sequence[Any],
+    external_ports: Sequence[Any],
+    lines_summary: Dict[str, Any],
+    trace_result: GraphTraceResult,
+    labeling_summary: Dict[str, Any],
+    notes: Sequence[TextNoteModel],
+) -> List[Dict[str, Any]]:
+    """Build the canonical 5-stage `meta['layers']['catalog']` array shared identically
+    between single-tile and multi-tile pipelines (storefront & training viewer contract).
+    """
+    is_neural_bg, s1_summary = _build_background_stage_summary(bg_summary)
+    text_items, s2_summary = _build_text_items(ocr_tokens, text_summary)
+    comp_items_map, s3_summary = _build_component_items(
+        components, comp_elements, plus_marks, dot_junctions, t_junctions, plain_crossings, external_ports, comp_summary
+    )
+    net_items, s4_summary = _build_line_items(components, comp_elements, trace_result, lines_summary)
+    label_items_map, s5_summary = _build_label_items(components, comp_elements, notes, labeling_summary)
+
+    return [
+        _build_stage_entry(
+            "layer_background",
+            title="Neural Non-Wire Outlines" if is_neural_bg else "Non-Wire Outlines",
+            short_label="Outlines (NN)" if is_neural_bg else "Outlines",
+            item_count=len(bg_items),
+            summary=s1_summary,
+            items=list(bg_items),
+        ),
+        _build_stage_entry("layer_text", item_count=len(text_items), summary=s2_summary, items=text_items),
+        _build_stage_entry(
+            "layer_components",
+            item_count=sum(len(v) for v in comp_items_map.values()),
+            summary=s3_summary,
+            items=comp_items_map,
+        ),
+        _build_stage_entry("layer_lines", item_count=len(net_items), summary=s4_summary, items=net_items),
+        _build_stage_entry(
+            "detections",
+            item_count=len(label_items_map["labeled_components"]) + len(label_items_map["notes"]),
+            summary=s5_summary,
+            items=label_items_map,
+        ),
+    ]
 
 
 def build_layers_meta(
@@ -646,20 +758,7 @@ def build_layered_decomposition_meta(decomp: Any) -> Dict[str, Any]:
     bg_sum = bg.to_summary_dict()
     txt_sum = txt.to_summary_dict()
     comp_sum = comp.to_summary_dict()
-    line_sum = (
-        lines.to_summary_dict()
-        if lines is not None
-        else {
-            "wire_count": 0,
-            "traced_segments": 0,
-            "traced_junctions": 0,
-            "traced_crossings": 0,
-            "schematic_junctions": 0,
-            "net_count": 0,
-            "dangling_tips_remaining": 0,
-            "floating_segments_dropped": 0,
-        }
-    )
+    line_sum = lines.to_summary_dict() if lines is not None else _make_lines_summary()
     lbl_sum = dict(decomp.labeling_stats)
 
     bg_items = build_background_items(
@@ -690,36 +789,29 @@ def build_layered_decomposition_meta(decomp: Any) -> Dict[str, Any]:
     )
 
 
-def build_tiled_layers_meta(
-    outs: Sequence[Dict[str, Any]],
-    components: Sequence[ComponentModel],
-    wire_models: Sequence[WireModel],
-    junction_models: Sequence[JunctionModel],
+def _normalize_sheet_tokens(
     sheet_tokens: Sequence[Any],
-    notes: Sequence[TextNoteModel],
-    non_circuit_blocks: Sequence[Tuple[int, int, int, int]],
-    topo_final: Any,
-    global_trace: GraphTraceResult,
-    RS: float,
-    R_eff: float,
-    dotted_pixels_total: int,
-    *,
-    global_dotted_tracks_native: Optional[Sequence[Tuple[str, float, float, float]]] = None,
-    global_border_segments_count: int = 0,
-    global_dotted_counts_override: Optional[Dict[str, int]] = None,
-    offset: float = _DEFAULT_GRID_OFFSET,
-    classify_category_fn: Callable[[Any], str] = classify_token_category,
-) -> Dict[str, Any]:
-    """Build exact 5-stage `meta['layers']` catalog for tiled full-sheet pipelines (pure read-only)."""
+    classify_fn: Callable[[Any], str],
+) -> Tuple[List[_NormalizedTokenView], Counter[str], Counter[str]]:
+    """Build read-only normalized token views plus category/direction histograms."""
     cat_counts: Counter[str] = Counter()
     dir_counts: Counter[str] = Counter()
     norm_tokens: List[_NormalizedTokenView] = []
     for tk in sheet_tokens:
-        ntk = _normalize_token_readonly(tk, classify_fn=classify_category_fn)
+        ntk = _normalize_token_readonly(tk, classify_fn=classify_fn)
         norm_tokens.append(ntk)
         cat_counts[ntk.category] += 1
         dir_counts[ntk.direction] += 1
+    return norm_tokens, cat_counts, dir_counts
 
+
+def _aggregate_tiled_tile_outputs(
+    outs: Sequence[Dict[str, Any]],
+    *,
+    global_dotted_tracks_native: Optional[Sequence[Tuple[str, float, float, float]]],
+    global_dotted_counts_override: Optional[Dict[str, int]],
+) -> Tuple[Counter[str], List[Tuple[str, float, float, float]], List[Dict[str, Any]], bool, float]:
+    """Aggregate outline counts/tracks, polarity plus marks, neural flag, and median stroke width across tiles."""
     dotted_counts: Counter[str] = Counter()
     dotted_tracks: List[Tuple[str, float, float, float]] = []
     plus_marks: List[Dict[str, Any]] = []
@@ -738,14 +830,22 @@ def build_tiled_layers_meta(
     is_neural_tracks = bool("neural_outline" in dotted_counts) or any(
         bool(o.get("neural_outlines_used")) for o in outs
     )
-    bg_items = build_background_items(
-        dotted_tracks=dotted_tracks,
-        non_circuit_blocks=non_circuit_blocks,
-        neural_outlines_used=is_neural_tracks,
-        default_track_subtype="outline",
-        max_tracks=400,
-    )
+    sws = [float(o.get("stroke_width") or 2.0) for o in outs if o.get("stroke_width")]
+    avg_sw = round(float(np.median(sws)), 2) if sws else 2.2
+    return dotted_counts, dotted_tracks, plus_marks, is_neural_tracks, avg_sw
 
+
+def _build_tiled_trace_and_topology(
+    components: Sequence[ComponentModel],
+    wire_models: Sequence[WireModel],
+    junction_models: Sequence[JunctionModel],
+    topo_final: Any,
+    global_trace: GraphTraceResult,
+    RS: float,
+    R_eff: float,
+    offset: float,
+) -> Tuple[GraphTraceResult, List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Project routed schematic wires/junctions and traced crossings onto native-sheet coordinates."""
     inv_rs = 1.0 / max(1e-6, RS)
     inv_r = 1.0 / max(1e-6, R_eff)
     traced_segs = [
@@ -774,8 +874,11 @@ def build_tiled_layers_meta(
         traced_junctions=traced_juncs,
         traced_crossings=traced_cross,
     )
-
     dot_juncs = [{"x": j.x, "y": j.y, "kind": "dot", "confidence": 0.9, "source": "fused"} for j in traced_juncs]
+    plain_crossings = [
+        {"x": c.x, "y": c.y, "kind": "crossing", "confidence": 0.9, "source": c.source}
+        for c in traced_cross
+    ]
     ext_ports = [
         {
             "name": c.refdes or c.value or (c.annotations or {}).get("port_label") or "",
@@ -789,10 +892,34 @@ def build_tiled_layers_meta(
         for c in components
         if c.type == "ext_port"
     ]
+    return trace_proxy, dot_juncs, plain_crossings, ext_ports
 
+
+def _build_tiled_stage_summaries(
+    outs: Sequence[Dict[str, Any]],
+    components: Sequence[ComponentModel],
+    wire_models: Sequence[WireModel],
+    junction_models: Sequence[JunctionModel],
+    norm_tokens: Sequence[_NormalizedTokenView],
+    cat_counts: Counter[str],
+    dir_counts: Counter[str],
+    notes: Sequence[TextNoteModel],
+    non_circuit_blocks: Sequence[Tuple[int, int, int, int]],
+    topo_final: Any,
+    global_trace: GraphTraceResult,
+    dotted_counts: Counter[str],
+    dotted_tracks: Sequence[Tuple[str, float, float, float]],
+    plus_marks: Sequence[Dict[str, Any]],
+    dot_juncs: Sequence[Dict[str, Any]],
+    ext_ports: Sequence[Dict[str, Any]],
+    *,
+    is_neural_tracks: bool,
+    avg_sw: float,
+    dotted_pixels_total: int,
+    global_border_segments_count: int,
+) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
+    """Assemble the 5 tiled stage summary dicts matching the single-tile `meta['layers']` contract."""
     comp_by_type = dict(Counter(c.type for c in components))
-    sws = [float(o.get("stroke_width") or 2.0) for o in outs if o.get("stroke_width")]
-    avg_sw = round(float(np.median(sws)), 2) if sws else 2.2
     refdes_assigned = sum(1 for c in components if (c.refdes or "").strip())
     values_assigned = sum(1 for c in components if (c.value or "").strip())
     traced_crossings_n = len(global_trace.traced_crossings or ())
@@ -828,16 +955,14 @@ def build_tiled_layers_meta(
         "external_ports": len(ext_ports),
         "vision_active": True,
     }
-    lines_summary = {
-        "wire_count": len(wire_models),
-        "traced_segments": len(global_trace.traced_segments or ()),
-        "traced_junctions": len(global_trace.traced_junctions or ()),
-        "traced_crossings": traced_crossings_n,
-        "schematic_junctions": len(junction_models),
-        "net_count": len(topo_final.nets),
-        "dangling_tips_remaining": 0,
-        "floating_segments_dropped": 0,
-    }
+    lines_summary = _make_lines_summary(
+        wire_count=len(wire_models),
+        traced_segments=len(global_trace.traced_segments or ()),
+        traced_junctions=len(global_trace.traced_junctions or ()),
+        traced_crossings=traced_crossings_n,
+        schematic_junctions=len(junction_models),
+        net_count=len(topo_final.nets),
+    )
     lbl_summary = {
         "refdes_assigned": refdes_assigned,
         "labeled_refdes": refdes_assigned,
@@ -848,7 +973,68 @@ def build_tiled_layers_meta(
         "part_numbers_assigned": sum(1 for c in components if c.part_number),
         "notes_emitted": len(notes),
     }
+    return bg_summary, txt_summary, comp_summary, lines_summary, lbl_summary
 
+
+def build_tiled_layers_meta(
+    outs: Sequence[Dict[str, Any]],
+    components: Sequence[ComponentModel],
+    wire_models: Sequence[WireModel],
+    junction_models: Sequence[JunctionModel],
+    sheet_tokens: Sequence[Any],
+    notes: Sequence[TextNoteModel],
+    non_circuit_blocks: Sequence[Tuple[int, int, int, int]],
+    topo_final: Any,
+    global_trace: GraphTraceResult,
+    RS: float,
+    R_eff: float,
+    dotted_pixels_total: int,
+    *,
+    global_dotted_tracks_native: Optional[Sequence[Tuple[str, float, float, float]]] = None,
+    global_border_segments_count: int = 0,
+    global_dotted_counts_override: Optional[Dict[str, int]] = None,
+    offset: float = _DEFAULT_GRID_OFFSET,
+    classify_category_fn: Callable[[Any], str] = classify_token_category,
+) -> Dict[str, Any]:
+    """Build exact 5-stage `meta['layers']` catalog for tiled full-sheet pipelines (pure read-only)."""
+    norm_tokens, cat_counts, dir_counts = _normalize_sheet_tokens(sheet_tokens, classify_category_fn)
+    dotted_counts, dotted_tracks, plus_marks, is_neural_tracks, avg_sw = _aggregate_tiled_tile_outputs(
+        outs,
+        global_dotted_tracks_native=global_dotted_tracks_native,
+        global_dotted_counts_override=global_dotted_counts_override,
+    )
+    bg_items = build_background_items(
+        dotted_tracks=dotted_tracks,
+        non_circuit_blocks=non_circuit_blocks,
+        neural_outlines_used=is_neural_tracks,
+        default_track_subtype="outline",
+        max_tracks=400,
+    )
+    trace_proxy, dot_juncs, plain_crossings, ext_ports = _build_tiled_trace_and_topology(
+        components, wire_models, junction_models, topo_final, global_trace, RS, R_eff, offset
+    )
+    bg_summary, txt_summary, comp_summary, lines_summary, lbl_summary = _build_tiled_stage_summaries(
+        outs,
+        components,
+        wire_models,
+        junction_models,
+        norm_tokens,
+        cat_counts,
+        dir_counts,
+        notes,
+        non_circuit_blocks,
+        topo_final,
+        global_trace,
+        dotted_counts,
+        dotted_tracks,
+        plus_marks,
+        dot_juncs,
+        ext_ports,
+        is_neural_tracks=is_neural_tracks,
+        avg_sw=avg_sw,
+        dotted_pixels_total=dotted_pixels_total,
+        global_border_segments_count=global_border_segments_count,
+    )
     return build_layers_meta(
         architecture="5_stage_layered_global",
         bg_summary=bg_summary,
@@ -861,10 +1047,7 @@ def build_tiled_layers_meta(
         plus_marks=plus_marks,
         dot_junctions=dot_juncs,
         t_junctions=[],
-        plain_crossings=[
-            {"x": c.x, "y": c.y, "kind": "crossing", "confidence": 0.9, "source": c.source}
-            for c in traced_cross
-        ],
+        plain_crossings=plain_crossings,
         external_ports=ext_ports,
         lines_summary=lines_summary,
         trace_result=trace_proxy,

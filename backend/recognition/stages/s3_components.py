@@ -119,6 +119,157 @@ class ComponentsLayer:
         }
 
 
+def _run_tile_vision_detection(
+    no_text_gray: np.ndarray,
+    *,
+    is_tiled_crop: bool,
+    get_detector_fn: Optional[Callable[[], Any]],
+    ctx: Optional[StageContext],
+    log: Optional[logging.Logger],
+) -> Tuple[Optional[Any], Optional[Any]]:
+    """Run YOLOv11n-pose detection on text-free grayscale, returning `(vision_res, detector)`."""
+    active_log = log if log is not None else _log
+    try:
+        if get_detector_fn is not None:
+            detector = get_detector_fn()
+        else:
+            import backend.vision_model.detector as _det_mod
+
+            detector = _det_mod.get_detector()
+
+        if detector is None or not detector.is_available:
+            return None, detector
+
+        base_conf = float(getattr(detector, "conf_threshold", 0.25))
+        t_trig = int(getattr(detector, "tile_trigger_px", 1100))
+
+        def _run_detector(img: np.ndarray) -> Any:
+            im_h, im_w = img.shape[:2]
+            if is_tiled_crop:
+                if base_conf > 0.18:
+                    return detector.detect(
+                        img, conf_threshold=0.18, force_tiling=False, auto_scale_tiling=False
+                    )
+                return detector.detect(img, force_tiling=False, auto_scale_tiling=False)
+            if max(im_h, im_w) <= t_trig and base_conf > 0.18:
+                return detector.detect(img, conf_threshold=0.18)
+            return detector.detect(img)
+
+        from backend.vision_model.scale_norm import detect_scale_normalized
+
+        vision_res = detect_scale_normalized(no_text_gray, _run_detector)
+        if vision_res is not None and getattr(vision_res, "detections", None):
+            vision_res.detections = [
+                det
+                for det in vision_res.detections
+                if float(getattr(det, "confidence", 0.0)) >= base_conf
+            ]
+        return vision_res, detector
+    except Exception as exc:
+        if ctx is not None:
+            ctx.degrade("s3_components", "vision detector failed", exc=exc)
+            if log is not None:
+                active_log.warning("s3_components.extract_components_layer: vision detector failed", exc_info=True)
+        else:
+            active_log.warning("layers.extract_components_layer: vision detector failed", exc_info=True)
+        return None, None
+
+
+def _build_components_layer_result(
+    vg: VectorGraph,
+    geom: Any,
+    external_ports: List[ExternalPort],
+    vision_res: Optional[Any],
+) -> ComponentsLayer:
+    """Partition fused elements into non-ground/ground lists and assemble `ComponentsLayer`."""
+    non_gnd: List[Element] = []
+    grounds: List[Element] = []
+    for el in geom.elements:
+        if el.comp_type == "gnd":
+            grounds.append(el)
+        else:
+            non_gnd.append(el)
+
+    j_src = "fused" if geom.vision_active else "vector"
+    return ComponentsLayer(
+        vector_graph=vg,
+        elements=non_gnd,
+        grounds=grounds,
+        dot_junctions=[
+            JunctionPoint(x=jx, y=jy, kind="dot", confidence=jc, source=j_src)
+            for jx, jy, jc in geom.dot_junctions
+        ],
+        t_junctions=[
+            JunctionPoint(x=jx, y=jy, kind="tee", confidence=jc, source=j_src)
+            for jx, jy, jc in geom.t_junctions
+        ],
+        plain_crossings=[
+            JunctionPoint(x=cx_p, y=cy_p, kind="crossing", confidence=cc, source=j_src)
+            for cx_p, cy_p, cc in geom.crossings
+        ],
+        external_ports=external_ports,
+        vision_res=vision_res,
+        fusion_stats=dict(geom.stats),
+    )
+
+
+def _run_post_fusion_enrichment(
+    bg_layer: BackgroundLayer,
+    text_layer: TextLayer,
+    vg: VectorGraph,
+    elements: List[Element],
+    vision_res: Optional[Any],
+    *,
+    use_vision_model: bool,
+    enable_local_ocr: bool,
+    seam_edges: Optional[Tuple[bool, bool, bool, bool]],
+    ctx: Optional[StageContext],
+) -> List[ExternalPort]:
+    """Execute Steps 4–6 in strict order: IC pin enrichment, post-YOLO outlines, and external edge ports."""
+    update_scale(symbol_px=median_symbol_span(elements))
+    vision_ic_pins = (
+        list(vision_res.ic_pins)
+        if (vision_res is not None and hasattr(vision_res, "ic_pins") and vision_res.ic_pins)
+        else None
+    )
+    enrich_ic_elements_with_pins(
+        bg_layer.orig_gray,
+        bg_layer.orig_binary,
+        elements,
+        ocr_tokens=text_layer.tokens,
+        bgr=bg_layer.orig_bgr,
+        vision_ic_pins=vision_ic_pins,
+    )
+
+    if ctx is not None:
+        with ctx.stage("s4_outlines"):
+            extract_tile_outlines(
+                bg_layer, text_layer, elements, vg=vg, allow_neural=use_vision_model, ctx=ctx
+            )
+    else:
+        extract_tile_outlines(
+            bg_layer, text_layer, elements, vg=vg, allow_neural=use_vision_model, ctx=None
+        )
+
+    vision_ext_ports = (
+        list(vision_res.ext_ports)
+        if (vision_res is not None and hasattr(vision_res, "ext_ports"))
+        else []
+    )
+    return detect_external_edge_ports(
+        bg_layer.orig_gray,
+        bg_layer.orig_binary,
+        elements,
+        text_layer.tokens,
+        vg=vg,
+        dotted_mask=bg_layer.dotted_mask,
+        border_tracks=bg_layer.dotted_tracks,
+        vision_ext_ports=vision_ext_ports,
+        enable_local_ocr=enable_local_ocr,
+        seam_edges=seam_edges,
+    )
+
+
 def extract_components_layer(
     bg_layer: BackgroundLayer,
     text_layer: TextLayer,
@@ -153,9 +304,6 @@ def extract_components_layer(
         )
     from backend.vision_model.fusion import fuse_vision_and_vector_geometry
 
-    active_log = log if log is not None else _log
-
-    # 1. Lightweight VectorGraph (stroke width + any supplied borders)
     sym_bin = text_layer.no_text_binary
     h_sym, w_sym = (sym_bin.shape[:2] if sym_bin is not None and sym_bin.size else text_layer.no_text_gray.shape[:2])
     vg = VectorGraph(
@@ -166,54 +314,18 @@ def extract_components_layer(
         is_dense_sheet=bool(is_dense_sheet),
     )
 
-    # 2. YOLOv11n-pose detection strictly on text-free grayscale!
-    vision_res: Optional[Any] = None
-    detector: Optional[Any] = None
-    if use_vision_model:
-        try:
-            if get_detector_fn is not None:
-                detector = get_detector_fn()
-            else:
-                import backend.vision_model.detector as _det_mod
+    vision_res, detector = (
+        _run_tile_vision_detection(
+            text_layer.no_text_gray,
+            is_tiled_crop=is_tiled_crop,
+            get_detector_fn=get_detector_fn,
+            ctx=ctx,
+            log=log,
+        )
+        if use_vision_model
+        else (None, None)
+    )
 
-                detector = _det_mod.get_detector()
-
-            if detector is not None and detector.is_available:
-                base_conf = float(getattr(detector, "conf_threshold", 0.25))
-                t_trig = int(getattr(detector, "tile_trigger_px", 1100))
-
-                def _run_detector(img: np.ndarray) -> Any:
-                    im_h, im_w = img.shape[:2]
-                    if is_tiled_crop:
-                        if base_conf > 0.18:
-                            return detector.detect(
-                                img, conf_threshold=0.18, force_tiling=False, auto_scale_tiling=False
-                            )
-                        return detector.detect(img, force_tiling=False, auto_scale_tiling=False)
-                    if max(im_h, im_w) <= t_trig and base_conf > 0.18:
-                        return detector.detect(img, conf_threshold=0.18)
-                    return detector.detect(img)
-
-                from backend.vision_model.scale_norm import detect_scale_normalized
-
-                vision_res = detect_scale_normalized(text_layer.no_text_gray, _run_detector)
-                if vision_res is not None and getattr(vision_res, "detections", None):
-                    vision_res.detections = [
-                        det
-                        for det in vision_res.detections
-                        if float(getattr(det, "confidence", 0.0)) >= base_conf
-                    ]
-        except Exception as exc:
-            if ctx is not None:
-                ctx.degrade("s3_components", "vision detector failed", exc=exc)
-                if log is not None:
-                    active_log.warning("s3_components.extract_components_layer: vision detector failed", exc_info=True)
-            else:
-                active_log.warning("layers.extract_components_layer: vision detector failed", exc_info=True)
-            vision_res = None
-            detector = None
-
-    # 3. Geometry-only fusion + configurable verifier pipeline (`VerifierFlags`)
     active_verifiers = verifiers if verifiers is not None else (ctx.config.verifiers if ctx is not None else None)
     geom = fuse_vision_and_vector_geometry(
         vision_res=vision_res,
@@ -224,88 +336,18 @@ def extract_components_layer(
         verifiers=active_verifiers,
         detector=detector,
     )
-
-    # 4. Enrich rectangular DIP ICs & multi-pin op-amps with exact numbered pin coordinates.
-    update_scale(symbol_px=median_symbol_span(geom.elements))
-
-    vision_ic_pins = (
-        list(vision_res.ic_pins)
-        if (vision_res is not None and hasattr(vision_res, "ic_pins") and vision_res.ic_pins)
-        else None
-    )
-    enrich_ic_elements_with_pins(
-        bg_layer.orig_gray,
-        bg_layer.orig_binary,
+    external_ports = _run_post_fusion_enrichment(
+        bg_layer,
+        text_layer,
+        vg,
         geom.elements,
-        ocr_tokens=text_layer.tokens,
-        bgr=bg_layer.orig_bgr,
-        vision_ic_pins=vision_ic_pins,
-    )
-
-    # 5. Stage 4 — Post-YOLO 6-ch neural non-wire outline segmentation (runs ONCE per tile,
-    #    cached in `bg_layer.neural_probs_u8` for Stage 5 wire tracing).
-    if ctx is not None:
-        with ctx.stage("s4_outlines"):
-            extract_tile_outlines(
-                bg_layer, text_layer, geom.elements, vg=vg, allow_neural=use_vision_model, ctx=ctx
-            )
-    else:
-        extract_tile_outlines(
-            bg_layer, text_layer, geom.elements, vg=vg, allow_neural=use_vision_model, ctx=None
-        )
-
-    # 6. Identify external connection posts & boundary-exiting wire ports with connection points.
-    vision_ext_ports = (
-        list(vision_res.ext_ports)
-        if (vision_res is not None and hasattr(vision_res, "ext_ports"))
-        else []
-    )
-    external_ports = detect_external_edge_ports(
-        bg_layer.orig_gray,
-        bg_layer.orig_binary,
-        geom.elements,
-        text_layer.tokens,
-        vg=vg,
-        dotted_mask=bg_layer.dotted_mask,
-        border_tracks=bg_layer.dotted_tracks,
-        vision_ext_ports=vision_ext_ports,
+        vision_res,
+        use_vision_model=use_vision_model,
         enable_local_ocr=enable_local_ocr,
         seam_edges=seam_edges,
+        ctx=ctx,
     )
-
-    non_gnd: List[Element] = []
-    grounds: List[Element] = []
-    for el in geom.elements:
-        if el.comp_type == "gnd":
-            grounds.append(el)
-        else:
-            non_gnd.append(el)
-
-    j_src = "fused" if geom.vision_active else "vector"
-    dot_juncs = [
-        JunctionPoint(x=jx, y=jy, kind="dot", confidence=jc, source=j_src)
-        for jx, jy, jc in geom.dot_junctions
-    ]
-    tee_juncs = [
-        JunctionPoint(x=jx, y=jy, kind="tee", confidence=jc, source=j_src)
-        for jx, jy, jc in geom.t_junctions
-    ]
-    plain_cross = [
-        JunctionPoint(x=cx_p, y=cy_p, kind="crossing", confidence=cc, source=j_src)
-        for cx_p, cy_p, cc in geom.crossings
-    ]
-
-    return ComponentsLayer(
-        vector_graph=vg,
-        elements=non_gnd,
-        grounds=grounds,
-        dot_junctions=dot_juncs,
-        t_junctions=tee_juncs,
-        plain_crossings=plain_cross,
-        external_ports=external_ports,
-        vision_res=vision_res,
-        fusion_stats=dict(geom.stats),
-    )
+    return _build_components_layer_result(vg, geom, external_ports, vision_res)
 
 
 # ---------------------------------------------------------------------------
@@ -620,6 +662,232 @@ def _record_type_refined(el: Element, old_type: str) -> None:
         lbl.type_refined_from = old_type
 
 
+@dataclass
+class _ReconcilePools:
+    """Pre-filtered token lists, mutable family element pools, and search radii for type reconciliation."""
+
+    local_r: float
+    pn_r: float
+    ref_toks: List[AnnotatedTextToken]
+    val_toks: List[AnnotatedTextToken]
+    cap_val_toks: List[AnnotatedTextToken]
+    res_ref_toks: List[AnnotatedTextToken]
+    res_val_toks: List[AnnotatedTextToken]
+    ind_val_toks: List[AnnotatedTextToken]
+    cap_ref_toks: List[AnnotatedTextToken]
+    diode_pn_toks: List[AnnotatedTextToken]
+    diode_ref_toks: List[AnnotatedTextToken]
+    zener_kw_toks: List[AnnotatedTextToken]
+    tx_pn_toks: List[AnnotatedTextToken]
+    tx_ref_toks: List[AnnotatedTextToken]
+    cap_pool: List[Element]
+    polcap_pool: List[Element]
+    res_pool: List[Element]
+    diode_pool: List[Element]
+    ind_pool: List[Element]
+    tx_pool: List[Element]
+
+
+def _nearest_reconcile_tok(
+    el: Element,
+    pool: Sequence[AnnotatedTextToken],
+    *,
+    max_d: float,
+) -> Optional[Tuple[float, AnnotatedTextToken]]:
+    best: Optional[Tuple[float, AnnotatedTextToken]] = None
+    for t in pool:
+        d = _ocr_common._token_element_distance(t, el)[0]
+        if d <= max_d and (best is None or d < best[0]):
+            best = (d, t)
+    return best
+
+
+def _build_reconcile_pools(
+    circuit_els: Sequence[Element],
+    tokens: Sequence[AnnotatedTextToken],
+    *,
+    local_r: float,
+    pn_r: float,
+) -> _ReconcilePools:
+    ref_toks = [t for t in tokens if t.role == "refdes" and t.score >= 0.40]
+    val_toks = [t for t in tokens if t.role == "value" and t.score >= 0.40]
+    pn_toks = [
+        t
+        for t in tokens
+        if t.role == "part_number" and t.score >= 0.45 and len(t.refdes_list or ()) < 2
+    ]
+    return _ReconcilePools(
+        local_r=local_r,
+        pn_r=pn_r,
+        ref_toks=ref_toks,
+        val_toks=val_toks,
+        cap_val_toks=[
+            t
+            for t in val_toks
+            if t.comp_hint in ("cap", "polcap", "varcap")
+            or (t.parsed_value is not None and 1e-6 <= float(t.parsed_value) < 0.1 and "u" in (t.text or "").lower())
+        ],
+        res_ref_toks=[t for t in ref_toks if t.comp_hint in ("res", "varres")],
+        res_val_toks=[t for t in val_toks if t.comp_hint in ("res", "varres")],
+        ind_val_toks=[t for t in val_toks if t.comp_hint == "ind"],
+        cap_ref_toks=[t for t in ref_toks if t.comp_hint in ("cap", "polcap", "varcap")],
+        diode_pn_toks=[t for t in pn_toks if t.comp_hint in _DIODE_TYPES],
+        diode_ref_toks=[t for t in ref_toks if t.comp_hint in _DIODE_TYPES],
+        zener_kw_toks=[t for t in tokens if t.role == "other" and t.comp_hint == "zener"],
+        tx_pn_toks=[t for t in pn_toks if t.comp_hint in TRANSISTOR_TYPES],
+        tx_ref_toks=[t for t in ref_toks if t.comp_hint in TRANSISTOR_TYPES],
+        cap_pool=[e for e in circuit_els if e.comp_type in ("cap", "polcap", "varcap")],
+        polcap_pool=[e for e in circuit_els if e.comp_type == "polcap"],
+        res_pool=[e for e in circuit_els if e.comp_type in ("res", "varres")],
+        diode_pool=[e for e in circuit_els if e.comp_type in _DIODE_TYPES],
+        ind_pool=[e for e in circuit_els if e.comp_type == "ind"],
+        tx_pool=[e for e in circuit_els if e.comp_type in TRANSISTOR_TYPES],
+    )
+
+
+def _reconcile_cap_and_var_passive(el: Element, rctx: _ReconcilePools) -> None:
+    """Reconcile `cap`/`voltage -> polcap` and `res -> varres` / `cap -> varcap` on mutual-nearest tokens."""
+    ct = el.comp_type
+    if ct == "cap":
+        hit = _nearest_reconcile_tok(el, rctx.cap_val_toks, max_d=min(rctx.local_r, 52.0))
+        if hit is not None:
+            d_val, tok = hit
+            is_elec = tok.comp_hint == "polcap" or (
+                tok.parsed_value is not None
+                and 1e-6 <= float(tok.parsed_value) < 0.1
+                and "u" in (tok.text or "").lower()
+            )
+            if is_elec:
+                nearest_other_cap = _closest_element_dist(tok, rctx.cap_pool, exclude=el)
+                nearest_polcap = _closest_element_dist(tok, rctx.polcap_pool, exclude=el)
+                if d_val + 4.0 <= nearest_other_cap and nearest_polcap > max(d_val + 35.0, 75.0):
+                    _record_type_refined(el, ct)
+                    el.comp_type = "polcap"
+                    ct = "polcap"
+                    rctx.polcap_pool.append(el)
+    elif ct == "voltage":
+        for tok in rctx.val_toks:
+            if tok.comp_hint != "polcap" or "/" not in (tok.raw_text or ""):
+                continue
+            d = _ocr_common._token_element_distance(tok, el)[0]
+            if d <= 42.0 and d + 4.0 <= _closest_element_dist(tok, rctx.cap_pool, exclude=el):
+                _record_type_refined(el, ct)
+                el.comp_type = "polcap"
+                ct = "polcap"
+                rctx.cap_pool.append(el)
+                rctx.polcap_pool.append(el)
+                break
+
+    if ct == "res":
+        hit_r = _nearest_reconcile_tok(el, rctx.res_ref_toks, max_d=rctx.local_r)
+        if (
+            hit_r is not None
+            and hit_r[1].comp_hint == "varres"
+            and hit_r[0] + 4.0 <= _closest_element_dist(hit_r[1], rctx.res_pool, exclude=el)
+        ):
+            _record_type_refined(el, ct)
+            el.comp_type = "varres"
+    elif ct == "cap":
+        hit_c = _nearest_reconcile_tok(el, rctx.cap_ref_toks, max_d=rctx.local_r)
+        if (
+            hit_c is not None
+            and hit_c[1].comp_hint == "varcap"
+            and hit_c[0] + 4.0 <= _closest_element_dist(hit_c[1], rctx.cap_pool, exclude=el)
+        ):
+            _record_type_refined(el, ct)
+            el.comp_type = "varcap"
+
+
+def _reconcile_diode_subtype(el: Element, rctx: _ReconcilePools) -> None:
+    """Reconcile `diode <-> zener` via mutual-nearest part number, ZD* RefDes, or zener keyword."""
+    ct = el.comp_type
+    if ct not in _DIODE_TYPES:
+        return
+    best_hint: Optional[str] = None
+    hit_dpn = _nearest_reconcile_tok(el, rctx.diode_pn_toks, max_d=rctx.pn_r)
+    if hit_dpn is not None and hit_dpn[0] + 4.0 <= _closest_element_dist(hit_dpn[1], rctx.diode_pool, exclude=el):
+        best_hint = hit_dpn[1].comp_hint
+    if best_hint is None and ct == "diode":
+        hit_dref = _nearest_reconcile_tok(el, rctx.diode_ref_toks, max_d=rctx.local_r)
+        if (
+            hit_dref is not None
+            and hit_dref[1].comp_hint == "zener"
+            and hit_dref[0] + 4.0 <= _closest_element_dist(hit_dref[1], rctx.diode_pool, exclude=el)
+        ):
+            best_hint = "zener"
+    if best_hint is None and ct == "diode":
+        hit_zkw = _nearest_reconcile_tok(el, rctx.zener_kw_toks, max_d=55.0)
+        if hit_zkw is not None and hit_zkw[0] + 4.0 <= _closest_element_dist(hit_zkw[1], rctx.diode_pool, exclude=el):
+            best_hint = "zener"
+    if best_hint and best_hint != ct:
+        _record_type_refined(el, ct)
+        sync_diode_zener_rotation(el, best_hint)
+
+
+def _reconcile_cross_family_passive(el: Element, rctx: _ReconcilePools) -> None:
+    """Tight cross-family passive rescue (`cap`/`polcap`/`voltage`/`ind` -> `res`/`varres`/`ind`)."""
+    ct = el.comp_type
+    if ct not in ("cap", "polcap", "voltage", "ind"):
+        return
+    efam = _ocr_common._family_of(ct)
+    has_own_tok = any(
+        _ocr_common._family_of(t.comp_hint) == efam
+        and _ocr_common._token_element_distance(t, el)[0] <= 55.0
+        for t in (*rctx.ref_toks, *rctx.val_toks)
+        if t.comp_hint
+    )
+    if has_own_tok:
+        return
+    hit_rr = _nearest_reconcile_tok(el, rctx.res_ref_toks, max_d=32.0)
+    hit_rv = _nearest_reconcile_tok(el, rctx.res_val_toks, max_d=32.0)
+    if (
+        hit_rr is not None
+        and hit_rv is not None
+        and _closest_element_dist(hit_rr[1], rctx.res_pool, exclude=el) > 55.0
+        and _closest_element_dist(hit_rv[1], rctx.res_pool, exclude=el) > 55.0
+    ):
+        target_t = hit_rr[1].comp_hint or "res"
+        _record_type_refined(el, ct)
+        el.comp_type = target_t
+        rctx.res_pool.append(el)
+    elif ct == "cap":
+        hit_lv = _nearest_reconcile_tok(el, rctx.ind_val_toks, max_d=32.0)
+        if hit_lv is not None and _closest_element_dist(hit_lv[1], rctx.ind_pool, exclude=el) > 55.0:
+            _record_type_refined(el, ct)
+            el.comp_type = "ind"
+            rctx.ind_pool.append(el)
+
+
+def _reconcile_transistor_subtype(el: Element, rctx: _ReconcilePools) -> None:
+    """Reconcile transistor subtype / BJT polarity on mutual-nearest part number or FET RefDes."""
+    ct = el.comp_type
+    if ct not in TRANSISTOR_TYPES:
+        return
+    best_tx_hint: Optional[str] = None
+    hit_tpn = _nearest_reconcile_tok(el, rctx.tx_pn_toks, max_d=rctx.pn_r)
+    if hit_tpn is not None and hit_tpn[0] + 4.0 <= _closest_element_dist(hit_tpn[1], rctx.tx_pool, exclude=el):
+        best_tx_hint = hit_tpn[1].comp_hint
+    if best_tx_hint is None and ct in ("npn", "pnp"):
+        hit_tref = _nearest_reconcile_tok(el, rctx.tx_ref_toks, max_d=rctx.local_r)
+        if (
+            hit_tref is not None
+            and hit_tref[1].comp_hint in ("njf", "nmos")
+            and hit_tref[0] + 4.0 <= _closest_element_dist(hit_tref[1], rctx.tx_pool, exclude=el)
+        ):
+            best_tx_hint = hit_tref[1].comp_hint
+    if best_tx_hint and best_tx_hint != ct:
+        allowed = (
+            part_number_overrides_polarity(el.polarity, ct, best_tx_hint)
+            if {ct, best_tx_hint} == {"npn", "pnp"}
+            else True
+        )
+        if allowed:
+            old_rot = el.rotation
+            _record_type_refined(el, ct)
+            el.comp_type = best_tx_hint
+            el.rotation = rotation_preserving_roles(ct, old_rot, best_tx_hint)
+
+
 def _run_ocr_type_reconcile(
     circuit_els: List[Element],
     tokens: Sequence[AnnotatedTextToken],
@@ -646,203 +914,14 @@ def _run_ocr_type_reconcile(
     pn_r = min(float(search_radius) * 1.10, max(75.0, 2.15 * med_span))
 
     before_types = [el.comp_type for el in circuit_els]
-
-    # 1. Spatially indexed compact polcap <-> diode disambiguation (borderline visual conf < 0.90)
     _ocr_large_sheet.reconcile_polcap_diode_spatial(circuit_els, tokens)
-
-    ref_toks = [t for t in tokens if t.role == "refdes" and t.score >= 0.40]
-    val_toks = [t for t in tokens if t.role == "value" and t.score >= 0.40]
-    pn_toks = [
-        t
-        for t in tokens
-        if t.role == "part_number"
-        and t.score >= 0.45
-        and len(t.refdes_list or ()) < 2
-    ]
-    zener_kw_toks = [t for t in tokens if t.role == "other" and t.comp_hint == "zener"]
-
-    cap_pool = [e for e in circuit_els if e.comp_type in ("cap", "polcap", "varcap")]
-    polcap_pool = [e for e in circuit_els if e.comp_type == "polcap"]
-    res_pool = [e for e in circuit_els if e.comp_type in ("res", "varres")]
-    diode_pool = [e for e in circuit_els if e.comp_type in _DIODE_TYPES]
-    ind_pool = [e for e in circuit_els if e.comp_type == "ind"]
-    tx_pool = [e for e in circuit_els if e.comp_type in TRANSISTOR_TYPES]
-
-    def _nearest_tok(
-        el: Element,
-        pool: Sequence[AnnotatedTextToken],
-        *,
-        max_d: float,
-    ) -> Optional[Tuple[float, AnnotatedTextToken]]:
-        best: Optional[Tuple[float, AnnotatedTextToken]] = None
-        for t in pool:
-            d = _ocr_common._token_element_distance(t, el)[0]
-            if d <= max_d and (best is None or d < best[0]):
-                best = (d, t)
-        return best
-
-    cap_val_toks = [
-        t
-        for t in val_toks
-        if t.comp_hint in ("cap", "polcap", "varcap")
-        or (t.parsed_value is not None and 1e-6 <= float(t.parsed_value) < 0.1 and "u" in (t.text or "").lower())
-    ]
-    res_ref_toks = [t for t in ref_toks if t.comp_hint in ("res", "varres")]
-    cap_ref_toks = [t for t in ref_toks if t.comp_hint in ("cap", "polcap", "varcap")]
-    diode_pn_toks = [t for t in pn_toks if t.comp_hint in _DIODE_TYPES]
-    diode_ref_toks = [t for t in ref_toks if t.comp_hint in _DIODE_TYPES]
-    tx_pn_toks = [t for t in pn_toks if t.comp_hint in TRANSISTOR_TYPES]
-    tx_ref_toks = [t for t in ref_toks if t.comp_hint in TRANSISTOR_TYPES]
+    rctx = _build_reconcile_pools(circuit_els, tokens, local_r=local_r, pn_r=pn_r)
 
     for el in circuit_els:
-        ct = el.comp_type
-
-        # 2. cap / voltage -> polcap ONLY on tight mutual-nearest electrolytic value
-        #    (never override a closer non-electrolytic cap value or steal from an existing polcap!)
-        if ct == "cap":
-            hit = _nearest_tok(el, cap_val_toks, max_d=min(local_r, 52.0))
-            if hit is not None:
-                d_val, tok = hit
-                is_elec = tok.comp_hint == "polcap" or (
-                    tok.parsed_value is not None
-                    and 1e-6 <= float(tok.parsed_value) < 0.1
-                    and "u" in (tok.text or "").lower()
-                )
-                if is_elec:
-                    nearest_other_cap = _closest_element_dist(tok, cap_pool, exclude=el)
-                    nearest_polcap = _closest_element_dist(tok, polcap_pool, exclude=el)
-                    if d_val + 4.0 <= nearest_other_cap and nearest_polcap > max(d_val + 35.0, 75.0):
-                        _record_type_refined(el, ct)
-                        el.comp_type = "polcap"
-                        ct = "polcap"
-                        polcap_pool.append(el)
-
-        elif ct == "voltage":
-            for tok in val_toks:
-                if tok.comp_hint != "polcap" or "/" not in (tok.raw_text or ""):
-                    continue
-                d = _ocr_common._token_element_distance(tok, el)[0]
-                if d <= 42.0 and d + 4.0 <= _closest_element_dist(tok, cap_pool, exclude=el):
-                    _record_type_refined(el, ct)
-                    el.comp_type = "polcap"
-                    ct = "polcap"
-                    cap_pool.append(el)
-                    polcap_pool.append(el)
-                    break
-
-        # 3. res -> varres and cap -> varcap ONLY when VR*/VC* is the closest RefDes of that family!
-        if ct == "res":
-            hit_r = _nearest_tok(el, res_ref_toks, max_d=local_r)
-            if (
-                hit_r is not None
-                and hit_r[1].comp_hint == "varres"
-                and hit_r[0] + 4.0 <= _closest_element_dist(hit_r[1], res_pool, exclude=el)
-            ):
-                _record_type_refined(el, ct)
-                el.comp_type = "varres"
-                ct = "varres"
-        elif ct == "cap":
-            hit_c = _nearest_tok(el, cap_ref_toks, max_d=local_r)
-            if (
-                hit_c is not None
-                and hit_c[1].comp_hint == "varcap"
-                and hit_c[0] + 4.0 <= _closest_element_dist(hit_c[1], cap_pool, exclude=el)
-            ):
-                _record_type_refined(el, ct)
-                el.comp_type = "varcap"
-                ct = "varcap"
-
-        # 4. diode <-> zener ONLY on mutual-nearest diode/zener part_number, ZD* refdes, or "zener" keyword
-        if ct in _DIODE_TYPES:
-            best_hint: Optional[str] = None
-            hit_dpn = _nearest_tok(el, diode_pn_toks, max_d=pn_r)
-            if (
-                hit_dpn is not None
-                and hit_dpn[0] + 4.0 <= _closest_element_dist(hit_dpn[1], diode_pool, exclude=el)
-            ):
-                best_hint = hit_dpn[1].comp_hint
-            if best_hint is None and ct == "diode":
-                hit_dref = _nearest_tok(el, diode_ref_toks, max_d=local_r)
-                if (
-                    hit_dref is not None
-                    and hit_dref[1].comp_hint == "zener"
-                    and hit_dref[0] + 4.0 <= _closest_element_dist(hit_dref[1], diode_pool, exclude=el)
-                ):
-                    best_hint = "zener"
-            if best_hint is None and ct == "diode":
-                hit_zkw = _nearest_tok(el, zener_kw_toks, max_d=55.0)
-                if (
-                    hit_zkw is not None
-                    and hit_zkw[0] + 4.0 <= _closest_element_dist(hit_zkw[1], diode_pool, exclude=el)
-                ):
-                    best_hint = "zener"
-            if best_hint and best_hint != ct:
-                _record_type_refined(el, ct)
-                sync_diode_zener_rotation(el, best_hint)
-                ct = el.comp_type
-
-        # 5. Tight cross-family passive rescue ONLY when strictly closer than any existing resistor/inductor
-        #    and el has NO nearby same-family token (borderline cases stay for Stage 7 global Hungarian!)
-        if ct in ("cap", "polcap", "voltage", "ind"):
-            efam = _ocr_common._family_of(ct)
-            has_own_tok = any(
-                _ocr_common._family_of(t.comp_hint) == efam
-                and _ocr_common._token_element_distance(t, el)[0] <= 55.0
-                for t in (*ref_toks, *val_toks)
-                if t.comp_hint
-            )
-            if not has_own_tok:
-                hit_rr = _nearest_tok(el, res_ref_toks, max_d=32.0)
-                hit_rv = _nearest_tok(
-                    el, [t for t in val_toks if t.comp_hint in ("res", "varres")], max_d=32.0
-                )
-                if (
-                    hit_rr is not None
-                    and hit_rv is not None
-                    and _closest_element_dist(hit_rr[1], res_pool, exclude=el) > 55.0
-                    and _closest_element_dist(hit_rv[1], res_pool, exclude=el) > 55.0
-                ):
-                    target_t = hit_rr[1].comp_hint or "res"
-                    _record_type_refined(el, ct)
-                    el.comp_type = target_t
-                    ct = target_t
-                    res_pool.append(el)
-                elif ct == "cap":
-                    hit_lv = _nearest_tok(
-                        el, [t for t in val_toks if t.comp_hint == "ind"], max_d=32.0
-                    )
-                    if hit_lv is not None and _closest_element_dist(hit_lv[1], ind_pool, exclude=el) > 55.0:
-                        _record_type_refined(el, ct)
-                        el.comp_type = "ind"
-                        ct = "ind"
-                        ind_pool.append(el)
-
-        # 6. Transistor subtype / polarity reconciliation ONLY on mutual-nearest semiconductor PN / J* RefDes
-        if ct in TRANSISTOR_TYPES:
-            best_tx_hint: Optional[str] = None
-            hit_tpn = _nearest_tok(el, tx_pn_toks, max_d=pn_r)
-            if (
-                hit_tpn is not None
-                and hit_tpn[0] + 4.0 <= _closest_element_dist(hit_tpn[1], tx_pool, exclude=el)
-            ):
-                best_tx_hint = hit_tpn[1].comp_hint
-            if best_tx_hint is None and ct in ("npn", "pnp"):
-                hit_tref = _nearest_tok(el, tx_ref_toks, max_d=local_r)
-                if (
-                    hit_tref is not None
-                    and hit_tref[1].comp_hint in ("njf", "nmos")
-                    and hit_tref[0] + 4.0 <= _closest_element_dist(hit_tref[1], tx_pool, exclude=el)
-                ):
-                    best_tx_hint = hit_tref[1].comp_hint
-            if best_tx_hint and best_tx_hint != ct:
-                allowed = True
-                if {ct, best_tx_hint} == {"npn", "pnp"}:
-                    allowed = part_number_overrides_polarity(el.polarity, ct, best_tx_hint)
-                if allowed:
-                    old_rot = el.rotation
-                    _record_type_refined(el, ct)
-                    el.comp_type = best_tx_hint
-                    el.rotation = rotation_preserving_roles(ct, old_rot, best_tx_hint)
+        _reconcile_cap_and_var_passive(el, rctx)
+        _reconcile_diode_subtype(el, rctx)
+        _reconcile_cross_family_passive(el, rctx)
+        _reconcile_transistor_subtype(el, rctx)
 
     return sum(1 for old_t, el in zip(before_types, circuit_els) if el.comp_type != old_t)
 

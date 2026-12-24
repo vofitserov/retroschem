@@ -388,11 +388,7 @@ def extract_tile_outlines(
             probs_u8 = bg_layer.neural_probs_u8
             lat_stride = bg_layer.neural_probs_stride or lat_stride
 
-        p_h_lat = probs_u8[0].astype(np.float32) * (1.0 / 255.0)
-        p_v_lat = probs_u8[1].astype(np.float32) * (1.0 / 255.0)
-        p_d_lat = probs_u8[2].astype(np.float32) * (1.0 / 255.0)
-        p_wmax_lat = np.maximum(np.maximum(p_h_lat, p_v_lat), p_d_lat)
-        p_out_lat = probs_u8[5].astype(np.float32) * (1.0 / 255.0)
+        p_h_lat, p_v_lat, p_wmax_lat, p_out_lat = _unpack_outline_prob_channels(probs_u8)
 
         neural_mask, neural_tracks, neural_borders = extract_neural_outline_tracks_and_mask(
             p_out_lat,
@@ -430,6 +426,252 @@ def extract_tile_outlines(
             )
 
 
+def _tile_probs_core(item: Any) -> Optional[np.ndarray]:
+    return item.get("probs_core") if isinstance(item, dict) else item.masks.probs_core
+
+
+def _clear_tile_probs_core(item: Any) -> None:
+    if isinstance(item, dict):
+        item["probs_core"] = None
+    else:
+        item.masks.probs_core = None
+
+
+def _tile_paste_xywh(item: Any) -> Tuple[int, int, int, int]:
+    return item["core_paste_xywh"] if isinstance(item, dict) else item.masks.core_paste_xywh
+
+
+def _unpack_outline_prob_channels(
+    probs_u8: np.ndarray,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Decode float32 `(p_h, p_v, p_wmax, p_out)` lattice probability channels from uint8 6-ch tensor."""
+    p_h = probs_u8[0].astype(np.float32) * (1.0 / 255.0)
+    p_v = probs_u8[1].astype(np.float32) * (1.0 / 255.0)
+    p_d = probs_u8[2].astype(np.float32) * (1.0 / 255.0)
+    p_wmax = np.maximum(np.maximum(p_h, p_v), p_d)
+    p_out = probs_u8[5].astype(np.float32) * (1.0 / 255.0)
+    return p_h, p_v, p_wmax, p_out
+
+
+def _should_use_sheet_neural_outlines(
+    tile_results: Sequence[Any],
+    *,
+    use_vision_model: bool,
+    ctx: Optional[StageContext],
+) -> bool:
+    """Return True if full-sheet 6-channel neural outline stitching should execute."""
+    if not (use_vision_model and (ctx is None or ctx.config.neural_outlines_enabled)):
+        return False
+    try:
+        from backend.vision_model import wire_field as _wf
+
+        any_tile_6ch = any(
+            (pc := _tile_probs_core(o)) is not None and pc.ndim == 3 and pc.shape[0] >= 6
+            for o in tile_results
+        )
+        if ctx is not None:
+            return bool(
+                any_tile_6ch
+                or (
+                    ctx.config.neural_outlines_enabled
+                    and (pred_chk := _wf.get_wire_field_predictor()).is_available()
+                    and pred_chk.has_outline_channel
+                )
+            )
+        return bool(any_tile_6ch or _wf.is_neural_outlines_enabled())
+    except Exception as exc:
+        if ctx is not None:
+            ctx.degrade("s4_outlines", "sheet neural outline check failed", exc=exc)
+        else:
+            _log.warning("s4_outlines.stitch_sheet_outlines: neural outline check failed", exc_info=True)
+        return False
+
+
+def _stitch_tile_probs_to_lattice(
+    paste_order: Sequence[Any],
+    *,
+    h_work: int,
+    w_work: int,
+    lat_stride_glob: int,
+    work_bgr: np.ndarray,
+    cb_glob: np.ndarray,
+    wf_mod: Any,
+) -> Optional[np.ndarray]:
+    """Stitch per-tile 6-ch `probs_core` onto one global lattice, or run full-image fallback."""
+    lh_glob = (h_work + lat_stride_glob - 1) // lat_stride_glob
+    lw_glob = (w_work + lat_stride_glob - 1) // lat_stride_glob
+    nonempty_tiles = [o for o in paste_order if _tile_paste_xywh(o)[2] > 0 and _tile_paste_xywh(o)[3] > 0]
+    all_have_6ch = bool(nonempty_tiles) and all(
+        (pc := _tile_probs_core(o)) is not None and pc.ndim == 3 and pc.shape[0] >= 6
+        for o in nonempty_tiles
+    )
+    if all_have_6ch:
+        global_probs_u8 = np.zeros((6, lh_glob, lw_glob), dtype=np.uint8)
+        for o in nonempty_tiles:
+            gx0, gy0, cw, ch = _tile_paste_xywh(o)
+            pc = _tile_probs_core(o)
+            assert pc is not None
+            gy0_l = max(0, min(lh_glob - 1, int(round(gy0 * (float(lh_glob) / float(h_work))))))
+            gy1_l = max(gy0_l + 1, min(lh_glob, int(round((gy0 + ch) * (float(lh_glob) / float(h_work))))))
+            gx0_l = max(0, min(lw_glob - 1, int(round(gx0 * (float(lw_glob) / float(w_work))))))
+            gx1_l = max(gx0_l + 1, min(lw_glob, int(round((gx0 + cw) * (float(lw_glob) / float(w_work))))))
+            th_l = gy1_l - gy0_l
+            tw_l = gx1_l - gx0_l
+            if pc.shape[1] == th_l and pc.shape[2] == tw_l:
+                global_probs_u8[:, gy0_l:gy1_l, gx0_l:gx1_l] = pc[:6]
+            else:
+                interp_p = cv2.INTER_AREA if (th_l < pc.shape[1] or tw_l < pc.shape[2]) else cv2.INTER_LINEAR
+                for ch_i in range(6):
+                    global_probs_u8[ch_i, gy0_l:gy1_l, gx0_l:gx1_l] = cv2.resize(
+                        pc[ch_i], (tw_l, th_l), interpolation=interp_p
+                    )
+        return global_probs_u8
+
+    pred_glob = wf_mod.get_wire_field_predictor()
+    if pred_glob.is_available() and pred_glob.has_outline_channel:
+        return pred_glob.predict_full_image(work_bgr, cb_glob, out_stride=lat_stride_glob)
+    return None
+
+
+def _extract_sheet_neural_outlines(
+    global_probs_u8: np.ndarray,
+    global_no_text_bin: np.ndarray,
+    *,
+    lat_stride_glob: int,
+    median_stroke_w: float,
+    R_eff: float,
+    global_vg: VectorGraph,
+    wf_mod: Any,
+) -> Tuple[
+    np.ndarray,
+    bool,
+    List[Tuple[str, float, float, float]],
+    List[Tuple[str, float, float, float]],
+    int,
+    Dict[str, int],
+]:
+    """Decode global 6-ch neural outline mask, tracks, and native-scale tracks; update `global_vg.border_segments`."""
+    p_h_g, p_v_g, p_wmax_g, p_out_g = _unpack_outline_prob_channels(global_probs_u8)
+    dotted_mask, dotted_tracks, border_segments = wf_mod.extract_neural_outline_tracks_and_mask(
+        p_out_g,
+        global_no_text_bin,
+        stride=lat_stride_glob,
+        stroke_w=median_stroke_w,
+        p_wire_max_lat=p_wmax_g,
+        p_h_lat=p_h_g,
+        p_v_lat=p_v_g,
+    )
+    global_vg.border_segments = list(border_segments)
+    counts_override = {
+        "dotted": 0,
+        "dashed": 0,
+        "dash_dot": 0,
+        "neural_outline": len(dotted_tracks),
+    }
+    inv_r_tr = 1.0 / max(1e-6, R_eff)
+    tracks_native = [
+        (orient_t, coord_t * inv_r_tr, s0_t * inv_r_tr, s1_t * inv_r_tr)
+        for orient_t, coord_t, s0_t, s1_t in dotted_tracks
+    ]
+    return (
+        dotted_mask,
+        bool(np.any(dotted_mask)),
+        list(dotted_tracks),
+        tracks_native,
+        len(border_segments),
+        counts_override,
+    )
+
+
+def _build_dotted_preview_mask(
+    global_dotted_mask: np.ndarray,
+    has_dotted_mask: bool,
+    native_hw: Tuple[int, int],
+) -> Optional[np.ndarray]:
+    if not has_dotted_mask:
+        return None
+    h_nat, w_nat = int(native_hw[0]), int(native_hw[1])
+    sc_prev = min(1.0, 1600.0 / max(1, max(h_nat, w_nat)))
+    pw_p = max(1, int(round(w_nat * sc_prev)))
+    ph_p = max(1, int(round(h_nat * sc_prev)))
+    return cv2.resize(global_dotted_mask, (pw_p, ph_p), interpolation=cv2.INTER_NEAREST)
+
+
+def _assemble_sheet_neural_outlines(
+    *,
+    paste_order: Sequence[Any],
+    tile_results: Sequence[Any],
+    global_no_text_bin: np.ndarray,
+    global_dotted_mask: np.ndarray,
+    has_dotted_mask: bool,
+    work_bgr: np.ndarray,
+    comp_elements: Sequence[Element],
+    global_grounds: Sequence[Element],
+    global_vg: VectorGraph,
+    median_stroke_w: float,
+    median_vg_stroke_w: float,
+    R_eff: float,
+    native_hw: Tuple[int, int],
+) -> SheetOutlinesResult:
+    """Stitch 6-ch neural predictions onto the full-sheet lattice, release tile buffers, and extract outlines."""
+    from backend.vision_model import wire_field as _wf
+
+    h_work, w_work = global_no_text_bin.shape[:2]
+    lat_stride_glob = compute_lattice_stride(median_vg_stroke_w)
+    solid_glob = _fill_small_pinholes(global_no_text_bin, max_area=10)
+    valid_gnds_glob = [g for g in global_grounds if _is_valid_gnd_element(g, solid_glob, comp_elements)]
+    cb_glob, el_masks_glob, _ = _build_component_body_masks(
+        h_work, w_work, comp_elements, valid_gnds_glob, global_vg, solid_glob, median_vg_stroke_w
+    )
+    global_probs_u8 = _stitch_tile_probs_to_lattice(
+        paste_order,
+        h_work=h_work,
+        w_work=w_work,
+        lat_stride_glob=lat_stride_glob,
+        work_bgr=work_bgr,
+        cb_glob=cb_glob,
+        wf_mod=_wf,
+    )
+    for o in tile_results:
+        _clear_tile_probs_core(o)
+
+    dotted_tracks: List[Tuple[str, float, float, float]] = []
+    dotted_tracks_native: Optional[List[Tuple[str, float, float, float]]] = None
+    border_segments_count = 0
+    dotted_counts_override: Optional[Dict[str, int]] = None
+    if global_probs_u8 is not None and global_probs_u8.shape[0] >= 6:
+        (
+            global_dotted_mask,
+            has_dotted_mask,
+            dotted_tracks,
+            dotted_tracks_native,
+            border_segments_count,
+            dotted_counts_override,
+        ) = _extract_sheet_neural_outlines(
+            global_probs_u8,
+            global_no_text_bin,
+            lat_stride_glob=lat_stride_glob,
+            median_stroke_w=median_stroke_w,
+            R_eff=R_eff,
+            global_vg=global_vg,
+            wf_mod=_wf,
+        )
+
+    return SheetOutlinesResult(
+        dotted_mask=global_dotted_mask,
+        has_dotted_mask=has_dotted_mask,
+        dotted_tracks=dotted_tracks,
+        dotted_tracks_native=dotted_tracks_native,
+        border_segments_count=border_segments_count,
+        dotted_counts_override=dotted_counts_override,
+        dotted_pixels_total=int(np.count_nonzero(global_dotted_mask)) if has_dotted_mask else 0,
+        dotted_preview_mask=_build_dotted_preview_mask(global_dotted_mask, has_dotted_mask, native_hw),
+        probs_u8=global_probs_u8,
+        comp_body_mask=cb_glob,
+        el_masks=el_masks_glob,
+    )
+
+
 def stitch_sheet_outlines(
     *,
     paste_order: Sequence[Any],
@@ -456,157 +698,26 @@ def stitch_sheet_outlines(
     `el_masks` for `s5_wires.build_cached_neural_cost_field`. Always releases per-tile
     `probs_core` buffers on completion.
     """
-    H_work, W_work = global_no_text_bin.shape[:2]
-    H_nat, W_nat = int(native_hw[0]), int(native_hw[1])
-
-    def _get_probs_core(item: Any) -> Optional[np.ndarray]:
-        if isinstance(item, dict):
-            return item.get("probs_core")
-        return item.masks.probs_core
-
-    def _clear_probs_core(item: Any) -> None:
-        if isinstance(item, dict):
-            item["probs_core"] = None
-        else:
-            item.masks.probs_core = None
-
-    def _get_paste_xywh(item: Any) -> Tuple[int, int, int, int]:
-        if isinstance(item, dict):
-            return item["core_paste_xywh"]
-        return item.masks.core_paste_xywh
-
-    global_dotted_tracks: List[Tuple[str, float, float, float]] = []
-    global_dotted_tracks_native: Optional[List[Tuple[str, float, float, float]]] = None
-    global_border_segments_count = 0
-    global_dotted_counts_override: Optional[Dict[str, int]] = None
-    global_probs_u8: Optional[np.ndarray] = None
-    cb_glob: Optional[np.ndarray] = None
-    el_masks_glob: Optional[Any] = None
-
-    allow_neural = bool(use_vision_model and (ctx is None or ctx.config.neural_outlines_enabled))
-    use_global_neural_outlines = False
-    if allow_neural:
+    if _should_use_sheet_neural_outlines(tile_results, use_vision_model=use_vision_model, ctx=ctx):
         try:
-            from backend.vision_model import wire_field as _wf
-
-            any_tile_6ch = any(
-                (pc := _get_probs_core(o)) is not None and pc.ndim == 3 and pc.shape[0] >= 6
-                for o in tile_results
+            return _assemble_sheet_neural_outlines(
+                paste_order=paste_order,
+                tile_results=tile_results,
+                global_no_text_bin=global_no_text_bin,
+                global_dotted_mask=global_dotted_mask,
+                has_dotted_mask=has_dotted_mask,
+                work_bgr=work_bgr,
+                comp_elements=comp_elements,
+                global_grounds=global_grounds,
+                global_vg=global_vg,
+                median_stroke_w=median_stroke_w,
+                median_vg_stroke_w=median_vg_stroke_w,
+                R_eff=R_eff,
+                native_hw=native_hw,
             )
-            if ctx is not None:
-                use_global_neural_outlines = bool(
-                    any_tile_6ch
-                    or (
-                        ctx.config.neural_outlines_enabled
-                        and (pred_chk := _wf.get_wire_field_predictor()).is_available()
-                        and pred_chk.has_outline_channel
-                    )
-                )
-            else:
-                use_global_neural_outlines = bool(any_tile_6ch or _wf.is_neural_outlines_enabled())
-        except Exception as exc:
-            if ctx is not None:
-                ctx.degrade("s4_outlines", "sheet neural outline check failed", exc=exc)
-            else:
-                _log.warning("s4_outlines.stitch_sheet_outlines: neural outline check failed", exc_info=True)
-            use_global_neural_outlines = False
-
-    if use_global_neural_outlines:
-        try:
-            from backend.vision_model import wire_field as _wf
-
-            lat_stride_glob = compute_lattice_stride(median_vg_stroke_w)
-            lh_glob = (H_work + lat_stride_glob - 1) // lat_stride_glob
-            lw_glob = (W_work + lat_stride_glob - 1) // lat_stride_glob
-
-            solid_glob = _fill_small_pinholes(global_no_text_bin, max_area=10)
-            valid_gnds_glob = [g for g in global_grounds if _is_valid_gnd_element(g, solid_glob, comp_elements)]
-            cb_glob, el_masks_glob, _ = _build_component_body_masks(
-                H_work, W_work, comp_elements, valid_gnds_glob, global_vg, solid_glob, median_vg_stroke_w
-            )
-
-            nonempty_tiles = [
-                o for o in paste_order if _get_paste_xywh(o)[2] > 0 and _get_paste_xywh(o)[3] > 0
-            ]
-            all_have_6ch = bool(nonempty_tiles) and all(
-                (pc := _get_probs_core(o)) is not None and pc.ndim == 3 and pc.shape[0] >= 6
-                for o in nonempty_tiles
-            )
-
-            if all_have_6ch:
-                global_probs_u8 = np.zeros((6, lh_glob, lw_glob), dtype=np.uint8)
-                for o in nonempty_tiles:
-                    gx0, gy0, cw, ch = _get_paste_xywh(o)
-                    pc = _get_probs_core(o)
-                    assert pc is not None
-                    gy0_l = max(0, min(lh_glob - 1, int(round(gy0 * (float(lh_glob) / float(H_work))))))
-                    gy1_l = max(gy0_l + 1, min(lh_glob, int(round((gy0 + ch) * (float(lh_glob) / float(H_work))))))
-                    gx0_l = max(0, min(lw_glob - 1, int(round(gx0 * (float(lw_glob) / float(W_work))))))
-                    gx1_l = max(gx0_l + 1, min(lw_glob, int(round((gx0 + cw) * (float(lw_glob) / float(W_work))))))
-                    th_l = gy1_l - gy0_l
-                    tw_l = gx1_l - gx0_l
-                    if pc.shape[1] == th_l and pc.shape[2] == tw_l:
-                        global_probs_u8[:, gy0_l:gy1_l, gx0_l:gx1_l] = pc[:6]
-                    else:
-                        interp_p = (
-                            cv2.INTER_AREA if (th_l < pc.shape[1] or tw_l < pc.shape[2]) else cv2.INTER_LINEAR
-                        )
-                        for ch_i in range(6):
-                            global_probs_u8[ch_i, gy0_l:gy1_l, gx0_l:gx1_l] = cv2.resize(
-                                pc[ch_i], (tw_l, th_l), interpolation=interp_p
-                            )
-            else:
-                pred_glob = _wf.get_wire_field_predictor()
-                if pred_glob.is_available() and pred_glob.has_outline_channel:
-                    global_probs_u8 = pred_glob.predict_full_image(
-                        work_bgr, cb_glob, out_stride=lat_stride_glob
-                    )
-
-            for o in tile_results:
-                _clear_probs_core(o)
-
-            if global_probs_u8 is not None and global_probs_u8.shape[0] >= 6:
-                p_h_g = global_probs_u8[0].astype(np.float32) * (1.0 / 255.0)
-                p_v_g = global_probs_u8[1].astype(np.float32) * (1.0 / 255.0)
-                p_d_g = global_probs_u8[2].astype(np.float32) * (1.0 / 255.0)
-                p_wmax_g = np.maximum(np.maximum(p_h_g, p_v_g), p_d_g)
-                p_out_g = global_probs_u8[5].astype(np.float32) * (1.0 / 255.0)
-
-                global_dotted_mask, global_dotted_tracks, global_border_segments = (
-                    _wf.extract_neural_outline_tracks_and_mask(
-                        p_out_g,
-                        global_no_text_bin,
-                        stride=lat_stride_glob,
-                        stroke_w=median_stroke_w,
-                        p_wire_max_lat=p_wmax_g,
-                        p_h_lat=p_h_g,
-                        p_v_lat=p_v_g,
-                    )
-                )
-                has_dotted_mask = bool(np.any(global_dotted_mask))
-                global_vg.border_segments = list(global_border_segments)
-                global_border_segments_count = len(global_border_segments)
-                global_dotted_counts_override = {
-                    "dotted": 0,
-                    "dashed": 0,
-                    "dash_dot": 0,
-                    "neural_outline": len(global_dotted_tracks),
-                }
-                inv_r_tr = 1.0 / max(1e-6, R_eff)
-                global_dotted_tracks_native = [
-                    (orient_t, coord_t * inv_r_tr, s0_t * inv_r_tr, s1_t * inv_r_tr)
-                    for orient_t, coord_t, s0_t, s1_t in global_dotted_tracks
-                ]
         except Exception as exc:
             for o in tile_results:
-                _clear_probs_core(o)
-            global_probs_u8 = None
-            cb_glob = None
-            el_masks_glob = None
-            global_dotted_tracks = []
-            global_dotted_tracks_native = None
-            global_border_segments_count = 0
-            global_dotted_counts_override = None
+                _clear_tile_probs_core(o)
             if ctx is not None:
                 ctx.degrade("s4_outlines", "global 6-ch neural outline assembly failed", exc=exc)
             else:
@@ -616,28 +727,13 @@ def stitch_sheet_outlines(
                 )
     else:
         for o in tile_results:
-            _clear_probs_core(o)
-
-    dotted_pixels_total = int(np.count_nonzero(global_dotted_mask)) if has_dotted_mask else 0
-    dotted_preview_mask: Optional[np.ndarray] = None
-    if has_dotted_mask:
-        sc_prev = min(1.0, 1600.0 / max(1, max(H_nat, W_nat)))
-        pw_p = max(1, int(round(W_nat * sc_prev)))
-        ph_p = max(1, int(round(H_nat * sc_prev)))
-        dotted_preview_mask = cv2.resize(global_dotted_mask, (pw_p, ph_p), interpolation=cv2.INTER_NEAREST)
+            _clear_tile_probs_core(o)
 
     return SheetOutlinesResult(
         dotted_mask=global_dotted_mask,
         has_dotted_mask=has_dotted_mask,
-        dotted_tracks=global_dotted_tracks,
-        dotted_tracks_native=global_dotted_tracks_native,
-        border_segments_count=global_border_segments_count,
-        dotted_counts_override=global_dotted_counts_override,
-        dotted_pixels_total=dotted_pixels_total,
-        dotted_preview_mask=dotted_preview_mask,
-        probs_u8=global_probs_u8,
-        comp_body_mask=cb_glob,
-        el_masks=el_masks_glob,
+        dotted_pixels_total=int(np.count_nonzero(global_dotted_mask)) if has_dotted_mask else 0,
+        dotted_preview_mask=_build_dotted_preview_mask(global_dotted_mask, has_dotted_mask, native_hw),
     )
 
 

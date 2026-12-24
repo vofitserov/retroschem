@@ -482,6 +482,216 @@ def _attach_voltage_callouts(
             ld["voltage"] = best_v
 
 
+def _best_pin_seq(
+    side_leads: List[Dict[str, Any]],
+    candidates: List[List[int]],
+) -> Tuple[int, Optional[List[int]]]:
+    """Select the candidate pin sequence with maximum OCR-pin agreement."""
+    best_hits = -1
+    best_seq: Optional[List[int]] = None
+    for seq in candidates:
+        if len(seq) != len(side_leads):
+            continue
+        hits = sum(1 for ld, p in zip(side_leads, seq) if ld.get("ocr_pin") == p)
+        if hits > best_hits:
+            best_hits = hits
+            best_seq = seq
+    return best_hits, best_seq
+
+
+def _side_has_pitch_gap(side_leads: List[Dict[str, Any]], axis_k: str) -> Tuple[bool, float]:
+    """Check whether sorted leads along `axis_k` contain a missing-pin gap >= 1.65x median pitch."""
+    if len(side_leads) < 3:
+        return False, 0.0
+    coords = [float(ld[axis_k]) for ld in side_leads]
+    med_p = _median_pin_pitch(coords, min_diff=10.0, min_diffs=2, default=0.0, already_sorted=True)
+    if med_p <= 0.0:
+        return False, 0.0
+    max_diff = max(coords[i + 1] - coords[i] for i in range(len(coords) - 1))
+    return (max_diff >= 1.65 * med_p), med_p
+
+
+def _prune_subpitch_stray_pins(
+    side_a: List[Dict[str, Any]],
+    side_b: List[Dict[str, Any]],
+    axis_k: str,
+) -> Set[int]:
+    """Return object ids of low-confidence unlabeled sub-pitch stray pins sandwiched between strong neighbors."""
+    drop_ids: Set[int] = set()
+    for s_list in (side_a, side_b):
+        if len(s_list) < 4:
+            continue
+        hi_coords = [float(ld[axis_k]) for ld in s_list if float(ld.get("nn_conf") or 0.0) >= 0.55]
+        reg_pitch = _median_pin_pitch(hi_coords, min_diff=10.0, min_diffs=2, default=0.0, already_sorted=True)
+        if len(hi_coords) < 3 or reg_pitch <= 0.0:
+            continue
+        for i in range(1, len(s_list) - 1):
+            ld = s_list[i]
+            nnc = ld.get("nn_conf")
+            if nnc is None or ld.get("ocr_pin") is not None:
+                continue
+            prev_ld, next_ld = s_list[i - 1], s_list[i + 1]
+            prev_nnc = float(prev_ld.get("nn_conf") or 0.0)
+            next_nnc = float(next_ld.get("nn_conf") or 0.0)
+            if prev_nnc < 0.55 or next_nnc < 0.55:
+                continue
+            if float(next_ld[axis_k]) - float(prev_ld[axis_k]) > 1.35 * reg_pitch:
+                continue
+            prev_ocr, next_ocr = prev_ld.get("ocr_pin"), next_ld.get("ocr_pin")
+            consec_ocr = (
+                prev_ocr is not None
+                and next_ocr is not None
+                and abs(int(next_ocr) - int(prev_ocr)) == 1
+            )
+            if float(nnc) < 0.40 or (consec_ocr and float(nnc) < min(prev_nnc, next_nnc)):
+                drop_ids.add(id(ld))
+    return drop_ids
+
+
+def _find_asymmetric_dip_stray_pin(
+    side_a: List[Dict[str, Any]],
+    side_b: List[Dict[str, Any]],
+    axis_k: str,
+) -> Optional[int]:
+    """When opposing DIP sides differ by 1 pin, find a single misaligned low-conf stray pin on the longer side."""
+    na, nb = len(side_a), len(side_b)
+    if not (abs(na - nb) == 1 and min(na, nb) >= 2):
+        return None
+    long_side, opp_side = (side_a, side_b) if na > nb else (side_b, side_a)
+    if len(long_side) < 4:
+        return None
+    hi_coords = [float(ld[axis_k]) for ld in long_side if float(ld.get("nn_conf") or 0.0) >= 0.55]
+    reg_pitch = _median_pin_pitch(hi_coords, min_diff=10.0, min_diffs=2, default=0.0, already_sorted=True)
+    if len(hi_coords) < 3 or reg_pitch <= 0.0:
+        return None
+
+    opp_coords = [float(old[axis_k]) for old in opp_side]
+    align_tol = 0.30 * reg_pitch
+    sym_cands: List[Tuple[float, int]] = []
+    for i in range(1, len(long_side) - 1):
+        ld = long_side[i]
+        nnc = ld.get("nn_conf")
+        if nnc is None:
+            continue
+        nnc_f = float(nnc)
+        prev_ld, next_ld = long_side[i - 1], long_side[i + 1]
+        prev_nnc = float(prev_ld.get("nn_conf") or 0.0)
+        next_nnc = float(next_ld.get("nn_conf") or 0.0)
+        if prev_nnc < 0.55 or next_nnc < 0.55:
+            continue
+        cur_ocr = ld.get("ocr_pin")
+        if cur_ocr is not None:
+            prev_ocr, next_ocr = prev_ld.get("ocr_pin"), next_ld.get("ocr_pin")
+            consec_neighbors = (
+                prev_ocr is not None
+                and next_ocr is not None
+                and abs(int(next_ocr) - int(prev_ocr)) == 1
+            )
+            dup_stronger_ocr = any(
+                other is not ld
+                and other.get("ocr_pin") == cur_ocr
+                and float(other.get("nn_conf") or 0.0) > nnc_f + 0.15
+                for other in long_side
+            )
+            if not (consec_neighbors or dup_stronger_ocr):
+                continue
+        if float(next_ld[axis_k]) - float(prev_ld[axis_k]) > 1.35 * reg_pitch:
+            continue
+        if not (nnc_f < 0.55 and nnc_f < min(prev_nnc, next_nnc) - 0.15):
+            continue
+        prev_c, cur_c, next_c = float(prev_ld[axis_k]), float(ld[axis_k]), float(next_ld[axis_k])
+        if (
+            any(abs(prev_c - oc) <= align_tol for oc in opp_coords)
+            and any(abs(next_c - oc) <= align_tol for oc in opp_coords)
+            and not any(abs(cur_c - oc) <= align_tol for oc in opp_coords)
+        ):
+            sym_cands.append((nnc_f, id(ld)))
+    if not sym_cands:
+        return None
+    sym_cands.sort(key=lambda item: item[0])
+    return sym_cands[0][1]
+
+
+def _fit_paired_dip_sides(
+    side_a: List[Dict[str, Any]],
+    side_b: List[Dict[str, Any]],
+) -> bool:
+    """Fit standard dual-in-line paired pin progressions across opposing gap-free sides."""
+    na, nb = len(side_a), len(side_b)
+    total = na + nb
+    pair_candidates = [
+        (list(range(1, na + 1)), list(range(total, na, -1))),
+        (list(range(total, nb, -1)), list(range(1, nb + 1))),
+        (list(range(na, 0, -1)), list(range(na + 1, total + 1))),
+        (list(range(nb + 1, total + 1)), list(range(nb, 0, -1))),
+        (list(range(1, na + 1)), list(range(na + 1, total + 1))),
+        (list(range(nb + 1, total + 1)), list(range(1, nb + 1))),
+    ]
+    best_pair_hits = -1
+    best_pair: Optional[Tuple[List[int], List[int]]] = None
+    for seq_a, seq_b in pair_candidates:
+        hits = (
+            sum(1 for ld, p in zip(side_a, seq_a) if ld.get("ocr_pin") == p)
+            + sum(1 for ld, p in zip(side_b, seq_b) if ld.get("ocr_pin") == p)
+        )
+        if hits > best_pair_hits:
+            best_pair_hits = hits
+            best_pair = (seq_a, seq_b)
+
+    min_req = 2 if total >= 10 else 1
+    if best_pair is None or best_pair_hits < min_req:
+        return False
+    seq_a, seq_b = best_pair
+    for ld, p in zip(side_a, seq_a):
+        ld["pin"] = str(p)
+        ld["source"] = "ocr" if ld.get("ocr_pin") == p else "dip_seq"
+    for ld, p in zip(side_b, seq_b):
+        ld["pin"] = str(p)
+        ld["source"] = "ocr" if ld.get("ocr_pin") == p else "dip_seq"
+    return True
+
+
+def _fit_single_side_sequence(
+    side_leads: List[Dict[str, Any]],
+    axis_k: str,
+    fallback_pitch: float,
+) -> None:
+    """Fit an arithmetic pin progression on one IC side (handling pitch gaps via slot rounding)."""
+    n = len(side_leads)
+    if n < 2:
+        return
+    obs = [(i, ld["ocr_pin"]) for i, ld in enumerate(side_leads) if ld.get("ocr_pin") is not None]
+    if len(obs) < 2:
+        return
+    has_gap, row_p = _side_has_pitch_gap(side_leads, axis_k)
+    eff_p = row_p if row_p > 12.0 else fallback_pitch
+    cands: List[List[int]] = []
+    if has_gap and eff_p > 12.0:
+        x0_s = float(side_leads[0][axis_k])
+        slots = [int(round((float(ld[axis_k]) - x0_s) / eff_p)) for ld in side_leads]
+        for idx, val in obs:
+            for step in (1, -1):
+                start = val - step * slots[idx]
+                seq = [start + step * sl for sl in slots]
+                if all(1 <= p <= 40 for p in seq) and len(set(seq)) == len(seq):
+                    cands.append(seq)
+    else:
+        for idx, val in obs:
+            for step in (1, -1):
+                start = val - step * idx
+                seq = [start + step * k for k in range(n)]
+                if all(1 <= p <= 40 for p in seq):
+                    cands.append(seq)
+    hits, seq = _best_pin_seq(side_leads, cands)
+    if seq is None or hits < 2:
+        return
+    for ld, p in zip(side_leads, seq):
+        if has_gap and ld.get("ocr_pin") is not None and ld.get("ocr_pin") != p and hits < max(3, len(obs) - 1):
+            continue
+        ld["pin"] = str(p)
+        ld["source"] = "ocr" if ld.get("ocr_pin") == p else "dip_seq"
+
+
 def _fit_dip_pin_sequence(
     leads: List[Dict[str, Any]],
     frame: Tuple[int, int, int, int],
@@ -503,205 +713,34 @@ def _fit_dip_pin_sequence(
 
     tb_pop = int(bool(t_leads)) + int(bool(b_leads))
     lr_pop = int(bool(l_leads)) + int(bool(r_leads))
-
-    if tb_pop > 0 and lr_pop > 0:
-        return
-    if tb_pop > 0:
-        horiz = True
-        side_a, side_b = t_leads, b_leads
-    elif lr_pop > 0:
-        horiz = False
-        side_a, side_b = l_leads, r_leads
-    else:
+    if (tb_pop > 0 and lr_pop > 0) or (tb_pop == 0 and lr_pop == 0):
         return
 
-    na, nb = len(side_a), len(side_b)
-    if na == 0 and nb == 0:
-        return
+    axis_k = "x" if tb_pop > 0 else "y"
+    side_a, side_b = (t_leads, b_leads) if tb_pop > 0 else (l_leads, r_leads)
 
-    def _best_seq(side_leads: List[Dict[str, Any]], candidates: List[List[int]]) -> Tuple[int, Optional[List[int]]]:
-        best_hits = -1
-        best_seq = None
-        for seq in candidates:
-            if len(seq) != len(side_leads):
-                continue
-            hits = sum(1 for ld, p in zip(side_leads, seq) if ld.get("ocr_pin") == p)
-            if hits > best_hits:
-                best_hits = hits
-                best_seq = seq
-        return best_hits, best_seq
-
-    def _has_pitch_gap(side_leads: List[Dict[str, Any]], key: str) -> Tuple[bool, float]:
-        if len(side_leads) < 3:
-            return False, 0.0
-        coords = [float(ld[key]) for ld in side_leads]
-        med_p = _median_pin_pitch(coords, min_diff=10.0, min_diffs=2, default=0.0, already_sorted=True)
-        if med_p <= 0.0:
-            return False, 0.0
-        max_diff = max(coords[i + 1] - coords[i] for i in range(len(coords) - 1))
-        return (max_diff >= 1.65 * med_p), med_p
-
-    axis_k = "x" if horiz else "y"
-    drop_ids: Set[int] = set()
-    for s_list in (side_a, side_b):
-        if len(s_list) < 4:
-            continue
-        hi_coords = [float(ld[axis_k]) for ld in s_list if float(ld.get("nn_conf") or 0.0) >= 0.55]
-        reg_pitch = _median_pin_pitch(hi_coords, min_diff=10.0, min_diffs=2, default=0.0, already_sorted=True)
-        if len(hi_coords) < 3 or reg_pitch <= 0.0:
-            continue
-        for i in range(1, len(s_list) - 1):
-            ld = s_list[i]
-            nnc = ld.get("nn_conf")
-            if nnc is None or ld.get("ocr_pin") is not None:
-                continue
-            prev_ld, next_ld = s_list[i - 1], s_list[i + 1]
-            prev_nnc = float(prev_ld.get("nn_conf") or 0.0)
-            next_nnc = float(next_ld.get("nn_conf") or 0.0)
-            if prev_nnc >= 0.55 and next_nnc >= 0.55:
-                span = float(next_ld[axis_k]) - float(prev_ld[axis_k])
-                if span <= 1.35 * reg_pitch:
-                    prev_ocr, next_ocr = prev_ld.get("ocr_pin"), next_ld.get("ocr_pin")
-                    consec_ocr = (
-                        prev_ocr is not None
-                        and next_ocr is not None
-                        and abs(int(next_ocr) - int(prev_ocr)) == 1
-                    )
-                    if float(nnc) < 0.40 or (consec_ocr and float(nnc) < min(prev_nnc, next_nnc)):
-                        drop_ids.add(id(ld))
+    drop_ids = _prune_subpitch_stray_pins(side_a, side_b, axis_k)
     if drop_ids:
         leads[:] = [ld for ld in leads if id(ld) not in drop_ids]
         side_a = [ld for ld in side_a if id(ld) not in drop_ids]
         side_b = [ld for ld in side_b if id(ld) not in drop_ids]
-        na, nb = len(side_a), len(side_b)
 
-    if abs(na - nb) == 1 and min(na, nb) >= 2:
-        long_side, opp_side = (side_a, side_b) if na > nb else (side_b, side_a)
-        if len(long_side) >= 4:
-            hi_coords = [float(ld[axis_k]) for ld in long_side if float(ld.get("nn_conf") or 0.0) >= 0.55]
-            reg_pitch = _median_pin_pitch(hi_coords, min_diff=10.0, min_diffs=2, default=0.0, already_sorted=True)
-            if len(hi_coords) >= 3 and reg_pitch > 0.0:
-                opp_coords = [float(old[axis_k]) for old in opp_side]
-                align_tol = 0.30 * reg_pitch
-                sym_cands: List[Tuple[float, int]] = []
-                for i in range(1, len(long_side) - 1):
-                    ld = long_side[i]
-                    nnc = ld.get("nn_conf")
-                    if nnc is None:
-                        continue
-                    nnc_f = float(nnc)
-                    prev_ld, next_ld = long_side[i - 1], long_side[i + 1]
-                    prev_nnc = float(prev_ld.get("nn_conf") or 0.0)
-                    next_nnc = float(next_ld.get("nn_conf") or 0.0)
-                    if prev_nnc < 0.55 or next_nnc < 0.55:
-                        continue
-                    cur_ocr = ld.get("ocr_pin")
-                    if cur_ocr is not None:
-                        prev_ocr, next_ocr = prev_ld.get("ocr_pin"), next_ld.get("ocr_pin")
-                        consec_neighbors = (
-                            prev_ocr is not None
-                            and next_ocr is not None
-                            and abs(int(next_ocr) - int(prev_ocr)) == 1
-                        )
-                        dup_stronger_ocr = any(
-                            other is not ld
-                            and other.get("ocr_pin") == cur_ocr
-                            and float(other.get("nn_conf") or 0.0) > nnc_f + 0.15
-                            for other in long_side
-                        )
-                        if not (consec_neighbors or dup_stronger_ocr):
-                            continue
-                    span = float(next_ld[axis_k]) - float(prev_ld[axis_k])
-                    if span > 1.35 * reg_pitch:
-                        continue
-                    if not (nnc_f < 0.55 and nnc_f < min(prev_nnc, next_nnc) - 0.15):
-                        continue
-                    prev_c = float(prev_ld[axis_k])
-                    next_c = float(next_ld[axis_k])
-                    cur_c = float(ld[axis_k])
-                    prev_aligned = any(abs(prev_c - oc) <= align_tol for oc in opp_coords)
-                    next_aligned = any(abs(next_c - oc) <= align_tol for oc in opp_coords)
-                    self_aligned = any(abs(cur_c - oc) <= align_tol for oc in opp_coords)
-                    if prev_aligned and next_aligned and not self_aligned:
-                        sym_cands.append((nnc_f, id(ld)))
-                if sym_cands:
-                    sym_cands.sort(key=lambda item: item[0])
-                    sym_drop_id = sym_cands[0][1]
-                    leads[:] = [ld for ld in leads if id(ld) != sym_drop_id]
-                    side_a = [ld for ld in side_a if id(ld) != sym_drop_id]
-                    side_b = [ld for ld in side_b if id(ld) != sym_drop_id]
-                    na, nb = len(side_a), len(side_b)
+    sym_drop_id = _find_asymmetric_dip_stray_pin(side_a, side_b, axis_k)
+    if sym_drop_id is not None:
+        leads[:] = [ld for ld in leads if id(ld) != sym_drop_id]
+        side_a = [ld for ld in side_a if id(ld) != sym_drop_id]
+        side_b = [ld for ld in side_b if id(ld) != sym_drop_id]
 
-    gap_a, pitch_a = _has_pitch_gap(side_a, axis_k)
-    gap_b, pitch_b = _has_pitch_gap(side_b, axis_k)
-    if na >= 2 and nb >= 2 and not (gap_a or gap_b):
-        total = na + nb
-        pair_candidates = [
-            (list(range(1, na + 1)), list(range(total, na, -1))),
-            (list(range(total, nb, -1)), list(range(1, nb + 1))),
-            (list(range(na, 0, -1)), list(range(na + 1, total + 1))),
-            (list(range(nb + 1, total + 1)), list(range(nb, 0, -1))),
-            (list(range(1, na + 1)), list(range(na + 1, total + 1))),
-            (list(range(nb + 1, total + 1)), list(range(1, nb + 1))),
-        ]
-        best_pair_hits = -1
-        best_pair = None
-        for seq_a, seq_b in pair_candidates:
-            hits = (
-                sum(1 for ld, p in zip(side_a, seq_a) if ld.get("ocr_pin") == p)
-                + sum(1 for ld, p in zip(side_b, seq_b) if ld.get("ocr_pin") == p)
-            )
-            if hits > best_pair_hits:
-                best_pair_hits = hits
-                best_pair = (seq_a, seq_b)
-
-        min_req = 2 if total >= 10 else 1
-        if best_pair is not None and best_pair_hits >= min_req:
-            seq_a, seq_b = best_pair
-            for ld, p in zip(side_a, seq_a):
-                ld["pin"] = str(p)
-                ld["source"] = "ocr" if ld.get("ocr_pin") == p else "dip_seq"
-            for ld, p in zip(side_b, seq_b):
-                ld["pin"] = str(p)
-                ld["source"] = "ocr" if ld.get("ocr_pin") == p else "dip_seq"
+    gap_a, pitch_a = _side_has_pitch_gap(side_a, axis_k)
+    gap_b, pitch_b = _side_has_pitch_gap(side_b, axis_k)
+    if len(side_a) >= 2 and len(side_b) >= 2 and not (gap_a or gap_b):
+        if _fit_paired_dip_sides(side_a, side_b):
             return
 
     shared_pitches = [p for p in (pitch_a, pitch_b) if p > 12.0]
     fallback_pitch = float(np.median(shared_pitches)) if shared_pitches else 0.0
     for side_leads in (side_a, side_b):
-        n = len(side_leads)
-        if n < 2:
-            continue
-        obs = [(i, ld["ocr_pin"]) for i, ld in enumerate(side_leads) if ld.get("ocr_pin") is not None]
-        if len(obs) < 2:
-            continue
-        has_gap, row_p = _has_pitch_gap(side_leads, axis_k)
-        eff_p = row_p if row_p > 12.0 else fallback_pitch
-        if has_gap and eff_p > 12.0:
-            x0_s = float(side_leads[0][axis_k])
-            slots = [int(round((float(ld[axis_k]) - x0_s) / eff_p)) for ld in side_leads]
-            cands = []
-            for idx, val in obs:
-                for step in (1, -1):
-                    start = val - step * slots[idx]
-                    seq = [start + step * sl for sl in slots]
-                    if all(1 <= p <= 40 for p in seq) and len(set(seq)) == len(seq):
-                        cands.append(seq)
-        else:
-            cands = []
-            for idx, val in obs:
-                for step in (1, -1):
-                    start = val - step * idx
-                    seq = [start + step * k for k in range(n)]
-                    if all(1 <= p <= 40 for p in seq):
-                        cands.append(seq)
-        hits, seq = _best_seq(side_leads, cands)
-        if seq is not None and hits >= 2:
-            for ld, p in zip(side_leads, seq):
-                if has_gap and ld.get("ocr_pin") is not None and ld.get("ocr_pin") != p and hits < max(3, len(obs) - 1):
-                    continue
-                ld["pin"] = str(p)
-                ld["source"] = "ocr" if ld.get("ocr_pin") == p else "dip_seq"
+        _fit_single_side_sequence(side_leads, axis_k, fallback_pitch)
 
 
 def _dedup_pin_numbers(

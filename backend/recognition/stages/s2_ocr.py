@@ -257,6 +257,205 @@ def _paint_erased_pixels_on_gray_and_bgr(
     return clean_gray, clean_bgr
 
 
+def _heal_cc_horizontal_wires(
+    healed: np.ndarray,
+    orig_ink: np.ndarray,
+    h_thin: np.ndarray,
+    v_thin: np.ndarray,
+    cc_mask: np.ndarray,
+    ex: int,
+    ey: int,
+    eh: int,
+    *,
+    gap_cap: int,
+    arm_req: int,
+    arm_check: int,
+    max_half_t: int,
+) -> int:
+    """Heal broken horizontal wire rows spanning a single erased connected component."""
+    h, w = healed.shape[:2]
+    bridged_rows: List[int] = []
+    for ry in range(eh):
+        cols = np.nonzero(cc_mask[ry])[0]
+        if cols.size == 0:
+            continue
+        y = ey + ry
+        xl = ex + int(cols[0])
+        xr = ex + int(cols[-1])
+        gap_w = xr - xl + 1
+        if gap_w > gap_cap * 2:
+            continue
+
+        lx = xl - 1
+        while lx >= max(0, xl - 2) and healed[y, lx] == 0:
+            lx -= 1
+        rx = xr + 1
+        while rx <= min(w - 1, xr + 2) and healed[y, rx] == 0:
+            rx += 1
+        if lx < max(0, xl - 2) or rx > min(w - 1, xr + 2):
+            continue
+        if healed[y, lx] == 0 or healed[y, rx] == 0:
+            continue
+
+        l_arm = _measure_h_arm(healed, y, lx, -1, arm_check, max_half_thick=max_half_t, h_thin=h_thin)
+        r_arm = _measure_h_arm(healed, y, rx, +1, arm_check, max_half_thick=max_half_t, h_thin=h_thin)
+        if l_arm < arm_req or r_arm < arm_req:
+            continue
+
+        orig_span = np.any(orig_ink[max(0, y - 1) : min(h, y + 2), lx : rx + 1], axis=0)
+        orig_cov = float(np.mean(orig_span)) if orig_span.size > 0 else 0.0
+        if (gap_w <= gap_cap and orig_cov >= 0.72) or (gap_w <= gap_cap * 2 and orig_cov >= 0.92):
+            healed[y, lx : rx + 1] = 255
+            _refresh_thin_masks_patch(healed, h_thin, v_thin, max_half_t, y, y + 1, lx, rx + 1)
+            bridged_rows.append(y)
+
+    if not bridged_rows:
+        return 0
+    return 1 + sum(1 for i in range(1, len(bridged_rows)) if bridged_rows[i] - bridged_rows[i - 1] > 2)
+
+
+def _heal_cc_vertical_wires(
+    healed: np.ndarray,
+    orig_ink: np.ndarray,
+    h_thin: np.ndarray,
+    v_thin: np.ndarray,
+    cc_mask: np.ndarray,
+    ex: int,
+    ey: int,
+    ew: int,
+    *,
+    gap_cap: int,
+    arm_req: int,
+    arm_check: int,
+    max_half_t: int,
+) -> int:
+    """Heal broken vertical wire columns spanning a single erased connected component."""
+    h, w = healed.shape[:2]
+    bridged_cols: List[int] = []
+    for rx_c in range(ew):
+        rows = np.nonzero(cc_mask[:, rx_c])[0]
+        if rows.size == 0:
+            continue
+        x = ex + rx_c
+        yt = ey + int(rows[0])
+        yb = ey + int(rows[-1])
+        gap_h = yb - yt + 1
+        if gap_h > gap_cap * 2:
+            continue
+
+        ty = yt - 1
+        while ty >= max(0, yt - 2) and healed[ty, x] == 0:
+            ty -= 1
+        by_p = yb + 1
+        while by_p <= min(h - 1, yb + 2) and healed[by_p, x] == 0:
+            by_p += 1
+        if ty < max(0, yt - 2) or by_p > min(h - 1, yb + 2):
+            continue
+        if healed[ty, x] == 0 or healed[by_p, x] == 0:
+            continue
+
+        t_arm = _measure_v_arm(healed, x, ty, -1, arm_check, max_half_thick=max_half_t, v_thin=v_thin)
+        b_arm = _measure_v_arm(healed, x, by_p, +1, arm_check, max_half_thick=max_half_t, v_thin=v_thin)
+        if t_arm < arm_req or b_arm < arm_req:
+            continue
+
+        orig_span = np.any(orig_ink[ty : by_p + 1, max(0, x - 1) : min(w, x + 2)], axis=1)
+        orig_cov = float(np.mean(orig_span)) if orig_span.size > 0 else 0.0
+        if (gap_h <= gap_cap and orig_cov >= 0.72) or (gap_h <= gap_cap * 2 and orig_cov >= 0.92):
+            healed[ty : by_p + 1, x] = 255
+            _refresh_thin_masks_patch(healed, h_thin, v_thin, max_half_t, ty, by_p + 1, x, x + 1)
+            bridged_cols.append(x)
+
+    if not bridged_cols:
+        return 0
+    return 1 + sum(1 for i in range(1, len(bridged_cols)) if bridged_cols[i] - bridged_cols[i - 1] > 2)
+
+
+def _heal_cc_corner_join(
+    healed: np.ndarray,
+    orig_ink: np.ndarray,
+    h_thin: np.ndarray,
+    v_thin: np.ndarray,
+    ex: int,
+    ey: int,
+    ew: int,
+    eh: int,
+    *,
+    sw: float,
+    gap_cap: int,
+    arm_req: int,
+    arm_check: int,
+    max_half_t: int,
+) -> int:
+    """Heal a compact T-junction or L-corner erased inside `(ex, ey, ew, eh)` when orthogonal arms align."""
+    if ew > gap_cap or eh > gap_cap:
+        return 0
+    h, w = healed.shape[:2]
+
+    v_cols: List[int] = []
+    for x in range(max(0, ex - 1), min(w, ex + ew + 1)):
+        t_ok = (
+            ey > 0
+            and healed[ey - 1, x] > 0
+            and _measure_v_arm(healed, x, ey - 1, -1, arm_check, max_half_thick=max_half_t, v_thin=v_thin) >= arm_req
+        )
+        b_ok = (
+            (ey + eh) < h
+            and healed[ey + eh, x] > 0
+            and _measure_v_arm(healed, x, ey + eh, +1, arm_check, max_half_thick=max_half_t, v_thin=v_thin) >= arm_req
+        )
+        if t_ok or b_ok:
+            v_cols.append(x)
+
+    h_rows: List[int] = []
+    for y in range(max(0, ey - 1), min(h, ey + eh + 1)):
+        l_ok = (
+            ex > 0
+            and healed[y, ex - 1] > 0
+            and _measure_h_arm(healed, y, ex - 1, -1, arm_check, max_half_thick=max_half_t, h_thin=h_thin) >= arm_req
+        )
+        r_ok = (
+            (ex + ew) < w
+            and healed[y, ex + ew] > 0
+            and _measure_h_arm(healed, y, ex + ew, +1, arm_check, max_half_thick=max_half_t, h_thin=h_thin) >= arm_req
+        )
+        if l_ok or r_ok:
+            h_rows.append(y)
+
+    if not v_cols or not h_rows:
+        return 0
+
+    vx = int(round(float(np.median(v_cols))))
+    hy = int(round(float(np.median(h_rows))))
+    ty_c = max(0, ey - 1) if (ey > 0 and healed[ey - 1, vx] > 0) else min(h - 1, ey + eh)
+    by_c = min(h - 1, ey + eh) if ((ey + eh) < h and healed[ey + eh, vx] > 0) else max(0, ey - 1)
+    lx_c = max(0, ex - 1) if (ex > 0 and healed[hy, ex - 1] > 0) else min(w - 1, ex + ew)
+    rx_c = min(w - 1, ex + ew) if ((ex + ew) < w and healed[hy, ex + ew] > 0) else max(0, ex - 1)
+
+    v_y0, v_y1 = min(hy, ty_c), max(hy, by_c)
+    h_x0, h_x1 = min(vx, lx_c), max(vx, rx_c)
+    v_orig = np.any(orig_ink[v_y0 : v_y1 + 1, max(0, vx - 1) : min(w, vx + 2)], axis=1)
+    h_orig = np.any(orig_ink[max(0, hy - 1) : min(h, hy + 2), h_x0 : h_x1 + 1], axis=0)
+    if not (v_orig.size > 0 and h_orig.size > 0 and float(np.mean(v_orig)) >= 0.85 and float(np.mean(h_orig)) >= 0.85):
+        return 0
+
+    rad = max(0, int(round(0.5 * sw - 0.5)))
+    t_draw = max(1, 2 * rad + 1)
+    cv2.line(healed, (vx, v_y0), (vx, v_y1), 255, thickness=t_draw)
+    cv2.line(healed, (h_x0, hy), (h_x1, hy), 255, thickness=t_draw)
+    _refresh_thin_masks_patch(
+        healed,
+        h_thin,
+        v_thin,
+        max_half_t,
+        max(0, min(v_y0, hy - rad)),
+        min(h, max(v_y1, hy + rad) + 1),
+        max(0, min(h_x0, vx - rad)),
+        min(w, max(h_x1, vx + rad) + 1),
+    )
+    return 1
+
+
 def heal_wire_intersections_across_mask(
     orig_bin: np.ndarray,
     erased_mask: np.ndarray,
@@ -277,7 +476,6 @@ def heal_wire_intersections_across_mask(
     if not np.any(actual_erased):
         return healed, 0
 
-    h, w = healed.shape[:2]
     sw = max(1.2, float(stroke_w))
     arm_req = int(min_arm) if min_arm is not None else max(9, int(round(sw * 4.2)))
     arm_check = max(arm_req + 4, 20)
@@ -298,161 +496,22 @@ def heal_wire_intersections_across_mask(
         ey = int(cc_stats[cid, cv2.CC_STAT_TOP])
         ew = int(cc_stats[cid, cv2.CC_STAT_WIDTH])
         eh = int(cc_stats[cid, cv2.CC_STAT_HEIGHT])
-        if ew <= 0 or eh <= 0:
-            continue
-        if not np.any(dil_surv[ey : ey + eh, ex : ex + ew]):
+        if ew <= 0 or eh <= 0 or not np.any(dil_surv[ey : ey + eh, ex : ex + ew]):
             continue
 
         cc_mask = cc_lbl[ey : ey + eh, ex : ex + ew] == cid
-
-        # --- 1. Horizontal wire continuity across erased CC ---
-        bridged_rows: List[int] = []
-        for ry in range(eh):
-            cols = np.nonzero(cc_mask[ry])[0]
-            if cols.size == 0:
-                continue
-            y = ey + ry
-            xl = ex + int(cols[0])
-            xr = ex + int(cols[-1])
-            gap_w = xr - xl + 1
-            if gap_w > gap_cap * 2:
-                continue
-
-            lx = xl - 1
-            while lx >= max(0, xl - 2) and healed[y, lx] == 0:
-                lx -= 1
-            rx = xr + 1
-            while rx <= min(w - 1, xr + 2) and healed[y, rx] == 0:
-                rx += 1
-            if lx < max(0, xl - 2) or rx > min(w - 1, xr + 2):
-                continue
-            if healed[y, lx] == 0 or healed[y, rx] == 0:
-                continue
-
-            l_arm = _measure_h_arm(healed, y, lx, -1, arm_check, max_half_thick=max_half_t, h_thin=h_thin)
-            r_arm = _measure_h_arm(healed, y, rx, +1, arm_check, max_half_thick=max_half_t, h_thin=h_thin)
-            if l_arm < arm_req or r_arm < arm_req:
-                continue
-
-            y_lo = max(0, y - 1)
-            y_hi = min(h, y + 2)
-            orig_span = np.any(orig_ink[y_lo:y_hi, lx : rx + 1], axis=0)
-            orig_cov = float(np.mean(orig_span)) if orig_span.size > 0 else 0.0
-            if (gap_w <= gap_cap and orig_cov >= 0.72) or (gap_w <= gap_cap * 2 and orig_cov >= 0.92):
-                healed[y, lx : rx + 1] = 255
-                _refresh_thin_masks_patch(healed, h_thin, v_thin, max_half_t, y, y + 1, lx, rx + 1)
-                bridged_rows.append(y)
-
-        if bridged_rows:
-            groups = 1 + sum(1 for i in range(1, len(bridged_rows)) if bridged_rows[i] - bridged_rows[i - 1] > 2)
-            healed_count += groups
-
-        # --- 2. Vertical wire continuity across erased CC ---
-        bridged_cols: List[int] = []
-        for rx_c in range(ew):
-            rows = np.nonzero(cc_mask[:, rx_c])[0]
-            if rows.size == 0:
-                continue
-            x = ex + rx_c
-            yt = ey + int(rows[0])
-            yb = ey + int(rows[-1])
-            gap_h = yb - yt + 1
-            if gap_h > gap_cap * 2:
-                continue
-
-            ty = yt - 1
-            while ty >= max(0, yt - 2) and healed[ty, x] == 0:
-                ty -= 1
-            by_p = yb + 1
-            while by_p <= min(h - 1, yb + 2) and healed[by_p, x] == 0:
-                by_p += 1
-            if ty < max(0, yt - 2) or by_p > min(h - 1, yb + 2):
-                continue
-            if healed[ty, x] == 0 or healed[by_p, x] == 0:
-                continue
-
-            t_arm = _measure_v_arm(healed, x, ty, -1, arm_check, max_half_thick=max_half_t, v_thin=v_thin)
-            b_arm = _measure_v_arm(healed, x, by_p, +1, arm_check, max_half_thick=max_half_t, v_thin=v_thin)
-            if t_arm < arm_req or b_arm < arm_req:
-                continue
-
-            x_lo = max(0, x - 1)
-            x_hi = min(w, x + 2)
-            orig_span = np.any(orig_ink[ty : by_p + 1, x_lo:x_hi], axis=1)
-            orig_cov = float(np.mean(orig_span)) if orig_span.size > 0 else 0.0
-            if (gap_h <= gap_cap and orig_cov >= 0.72) or (gap_h <= gap_cap * 2 and orig_cov >= 0.92):
-                healed[ty : by_p + 1, x] = 255
-                _refresh_thin_masks_patch(healed, h_thin, v_thin, max_half_t, ty, by_p + 1, x, x + 1)
-                bridged_cols.append(x)
-
-        if bridged_cols:
-            groups = 1 + sum(1 for i in range(1, len(bridged_cols)) if bridged_cols[i] - bridged_cols[i - 1] > 2)
-            healed_count += groups
-
-        # --- 3. T-junction / L-corner join healing inside compact erased corners ---
-        if ew <= gap_cap and eh <= gap_cap:
-            v_cols: List[int] = []
-            for x in range(max(0, ex - 1), min(w, ex + ew + 1)):
-                t_ok = (
-                    ey > 0
-                    and healed[ey - 1, x] > 0
-                    and _measure_v_arm(healed, x, ey - 1, -1, arm_check, max_half_thick=max_half_t, v_thin=v_thin) >= arm_req
-                )
-                b_ok = (
-                    (ey + eh) < h
-                    and healed[ey + eh, x] > 0
-                    and _measure_v_arm(healed, x, ey + eh, +1, arm_check, max_half_thick=max_half_t, v_thin=v_thin) >= arm_req
-                )
-                if t_ok or b_ok:
-                    v_cols.append(x)
-            h_rows: List[int] = []
-            for y in range(max(0, ey - 1), min(h, ey + eh + 1)):
-                l_ok = (
-                    ex > 0
-                    and healed[y, ex - 1] > 0
-                    and _measure_h_arm(healed, y, ex - 1, -1, arm_check, max_half_thick=max_half_t, h_thin=h_thin) >= arm_req
-                )
-                r_ok = (
-                    (ex + ew) < w
-                    and healed[y, ex + ew] > 0
-                    and _measure_h_arm(healed, y, ex + ew, +1, arm_check, max_half_thick=max_half_t, h_thin=h_thin) >= arm_req
-                )
-                if l_ok or r_ok:
-                    h_rows.append(y)
-
-            if v_cols and h_rows:
-                vx = int(round(float(np.median(v_cols))))
-                hy = int(round(float(np.median(h_rows))))
-                ty_c = max(0, ey - 1) if (ey > 0 and healed[ey - 1, vx] > 0) else min(h - 1, ey + eh)
-                by_c = min(h - 1, ey + eh) if ((ey + eh) < h and healed[ey + eh, vx] > 0) else max(0, ey - 1)
-                lx_c = max(0, ex - 1) if (ex > 0 and healed[hy, ex - 1] > 0) else min(w - 1, ex + ew)
-                rx_c = min(w - 1, ex + ew) if ((ex + ew) < w and healed[hy, ex + ew] > 0) else max(0, ex - 1)
-
-                v_y0, v_y1 = min(hy, ty_c), max(hy, by_c)
-                h_x0, h_x1 = min(vx, lx_c), max(vx, rx_c)
-                v_orig = np.any(orig_ink[v_y0 : v_y1 + 1, max(0, vx - 1) : min(w, vx + 2)], axis=1)
-                h_orig = np.any(orig_ink[max(0, hy - 1) : min(h, hy + 2), h_x0 : h_x1 + 1], axis=0)
-                if (
-                    v_orig.size > 0
-                    and h_orig.size > 0
-                    and float(np.mean(v_orig)) >= 0.85
-                    and float(np.mean(h_orig)) >= 0.85
-                ):
-                    rad = max(0, int(round(0.5 * sw - 0.5)))
-                    t_draw = max(1, 2 * rad + 1)
-                    cv2.line(healed, (vx, v_y0), (vx, v_y1), 255, thickness=t_draw)
-                    cv2.line(healed, (h_x0, hy), (h_x1, hy), 255, thickness=t_draw)
-                    _refresh_thin_masks_patch(
-                        healed,
-                        h_thin,
-                        v_thin,
-                        max_half_t,
-                        max(0, min(v_y0, hy - rad)),
-                        min(h, max(v_y1, hy + rad) + 1),
-                        max(0, min(h_x0, vx - rad)),
-                        min(w, max(h_x1, vx + rad) + 1),
-                    )
-                    healed_count += 1
+        healed_count += _heal_cc_horizontal_wires(
+            healed, orig_ink, h_thin, v_thin, cc_mask, ex, ey, eh,
+            gap_cap=gap_cap, arm_req=arm_req, arm_check=arm_check, max_half_t=max_half_t,
+        )
+        healed_count += _heal_cc_vertical_wires(
+            healed, orig_ink, h_thin, v_thin, cc_mask, ex, ey, ew,
+            gap_cap=gap_cap, arm_req=arm_req, arm_check=arm_check, max_half_t=max_half_t,
+        )
+        healed_count += _heal_cc_corner_join(
+            healed, orig_ink, h_thin, v_thin, ex, ey, ew, eh,
+            sw=sw, gap_cap=gap_cap, arm_req=arm_req, arm_check=arm_check, max_half_t=max_half_t,
+        )
 
     return healed, healed_count
 
