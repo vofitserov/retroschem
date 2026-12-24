@@ -33,6 +33,29 @@ _RE_REFDES = re.compile(
     re.IGNORECASE,
 )
 
+# Canonical RefDes prefix sets & regexes derived from part_registry (single source of truth)
+_NON_COMPONENT_TWO_LETTER_PREFS: FrozenSet[str] = frozenset({"CF", "SW", "TP"})
+REFDES_TWO_LETTER_PREFIXES: FrozenSet[str] = frozenset(
+    p for p in _REFDES_PREFIX_TO_HINT if len(p) == 2 and p not in _NON_COMPONENT_TWO_LETTER_PREFS
+)
+_VALID_SINGLE_REFDES_TYPES: FrozenSet[str] = frozenset(
+    {"res", "cap", "npn", "ind", "diode", "transformer", "opamp", "njf"}
+)
+_TWO_LETTER_ALT: str = "|".join(p for p in _REFDES_PREFIX_TO_HINT if p in REFDES_TWO_LETTER_PREFIXES)
+_VALID_SINGLE_PREFS: str = "".join(
+    p for p, t in _REFDES_PREFIX_TO_HINT.items() if len(p) == 1 and t in _VALID_SINGLE_REFDES_TYPES
+)
+_CLEAN_EXTRA_PREFS: str = "".join(p for p in ("X", "Z", "S") if p in _REFDES_PREFIX_TO_HINT)
+
+RE_VALID_REFDES: re.Pattern[str] = re.compile(
+    rf"^({_TWO_LETTER_ALT}|[{_VALID_SINGLE_PREFS}])([1-9]\d{{0,2}})([A-DLR])?$"
+)
+RE_CLEAN_REFDES: re.Pattern[str] = re.compile(
+    rf"^(?:{_TWO_LETTER_ALT}|[{_VALID_SINGLE_PREFS}{_CLEAN_EXTRA_PREFS}])[1-9]\d{{0,3}}[A-DLR]?$",
+    re.IGNORECASE,
+)
+_RE_SPACE_DECIMAL_SI: re.Pattern[str] = re.compile(r"^([1-9])\s+([0-9])([KkMmUuPpNn])$")
+
 
 _RE_ANT_BARE = re.compile(r"^(?:(?:FM|AM|RF)\s*)?(ANT(?:ENNA)?\.?)$", re.IGNORECASE)
 

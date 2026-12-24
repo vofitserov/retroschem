@@ -10,6 +10,8 @@ from typing import Any, Iterator, List, Optional
 import cv2
 import numpy as np
 
+from . import schematic_ocr_engine as _schematic_ocr_engine
+
 
 # ---------------------------------------------------------------------------
 # Lazy singleton & thread-safe worker pool for 100% pure-ONNX SchematicOCREngine
@@ -64,9 +66,7 @@ def _get_ocr_engine():
         return scoped
     global _OCR_ENGINE
     if _OCR_ENGINE is None:
-        from ..vector_decomp.schematic_ocr_engine import get_schematic_ocr_engine
-
-        _OCR_ENGINE = get_schematic_ocr_engine()
+        _OCR_ENGINE = _schematic_ocr_engine.get_schematic_ocr_engine()
     return _OCR_ENGINE
 
 
@@ -78,10 +78,8 @@ def _get_ocr_worker_engines(n_workers: int) -> List[Any]:
         return [base]
 
     # Respect monkeypatched/mocked _OCR_ENGINE in unit tests
-    from ..vector_decomp.schematic_ocr_engine import SchematicOCREngine, get_schematic_ocr_worker_engines
-
-    if not isinstance(base, SchematicOCREngine):
+    if not isinstance(base, _schematic_ocr_engine.SchematicOCREngine):
         return [base]
 
     with _OCR_POOL_LOCK:
-        return get_schematic_ocr_worker_engines(n_req)
+        return _schematic_ocr_engine.get_schematic_ocr_worker_engines(n_req)

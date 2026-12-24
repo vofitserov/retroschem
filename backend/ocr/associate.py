@@ -10,8 +10,9 @@ from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-from ..vintage_library import format_si_value
+from ..vintage_library import format_frequency_hz, format_si_value, parse_crystal_frequency_hz
 from ..vector_decomp.schema import AnnotatedTextToken, DetectedElement
+from ..vision_model.polarity_tta import part_number_overrides_polarity
 from .common import (
     _DIODE_TYPES,
     _TRANSISTOR_TYPES,
@@ -65,6 +66,28 @@ from .associate_res import (
     _recover_clipped_resistor_refdes,
     _resolve_contextual_rkm_subohm,
 )
+
+
+_DIODE_FLIP_180_MAP: Dict[str, str] = {
+    "R0": "R180",
+    "R180": "R0",
+    "R90": "R270",
+    "R270": "R90",
+    "M0": "M180",
+    "M180": "M0",
+    "M90": "M270",
+    "M270": "M90",
+}
+
+
+def _sync_diode_zener_rotation(el: DetectedElement, new_type: str) -> None:
+    """Switch `el.comp_type` between 'diode' and 'zener' while preserving anode->cathode direction."""
+    old_type = el.comp_type
+    if old_type == new_type:
+        return
+    if old_type in ("diode", "zener") and new_type in ("diode", "zener"):
+        el.rotation = _DIODE_FLIP_180_MAP.get(str(el.rotation or "R0").upper(), "R180")
+    el.comp_type = new_type
 
 
 def _link_stacked_multi_refdes(tokens: List[AnnotatedTextToken]) -> None:
@@ -915,8 +938,6 @@ def _refine_comp_type_from_evidence(el: DetectedElement, hint: Optional[str], so
         if hint in _TRANSISTOR_TYPES and old in _TRANSISTOR_TYPES:
             new_type = hint
             if {old, hint} == {"npn", "pnp"}:
-                from ..vision_model.polarity_tta import part_number_overrides_polarity
-
                 if not part_number_overrides_polarity(el.annotations, old, hint):
                     new_type = None
         elif hint in _DIODE_TYPES and old in _DIODE_TYPES:
@@ -967,9 +988,7 @@ def _refine_comp_type_from_evidence(el: DetectedElement, hint: Optional[str], so
     if new_type and new_type != old:
         el.annotations.setdefault("type_refined_from", old)
         if old in _DIODE_TYPES and new_type in _DIODE_TYPES:
-            from ..vector_decomp.diode_verifier import sync_diode_zener_rotation
-
-            sync_diode_zener_rotation(el, new_type)
+            _sync_diode_zener_rotation(el, new_type)
         else:
             el.comp_type = new_type
 
@@ -1693,8 +1712,6 @@ def _apply_value_to_element(el: DetectedElement, tok: AnnotatedTextToken) -> Non
         el.annotations["recovered_micro_unit"] = True
     elif el.comp_type == "crystal" and tok.comp_hint != "crystal":
         # Format shorthand frequency token ('10.7M'/'455K'/'3.58M'/'19K'/'4.5M') cleanly as Hz
-        from ..vintage_library import format_frequency_hz, parse_crystal_frequency_hz
-
         f_hz = parse_crystal_frequency_hz(tok.raw_text or val_str)
         if f_hz is not None and f_hz > 0:
             parsed_v = f_hz

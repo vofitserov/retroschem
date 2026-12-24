@@ -146,7 +146,7 @@ from ..ocr.associate_res import (
 )
 from ..ocr.large_sheet import _bisect_large_cluster, annotate_large_sheet_elements
 from ..vintage_library import VINTAGE_MODELS, format_si_value, parse_spice_value
-from .ocr_recall_config import OCRRecallConfig, get_ocr_recall_config
+from ..ocr.ocr_recall_config import OCRRecallConfig, get_ocr_recall_config
 from .schema import AnnotatedTextToken, DetectedElement
 
 _log = logging.getLogger(__name__)
