@@ -17,6 +17,15 @@ from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
+from backend.vision_model.onnx_runtime import (
+    SESSION_LOCK as _SESSION_LOCK,
+    clear_session_cache as _clear_shared_session_cache,
+    get_or_create_session as _get_shared_session,
+    input_supports_dynamic_batch as _input_supports_dynamic_batch,
+    is_onnxruntime_available as _is_onnxruntime_available,
+    parse_input_dtype as _parse_input_dtype,
+    to_rgb as _to_rgb,
+)
 from backend.vision_model.schema import (
     CAP_PLUS_CLASS_ID,
     CLASS_PIN_COUNT,
@@ -44,64 +53,22 @@ from backend.vision_model.tile_geometry import (
     infer_rotation_from_keypoints,
 )
 
-try:
-    import onnxruntime as ort
-except ImportError:  # pragma: no cover - runtime .venv always includes onnxruntime
-    ort = None  # type: ignore[assignment]
-
-
 DEFAULT_WEIGHTS_PATH: Path = (
     Path(__file__).resolve().parent / "weights" / "yolov11n_pose_circuit.onnx"
 )
 DEFAULT_IMGSZ: int = 640
-
-# Process-wide lazy cache keyed by resolved ONNX path string
-_SESSION_CACHE: Dict[str, Tuple[Any, Dict[str, Any]]] = {}
+_DETECTOR_CACHE_NS: str = "detector"
 
 
-def _get_or_create_session(weights_path: Path) -> Optional[Tuple[Any, Dict[str, Any]]]:
-    """Lazily load and cache an onnxruntime.InferenceSession on CPUExecutionProvider."""
-    if ort is None:
-        return None
-    resolved = weights_path.resolve()
-    if not resolved.is_file():
-        return None
-    key = str(resolved)
-    cached = _SESSION_CACHE.get(key)
-    if cached is not None:
-        return cached
-
-    sess_opts = ort.SessionOptions()
-    sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-    # Keep thread count reasonable for fast low-latency CPU execution on Apple Silicon / x86
-    sess_opts.intra_op_num_threads = 4
-    sess_opts.inter_op_num_threads = 1
-
-    session = ort.InferenceSession(
-        key,
-        sess_options=sess_opts,
-        providers=["CPUExecutionProvider"],
-    )
+def _build_detector_meta(session: Any, resolved: Path) -> Dict[str, Any]:
+    """Inspect a YOLOv11n-pose ONNX session and return normalized runtime metadata."""
     inp = session.get_inputs()[0]
     out = session.get_outputs()[0]
 
-    input_name = inp.name
-    output_name = out.name
-    input_type = inp.type or "tensor(float)"
-    input_dtype = np.float16 if "float16" in input_type else np.float32
-
-    # Parse static input spatial size and batch dynamism if present
     in_shape = inp.shape
     imgsz_h = DEFAULT_IMGSZ
     imgsz_w = DEFAULT_IMGSZ
-    supports_dynamic_batch = False
     if len(in_shape) == 4:
-        batch_dim = in_shape[0]
-        supports_dynamic_batch = (
-            batch_dim is None
-            or isinstance(batch_dim, str)
-            or (isinstance(batch_dim, int) and batch_dim <= 0)
-        )
         if isinstance(in_shape[2], int) and in_shape[2] > 0:
             imgsz_h = int(in_shape[2])
         if isinstance(in_shape[3], int) and in_shape[3] > 0:
@@ -123,39 +90,31 @@ def _get_or_create_session(weights_path: Path) -> Optional[Tuple[Any, Dict[str, 
         elif isinstance(d1, int) and d1 > 4 + kpt_channels:
             model_num_classes = int(d1) - 4 - kpt_channels
 
-    meta = {
-        "input_name": input_name,
-        "output_name": output_name,
-        "input_dtype": input_dtype,
+    return {
+        "input_name": inp.name,
+        "output_name": out.name,
+        "input_dtype": _parse_input_dtype(inp),
         "imgsz_h": imgsz_h,
         "imgsz_w": imgsz_w,
-        "supports_dynamic_batch": supports_dynamic_batch,
+        "supports_dynamic_batch": _input_supports_dynamic_batch(inp),
         "model_name": resolved.name,
         "output_shape": out_shape,
         "model_num_classes": model_num_classes,
     }
-    _SESSION_CACHE[key] = (session, meta)
-    return session, meta
+
+
+def _get_or_create_session(weights_path: Path) -> Optional[Tuple[Any, Dict[str, Any]]]:
+    """Thread-safely load and cache a detector ``onnxruntime.InferenceSession``."""
+    return _get_shared_session(
+        weights_path,
+        namespace=_DETECTOR_CACHE_NS,
+        build_meta=_build_detector_meta,
+    )
 
 
 def clear_session_cache() -> None:
-    """Clear cached ONNX Runtime sessions (useful after re-exporting weights)."""
-    _SESSION_CACHE.clear()
-
-
-def _to_rgb(image: np.ndarray) -> np.ndarray:
-    """Normalize input OpenCV image (BGR, BGRA, or Grayscale) to 3-channel uint8 RGB."""
-    if image.ndim == 2:
-        rgb = cv2.cvtColor(image, cv2.COLOR_GRAY2RGB)
-    elif image.ndim == 3 and image.shape[2] == 4:
-        rgb = cv2.cvtColor(image, cv2.COLOR_BGRA2RGB)
-    elif image.ndim == 3 and image.shape[2] == 1:
-        rgb = cv2.cvtColor(image[:, :, 0], cv2.COLOR_GRAY2RGB)
-    else:
-        rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-    if rgb.dtype != np.uint8:
-        rgb = np.clip(rgb, 0, 255).astype(np.uint8)
-    return rgb
+    """Thread-safely clear cached detector ONNX Runtime sessions."""
+    _clear_shared_session_cache(_DETECTOR_CACHE_NS)
 
 
 def _letterbox(
@@ -489,7 +448,7 @@ class VisionDetector:
     @property
     def is_available(self) -> bool:
         """Return True if onnxruntime is installed and the ONNX weights file exists."""
-        return ort is not None and self.weights_path.resolve().is_file()
+        return _is_onnxruntime_available() and self.weights_path.resolve().is_file()
 
     @property
     def supports_dynamic_batch(self) -> bool:
@@ -1503,13 +1462,14 @@ _DEFAULT_DETECTOR: Optional[VisionDetector] = None
 
 
 def get_detector(weights_path: Optional[Path | str] = None) -> VisionDetector:
-    """Return a shared VisionDetector instance (singleton for default weights)."""
+    """Return a shared VisionDetector instance (thread-safe singleton for default weights)."""
     global _DEFAULT_DETECTOR
     if weights_path is not None:
         return VisionDetector(weights_path=weights_path)
-    if _DEFAULT_DETECTOR is None:
-        _DEFAULT_DETECTOR = VisionDetector()
-    return _DEFAULT_DETECTOR
+    with _SESSION_LOCK:
+        if _DEFAULT_DETECTOR is None:
+            _DEFAULT_DETECTOR = VisionDetector()
+        return _DEFAULT_DETECTOR
 
 
 def detect_schematic(

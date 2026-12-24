@@ -601,6 +601,49 @@ def merge_collinear_ic_detections(
     return others + merged
 
 
+def _merge_rects_along_axis(
+    rects: List[Tuple[int, int, int, int]],
+    *,
+    main_lo: int,
+    main_hi: int,
+    perp_lo: int,
+    perp_hi: int,
+    gap_px: int,
+) -> List[Tuple[int, int, int, int]]:
+    """Iteratively merge rects aligned on ``(perp_lo, perp_hi)`` within 4px and touching within ``gap_px``."""
+    cur = rects
+    changed = True
+    while changed:
+        changed = False
+        cur.sort(key=lambda r: (r[perp_lo], r[main_lo], r[perp_hi]))
+        merged_list: List[Tuple[int, int, int, int]] = []
+        for rect in cur:
+            merged = False
+            for i in range(len(merged_list) - 1, -1, -1):
+                prev = merged_list[i]
+                if rect[perp_lo] - prev[perp_lo] > 4:
+                    break
+                if (
+                    abs(rect[perp_lo] - prev[perp_lo]) <= 4
+                    and abs(rect[perp_hi] - prev[perp_hi]) <= 4
+                    and rect[main_lo] <= prev[main_hi] + gap_px
+                    and prev[main_lo] <= rect[main_hi] + gap_px
+                ):
+                    merged_list[i] = (
+                        min(prev[0], rect[0]),
+                        min(prev[1], rect[1]),
+                        max(prev[2], rect[2]),
+                        max(prev[3], rect[3]),
+                    )
+                    merged = True
+                    changed = True
+                    break
+            if not merged:
+                merged_list.append(rect)
+        cur = merged_list
+    return cur
+
+
 def merge_adjacent_rects(
     rects: Sequence[Tuple[int, int, int, int]],
     gap_px: int = 32,
@@ -608,62 +651,12 @@ def merge_adjacent_rects(
     """Merge touching/overlapping axis-aligned (x0, y0, x1, y1) rectangles cleanly."""
     if not rects:
         return []
-
-    # Pass 1: Horizontal merge for same-band rows.
-    # Sort by x0 before y1 and require symmetric interval adjacency (x0 <= px1+gap AND px0 <= x1+gap)
-    # so a right-side trimmed tile (y1 slightly smaller) can NEVER merge across the full sheet with x0=0.
     cur = list(rects)
-    changed = True
-    while changed:
-        changed = False
-        cur.sort(key=lambda r: (r[1], r[0], r[3]))
-        merged_h: List[Tuple[int, int, int, int]] = []
-        for x0, y0, x1, y1 in cur:
-            merged = False
-            for i in range(len(merged_h) - 1, -1, -1):
-                px0, py0, px1, py1 = merged_h[i]
-                if y0 - py0 > 4:
-                    break
-                if (
-                    abs(y0 - py0) <= 4
-                    and abs(y1 - py1) <= 4
-                    and x0 <= px1 + gap_px
-                    and px0 <= x1 + gap_px
-                ):
-                    merged_h[i] = (min(px0, x0), min(py0, y0), max(px1, x1), max(py1, y1))
-                    merged = True
-                    changed = True
-                    break
-            if not merged:
-                merged_h.append((x0, y0, x1, y1))
-        cur = merged_h
-
-    # Pass 2: Vertical merge for aligned columns (same symmetric adjacency guard).
-    changed = True
-    while changed:
-        changed = False
-        cur.sort(key=lambda r: (r[0], r[1], r[2]))
-        merged_v: List[Tuple[int, int, int, int]] = []
-        for x0, y0, x1, y1 in cur:
-            merged = False
-            for i in range(len(merged_v) - 1, -1, -1):
-                px0, py0, px1, py1 = merged_v[i]
-                if x0 - px0 > 4:
-                    break
-                if (
-                    abs(x0 - px0) <= 4
-                    and abs(x1 - px1) <= 4
-                    and y0 <= py1 + gap_px
-                    and py0 <= y1 + gap_px
-                ):
-                    merged_v[i] = (min(px0, x0), min(py0, y0), max(px1, x1), max(py1, y1))
-                    merged = True
-                    changed = True
-                    break
-            if not merged:
-                merged_v.append((x0, y0, x1, y1))
-        cur = merged_v
-
+    # Pass 1: Horizontal merge across aligned rows; Pass 2: Vertical merge across aligned columns.
+    for main_lo, main_hi, perp_lo, perp_hi in ((0, 2, 1, 3), (1, 3, 0, 2)):
+        cur = _merge_rects_along_axis(
+            cur, main_lo=main_lo, main_hi=main_hi, perp_lo=perp_lo, perp_hi=perp_hi, gap_px=gap_px
+        )
     cur.sort(key=lambda r: (r[1], r[0]))
     return cur
 

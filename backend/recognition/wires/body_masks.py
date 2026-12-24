@@ -12,7 +12,7 @@ import cv2
 import numpy as np
 
 from backend.recognition.core.types import Element
-from backend.recognition.core.vector_graph import AnnotatedTextToken, VectorGraph
+from backend.recognition.core.vector_graph import AnnotatedTextToken
 
 from .profiles import ComponentWireProfile, get_component_wire_profile, get_element_wire_profile
 from .schema import _MaskLike, px_to_lat
@@ -566,7 +566,7 @@ def _vision_pin_points(el: Element, prof: Optional[ComponentWireProfile] = None)
     ]
 
 
-def _paint_capacitor_body(
+def _paint_two_pin_body(
     el: Element,
     solid_bin: np.ndarray,
     is_horiz: bool,
@@ -574,73 +574,49 @@ def _paint_capacitor_body(
     pad_stroke: int,
     prof: Optional[ComponentWireProfile] = None,
 ) -> _CroppedMask:
-    """Capacitor plates fully covered (never inset along plate faces), keypoint-limited transversely."""
-    h, w = solid_bin.shape[:2]
-    bx, by, bw, bh = el.bbox
-    p = prof if prof is not None else get_component_wire_profile(el.comp_type)
-    x0, x1 = max(0, bx - pad_stroke), min(w, bx + bw + pad_stroke)
-    y0, y1 = max(0, by - pad_stroke), min(h, by + bh + pad_stroke)
-    vis_pts = _vision_pin_points(el, p)
-    if len(vis_pts) == 2:
-        kp_span = math.hypot(vis_pts[1][0] - vis_pts[0][0], vis_pts[1][1] - vis_pts[0][1])
-        if kp_span >= max(p.kp_orient_min_sep_px, p.kp_orient_min_sep_frac * min(bw, bh)):
-            mx_k = 0.5 * (vis_pts[0][0] + vis_pts[1][0])
-            my_k = 0.5 * (vis_pts[0][1] + vis_pts[1][1])
-            max_half = p.compute_kp_transverse_max_half(kp_span)
-            if max_half is not None:
-                if is_horiz and bh > max_half * 2 + 8:
-                    y0 = max(y0, int(round(my_k)) - max_half)
-                    y1 = min(y1, int(round(my_k)) + max_half)
-                elif (not is_horiz) and bw > max_half * 2 + 8:
-                    x0 = max(x0, int(round(mx_k)) - max_half)
-                    x1 = min(x1, int(round(mx_k)) + max_half)
-    max_ext = p.compute_plate_expand_max_ext(stroke_w)
-    if max_ext > 0:
-        x0, x1, y0, y1 = _expand_plate_edges(
-            solid_bin, x0, x1, y0, y1, bx, by, bw, bh, is_horiz, max_ext
-        )
-    return _CroppedMask.from_rect(h, w, x0, y0, x1, y1)
+    """Paint 2-pin capacitor, resistor, inductor, or diode body mask.
 
-
-def _paint_axial_body(
-    el: Element,
-    solid_bin: np.ndarray,
-    is_horiz: bool,
-    stroke_w: float,
-    pad_stroke: int,
-    prof: Optional[ComponentWireProfile] = None,
-) -> _CroppedMask:
-    """Resistors, inductors and diodes: bbox (keypoint-limited transversely); diodes expand to plates."""
+    Applies profile-driven axial/perpendicular stroke padding, transverse keypoint
+    clamping (preventing tall noisy bboxes from swallowing parallel wires), and
+    plate-edge expansion for capacitors/diodes.
+    """
     h, w = solid_bin.shape[:2]
     bx, by, bw, bh = el.bbox
     p = prof if prof is not None else get_component_wire_profile(el.comp_type)
     axial_pad = pad_stroke if p.axial_pad_uses_stroke else 0
     perp_pad = pad_stroke
-    vis_pts = _vision_pin_points(el, p)
-    has_kp_pair = (
-        len(vis_pts) == 2
-        and math.hypot(vis_pts[1][0] - vis_pts[0][0], vis_pts[1][1] - vis_pts[0][1]) >= 14.0
-    )
+
     if is_horiz:
         x0, x1 = max(0, bx - axial_pad), min(w, bx + bw + axial_pad)
         y0, y1 = max(0, by - perp_pad), min(h, by + bh + perp_pad)
-        if has_kp_pair:
-            my_k = 0.5 * (vis_pts[0][1] + vis_pts[1][1])
-            kp_span = abs(vis_pts[1][0] - vis_pts[0][0])
-            max_half = p.compute_kp_transverse_max_half(kp_span)
-            if max_half is not None and bh > max_half * 2 + 8:
-                y0 = max(y0, int(round(my_k)) - max_half)
-                y1 = min(y1, int(round(my_k)) + max_half)
     else:
         x0, x1 = max(0, bx - perp_pad), min(w, bx + bw + perp_pad)
         y0, y1 = max(0, by - axial_pad), min(h, by + bh + axial_pad)
-        if has_kp_pair:
-            mx_k = 0.5 * (vis_pts[0][0] + vis_pts[1][0])
-            kp_span = abs(vis_pts[1][1] - vis_pts[0][1])
+
+    vis_pts = _vision_pin_points(el, p)
+    if len(vis_pts) == 2:
+        dx = vis_pts[1][0] - vis_pts[0][0]
+        dy = vis_pts[1][1] - vis_pts[0][1]
+        kp_dist = math.hypot(dx, dy)
+        is_cap = p.body_shape == "capacitor"
+        min_sep = (
+            max(p.kp_orient_min_sep_px, p.kp_orient_min_sep_frac * min(bw, bh))
+            if is_cap
+            else 14.0
+        )
+        if kp_dist >= min_sep:
+            kp_span = kp_dist if is_cap else (abs(dx) if is_horiz else abs(dy))
             max_half = p.compute_kp_transverse_max_half(kp_span)
-            if max_half is not None and bw > max_half * 2 + 8:
-                x0 = max(x0, int(round(mx_k)) - max_half)
-                x1 = min(x1, int(round(mx_k)) + max_half)
+            if max_half is not None:
+                if is_horiz and bh > max_half * 2 + 8:
+                    my_k = 0.5 * (vis_pts[0][1] + vis_pts[1][1])
+                    y0 = max(y0, int(round(my_k)) - max_half)
+                    y1 = min(y1, int(round(my_k)) + max_half)
+                elif (not is_horiz) and bw > max_half * 2 + 8:
+                    mx_k = 0.5 * (vis_pts[0][0] + vis_pts[1][0])
+                    x0 = max(x0, int(round(mx_k)) - max_half)
+                    x1 = min(x1, int(round(mx_k)) + max_half)
+
     max_ext = p.compute_plate_expand_max_ext(stroke_w)
     if max_ext > 0:
         x0, x1, y0, y1 = _expand_plate_edges(
@@ -740,9 +716,8 @@ def _paint_ic_box_body(
 def _build_component_body_masks(
     h: int,
     w: int,
-    comp_elements: List[Element],
-    valid_gnds: List[Element],
-    vg: VectorGraph,
+    comp_elements: Sequence[Element],
+    valid_gnds: Sequence[Element],
     solid_bin: np.ndarray,
     stroke_w: float,
 ) -> Tuple[np.ndarray, List[_CroppedMask], Dict[int, bool]]:
@@ -767,15 +742,11 @@ def _build_component_body_masks(
             m = _paint_triangle_body(h, w, el, stroke_w)
         elif shape == "round":
             m = _paint_round_body(h, w, el, pad_stroke, prof)
-        elif shape == "capacitor":
+        elif shape in ("capacitor", "axial"):
             is_horiz = _infer_2pin_is_horiz(el, solid_bin)
-            two_pin_is_horiz[idx] = is_horiz
-            m = _paint_capacitor_body(el, solid_bin, is_horiz, stroke_w, pad_stroke, prof)
-        elif shape == "axial":
-            is_horiz = _infer_2pin_is_horiz(el, solid_bin)
-            if prof.register_two_pin_orientation and not _is_tapped_coil(el):
+            if shape == "capacitor" or (prof.register_two_pin_orientation and not _is_tapped_coil(el)):
                 two_pin_is_horiz[idx] = is_horiz
-            m = _paint_axial_body(el, solid_bin, is_horiz, stroke_w, pad_stroke, prof)
+            m = _paint_two_pin_body(el, solid_bin, is_horiz, stroke_w, pad_stroke, prof)
         elif shape == "crystal":
             crystal_horiz: Optional[bool] = None
             if not _is_3pin_crystal(el):
@@ -951,13 +922,12 @@ __all__ = [
     "_is_tapped_coil",
     "_is_valid_gnd_element",
     "_line_hits_mask",
-    "_paint_axial_body",
-    "_paint_capacitor_body",
     "_paint_crystal_body",
     "_paint_ic_box_body",
     "_paint_ic_pin_badges",
     "_paint_round_body",
     "_paint_triangle_body",
+    "_paint_two_pin_body",
     "_strip_bezel_frames",
     "_triangle_body_polygon",
     "_vision_pin_points",

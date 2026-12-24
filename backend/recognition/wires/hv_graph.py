@@ -717,8 +717,6 @@ def _detect_hv_crossings_and_junctions(
     stride: int,
     y_juncs: Sequence[Tuple[float, float, float]],
     y_cross: Sequence[Tuple[float, float, float]],
-    dot_bin: Optional[np.ndarray] = None,
-    dt_dot: Optional[np.ndarray] = None,
 ) -> Tuple[
     np.ndarray,
     np.ndarray,
@@ -727,7 +725,6 @@ def _detect_hv_crossings_and_junctions(
     List[Tuple[float, float, str]],
 ]:
     """Non-destructive 4-arm crossing & junction prior builder at lattice resolution."""
-    _ = (dot_bin, dt_dot)
     h, w = solid_bin.shape[:2]
     lh = (h + stride - 1) // stride
     lw = (w + stride - 1) // stride

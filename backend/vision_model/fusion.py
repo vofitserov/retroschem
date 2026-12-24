@@ -35,6 +35,7 @@ from backend.recognition.verifiers.diode import (
     reconcile_diodes_and_polcaps_pixel,
     sync_diode_zener_rotation,
 )
+from backend.recognition.wires.schema import _OPPOSITE_SIDE
 from backend.vintage_library import transform_point, transform_side
 from backend.vision_model import detector as _detector_mod
 from backend.vision_model import polarity_tta as _polarity_tta_mod
@@ -722,8 +723,6 @@ PLUS_SIDE_TO_POLCAP_ROT: Dict[str, str] = {
     "L": "R270",
 }
 
-_POLCAP_OPP_SIDE: Dict[str, str] = {"T": "B", "B": "T", "L": "R", "R": "L"}
-
 
 def _order_and_set_polcap_pins(el: Element, plus_side: str) -> None:
     """
@@ -736,7 +735,7 @@ def _order_and_set_polcap_pins(el: Element, plus_side: str) -> None:
     axial pin exists, preserves it and synthesizes the missing opposite pin cleanly
     on the opposite bbox edge along the axial lead line.
     """
-    opp_side = _POLCAP_OPP_SIDE[plus_side]
+    opp_side = _OPPOSITE_SIDE[plus_side]
     bx, by, bw, bh = el.bbox
     cx = float(bx) + 0.5 * float(bw)
     cy = float(by) + 0.5 * float(bh)
@@ -1065,48 +1064,6 @@ def _dedup_junctions_and_crossings(
             final_crosses.append((round(c[0], 2), round(c[1], 2), round(float(c[2]), 4)))
 
     return final_juncs, final_crosses
-
-
-def _fuse_junctions_and_crossings_typed(
-    vision_res: Optional[VisionResult],
-    vg: VectorGraph,
-    *,
-    junc_conf_thresh: float = 0.28,
-    cross_conf_thresh: float = 0.28,
-    cap_plus_suppress_conf: float = 0.35,
-    cap_plus_suppress_radius_px: float = 14.0,
-    binary: Optional[np.ndarray] = None,
-) -> Tuple[
-    List[Tuple[float, float, float]],
-    List[Tuple[float, float, float]],
-    List[Tuple[float, float, float]],
-    List[Tuple[float, float, float]],
-]:
-    """
-    Deduplicate YOLO-predicted junctions & insulated crossings into conflict-free
-    `(all_junctions, dot_junctions, t_junctions, plain_crossings)`.
-
-    Suppresses any YOLO `junction` or `crossing` within `14px` of a confident YOLO
-    `cap_plus` detection (`conf >= 0.35`).
-    """
-    final_juncs, final_crosses = _dedup_junctions_and_crossings(
-        vision_res,
-        vg,
-        junc_conf_thresh=junc_conf_thresh,
-        cross_conf_thresh=cross_conf_thresh,
-        cap_plus_suppress_conf=cap_plus_suppress_conf,
-        cap_plus_suppress_radius_px=cap_plus_suppress_radius_px,
-    )
-    sw = max(1.0, float(vg.avg_stroke_width or 2.0))
-    dot_juncs: List[Tuple[float, float, float]] = []
-    tee_juncs: List[Tuple[float, float, float]] = []
-    for pt in final_juncs:
-        jkind = _classify_junction_dot_vs_tee(pt[0], pt[1], binary=binary, stroke_w=sw)
-        if jkind == "dot":
-            dot_juncs.append(pt)
-        else:
-            tee_juncs.append(pt)
-    return final_juncs, dot_juncs, tee_juncs, final_crosses
 
 
 # ---------------------------------------------------------------------------

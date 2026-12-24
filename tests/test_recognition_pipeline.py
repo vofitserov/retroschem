@@ -444,7 +444,7 @@ def test_strict_mode_raises_stage_degradation_error_and_nonstrict_records_event(
 def test_strict_mode_raises_on_s4_outlines_failure(monkeypatch):
     """Strict mode also raises `StageDegradationError` when `s4_outlines` wire_field fails."""
     import backend.vision_model.detector as det_mod
-    import backend.vision_model.wire_field as wf_mod
+    import backend.vision_model.wire_field_infer as wf_mod
 
     class _EmptyDet:
         is_available = True

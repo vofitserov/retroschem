@@ -42,7 +42,7 @@ try:
 except ImportError:
     HAS_SCIPY = False
 
-from backend.vision_model.wire_field import (
+from backend.vision_model.wire_field_infer import (
     WIRE_FIELD_WEIGHTS_ENV,
     WireFieldPredictor,
     get_wire_field_predictor,
@@ -213,7 +213,7 @@ class TestNeuralCostFieldTracing(unittest.TestCase):
 
     def test_neural_cost_field_bridges_text_gap_and_insulates_bare_crossing(self) -> None:
         from backend.recognition.wires.tracer import trace_pin_connectivity
-        from backend.vision_model.wire_field import build_neural_wire_cost_field
+        from backend.recognition.wires.neural_cost import build_neural_wire_cost_field
 
         bgr, gray, no_text_bin, elements, vg = self._make_cross_fixture()
         h, w = bgr.shape[:2]
@@ -236,7 +236,7 @@ class TestNeuralCostFieldTracing(unittest.TestCase):
 
     def test_neural_cost_field_unifies_connected_dot_junction(self) -> None:
         from backend.recognition.wires.tracer import trace_pin_connectivity
-        from backend.vision_model.wire_field import build_neural_wire_cost_field
+        from backend.recognition.wires.neural_cost import build_neural_wire_cost_field
 
         bgr, gray, no_text_bin, elements, vg = self._make_cross_fixture()
         h, w = bgr.shape[:2]
@@ -464,7 +464,7 @@ class TestWireFieldTorchAndExport(unittest.TestCase):
         self.assertEqual(float(logits_zero.grad.detach().abs().max()), 0.0)
 
     def test_onnx_fp16_and_fp32_export_parity_and_runtime_load(self) -> None:
-        from backend.vision_model.wire_field import NUM_WIRE_FIELD_CHANNELS as RUNTIME_NUM_CH
+        from backend.vision_model.wire_field_infer import NUM_WIRE_FIELD_CHANNELS as RUNTIME_NUM_CH
         from training.wire_field_net import NUM_WIRE_FIELD_CHANNELS, WireFieldNet, export_wire_field_onnx
 
         model = WireFieldNet(pretrained=False).eval()
@@ -762,7 +762,7 @@ class TestWireField6ChRuntimeIntegration(unittest.TestCase):
         reset_wire_field_cache()
 
     def test_6ch_predictor_properties_streaming_and_rot90_invariance(self) -> None:
-        from backend.vision_model.wire_field import (
+        from backend.vision_model.wire_field_infer import (
             NUM_WIRE_FIELD_CHANNELS,
             WIRE_FIELD_CHANNELS,
             rot90_wire_field_probs,
@@ -836,7 +836,7 @@ class TestWireField6ChRuntimeIntegration(unittest.TestCase):
         from backend.recognition.report import render_layer_previews
         from backend.recognition.stages import s2_ocr, s3_components, s4_outlines, s6_layout
         from backend.recognition.core.vector_graph import VectorGraph
-        from backend.vision_model import wire_field as wf
+        from backend.vision_model import wire_field_infer as wf
 
         h, w = 320, 420
         gray = np.full((h, w), 255, dtype=np.uint8)

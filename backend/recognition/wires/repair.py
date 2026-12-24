@@ -4,7 +4,7 @@ stipple dot detection for vintage analog schematics.
 
 Runtime non-wire outline segmentation (dash-dot PCB dividers, dashed RF/IF shield
 cans, dotted module frames, voltage callout boxes, and bold borders) is performed
-by the 6-channel neural `wire_field.onnx` model (`backend.vision_model.wire_field`).
+by the 6-channel neural `wire_field.onnx` model (`backend.recognition.wires.neural_outlines`).
 The legacy offline 1D heuristic outline detector lives in `training/datagen/synth/outline_teacher.py`
 for reproducible dataset distillation.
 

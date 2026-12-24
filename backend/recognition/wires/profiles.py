@@ -1,9 +1,8 @@
 """Declarative per-component-family wire-tracing geometry profiles.
 
 Rank-0 leaf of ``backend.recognition.wires``: pure Python stdlib with zero OpenCV,
-SciPy, ML, or sibling-module dependencies. Safe to import directly from both
-``backend.recognition.wires.*`` and ``backend.vision_model.wire_field`` without
-introducing any circular import SCC.
+SciPy, ML, or sibling-module dependencies. Safe to import directly from all
+``backend.recognition.wires.*`` modules without introducing any circular import SCC.
 """
 
 from __future__ import annotations
@@ -146,6 +145,7 @@ _VARRES_PROFILE = ComponentWireProfile(
 _CAP_PROFILE = ComponentWireProfile(
     family="cap",
     body_shape="capacitor",
+    axial_pad_uses_stroke=True,
     register_two_pin_orientation=True,
     plate_expand_stroke_k=2.5,
     plate_expand_min=6,

@@ -333,15 +333,15 @@ def extract_tile_outlines(
     pred = None
     use_neural = False
     try:
-        from backend.vision_model import wire_field as _wf
+        from backend.vision_model import wire_field_infer as _wfi
 
-        pred = _wf.get_wire_field_predictor()
+        pred = _wfi.get_wire_field_predictor()
         if ctx is not None:
             use_neural = bool(
                 ctx.config.neural_outlines_enabled and pred.is_available() and pred.has_outline_channel
             )
         else:
-            use_neural = _wf.is_neural_outlines_enabled(pred)
+            use_neural = _wfi.is_neural_outlines_enabled(pred)
     except Exception as exc:
         if ctx is not None:
             ctx.degrade("s4_outlines", "neural outline availability check failed", exc=exc)
@@ -353,7 +353,7 @@ def extract_tile_outlines(
         return
 
     try:
-        from backend.vision_model.wire_field import extract_neural_outline_tracks_and_mask
+        from backend.recognition.wires.neural_outlines import extract_neural_outline_tracks_and_mask
 
         non_gnd = [el for el in detected_elements if el.comp_type != "gnd"]
         raw_gnds = [el for el in detected_elements if el.comp_type == "gnd"]
@@ -372,9 +372,8 @@ def extract_tile_outlines(
                 max_area=10,
             )
             valid_gnds = [g for g in raw_gnds if _is_valid_gnd_element(g, solid_l3, non_gnd)]
-            vg_use = vg if vg is not None else VectorGraph(width=w, height=h, avg_stroke_width=sw_vg)
             comp_body_mask, _, _ = _build_component_body_masks(
-                h, w, non_gnd, valid_gnds, vg_use, solid_l3, sw_vg
+                h, w, non_gnd, valid_gnds, solid_l3, sw_vg
             )
             bgr_in = (
                 bg_layer.orig_bgr
@@ -463,7 +462,7 @@ def _should_use_sheet_neural_outlines(
     if not (use_vision_model and (ctx is None or ctx.config.neural_outlines_enabled)):
         return False
     try:
-        from backend.vision_model import wire_field as _wf
+        from backend.vision_model import wire_field_infer as _wfi
 
         any_tile_6ch = any(
             (pc := _tile_probs_core(o)) is not None and pc.ndim == 3 and pc.shape[0] >= 6
@@ -474,11 +473,11 @@ def _should_use_sheet_neural_outlines(
                 any_tile_6ch
                 or (
                     ctx.config.neural_outlines_enabled
-                    and (pred_chk := _wf.get_wire_field_predictor()).is_available()
+                    and (pred_chk := _wfi.get_wire_field_predictor()).is_available()
                     and pred_chk.has_outline_channel
                 )
             )
-        return bool(any_tile_6ch or _wf.is_neural_outlines_enabled())
+        return bool(any_tile_6ch or _wfi.is_neural_outlines_enabled())
     except Exception as exc:
         if ctx is not None:
             ctx.degrade("s4_outlines", "sheet neural outline check failed", exc=exc)
@@ -541,7 +540,7 @@ def _extract_sheet_neural_outlines(
     median_stroke_w: float,
     R_eff: float,
     global_vg: VectorGraph,
-    wf_mod: Any,
+    no_mod: Any,
 ) -> Tuple[
     np.ndarray,
     bool,
@@ -552,7 +551,7 @@ def _extract_sheet_neural_outlines(
 ]:
     """Decode global 6-ch neural outline mask, tracks, and native-scale tracks; update `global_vg.border_segments`."""
     p_h_g, p_v_g, p_wmax_g, p_out_g = _unpack_outline_prob_channels(global_probs_u8)
-    dotted_mask, dotted_tracks, border_segments = wf_mod.extract_neural_outline_tracks_and_mask(
+    dotted_mask, dotted_tracks, border_segments = no_mod.extract_neural_outline_tracks_and_mask(
         p_out_g,
         global_no_text_bin,
         stride=lat_stride_glob,
@@ -614,14 +613,15 @@ def _assemble_sheet_neural_outlines(
     native_hw: Tuple[int, int],
 ) -> SheetOutlinesResult:
     """Stitch 6-ch neural predictions onto the full-sheet lattice, release tile buffers, and extract outlines."""
-    from backend.vision_model import wire_field as _wf
+    from backend.recognition.wires import neural_outlines as _no
+    from backend.vision_model import wire_field_infer as _wfi
 
     h_work, w_work = global_no_text_bin.shape[:2]
     lat_stride_glob = compute_lattice_stride(median_vg_stroke_w)
     solid_glob = _fill_small_pinholes(global_no_text_bin, max_area=10)
     valid_gnds_glob = [g for g in global_grounds if _is_valid_gnd_element(g, solid_glob, comp_elements)]
     cb_glob, el_masks_glob, _ = _build_component_body_masks(
-        h_work, w_work, comp_elements, valid_gnds_glob, global_vg, solid_glob, median_vg_stroke_w
+        h_work, w_work, comp_elements, valid_gnds_glob, solid_glob, median_vg_stroke_w
     )
     global_probs_u8 = _stitch_tile_probs_to_lattice(
         paste_order,
@@ -630,7 +630,7 @@ def _assemble_sheet_neural_outlines(
         lat_stride_glob=lat_stride_glob,
         work_bgr=work_bgr,
         cb_glob=cb_glob,
-        wf_mod=_wf,
+        wf_mod=_wfi,
     )
     for o in tile_results:
         _clear_tile_probs_core(o)
@@ -654,7 +654,7 @@ def _assemble_sheet_neural_outlines(
             median_stroke_w=median_stroke_w,
             R_eff=R_eff,
             global_vg=global_vg,
-            wf_mod=_wf,
+            no_mod=_no,
         )
 
     return SheetOutlinesResult(

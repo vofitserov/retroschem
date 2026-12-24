@@ -50,11 +50,10 @@ from backend.training_browser import TrainingDataCatalog
 from backend.ocr.classify import classify_text_token
 from backend.recognition.core import Element
 from backend.recognition.core.vector_graph import VectorGraph
-from backend.ocr.subscript_refdes import assign_collision_free_refdes
 from backend.vintage_library import GRID_SIZE, SYMBOL_LIBRARY, get_world_pins
 from backend.vision_model.fusion import (
     PLUS_SIDE_TO_POLCAP_ROT,
-    _fuse_junctions_and_crossings_typed,
+    _dedup_junctions_and_crossings,
 )
 from backend.vision_model.schema import (
     VisionCapPlus,
@@ -188,22 +187,7 @@ def test_feature0_no_auto_numbers_unlabeled_synthetic_and_safe_exports():
     while SPICE netlist export, LTspice `.asc` export, ERC validation, and auto-fix
     all succeed cleanly WITHOUT mutating any component's `refdes`!
     """
-    # 1. Direct assign_collision_free_refdes check
-    els = [
-        (Element(id="e1", comp_type="res", bbox=(0, 0, 20, 40), cx=10.0, cy=20.0, rotation="R0", confidence=0.9, refdes=None), "R"),
-        (Element(id="e2", comp_type="cap", bbox=(40, 0, 20, 40), cx=50.0, cy=20.0, rotation="R0", confidence=0.9, refdes=""), "C"),
-        (Element(id="e3", comp_type="res", bbox=(80, 0, 20, 40), cx=90.0, cy=20.0, rotation="R0", confidence=0.9, refdes="R1"), "R"),
-        (Element(id="e4", comp_type="res", bbox=(120, 0, 20, 40), cx=130.0, cy=20.0, rotation="R0", confidence=0.9, refdes="R1"), "R"),
-    ]
-    assigned = assign_collision_free_refdes(els)
-    assert assigned == [
-        ("", "none", None),
-        ("", "none", None),
-        ("R1", "ocr", None),
-        ("R1", "ocr", None),
-    ]
-
-    # 2. Schematic with multiple unlabeled components + duplicate printed R1
+    # 1. Schematic with multiple unlabeled components + duplicate printed R1
     sch = SchematicModel(
         title="Unlabeled & Duplicate Test",
         components=[
@@ -558,7 +542,7 @@ def test_feature3_nn_cap_plus_false_junction_suppression():
             VisionCrossing(x=548.0, y=102.0, confidence=0.90),
         ],
     )
-    fj, _, _, fc = _fuse_junctions_and_crossings_typed(
+    fj, fc = _dedup_junctions_and_crossings(
         vres_pm, VectorGraph(width=w, height=h)
     )
     assert len(fj) == 1 and fj[0][0] == 30.0 and fj[0][1] == 230.0

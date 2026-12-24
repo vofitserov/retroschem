@@ -8,7 +8,7 @@ Rank-3 module in the ``backend/recognition/ports/`` DAG:
     rotary-switch column, and non-TP interior contours *before* collinear grouping and OCR,
     retaining only ablation-proven border hollow-ring, explicit 1-wire ``TP`` test-point, and
     circled-number post rescues.
-  - Lazily resolves neural outline tracks via ``backend.vision_model.wire_field`` only when
+  - Lazily resolves neural outline tracks via ``backend.recognition.wires.neural_outlines`` only when
     the caller omits ``dotted_mask`` or ``border_tracks``.
 """
 
@@ -401,7 +401,7 @@ def _resolve_outline_tracks(
     if dotted_mask is None or border_tracks is None:
         dd = None
         try:
-            from backend.vision_model.wire_field import detect_neural_outlines
+            from backend.recognition.wires.neural_outlines import detect_neural_outlines
 
             dd = detect_neural_outlines(bin_u8, gray=gray, stroke_w=sw)
         except Exception:

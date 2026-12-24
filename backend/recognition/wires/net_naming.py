@@ -25,9 +25,10 @@ from .schema import (
     TracedJunction,
     WireCostField,
     _IntUnionFind,
-    _MaskLike,
+    _SolveState,
     _TRANSISTOR_TYPES,
     _Terminal,
+    _TraceEnv,
     lat_to_px,
 )
 
@@ -369,18 +370,19 @@ def _attach_net_flags_and_unify_rails(
 def _promote_boundary_ports(
     trace_segs: Sequence[TraceSegment],
     seg_to_root: Dict[int, int],
-    terminals: Sequence[_Terminal],
     flags_list: Sequence[Dict[str, Any]],
     valid_gnds: Sequence[Element],
     comp_roots: Set[int],
-    uf: _IntUnionFind,
     flag_to_root: Dict[int, int],
-    w: int,
-    h: int,
+    env: _TraceEnv,
+    state: _SolveState,
     *,
     seam_margins_px: Optional[Tuple[int, int, int, int]] = None,
 ) -> List[Dict[str, Any]]:
     """Promote component-connected wires exiting non-seam tile borders into ``EXT_{L,R,T,B}n``."""
+    h, w = env.origin_hw
+    terminals = state.terminals
+    uf = state.uf
     ml, mt, mr, mb = seam_margins_px or (0, 0, 0, 0)
     edge_tol = max(12.0, min(28.0, 0.025 * min(w, h)))
     existing_pts: List[Tuple[float, float]] = [(float(nf["cx"]), float(nf["cy"])) for nf in flags_list]
@@ -493,8 +495,6 @@ def _border_edge_for_port(
 
 
 def _promote_border_exiting_leads(
-    comp_elements: Sequence[Element],
-    terminals: List[_Terminal],
     active_term_ids: Set[int],
     trace_segs: List[TraceSegment],
     seg_to_root: Dict[int, int],
@@ -503,18 +503,22 @@ def _promote_border_exiting_leads(
     valid_gnds: Sequence[Element],
     flag_to_root: Dict[int, int],
     comp_roots: Set[int],
-    uf: _IntUnionFind,
-    solid_bin: np.ndarray,
-    comp_body_mask: np.ndarray,
-    el_masks: Sequence[_MaskLike],
-    blocked_px: Optional[np.ndarray],
-    stroke_w: float,
+    env: _TraceEnv,
+    state: _SolveState,
     *,
     seam_margins_px: Optional[Tuple[int, int, int, int]] = None,
 ) -> None:
     """Synthesize border segments & ``EXT_{L,R,T,B}n`` ports for still-unconnected near-border
     pins whose straight ink lead runs cleanly out to the tile edge.
     """
+    comp_elements = env.comp_elements
+    el_masks = env.el_masks
+    terminals = state.terminals
+    uf = state.uf
+    solid_bin = env.raw_solid_bin
+    comp_body_mask = env.comp_body_mask
+    blocked_px = env.cf.blocked_px
+    stroke_w = env.stroke_w
     ml, mt, mr, mb = seam_margins_px or (0, 0, 0, 0)
     seam_side = {"L": ml > 0, "T": mt > 0, "R": mr > 0, "B": mb > 0}
     h, w = solid_bin.shape[:2]
@@ -661,12 +665,13 @@ def _assign_deterministic_net_names(
     flag_to_root: Dict[int, int],
     trace_segs: Sequence[TraceSegment],
     seg_to_root: Dict[int, int],
-    terminals: Sequence[_Terminal],
     active_term_ids: Set[int],
-    uf: _IntUnionFind,
+    state: _SolveState,
     gnd_node_id: int,
 ) -> Dict[int, str]:
     """Assign deterministic names (``"0"``, global rails, unique local flags, ``N001..``) to net roots."""
+    terminals = state.terminals
+    uf = state.uf
     root_to_name: Dict[int, str] = {uf.find(gnd_node_id): "0"}
     used_net_names: Set[str] = {"0"}
 
@@ -841,15 +846,17 @@ def _emit_junctions_and_crossings(
 
 
 def _build_pin_touches_and_nets(
-    comp_elements: Sequence[Element],
-    terminals: Sequence[_Terminal],
     active_term_ids: Set[int],
     root_to_name: Dict[int, str],
-    uf: _IntUnionFind,
-    cf: WireCostField,
-    stroke_w: float,
+    env: _TraceEnv,
+    state: _SolveState,
 ) -> Tuple[Dict[int, List[PinTouch]], Dict[str, Set[int]], Dict[str, Dict[str, str]]]:
     """Assemble ``comp_touches``, ``net_to_comp_indices``, and ``element_pin_nets``."""
+    comp_elements = env.comp_elements
+    terminals = state.terminals
+    uf = state.uf
+    cf = env.cf
+    stroke_w = env.stroke_w
     h, w = cf.origin_hw
     comp_touches: Dict[int, List[PinTouch]] = {i: [] for i in range(len(comp_elements))}
     net_to_comp_indices: Dict[str, Set[int]] = defaultdict(set)

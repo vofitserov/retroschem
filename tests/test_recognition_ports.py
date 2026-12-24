@@ -111,7 +111,7 @@ def test_ports_package_acyclic_dag_and_forbidden_imports() -> None:
     allowed_deferred = {
         ("port_labels", "_run_local_port_ocr", "backend.ocr.engine"),
         ("port_labels", "_run_local_port_ocr", "backend.ocr.electronics_ocr"),
-        ("nn_ports", "_resolve_outline_tracks", "backend.vision_model.wire_field"),
+        ("nn_ports", "_resolve_outline_tracks", "backend.recognition.wires.neural_outlines"),
     }
     for path in py_files:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))

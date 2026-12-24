@@ -230,7 +230,7 @@ def build_cached_neural_cost_field(
 
     h, w = no_text_bin.shape[:2]
     try:
-        from backend.vision_model.wire_field import build_neural_wire_cost_field
+        from backend.recognition.wires.neural_cost import build_neural_wire_cost_field
 
         sw = max(1.0, float(stroke_w or 1.8))
         cb_use = comp_body_mask
@@ -238,7 +238,7 @@ def build_cached_neural_cost_field(
         if cb_use is None or em_use is None:
             solid = _fill_small_pinholes(no_text_bin, max_area=10)
             valid_gnds = [g for g in grounds if _is_valid_gnd_element(g, solid, elements)]
-            cb_use, em_use, _ = _build_component_body_masks(h, w, elements, valid_gnds, vg, solid, sw)
+            cb_use, em_use, _ = _build_component_body_masks(h, w, elements, valid_gnds, solid, sw)
 
         bgr_in = (
             bgr
@@ -345,6 +345,7 @@ def trace_wires(
     cost_field: Optional[WireCostField] = None,
 ) -> GraphTraceResult:
     """Run crossing-aware planar wire connectivity tracing across all elements & grounds."""
+    _ = external_ports
     return trace_pin_connectivity(
         no_text_bin=no_text_bin,
         vg=vg,
@@ -355,7 +356,6 @@ def trace_wires(
         ocr_tokens=ocr_tokens,
         gray=gray,
         bgr=bgr,
-        external_ports=external_ports,
         promote_boundary_ports=promote_boundary_ports,
         prune_unanchored_segments=prune_unanchored_segments,
         seam_margins_px=seam_margins_px,
