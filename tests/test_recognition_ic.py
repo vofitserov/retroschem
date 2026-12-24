@@ -1,14 +1,14 @@
 """Unit & architecture tests for ``backend.recognition.ic`` (Phase 3).
 
 Covers:
-  1. Strict acyclic intra-package DAG (`frame_snap < pin_ocr < legacy_pins < nn_pins < __init__`),
+  1. Strict acyclic intra-package DAG (`frame_snap, pin_binding < pin_ocr < legacy_pins < nn_pins < __init__`),
      zero forbidden imports, zero deferred in-function imports, and clean fresh-subprocess
      import isolation.
   2. Thin backward-compatible facade (`backend/vector_decomp/ic_pin_extractor.py`) symbol
      identity, slimness, and verification that ablated legacy paths stay deleted.
-  3. Per-module unit tests for `frame_snap`, `pin_ocr`, `nn_pins` (NN-primary DIP, circled
-     badges, zero-NN rect IC deletion, `extract_ic_pins_and_geometry` alias, net binding),
-     and `legacy_pins` isolation.
+  3. Per-module unit tests for `frame_snap`, `pin_binding`, `pin_ocr`, `nn_pins` (NN-primary
+     DIP, circled badges, zero-NN rect IC deletion, port synthesis, net binding), and
+     `legacy_pins` isolation.
 """
 
 from __future__ import annotations
@@ -36,10 +36,11 @@ from backend.recognition.ic import (
     legacy_pins,
     measure_ic_frame_walls,
     nn_pins,
+    pin_binding,
     pin_ocr,
     snap_ic_bbox_to_frame,
 )
-from backend.recognition.core import Element
+from backend.recognition.core import Element, Pin
 from backend.vector_decomp.schema import AnnotatedTextToken
 from backend.vision_model.schema import IC_PIN_CLASS_ID, VisionDetection, VisionKeypoint
 
@@ -107,7 +108,7 @@ def _collect_ic_import_graph() -> Tuple[Dict[str, Set[str]], List[Tuple[str, str
 
 
 def test_ic_package_has_expected_modules_and_strict_acyclic_dag() -> None:
-    expected = {"__init__", "frame_snap", "pin_ocr", "legacy_pins", "nn_pins"}
+    expected = {"__init__", "frame_snap", "pin_binding", "pin_ocr", "legacy_pins", "nn_pins"}
     actual = {p.stem for p in IC_DIR.glob("*.py")}
     assert actual == expected
 
@@ -133,14 +134,17 @@ def test_ic_package_has_expected_modules_and_strict_acyclic_dag() -> None:
                 queue.append(nxt)
     assert len(order) == len(expected), f"Cycle detected in ic DAG! Remaining: {set(expected) - set(order)}"
 
-    # Explicit strict rank boundaries: frame_snap < pin_ocr < legacy_pins < nn_pins < __init__
+    # Explicit strict rank boundaries: frame_snap, pin_binding < pin_ocr < legacy_pins < nn_pins < __init__
     assert deps["frame_snap"] == set()
+    assert deps["pin_binding"] == set()
     assert deps["pin_ocr"] <= {"frame_snap"}
     assert deps["legacy_pins"] <= {"frame_snap", "pin_ocr"}
-    assert deps["nn_pins"] <= {"frame_snap", "pin_ocr", "legacy_pins"}
+    assert deps["nn_pins"] <= {"frame_snap", "pin_binding", "pin_ocr", "legacy_pins"}
     assert "nn_pins" not in deps["legacy_pins"]
+    assert "nn_pins" not in deps["pin_binding"]
     assert "legacy_pins" not in deps["pin_ocr"]
     assert "legacy_pins" not in deps["frame_snap"]
+    assert "legacy_pins" not in deps["pin_binding"]
 
 
 def test_ic_package_forbids_legacy_pipeline_imports_and_deferred_imports() -> None:
@@ -212,7 +216,9 @@ def test_ic_exports_identity_and_deleted_legacy_paths() -> None:
     # Public + private symbol identity across backend.recognition.ic
     assert not hasattr(ic_pkg, "extract_ic_pins_and_geometry")
     assert ic_pkg.extract_ic_pins_and_numbers is nn_pins.extract_ic_pins_and_numbers
-    assert ic_pkg.bind_traced_nets_to_ic_pins is nn_pins.bind_traced_nets_to_ic_pins
+    assert ic_pkg.bind_traced_nets_to_ic_pins is pin_binding.bind_traced_nets_to_ic_pins
+    assert nn_pins.bind_traced_nets_to_ic_pins is pin_binding.bind_traced_nets_to_ic_pins
+    assert nn_pins._build_ic_pin_ports is pin_binding._build_ic_pin_ports
     assert ic_pkg.measure_ic_frame_walls is frame_snap.measure_ic_frame_walls
     assert ic_pkg.has_valid_ic_frame is frame_snap.has_valid_ic_frame
     assert ic_pkg.snap_ic_bbox_to_frame is frame_snap.snap_ic_bbox_to_frame
@@ -232,6 +238,7 @@ def test_ic_exports_identity_and_deleted_legacy_paths() -> None:
     for gone in deleted_legacy:
         assert not hasattr(ic_pkg, gone), f"Deleted legacy helper {gone} leaked in ic_pkg"
         assert not hasattr(nn_pins, gone), f"Deleted legacy helper {gone} leaked in nn_pins"
+        assert not hasattr(pin_binding, gone), f"Deleted legacy helper {gone} leaked in pin_binding"
         assert not hasattr(legacy_pins, gone), f"Deleted legacy helper {gone} leaked in legacy_pins"
 
 
@@ -360,3 +367,41 @@ def test_enrich_and_bind_traced_nets_end_to_end() -> None:
     by_conn = {p["connected"]: p["net"] for p in comp.annotations["ic_pins"]}
     assert by_conn[False] == "NC"
     assert by_conn[True].startswith("NET_")
+
+
+def test_pin_binding_port_synthesis_and_touch_segment_fallbacks() -> None:
+    el = Element("ic_bind", "ic", (40, 40, 120, 60), 100.0, 70.0, "R0")
+    el.ensure_ic().ic_pin_source = "nn"
+    pins = [
+        Pin(pin="1", side="L", x=3.0, y=50.0, connected=True),
+        Pin(pin="2", side="T", x=80.0, y=40.0, port_x=80.0, port_y=32.0, connected=True),
+        Pin(pin="3", side="R", x=160.0, y=50.0, connected=False),
+    ]
+    ports = pin_binding._build_ic_pin_ports(el, pins, (120, 200))
+    assert len(ports) == 2
+    assert ports[0].name == "pin1" and ports[0].x == 0.0 and ports[0].source == "nn_ic_pin"
+    assert ports[1].name == "pin2" and ports[1].y == 32.0
+
+    # Exercise direct net_map, nearest touch fallback, segment fallback, and NC
+    comp = SimpleNamespace(
+        annotations={
+            "ic_pins": [
+                {"pin": "1", "x": 10.0, "y": 50.0, "connected": True},
+                {"pin": "2", "port_x": 80.0, "port_y": 32.0, "connected": True},
+                {"pin": "3", "x": 160.0, "y": 50.0, "connected": False},
+                {"pin": "4", "port_x": 120.0, "port_y": 100.0, "connected": True},
+            ]
+        }
+    )
+    touch = SimpleNamespace(x=92.0, y=32.0, net_name="NET_TOUCH")
+    seg = SimpleNamespace(x1=120.0, y1=110.0, x2=180.0, y2=110.0, net_name="NET_SEG")
+    trace = SimpleNamespace(
+        element_pin_nets={"ic_bind": {"pin1": "NET_DIRECT"}},
+        comp_touches={0: [touch]},
+        traced_segments=[seg],
+    )
+    pin_binding.bind_traced_nets_to_ic_pins([el], [comp], trace)
+    nets = {p["pin"]: p.get("net") for p in comp.annotations["ic_pins"]}
+    assert nets == {"1": "NET_DIRECT", "2": "NET_TOUCH", "3": "NC", "4": "NET_SEG"}
+    assert el.ic is not None and el.ic.ic_pins is not None
+    assert {p.pin: p.net for p in el.ic.ic_pins} == nets

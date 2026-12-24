@@ -1,18 +1,19 @@
 """NN-primary (class-24 ``ic_pin``) IC & op-amp pin extraction orchestrator.
 
 Rank-3 module in ``backend.recognition.ic`` (depends on ``.frame_snap``,
-``.pin_ocr``, and ``.legacy_pins``). Drives pin localization, circular-badge &
-exit-wire verification, frame snapping, pin-number OCR, port construction, and
-traced-net binding directly from 26-class YOLOv11n-Pose ``ic_pin`` detections,
-invoking ablation-proven helpers in ``legacy_pins`` only where NN coverage is
-incomplete.
+``.pin_binding``, ``.pin_ocr``, and ``.legacy_pins``). Drives pin localization,
+circular-badge & exit-wire verification, frame snapping, pin-number OCR, and
+``enrich_ic_elements_with_pins`` directly from 26-class YOLOv11n-Pose ``ic_pin``
+detections, invoking ablation-proven helpers in ``legacy_pins`` only where NN
+coverage is incomplete, and re-exporting port synthesis & traced-net binding
+from ``.pin_binding``.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 import math
-from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 import cv2
 import numpy as np
@@ -30,7 +31,6 @@ from .frame_snap import (
     _fit_opamp_triangle_geom,
     _median_pin_pitch,
     _point_to_bbox_edge_dist,
-    _point_to_segment_dist,
     _point_to_triangle_edge_dist,
     _sample_circular_ring_coverage,
     _snap_ic_frame_cached,
@@ -48,6 +48,11 @@ from .legacy_pins import (
     _maybe_reclassify_boxed_opamp_as_ic,
     _promote_triangular_multi_pin_ic,
 )
+from .pin_binding import (
+    _apply_enriched_ic_pins_and_ports,
+    _build_ic_pin_ports,
+    bind_traced_nets_to_ic_pins,
+)
 from .pin_ocr import (
     _assign_ordinal_pins,
     _attach_voltage_callouts,
@@ -59,6 +64,32 @@ from .pin_ocr import (
     _ocr_strip_pin_tokens,
     _recognize_isolated_pin_crops,
 )
+
+
+def _score_badge_exit_strip(
+    strip: np.ndarray,
+    *,
+    horizontal: bool,
+    near_end: bool,
+) -> Tuple[float, int]:
+    """Score exiting-wire ink continuity along a 1-D strip outside a circled pin badge."""
+    if horizontal:
+        raw = strip.mean(axis=1)
+        up = np.pad(strip[1:, :], ((0, 1), (0, 0)))
+        dn = np.pad(strip[:-1, :], ((1, 0), (0, 0)))
+        blend = 0.65 * raw + 0.35 * np.maximum(strip, np.maximum(up, dn)).mean(axis=1)
+        near_slice = strip[:, max(0, strip.shape[1] - 6) :] if near_end else strip[:, : min(6, strip.shape[1])]
+        near = near_slice.max(axis=1) > 0
+    else:
+        raw = strip.mean(axis=0)
+        lf = np.pad(strip[:, 1:], ((0, 0), (0, 1)))
+        rt = np.pad(strip[:, :-1], ((0, 0), (1, 0)))
+        blend = 0.65 * raw + 0.35 * np.maximum(strip, np.maximum(lf, rt)).mean(axis=0)
+        near_slice = strip[max(0, strip.shape[0] - 6) :, :] if near_end else strip[: min(6, strip.shape[0]), :]
+        near = near_slice.max(axis=0) > 0
+    blend = np.where(near, blend, 0.0)
+    best_i = int(np.argmax(blend))
+    return float(blend[best_i]), best_i
 
 
 def _probe_circled_badge_exit_wire(
@@ -78,67 +109,30 @@ def _probe_circled_badge_exit_wire(
     ih, iw = ink_u8.shape[:2]
     r_start = max(4, int(round(radius + 3.0)))
     r_end = max(r_start + 14, int(round(radius + 30.0)))
+    r_port = int(round(radius + 4.5))
     lat = max(5, min(11, int(round(radius * 0.24))))
     icx, icy = int(round(cx)), int(round(cy))
 
     scores: Dict[str, Tuple[float, float, float]] = {}
     for side in ("L", "R", "T", "B"):
-        if side == "L":
-            xa, xb = max(0, icx - r_end), max(0, icx - r_start)
+        if side in ("L", "R"):
+            xa = max(0, icx - r_end) if side == "L" else min(iw, icx + r_start)
+            xb = max(0, icx - r_start) if side == "L" else min(iw, icx + r_end)
             ya, yb = max(0, icy - lat), min(ih, icy + lat + 1)
             if xb - xa < 8 or yb <= ya:
                 continue
-            strip = ink_u8[ya:yb, xa:xb]
-            raw = strip.mean(axis=1)
-            up = np.pad(strip[1:, :], ((0, 1), (0, 0)))
-            dn = np.pad(strip[:-1, :], ((1, 0), (0, 0)))
-            blend = 0.65 * raw + 0.35 * np.maximum(strip, np.maximum(up, dn)).mean(axis=1)
-            near = strip[:, max(0, strip.shape[1] - 6) :].max(axis=1) > 0
-            blend = np.where(near, blend, 0.0)
-            best_i = int(np.argmax(blend))
-            scores[side] = (float(blend[best_i]), float(max(0, icx - int(round(radius + 4.5)))), float(ya + best_i))
-        elif side == "R":
-            xa, xb = min(iw, icx + r_start), min(iw, icx + r_end)
-            ya, yb = max(0, icy - lat), min(ih, icy + lat + 1)
-            if xb - xa < 8 or yb <= ya:
-                continue
-            strip = ink_u8[ya:yb, xa:xb]
-            raw = strip.mean(axis=1)
-            up = np.pad(strip[1:, :], ((0, 1), (0, 0)))
-            dn = np.pad(strip[:-1, :], ((1, 0), (0, 0)))
-            blend = 0.65 * raw + 0.35 * np.maximum(strip, np.maximum(up, dn)).mean(axis=1)
-            near = strip[:, : min(6, strip.shape[1])].max(axis=1) > 0
-            blend = np.where(near, blend, 0.0)
-            best_i = int(np.argmax(blend))
-            scores[side] = (float(blend[best_i]), float(min(iw - 1, icx + int(round(radius + 4.5)))), float(ya + best_i))
-        elif side == "T":
-            ya, yb = max(0, icy - r_end), max(0, icy - r_start)
-            xa, xb = max(0, icx - lat), min(iw, icx + lat + 1)
-            if yb - ya < 8 or xb <= xa:
-                continue
-            strip = ink_u8[ya:yb, xa:xb]
-            raw = strip.mean(axis=0)
-            lf = np.pad(strip[:, 1:], ((0, 0), (0, 1)))
-            rt = np.pad(strip[:, :-1], ((0, 0), (1, 0)))
-            blend = 0.65 * raw + 0.35 * np.maximum(strip, np.maximum(lf, rt)).mean(axis=0)
-            near = strip[max(0, strip.shape[0] - 6) :, :].max(axis=0) > 0
-            blend = np.where(near, blend, 0.0)
-            best_i = int(np.argmax(blend))
-            scores[side] = (float(blend[best_i]), float(xa + best_i), float(max(0, icy - int(round(radius + 4.5)))))
+            sc, best_i = _score_badge_exit_strip(ink_u8[ya:yb, xa:xb], horizontal=True, near_end=(side == "L"))
+            px_s = float(max(0, icx - r_port)) if side == "L" else float(min(iw - 1, icx + r_port))
+            scores[side] = (sc, px_s, float(ya + best_i))
         else:
-            ya, yb = min(ih, icy + r_start), min(ih, icy + r_end)
+            ya = max(0, icy - r_end) if side == "T" else min(ih, icy + r_start)
+            yb = max(0, icy - r_start) if side == "T" else min(ih, icy + r_end)
             xa, xb = max(0, icx - lat), min(iw, icx + lat + 1)
             if yb - ya < 8 or xb <= xa:
                 continue
-            strip = ink_u8[ya:yb, xa:xb]
-            raw = strip.mean(axis=0)
-            lf = np.pad(strip[:, 1:], ((0, 0), (0, 1)))
-            rt = np.pad(strip[:, :-1], ((0, 0), (1, 0)))
-            blend = 0.65 * raw + 0.35 * np.maximum(strip, np.maximum(lf, rt)).mean(axis=0)
-            near = strip[: min(6, strip.shape[0]), :].max(axis=0) > 0
-            blend = np.where(near, blend, 0.0)
-            best_i = int(np.argmax(blend))
-            scores[side] = (float(blend[best_i]), float(xa + best_i), float(min(ih - 1, icy + int(round(radius + 4.5)))))
+            sc, best_i = _score_badge_exit_strip(ink_u8[ya:yb, xa:xb], horizontal=False, near_end=(side == "T"))
+            py_s = float(max(0, icy - r_port)) if side == "T" else float(min(ih - 1, icy + r_port))
+            scores[side] = (sc, float(xa + best_i), py_s)
 
     for pref in preferred_sides:
         if pref in scores and scores[pref][0] >= 0.72:
@@ -203,29 +197,22 @@ def _extract_nn_pin_keypoints(
     return px, py, ex, ey, (bx, by, bw, bh), conf
 
 
-def _associate_vision_ic_pins(
+def _resolve_association_geometry(
     element: Element,
     frame: Tuple[int, int, int, int],
-    vision_ic_pins: Optional[Sequence[Any]],
-    all_ic_elements: Optional[Sequence[Element]] = None,
-    *,
-    clean_bin: Optional[np.ndarray] = None,
-    _snap_cache: Optional[_SnapCache] = None,
-) -> List[Any]:
-    """
-    Spatially associate NN `ic_pin` (class 24) detections to a single `ic`/`opamp`
-    element's snapped rectangular frame or fitted op-amp triangle edges, with
-    iterative collinear wing expansion for un-snapped badge DIPs (required for
-    Toshiba Q103 HA11211), Voronoi ownership across multiple ICs, and deduplication.
-    """
-    if not vision_ic_pins:
-        return []
+    clean_bin: Optional[np.ndarray],
+    snap_cache: Optional[_SnapCache],
+) -> Tuple[
+    Tuple[int, int, int, int],
+    bool,
+    Optional[Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float]]],
+]:
+    """Snap valid IC frames and fit/synthesize triangle vertices for pin association."""
     work_frame = tuple(int(v) for v in frame)
     ctype = element.comp_type
-
     valid_rect_frame = False
     if ctype == "ic" and clean_bin is not None:
-        cand_snap, cand_valid = _snap_ic_frame_cached(clean_bin, work_frame, _snap_cache)
+        cand_snap, cand_valid = _snap_ic_frame_cached(clean_bin, work_frame, snap_cache)
         if cand_valid:
             work_frame = cand_snap
             valid_rect_frame = True
@@ -244,7 +231,91 @@ def _associate_vision_ic_pins(
                 rotation=element.rotation,
             )
             tri_verts = (va_c, vb_c, vap_c)
+    return work_frame, valid_rect_frame, tri_verts
 
+
+def _expand_unsnapped_dip_wings(
+    cands: List[Tuple[float, float, float, Any]],
+    chosen_ids: Set[int],
+    work_frame: Tuple[int, int, int, int],
+    vision_ic_pins: Sequence[Any],
+    owned_by_other: Callable[[float, float, float], bool],
+) -> None:
+    """Iteratively expand un-snapped badge DIP pin rows/columns along collinear wings."""
+    fx, fy, fw, fh = work_frame
+    for _ in range(2):
+        cur_xs = [p[1] for p in cands]
+        cur_ys = [p[2] for p in cands]
+        ex0 = min(float(fx), min(cur_xs))
+        ex1 = max(float(fx + fw), max(cur_xs))
+        ey0 = min(float(fy), min(cur_ys))
+        ey1 = max(float(fy + fh), max(cur_ys))
+        exp_frame = (int(round(ex0)), int(round(ey0)), max(1, int(round(ex1 - ex0))), max(1, int(round(ey1 - ey0))))
+        pitch_x = _median_pin_pitch(cur_xs, min_diff=12.0 - 1e-9, default=max(28.0, fw * 0.14))
+        pitch_y = _median_pin_pitch(cur_ys, min_diff=12.0 - 1e-9, default=max(28.0, fh * 0.14))
+        wing_x = min(220.0, max(48.0, 1.55 * pitch_x))
+        wing_y = min(220.0, max(48.0, 1.55 * pitch_y))
+        added_any = False
+        for det in vision_ic_pins:
+            if id(det) in chosen_ids:
+                continue
+            px, py, _, _, _, conf = _extract_nn_pin_keypoints(det)
+            if not (ex0 - wing_x <= px <= ex1 + wing_x and ey0 - wing_y <= py <= ey1 + wing_y):
+                continue
+            on_tb_wing = (
+                (abs(py - ey0) <= max(24.0, 0.12 * fh) or abs(py - ey1) <= max(24.0, 0.12 * fh))
+                and (ex0 - wing_x <= px <= ex1 + wing_x)
+            )
+            on_lr_wing = (
+                (abs(px - ex0) <= max(24.0, 0.12 * fw) or abs(px - ex1) <= max(24.0, 0.12 * fw))
+                and (ey0 - wing_y <= py <= ey1 + wing_y)
+            )
+            on_side_col = False
+            if ey0 + 10.0 <= py <= ey1 - 10.0 and (
+                (ex0 - wing_x <= px <= ex0 + 24.0) or (ex1 - 24.0 <= px <= ex1 + wing_x)
+            ):
+                if ex0 - 24.0 <= px <= ex1 + 24.0:
+                    on_side_col = True
+                else:
+                    col_peers = sum(
+                        1
+                        for od in vision_ic_pins
+                        for opx, opy, _, _, _, _ in (_extract_nn_pin_keypoints(od),)
+                        if abs(opx - px) <= 32.0 and (ey0 - 24.0 <= opy <= ey1 + 24.0)
+                    )
+                    on_side_col = col_peers >= 2
+            if not (on_tb_wing or on_lr_wing or on_side_col):
+                continue
+            d_self = _point_to_bbox_edge_dist(px, py, exp_frame)
+            if owned_by_other(px, py, d_self):
+                continue
+            cands.append((conf, px, py, det))
+            chosen_ids.add(id(det))
+            added_any = True
+        if not added_any:
+            break
+
+
+def _associate_vision_ic_pins(
+    element: Element,
+    frame: Tuple[int, int, int, int],
+    vision_ic_pins: Optional[Sequence[Any]],
+    all_ic_elements: Optional[Sequence[Element]] = None,
+    *,
+    clean_bin: Optional[np.ndarray] = None,
+    _snap_cache: Optional[_SnapCache] = None,
+) -> List[Any]:
+    """
+    Spatially associate NN `ic_pin` (class 24) detections to a single `ic`/`opamp`
+    element's snapped rectangular frame or fitted op-amp triangle edges, with
+    iterative collinear wing expansion for un-snapped badge DIPs (required for
+    Toshiba Q103 HA11211), Voronoi ownership across multiple ICs, and deduplication.
+    """
+    if not vision_ic_pins:
+        return []
+    work_frame, valid_rect_frame, tri_verts = _resolve_association_geometry(
+        element, frame, clean_bin, _snap_cache
+    )
     fx, fy, fw, fh = work_frame
     max_dim = float(max(fw, fh))
     min_dim = float(min(fw, fh))
@@ -281,65 +352,13 @@ def _associate_vision_ic_pins(
         if not (fx - pad <= px <= fx + fw + pad and fy - pad <= py <= fy + fh + pad):
             continue
         d_self = _dist_to_self(px, py, work_frame)
-        if d_self > max_perim_dist:
-            continue
-        if _owned_by_other(px, py, d_self):
+        if d_self > max_perim_dist or _owned_by_other(px, py, d_self):
             continue
         cands.append((conf, px, py, det))
         chosen_ids.add(id(det))
 
-    if ctype == "ic" and (not valid_rect_frame) and len(cands) >= 2:
-        for _ in range(2):
-            cur_xs = [p[1] for p in cands]
-            cur_ys = [p[2] for p in cands]
-            ex0 = min(float(fx), min(cur_xs))
-            ex1 = max(float(fx + fw), max(cur_xs))
-            ey0 = min(float(fy), min(cur_ys))
-            ey1 = max(float(fy + fh), max(cur_ys))
-            exp_frame = (int(round(ex0)), int(round(ey0)), max(1, int(round(ex1 - ex0))), max(1, int(round(ey1 - ey0))))
-            pitch_x = _median_pin_pitch(cur_xs, min_diff=12.0 - 1e-9, default=max(28.0, fw * 0.14))
-            pitch_y = _median_pin_pitch(cur_ys, min_diff=12.0 - 1e-9, default=max(28.0, fh * 0.14))
-            wing_x = min(220.0, max(48.0, 1.55 * pitch_x))
-            wing_y = min(220.0, max(48.0, 1.55 * pitch_y))
-            added_any = False
-            for det in vision_ic_pins:
-                if id(det) in chosen_ids:
-                    continue
-                px, py, _, _, _, conf = _extract_nn_pin_keypoints(det)
-                if not (ex0 - wing_x <= px <= ex1 + wing_x and ey0 - wing_y <= py <= ey1 + wing_y):
-                    continue
-                on_tb_wing = (
-                    (abs(py - ey0) <= max(24.0, 0.12 * fh) or abs(py - ey1) <= max(24.0, 0.12 * fh))
-                    and (ex0 - wing_x <= px <= ex1 + wing_x)
-                )
-                on_lr_wing = (
-                    (abs(px - ex0) <= max(24.0, 0.12 * fw) or abs(px - ex1) <= max(24.0, 0.12 * fw))
-                    and (ey0 - wing_y <= py <= ey1 + wing_y)
-                )
-                on_side_col = False
-                if ey0 + 10.0 <= py <= ey1 - 10.0 and (
-                    (ex0 - wing_x <= px <= ex0 + 24.0) or (ex1 - 24.0 <= px <= ex1 + wing_x)
-                ):
-                    if ex0 - 24.0 <= px <= ex1 + 24.0:
-                        on_side_col = True
-                    else:
-                        col_peers = sum(
-                            1
-                            for od in vision_ic_pins
-                            for opx, opy, _, _, _, _ in (_extract_nn_pin_keypoints(od),)
-                            if abs(opx - px) <= 32.0 and (ey0 - 24.0 <= opy <= ey1 + 24.0)
-                        )
-                        on_side_col = col_peers >= 2
-                if not (on_tb_wing or on_lr_wing or on_side_col):
-                    continue
-                d_self = _point_to_bbox_edge_dist(px, py, exp_frame)
-                if _owned_by_other(px, py, d_self):
-                    continue
-                cands.append((conf, px, py, det))
-                chosen_ids.add(id(det))
-                added_any = True
-            if not added_any:
-                break
+    if element.comp_type == "ic" and (not valid_rect_frame) and len(cands) >= 2:
+        _expand_unsnapped_dip_wings(cands, chosen_ids, work_frame, vision_ic_pins, _owned_by_other)
 
     cands.sort(key=lambda it: it[0], reverse=True)
     kept: List[Any] = []
@@ -1346,43 +1365,6 @@ def _prefilter_and_snap_ic_elements(
         elements.pop(idx)
 
 
-def _build_ic_pin_ports(
-    el: Element,
-    pins: Sequence[Pin],
-    image_shape: Tuple[int, ...],
-) -> List[Pin]:
-    """Build graph-tracer ports for every connected numbered IC pin."""
-    ih_img, iw_img = image_shape[:2]
-    out_off = 8.0 if el.comp_type == "ic" else 0.0
-    ic_src = el.ic.ic_pin_source if el.ic is not None else None
-    port_src = "nn_ic_pin" if ic_src == "nn" else "ic_pin_extractor"
-    pin_ports: List[Pin] = []
-    for p in pins:
-        if p.connected is False:
-            continue
-        sd = str(p.side or "")
-        if p.port_x is not None and p.port_y is not None:
-            px_p = float(p.port_x)
-            py_p = float(p.port_y)
-        else:
-            px_p = float(p.x if p.x is not None else 0.0) + (-out_off if sd == "L" else (out_off if sd == "R" else 0.0))
-            py_p = float(p.y if p.y is not None else 0.0) + (-out_off if sd == "T" else (out_off if sd == "B" else 0.0))
-        px_p = max(0.0, min(float(iw_img - 1), px_p))
-        py_p = max(0.0, min(float(ih_img - 1), py_p))
-        pnum = "" if p.pin is None else str(p.pin)
-        pin_ports.append(
-            Pin(
-                name=f"pin{pnum}",
-                pin=pnum,
-                side=sd,
-                x=px_p,
-                y=py_p,
-                source=port_src,
-            )
-        )
-    return pin_ports
-
-
 def enrich_ic_elements_with_pins(
     gray: np.ndarray,
     binary: np.ndarray,
@@ -1455,91 +1437,13 @@ def enrich_ic_elements_with_pins(
             post_drop_ids.add(id(el))
             continue
 
-        if (
-            el.comp_type == "ic"
-            or ic.has_circled_badges
-            or ic.ic_pin_source == "nn"
-        ):
-            fx, fy, fw, fh = frame
-            el.bbox = (fx, fy, fw, fh)
-            el.cx = fx + 0.5 * fw
-            el.cy = fy + 0.5 * fh
-
-        ic.ic_pins = pins
-        ic.pin_count = len(pins)
-        el.vector_evidence["pin_count"] = len(pins)
-
-        if el.comp_type == "ic" or len(pins) >= 4 or ic.ic_pin_source == "nn":
-            pin_ports = _build_ic_pin_ports(el, pins, gray.shape)
-            if pin_ports:
-                el.pins = pin_ports
+        _apply_enriched_ic_pins_and_ports(el, frame, pins, gray.shape)
         enriched += 1
 
     if post_drop_ids:
         elements[:] = [el for el in elements if id(el) not in post_drop_ids]
 
     return enriched
-
-
-def bind_traced_nets_to_ic_pins(
-    elements: Sequence[Element],
-    components: Sequence[Any],
-    trace_result: Any,
-) -> None:
-    """
-    Attach traced electrical net names (`"net"`) from `GraphTraceResult` onto each
-    numbered pin entry in `comp.annotations["ic_pins"]` (dicts) and `el.ic.ic_pins` (`Pin`).
-    """
-    if trace_result is None:
-        return
-    elem_pin_nets = getattr(trace_result, "element_pin_nets", None) or {}
-    comp_touches = getattr(trace_result, "comp_touches", None) or {}
-    traced_segs = getattr(trace_result, "traced_segments", None) or []
-
-    for comp_idx, (el, comp) in enumerate(zip(elements, components)):
-        ic_pins = comp.annotations.get("ic_pins")
-        if not ic_pins:
-            continue
-        net_map = elem_pin_nets.get(el.id) or {}
-        touches = comp_touches.get(comp_idx) or []
-
-        for pin_obj in ic_pins:
-            pnum = str(pin_obj.get("pin", ""))
-            if not pin_obj.get("connected", True):
-                pin_obj["net"] = "NC"
-                continue
-            net = net_map.get(f"pin{pnum}") or net_map.get(pnum)
-            px = float(pin_obj.get("port_x", pin_obj.get("x", 0.0)))
-            py = float(pin_obj.get("port_y", pin_obj.get("y", 0.0)))
-            if not net and touches:
-                best_t = min(
-                    touches,
-                    key=lambda t: math.hypot(float(getattr(t, "x", 0.0)) - px, float(getattr(t, "y", 0.0)) - py),
-                )
-                if math.hypot(float(getattr(best_t, "x", 0.0)) - px, float(getattr(best_t, "y", 0.0)) - py) <= 28.0:
-                    net = getattr(best_t, "net_name", None)
-            if not net and traced_segs:
-                best_s = None
-                best_d = 22.0
-                for seg in traced_segs:
-                    if not getattr(seg, "net_name", None):
-                        continue
-                    d = _point_to_segment_dist(px, py, float(seg.x1), float(seg.y1), float(seg.x2), float(seg.y2))
-                    if d < best_d:
-                        best_d = d
-                        best_s = seg
-                if best_s is not None:
-                    net = best_s.net_name
-            if net:
-                pin_obj["net"] = str(net)
-
-        ic = el.ensure_ic()
-        if ic.ic_pins is not None and len(ic.ic_pins) == len(ic_pins):
-            for el_pin, pin_obj in zip(ic.ic_pins, ic_pins):
-                if "net" in pin_obj:
-                    el_pin.net = pin_obj["net"]
-        else:
-            ic.ic_pins = [Pin.from_dict(p) for p in ic_pins]
 
 
 __all__ = [
@@ -1551,6 +1455,7 @@ __all__ = [
     "_count_enclosed_components",
     "_dedup_nn_badges",
     "_detect_nn_pin_circular_badge",
+    "_expand_unsnapped_dip_wings",
     "_extract_leads_from_vision_ic_pins",
     "_extract_nn_pin_keypoints",
     "_extract_primary_nn_pins",
@@ -1567,7 +1472,9 @@ __all__ = [
     "_prefilter_and_snap_ic_elements",
     "_probe_circled_badge_exit_wire",
     "_reject_off_triangle_nn_pins",
+    "_resolve_association_geometry",
     "_resolve_ic_without_valid_frame",
+    "_score_badge_exit_strip",
     "_screen_ic_element",
     "_verify_nn_pin_exit_wire",
     "bind_traced_nets_to_ic_pins",
