@@ -3,6 +3,8 @@
 Single source of truth for:
   - ``REFDES_PREFIX_TO_TYPE``: IEEE / IEC / JIS reference designator prefix -> component type.
   - ``E24_MANTISSAS`` & ``E24_TWO_DIGIT``: standard IEC 60063 E24 series values.
+  - ``VINTAGE_MODELS``: curated authentic vintage SPICE device models loaded from
+    ``backend/common/vintage_models.json``.
   - ``KNOWN_PART_HINTS``, ``DUAL_TRANSISTOR_PARTS``, ``DISPLAY_CASE_PARTS``:
     loaded from ``backend/common/parts.json`` and merged with ``VINTAGE_MODELS``.
   - ``PART_FAMILY_RULES``: ordered regex rules for JEDEC, Pro-Electron, JIS, IC, and op-amp families.
@@ -18,9 +20,16 @@ import re
 from pathlib import Path
 from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple
 
-from ..vintage_library import VINTAGE_MODELS
-
 PARTS_JSON: Path = Path(__file__).with_name("parts.json")
+VINTAGE_MODELS_JSON: Path = Path(__file__).with_name("vintage_models.json")
+
+
+def _load_vintage_models() -> Dict[str, Dict[str, Any]]:
+    """Load curated vintage discrete solid-state SPICE device models from JSON."""
+    return json.loads(VINTAGE_MODELS_JSON.read_text(encoding="utf-8"))
+
+
+VINTAGE_MODELS: Dict[str, Dict[str, Any]] = _load_vintage_models()
 
 # ---------------------------------------------------------------------------
 # Canonical Reference Designator Prefix -> Component Type Map
@@ -369,6 +378,8 @@ def lookup_part_spice_model(
 
 __all__ = [
     "PARTS_JSON",
+    "VINTAGE_MODELS_JSON",
+    "VINTAGE_MODELS",
     "REFDES_PREFIX_TO_TYPE",
     "E24_MANTISSAS",
     "E24_TWO_DIGIT",
@@ -383,4 +394,5 @@ __all__ = [
     "resolve_vintage_model",
     "lookup_part_spice_model",
     "_load_part_tables",
+    "_load_vintage_models",
 ]

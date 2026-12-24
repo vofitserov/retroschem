@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import base64
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.responses import PlainTextResponse, Response
@@ -30,6 +30,54 @@ from ..service import (
 from ..state import MAX_UPLOAD_BYTES, get_asset_cache
 
 router = APIRouter(tags=["workbench"])
+
+
+def _register_workbench_session(
+    *,
+    raw_bytes: bytes,
+    filename: str,
+    content_type: Optional[str],
+    schematic: SchematicModel,
+    meta: Dict[str, Any],
+    ocr_tokens: List[Any],
+    previews: Dict[str, str],
+    vector_summary: Dict[str, Any],
+    vector_svg: str,
+    gif_b64: str,
+    erc: Any,
+    asc: str,
+    cir: str,
+    crop_box: Optional[Tuple[float, float, float, float]] = None,
+    extra: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Register a full-res workbench asset session and assemble the response payload."""
+    sch_dict = schematic.model_dump()
+    cache = get_asset_cache()
+    asset_id = cache.register_session(
+        raw_bytes=raw_bytes,
+        filename=filename,
+        content_type=content_type,
+        schematic=sch_dict,
+        meta=meta,
+        vector_svg=vector_svg or "",
+        previews=previews,
+        crop_box=crop_box,
+    )
+    return {
+        **(extra or {}),
+        "asset_id": asset_id,
+        "schematic": sch_dict,
+        "meta": meta,
+        "ocr_tokens": ocr_tokens,
+        "previews": previews,
+        "preview_urls": cache.build_preview_urls(asset_id),
+        "vector_summary": vector_summary,
+        "vector_svg": vector_svg,
+        "gif_b64": gif_b64,
+        "erc": erc.model_dump(),
+        "asc": asc,
+        "cir": cir,
+    }
 
 
 @router.get("/api/samples")
@@ -115,35 +163,27 @@ def load_sample_endpoint(
         asc = bundle.asc
         cir = bundle.cir
 
-    cache = get_asset_cache()
-    asset_id = cache.register_session(
+    return _register_workbench_session(
         raw_bytes=gif_bytes,
         filename=f"{sample_id}.gif",
         content_type="image/gif",
-        schematic=chosen_sch.model_dump(),
+        schematic=chosen_sch,
         meta=meta_dict,
-        vector_svg=vector_svg or "",
+        ocr_tokens=ocr_tokens,
         previews=previews_dict,
+        vector_summary=vector_summary,
+        vector_svg=vector_svg,
+        gif_b64=gif_data_url,
+        erc=erc,
+        asc=asc,
+        cir=cir,
+        extra={
+            "mode": mode,
+            "sample_id": sample_id,
+            "recommended_probes": info["recommended_probes"],
+            "tran_stop_ms": info["tran_stop_ms"],
+        },
     )
-
-    return {
-        "mode": mode,
-        "sample_id": sample_id,
-        "asset_id": asset_id,
-        "recommended_probes": info["recommended_probes"],
-        "tran_stop_ms": info["tran_stop_ms"],
-        "schematic": chosen_sch.model_dump(),
-        "meta": meta_dict,
-        "ocr_tokens": ocr_tokens,
-        "previews": previews_dict,
-        "preview_urls": cache.build_preview_urls(asset_id),
-        "vector_summary": vector_summary,
-        "vector_svg": vector_svg,
-        "gif_b64": gif_data_url,
-        "erc": erc.model_dump(),
-        "asc": asc,
-        "cir": cir,
-    }
 
 
 @router.post("/api/extract")
@@ -187,22 +227,10 @@ async def extract_from_upload_endpoint(
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Failed to decode or analyze image: {exc}") from exc
 
-    sch_dict = bundle.schematic.model_dump()
     crop_box = (
         (crop_x, crop_y, crop_w, crop_h)
         if (crop_x is not None and crop_y is not None and crop_w is not None and crop_h is not None)
         else None
-    )
-    cache = get_asset_cache()
-    asset_id = cache.register_session(
-        raw_bytes=raw,
-        filename=fname,
-        content_type=file.content_type,
-        schematic=sch_dict,
-        meta=bundle.meta,
-        vector_svg=bundle.vector_svg,
-        previews=bundle.previews,
-        crop_box=crop_box,
     )
     underlay_b64 = build_underlay_data_url(
         raw,
@@ -211,21 +239,23 @@ async def extract_from_upload_endpoint(
         meta=bundle.meta,
         previews=bundle.previews,
     )
-    return {
-        "asset_id": asset_id,
-        "schematic": sch_dict,
-        "meta": bundle.meta,
-        "ocr_tokens": bundle.ocr_tokens,
-        "previews": bundle.previews,
-        "preview_urls": cache.build_preview_urls(asset_id),
-        "vector_summary": bundle.vector_summary,
-        "vector_svg": bundle.vector_svg,
-        "gif_b64": underlay_b64,
-        "erc": bundle.erc.model_dump(),
-        "asc": bundle.asc,
-        "asy_files": bundle.asy_files,
-        "cir": bundle.cir,
-    }
+    return _register_workbench_session(
+        raw_bytes=raw,
+        filename=fname,
+        content_type=file.content_type,
+        schematic=bundle.schematic,
+        meta=bundle.meta,
+        ocr_tokens=bundle.ocr_tokens,
+        previews=bundle.previews,
+        vector_summary=bundle.vector_summary,
+        vector_svg=bundle.vector_svg,
+        gif_b64=underlay_b64,
+        erc=bundle.erc,
+        asc=bundle.asc,
+        cir=bundle.cir,
+        crop_box=crop_box,
+        extra={"asy_files": bundle.asy_files},
+    )
 
 
 @router.get("/api/assets/{asset_id}/{layer}")

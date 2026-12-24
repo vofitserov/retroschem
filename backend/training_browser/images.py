@@ -4,7 +4,8 @@ lazy full-resolution 5-stage conversion layer computation with bounded LRU cache
 
 Design invariant:
 - Strictly cold-start safe: imports ONLY Python stdlib plus header-only PNG/JPEG
-  dimension parsers and `VALID_LAYERS` from `backend.fullres_previews`.
+  dimension parsers from `backend.common.image_headers` and `VALID_LAYERS` from
+  `backend.fullres_previews`.
 - All heavy CV/ML/API modules (`cv2`, `numpy`, `backend.api.service`,
   `backend.models`, full-res layer renderer) are imported lazily inside methods.
 """
@@ -20,7 +21,12 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Sequence, Tuple
 from urllib.parse import quote
 
-from ..fullres_previews import VALID_LAYERS, parse_jpeg_dimensions, parse_png_dimensions
+from ..common.image_headers import (
+    parse_jpeg_dimensions,
+    parse_png_dimensions,
+    read_image_dimensions_header,
+)
+from ..fullres_previews import VALID_LAYERS
 from .errors import (
     InvalidLayerError,
     InvalidVariantError,
@@ -84,33 +90,6 @@ def _compute_model_signature(weights_dir: Optional[Path] = None) -> str:
             except OSError:
                 parts.append(f"{env_key}={env_val}:missing")
     return "|".join(parts)
-
-
-def _read_image_dimensions_header(path: Path) -> Tuple[int, int]:
-    """Read (width, height) from PNG IHDR or JPEG SOF header without decoding pixels."""
-    try:
-        with open(path, "rb") as fh:
-            head = fh.read(65536)
-    except OSError:
-        return (0, 0)
-
-    dims = parse_png_dimensions(head)
-    if dims is not None:
-        return dims
-
-    dims = parse_jpeg_dimensions(head)
-    if dims is not None:
-        return dims
-
-    # Rare fallback: JPEG with large EXIF/APP segment exceeding 64 KB
-    if head[:2] == b"\xff\xd8":
-        try:
-            dims = parse_jpeg_dimensions(path.read_bytes())
-            if dims is not None:
-                return dims
-        except OSError:
-            pass
-    return (0, 0)
 
 
 def _detect_mime(path: Path, raw_bytes: bytes) -> str:
@@ -507,8 +486,8 @@ __all__ = [
     "_detect_mime",
     "_get_cv2",
     "_get_np",
-    "_read_image_dimensions_header",
     "build_fullres_layer_images",
     "normalize_image_variant",
+    "read_image_dimensions_header",
     "resolve_variant_image_path",
 ]

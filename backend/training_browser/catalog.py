@@ -4,9 +4,10 @@ on-demand per-tile hydration, summary aggregation, filtering, pagination, and
 item detail assembly.
 
 Design invariants:
-- Pure Python stdlib at module import time (plus lightweight `.errors`, `.editor`,
-  and `.images`). NEVER scans disk, reads manifests/images, or imports
-  `training.*` / `cv2` / `numpy` / `backend.vision_model` at import or startup.
+- Pure Python stdlib at module import time (plus lightweight `backend.common`
+  registries, `.errors`, `.editor`, `.images`, and `.parsers`). NEVER scans disk,
+  reads manifests/images, or imports `training.*` / `cv2` / `numpy` /
+  `backend.vision_model` at import or startup.
 - Lazily loads `training/catalog.json` on the first request under a thread-safe
   double-checked lock (~50ms cold for 5,300+ tiles), hydrating full per-tile
   boxes/keypoints/OCR tokens on demand.
@@ -22,10 +23,18 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 from urllib.parse import quote
 
+from ..common.dataset_registry import (
+    BRAND_ORDER as _BRAND_ORDER,
+    BRAND_ORIGINS as _BRAND_ORIGINS,
+    CANONICAL_BRAND_NAMES as _CANONICAL_BRAND_NAMES,
+    DATASET_META as _DATASET_META,
+    DATASET_ORDER as _DATASET_ORDER,
+    clean_str as _clean_str,
+    dedupe_preserve as _dedupe_preserve,
+)
+from ..common.image_headers import read_image_dimensions_header
 from .editor import (
     _backup_path_for,
-    _clamp01,
-    _clean_str,
     persist_item_labels,
     restore_item_backups,
     validate_save_payload,
@@ -38,133 +47,20 @@ from .errors import (
 from .images import (
     _DEFAULT_WEIGHTS_DIR,
     TileImageCache,
-    _read_image_dimensions_header,
     normalize_image_variant,
     resolve_variant_image_path,
+)
+from .parsers import (
+    parse_external_ports,
+    parse_gemini_annotation,
+    parse_ocr_tokens_from_annotation,
+    parse_yolo_pose_txt,
+    parse_yolo_text_txt,
 )
 
 _BACKEND_DIR = Path(__file__).resolve().parent.parent
 _DEFAULT_TRAINING_ROOT = _BACKEND_DIR.parent / "training"
 
-_DATASET_META: Dict[str, Dict[str, Any]] = {
-    # --- Real-schematic datasets (origin="real") ---
-    "tiles_1000_gt": {
-        "name": "1,000-Tile Audited GT",
-        "origin": "real",
-        "task": "pose",
-        "rel_dir": "sources/tile_labels",
-        "editable": True,
-        "description": (
-            "1,000 overlapping IC-safe tiles across all 14 vintage Pioneer, Yamaha, and Toshiba "
-            "schematics with 2-pass Gemini audits, zoom verification, 26-class YOLO-pose labels, "
-            "OCR text tokens, and net connectivity (900 train / 80 val / 20 held-out eval)."
-        ),
-    },
-    "multi_brand_tiles": {
-        "name": "Multi-Brand Real Tiles",
-        "origin": "real",
-        "task": "pose",
-        "editable": True,
-        "description": (
-            "Real vintage receiver schematic tiles across Pioneer SX-550, Yamaha CR-620, "
-            "and Toshiba SA-725 with two-pass Gemini audits & distilled YOLO-pose labels."
-        ),
-    },
-    "gemini_ocr_dataset": {
-        "name": "Gemini OCR Ground Truth",
-        "origin": "real",
-        "task": "ocr",
-        "rel_dir": "sources/ocr_labels",
-        "editable": False,
-        "description": (
-            "Exhaustive two-pass Gemini OCR token boxes, horizontal/vertical orientations, "
-            "subscripts, and transcriptions across Pioneer, Yamaha & Toshiba tiles (plus 2 Gemini IC tiles)."
-        ),
-    },
-    "external_port_examples": {
-        "name": "External Port Examples",
-        "origin": "real",
-        "task": "external_ports",
-        "rel_dir": "benchmarks/external_ports",
-        "editable": True,
-        "description": (
-            "Curated real-schematic board-edge & dash-dot module terminal post ground truth "
-            "across Pioneer, Toshiba, and Yamaha."
-        ),
-    },
-    "self_improve_staging": {
-        "name": "Self-Improve Harvested Real",
-        "origin": "real",
-        "task": "pose",
-        "rel_dir": "staging",
-        "editable": True,
-        "description": (
-            "Teacher-verified real tiles and mined sheet-margin/connector hard negatives "
-            "staged by the autonomous self-improvement loop."
-        ),
-    },
-    # --- Synthetically generated datasets (origin="synthetic") ---
-    "gemini_ic_tiles": {
-        "name": "Gemini Synthetic IC Tiles",
-        "origin": "synthetic",
-        "task": "pose",
-        "rel_dir": "sources/synth_ic_tiles",
-        "editable": True,
-        "description": (
-            "Gemini AI-generated DIP/SIP multi-pin IC schematic tiles with Gemini JSON object "
-            "annotations and distilled YOLO-pose labels."
-        ),
-    },
-    "synth_pose_circuits": {
-        "name": "Synthetic 26-Class Circuits",
-        "origin": "synthetic",
-        "task": "pose",
-        "editable": False,
-        "description": (
-            "Programmatically synthesized 26-class schematic scenes and specialist tiles "
-            "(crystals, 45° bridge diodes, external ports, variable passives, hard negatives)."
-        ),
-    },
-    "synth_text_tiles": {
-        "name": "Synthetic 5-Class Text Tiles",
-        "origin": "synthetic",
-        "task": "text_det",
-        "editable": False,
-        "description": (
-            "Synthetically rendered vintage schematic text tiles with 5-class YOLO-Text "
-            "boxes (text_H, text_V, text_sub_H, text_sub_V, text_prose)."
-        ),
-    },
-}
-
-_DATASET_ORDER: Tuple[str, ...] = (
-    "tiles_1000_gt",
-    "multi_brand_tiles",
-    "gemini_ocr_dataset",
-    "external_port_examples",
-    "self_improve_staging",
-    "gemini_ic_tiles",
-    "synth_pose_circuits",
-    "synth_text_tiles",
-)
-
-_CANONICAL_BRAND_NAMES: Dict[str, str] = {
-    "pioneer": "Pioneer",
-    "yamaha": "Yamaha",
-    "toshiba": "Toshiba",
-    "gemini_ic": "Gemini Synthetic",
-    "synthetic": "Procedural Synthetic",
-}
-
-_BRAND_ORIGINS: Dict[str, str] = {
-    "pioneer": "real",
-    "yamaha": "real",
-    "toshiba": "real",
-    "gemini_ic": "synthetic",
-    "synthetic": "synthetic",
-}
-
-_BRAND_ORDER: Tuple[str, ...] = ("pioneer", "yamaha", "toshiba", "gemini_ic", "synthetic")
 _SPLIT_ORDER: Tuple[str, ...] = ("train", "val", "eval")
 _KIND_ORDER: Tuple[str, ...] = (
     "circuit",
@@ -175,14 +71,6 @@ _KIND_ORDER: Tuple[str, ...] = (
     "synth_text",
 )
 
-_TEXT_CLASS_ID_TO_NAME: Dict[int, str] = {
-    0: "text_H",
-    1: "text_V",
-    2: "text_sub_H",
-    3: "text_sub_V",
-    4: "text_prose",
-}
-
 _SAFE_DATASET_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
 _SAFE_TILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
@@ -192,416 +80,6 @@ def _get_vision_schema() -> Tuple[Tuple[str, ...], Dict[int, str], Dict[str, Tup
     from ..vision_model.schema import CLASS_NAMES, CLASS_PIN_NAMES, ID_TO_CLASS
 
     return CLASS_NAMES, ID_TO_CLASS, CLASS_PIN_NAMES
-
-
-def _dedupe_preserve(items: Sequence[Optional[str]]) -> List[str]:
-    seen: Set[str] = set()
-    out: List[str] = []
-    for raw in items:
-        s = _clean_str(raw)
-        if s and s not in seen:
-            seen.add(s)
-            out.append(s)
-    return out
-
-
-# ---------------------------------------------------------------------------
-# Per-tile annotation parsers (YOLO-pose, Gemini JSON, OCR, YOLO-text, ports)
-# ---------------------------------------------------------------------------
-
-def _parse_yolo_pose_txt(
-    raw_txt: str,
-    width: int,
-    height: int,
-    id_to_class: Dict[int, str],
-    class_pin_names: Dict[str, Tuple[str, ...]],
-) -> List[Dict[str, Any]]:
-    """
-    Parse YOLO-pose `.txt` lines:
-      cls cx cy bw bh k0x k0y k0v k1x k1y k1v k2x k2y k2v k3x k3y k3v
-    into normalized `[0..1]` (`x, y, w, h`, `cx, cy`, `keypoints`) and pixel
-    coordinates (`px_bbox: [x0, y0, bw, bh]`, `px_keypoints`).
-    Only keypoints with `vis > 0` are retained.
-    """
-    labels: List[Dict[str, Any]] = []
-    if not raw_txt:
-        return labels
-
-    wf = float(max(0, width))
-    hf = float(max(0, height))
-
-    for line in raw_txt.splitlines():
-        parts = line.strip().split()
-        if len(parts) < 5:
-            continue
-        try:
-            class_id = int(float(parts[0]))
-            cx = float(parts[1])
-            cy = float(parts[2])
-            bw = max(0.0, float(parts[3]))
-            bh = max(0.0, float(parts[4]))
-        except ValueError:
-            continue
-
-        cls_name = id_to_class.get(class_id, f"class_{class_id}")
-        nx = _clamp01(cx - 0.5 * bw)
-        ny = _clamp01(cy - 0.5 * bh)
-        nw = min(1.0 - nx, bw)
-        nh = min(1.0 - ny, bh)
-
-        px_bbox = [
-            round(nx * wf, 2),
-            round(ny * hf, 2),
-            round(nw * wf, 2),
-            round(nh * hf, 2),
-        ]
-
-        pin_names = class_pin_names.get(cls_name, ())
-        keypoints: List[Dict[str, Any]] = []
-        px_keypoints: List[Dict[str, Any]] = []
-
-        kpt_tokens = parts[5:]
-        num_kpts = len(kpt_tokens) // 3
-        for k_idx in range(num_kpts):
-            try:
-                kx = float(kpt_tokens[k_idx * 3])
-                ky = float(kpt_tokens[k_idx * 3 + 1])
-                kvis = int(round(float(kpt_tokens[k_idx * 3 + 2])))
-            except ValueError:
-                continue
-            if kvis <= 0:
-                continue
-            kname = pin_names[k_idx] if k_idx < len(pin_names) else f"k{k_idx}"
-            keypoints.append({
-                "name": kname,
-                "x": round(kx, 6),
-                "y": round(ky, 6),
-                "vis": kvis,
-            })
-            px_keypoints.append({
-                "name": kname,
-                "x": round(kx * wf, 2),
-                "y": round(ky * hf, 2),
-                "vis": kvis,
-            })
-
-        labels.append({
-            "index": len(labels),
-            "class_id": class_id,
-            "cls": cls_name,
-            "x": round(nx, 6),
-            "y": round(ny, 6),
-            "w": round(nw, 6),
-            "h": round(nh, 6),
-            "cx": round(cx, 6),
-            "cy": round(cy, 6),
-            "px_bbox": px_bbox,
-            "keypoints": keypoints,
-            "px_keypoints": px_keypoints,
-        })
-
-    return labels
-
-
-def _parse_gemini_annotation(
-    data: Dict[str, Any],
-    width: int,
-    height: int,
-) -> Tuple[List[Dict[str, Any]], str, Optional[Dict[str, int]]]:
-    """
-    Uniformly parse Gemini JSON annotations across all RetroSchem schemas:
-      - `multi_brand_tiles`: `objects` with `ymin, xmin, ymax, xmax` in `[0..1000]`
-      - `gemini_ic_tiles`: `objects` with `x0, y0, x1, y1` in `[0..1]`
-      - `tiles_1000_gt`: `components` with `bbox_norm: [x0, y0, x1, y1]` in `[0..1]` and `pins` (`x_norm`, `y_norm`)
-    Returns `(gemini_objects, audit_summary, audit_stats)`.
-    """
-    wf = float(max(0, width))
-    hf = float(max(0, height))
-
-    audit_summary = str(
-        data.get("audit_summary")
-        or data.get("summary")
-        or data.get("tile_summary")
-        or ""
-    ).strip()
-    if not audit_summary and isinstance(data.get("audit"), dict):
-        audit_summary = str(
-            data["audit"].get("audit_summary")
-            or data["audit"].get("summary")
-            or ""
-        ).strip()
-
-    audit_stats: Optional[Dict[str, int]] = None
-    if any(k in data for k in ("added_count", "removed_count", "reclassified_count", "adjusted_count")):
-        audit_stats = {
-            "added_count": int(data.get("added_count") or 0),
-            "removed_count": int(data.get("removed_count") or 0),
-            "reclassified_count": int(data.get("reclassified_count") or 0),
-            "adjusted_count": int(data.get("adjusted_count") or 0),
-        }
-    elif any(k in data for k in ("pass2_added", "pass2_removed", "pass2_updated")):
-        audit_stats = {
-            "added_count": int(data.get("pass2_added") or 0),
-            "removed_count": int(data.get("pass2_removed") or 0),
-            "reclassified_count": 0,
-            "adjusted_count": int(data.get("pass2_updated") or 0),
-        }
-
-    objects_out: List[Dict[str, Any]] = []
-    raw_objects = data.get("objects")
-    if not isinstance(raw_objects, list):
-        raw_objects = data.get("components")
-    if not isinstance(raw_objects, list):
-        return objects_out, audit_summary, audit_stats
-
-    for obj in raw_objects:
-        if not isinstance(obj, dict):
-            continue
-        nx0 = ny0 = nx1 = ny1 = None
-        if all(k in obj for k in ("xmin", "ymin", "xmax", "ymax")):
-            try:
-                nx0 = float(obj["xmin"]) / 1000.0
-                ny0 = float(obj["ymin"]) / 1000.0
-                nx1 = float(obj["xmax"]) / 1000.0
-                ny1 = float(obj["ymax"]) / 1000.0
-            except (TypeError, ValueError):
-                continue
-        elif all(k in obj for k in ("x0", "y0", "x1", "y1")):
-            try:
-                nx0 = float(obj["x0"])
-                ny0 = float(obj["y0"])
-                nx1 = float(obj["x1"])
-                ny1 = float(obj["y1"])
-            except (TypeError, ValueError):
-                continue
-        elif isinstance(obj.get("bbox_norm"), list) and len(obj["bbox_norm"]) == 4:
-            try:
-                nx0 = float(obj["bbox_norm"][0])
-                ny0 = float(obj["bbox_norm"][1])
-                nx1 = float(obj["bbox_norm"][2])
-                ny1 = float(obj["bbox_norm"][3])
-            except (TypeError, ValueError):
-                continue
-        else:
-            continue
-
-        if nx1 < nx0:
-            nx0, nx1 = nx1, nx0
-        if ny1 < ny0:
-            ny0, ny1 = ny1, ny0
-
-        nx0 = _clamp01(nx0)
-        ny0 = _clamp01(ny0)
-        nx1 = _clamp01(nx1)
-        ny1 = _clamp01(ny1)
-        nw = max(0.0, nx1 - nx0)
-        nh = max(0.0, ny1 - ny0)
-
-        norm_bbox = [round(nx0, 6), round(ny0, 6), round(nw, 6), round(nh, 6)]
-        px_bbox = [
-            round(nx0 * wf, 2),
-            round(ny0 * hf, 2),
-            round(nw * wf, 2),
-            round(nh * hf, 2),
-        ]
-
-        raw_pins = obj.get("pins") if "pins" in obj else obj.get("ports")
-        pins: List[Any] = []
-        if isinstance(raw_pins, list):
-            for p in raw_pins:
-                if isinstance(p, dict) and "x_norm" in p and "y_norm" in p and "x" not in p:
-                    norm_p = dict(p)
-                    norm_p["x"] = p["x_norm"]
-                    norm_p["y"] = p["y_norm"]
-                    pins.append(norm_p)
-                else:
-                    pins.append(p)
-
-        refdes = _clean_str(obj.get("refdes"))
-        val = _clean_str(obj.get("value"))
-        if val is None and obj.get("label"):
-            val = _clean_str(obj.get("label"))
-
-        objects_out.append({
-            "index": len(objects_out),
-            "cls": str(obj.get("cls") or obj.get("type") or "unknown").strip().lower(),
-            "norm_bbox": norm_bbox,
-            "px_bbox": px_bbox,
-            "refdes": refdes,
-            "value": val,
-            "part_number": _clean_str(obj.get("part_number")),
-            "notes": _clean_str(obj.get("notes")),
-            "pins": pins,
-        })
-
-    return objects_out, audit_summary, audit_stats
-
-
-def _parse_ocr_tokens_from_annotation(
-    data: Dict[str, Any],
-    width: int,
-    height: int,
-) -> List[Dict[str, Any]]:
-    """
-    Parse OCR text annotations uniformly from:
-      - `tiles_1000_gt/labels/*.json`: `texts` with `bbox_norm: [x0, y0, x1, y1]`
-      - `gemini_ocr_dataset/tiles/*.json`: `boxes` with `bbox: [x, y, w, h]` (px) or `bbox_xyxy`
-    """
-    wf = float(width) if width > 0 else 1.0
-    hf = float(height) if height > 0 else 1.0
-    out: List[Dict[str, Any]] = []
-
-    raw_texts = data.get("texts")
-    if not isinstance(raw_texts, list):
-        raw_texts = data.get("boxes")
-    if not isinstance(raw_texts, list):
-        return out
-
-    for t in raw_texts:
-        if not isinstance(t, dict):
-            continue
-        nx = ny = nw = nh = None
-        if isinstance(t.get("bbox_norm"), list) and len(t["bbox_norm"]) == 4:
-            try:
-                x0, y0, x1, y1 = (float(v) for v in t["bbox_norm"])
-                if x1 < x0:
-                    x0, x1 = x1, x0
-                if y1 < y0:
-                    y0, y1 = y1, y0
-                nx, ny = _clamp01(x0), _clamp01(y0)
-                nw = max(0.0, _clamp01(x1) - nx)
-                nh = max(0.0, _clamp01(y1) - ny)
-            except (TypeError, ValueError):
-                continue
-        elif isinstance(t.get("bbox"), list) and len(t["bbox"]) == 4:
-            try:
-                px0, py0, pbw, pbh = (float(v) for v in t["bbox"])
-                nx = _clamp01(px0 / wf)
-                ny = _clamp01(py0 / hf)
-                nw = min(1.0 - nx, max(0.0, pbw / wf))
-                nh = min(1.0 - ny, max(0.0, pbh / hf))
-            except (TypeError, ValueError):
-                continue
-        elif isinstance(t.get("bbox_xyxy"), list) and len(t["bbox_xyxy"]) == 4:
-            try:
-                px0, py0, px1, py1 = (float(v) for v in t["bbox_xyxy"])
-                nx = _clamp01(px0 / wf)
-                ny = _clamp01(py0 / hf)
-                nw = max(0.0, _clamp01(px1 / wf) - nx)
-                nh = max(0.0, _clamp01(py1 / hf) - ny)
-            except (TypeError, ValueError):
-                continue
-        else:
-            continue
-
-        px_bbox = [
-            round(nx * float(max(0, width)), 2),
-            round(ny * float(max(0, height)), 2),
-            round(nw * float(max(0, width)), 2),
-            round(nh * float(max(0, height)), 2),
-        ]
-        norm_bbox = [round(nx, 6), round(ny, 6), round(nw, 6), round(nh, 6)]
-        text_str = str(t.get("text") or "").strip()
-        orientation = str(t.get("orientation") or "H").strip().upper()
-        category = str(t.get("category") or "other").strip().lower()
-        out.append({
-            "index": len(out),
-            "text": text_str,
-            "category": category,
-            "orientation": orientation,
-            "has_subscript": bool(t.get("has_subscript", False)),
-            "owner_component_id": _clean_str(t.get("owner_component_id")),
-            "norm_bbox": norm_bbox,
-            "px_bbox": px_bbox,
-        })
-    return out
-
-
-def _parse_yolo_text_txt(
-    raw_txt: str,
-    width: int,
-    height: int,
-) -> List[Dict[str, Any]]:
-    """Parse 5-class YOLO-Text `.txt` (`cls cx cy bw bh`) into uniform `ocr_tokens`."""
-    out: List[Dict[str, Any]] = []
-    if not raw_txt:
-        return out
-    wf = float(max(0, width))
-    hf = float(max(0, height))
-    for line in raw_txt.splitlines():
-        parts = line.strip().split()
-        if len(parts) < 5:
-            continue
-        try:
-            cid = int(float(parts[0]))
-            cx = float(parts[1])
-            cy = float(parts[2])
-            bw = max(0.0, float(parts[3]))
-            bh = max(0.0, float(parts[4]))
-        except ValueError:
-            continue
-        cname = _TEXT_CLASS_ID_TO_NAME.get(cid, f"text_{cid}")
-        nx = _clamp01(cx - 0.5 * bw)
-        ny = _clamp01(cy - 0.5 * bh)
-        nw = min(1.0 - nx, bw)
-        nh = min(1.0 - ny, bh)
-        out.append({
-            "index": len(out),
-            "text": cname,
-            "category": cname,
-            "orientation": "V" if cname.endswith("_V") else "H",
-            "has_subscript": "_sub_" in cname,
-            "owner_component_id": None,
-            "norm_bbox": [round(nx, 6), round(ny, 6), round(nw, 6), round(nh, 6)],
-            "px_bbox": [
-                round(nx * wf, 2),
-                round(ny * hf, 2),
-                round(nw * wf, 2),
-                round(nh * hf, 2),
-            ],
-        })
-    return out
-
-
-def _parse_external_ports(
-    ports_raw: Sequence[Any],
-    width: int,
-    height: int,
-) -> List[Dict[str, Any]]:
-    """Parse external port ground truth into uniform pixel + normalized port dicts."""
-    wf = float(width) if width > 0 else 1.0
-    hf = float(height) if height > 0 else 1.0
-    out: List[Dict[str, Any]] = []
-    for pt in ports_raw:
-        if not isinstance(pt, dict):
-            continue
-        try:
-            px = float(pt["x"])
-            py = float(pt["y"])
-        except (KeyError, TypeError, ValueError):
-            continue
-        label_name = str(pt.get("label_name") or pt.get("label") or "").strip()
-        pin_number = _clean_str(pt.get("pin_number"))
-        edge_side = str(pt.get("edge_side") or "").strip()
-        kind = str(pt.get("kind") or "terminal_post").strip()
-        entry: Dict[str, Any] = {
-            "index": len(out),
-            "x": round(px, 2),
-            "y": round(py, 2),
-            "norm_x": round(_clamp01(px / wf), 6),
-            "norm_y": round(_clamp01(py / hf), 6),
-            "pin_number": pin_number,
-            "label_name": label_name,
-            "edge_side": edge_side,
-            "kind": kind,
-        }
-        if "radius" in pt and pt["radius"] is not None:
-            try:
-                entry["radius"] = round(float(pt["radius"]), 2)
-            except (TypeError, ValueError):
-                pass
-        out.append(entry)
-    return out
 
 
 # ---------------------------------------------------------------------------
@@ -1065,7 +543,7 @@ class TrainingDataCatalog:
         if rec.width <= 0 or rec.height <= 0:
             resolved_img = rec.raw_image_path.resolve()
             if resolved_img.is_relative_to(self._training_root) and resolved_img.is_file():
-                rec.width, rec.height = _read_image_dimensions_header(resolved_img)
+                rec.width, rec.height = read_image_dimensions_header(resolved_img)
 
         raw_yolo_txt = ""
         if rec.label_path is not None:
@@ -1078,9 +556,9 @@ class TrainingDataCatalog:
 
         if rec.task == "text_det":
             yolo_labels: List[Dict[str, Any]] = []
-            ocr_tokens = _parse_yolo_text_txt(raw_yolo_txt, rec.width, rec.height)
+            ocr_tokens = parse_yolo_text_txt(raw_yolo_txt, rec.width, rec.height)
         else:
-            yolo_labels = _parse_yolo_pose_txt(
+            yolo_labels = parse_yolo_pose_txt(
                 raw_yolo_txt,
                 rec.width,
                 rec.height,
@@ -1100,14 +578,14 @@ class TrainingDataCatalog:
                 try:
                     ann_data = json.loads(resolved_ann.read_text(encoding="utf-8"))
                     if isinstance(ann_data, dict):
-                        gemini_objects, parsed_summary, audit_stats = _parse_gemini_annotation(
+                        gemini_objects, parsed_summary, audit_stats = parse_gemini_annotation(
                             ann_data, rec.width, rec.height
                         )
                         if parsed_summary:
                             audit_summary = parsed_summary
                         if isinstance(ann_data.get("external_ports"), list):
                             ann_external_ports_raw = ann_data["external_ports"]
-                        parsed_ocr = _parse_ocr_tokens_from_annotation(ann_data, rec.width, rec.height)
+                        parsed_ocr = parse_ocr_tokens_from_annotation(ann_data, rec.width, rec.height)
                         if parsed_ocr:
                             ocr_tokens = parsed_ocr
                 except (OSError, ValueError):
@@ -1130,7 +608,7 @@ class TrainingDataCatalog:
 
         eff_ports_raw = gt_ports_raw if gt_ports_raw is not None else ann_external_ports_raw
         external_ports = (
-            _parse_external_ports(eff_ports_raw, rec.width, rec.height)
+            parse_external_ports(eff_ports_raw, rec.width, rec.height)
             if eff_ports_raw
             else []
         )
@@ -1669,9 +1147,4 @@ __all__ = [
     "_KIND_ORDER",
     "_SPLIT_ORDER",
     "_TileRecord",
-    "_parse_external_ports",
-    "_parse_gemini_annotation",
-    "_parse_ocr_tokens_from_annotation",
-    "_parse_yolo_pose_txt",
-    "_parse_yolo_text_txt",
 ]

@@ -8,8 +8,8 @@ test fixtures), strictly separating:
   - `origin == "synthetic"` — Gemini AI-generated IC tiles + procedural 26-class pose & 5-class text tiles
 
 Design invariants:
-- Pure Python stdlib at module import time (plus header-only parsers from
-  `backend.fullres_previews`). NEVER scans disk, reads manifests/images, or
+- Pure Python stdlib at module import time (plus pure-stdlib `backend.common`
+  registries and `VALID_LAYERS` from `backend.fullres_previews`). NEVER scans disk, reads manifests/images, or
   imports `training.*` / `cv2` / `numpy` / `PIL` / `onnxruntime` / `scipy` /
   `backend.vision_model` / `backend.api` / `backend.models` at import or startup.
 - Lazily loads `training/catalog.json` on the first `/api/training-data/*`

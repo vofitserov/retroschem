@@ -3,7 +3,8 @@ Validation, serialization, one-time `.bak` backup, atomic persistence, and
 revert logic for YOLO-pose, Gemini JSON, and external-port training labels.
 
 Design invariant:
-- Pure Python stdlib plus `.errors` ONLY — zero heavy CV/ML/API imports.
+- Pure Python stdlib plus `backend.common.dataset_registry` and `.errors` ONLY —
+  zero heavy CV/ML/API imports.
 - All file mutations validate paths strictly inside `training_root` and validate
   ALL requested sections before writing a single byte to disk.
 """
@@ -18,6 +19,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
+from ..common.dataset_registry import clean_str as _clean_str
 from .errors import (
     BackupNotFoundError,
     InvalidItemIdError,
@@ -68,15 +70,6 @@ _VALID_EDGE_SIDES: Set[str] = {
     "BOTTOM",
     "BOARD",
 }
-
-
-def _clean_str(val: Any) -> Optional[str]:
-    if val is None:
-        return None
-    s = str(val).strip()
-    if not s or s.lower() == "null":
-        return None
-    return s
 
 
 def _clamp01(val: float) -> float:

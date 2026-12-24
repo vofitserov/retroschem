@@ -31,6 +31,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from .common.image_headers import decode_data_url_bytes
 from .fullres_previews import (
     build_job_preview_urls,
     get_job_fullres_layer,
@@ -63,17 +64,6 @@ def _safe_ext(filename: str) -> str:
     if ext in {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"}:
         return ext
     return ".png"
-
-
-def _decode_data_url_bytes(data_url: str) -> Optional[bytes]:
-    if not data_url or "," not in data_url:
-        return None
-    import base64
-
-    try:
-        return base64.b64decode(data_url.split(",", 1)[1])
-    except Exception:
-        return None
 
 
 def _build_yolo_pose_labels(recognition: Any) -> Tuple[str, int]:
@@ -258,7 +248,7 @@ class SchematicStore:
             )
             (job_dir / "training_input.png").write_bytes(full_orig_bytes)
         else:
-            norm_bytes = _decode_data_url_bytes(previews.get("original", ""))
+            norm_bytes = decode_data_url_bytes(previews.get("original", ""))
             if norm_bytes:
                 (job_dir / "training_input.png").write_bytes(norm_bytes)
             else:

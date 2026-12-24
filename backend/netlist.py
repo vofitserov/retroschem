@@ -38,21 +38,27 @@ Point = Tuple[int, int]
 _UnionFind = UnionFind
 
 
-def point_on_segment(p: Point, w: WireModel, tol: int = 2) -> bool:
-    """Return True if point p lies on wire segment w (including endpoints)."""
-    px, py = p
-    x1, y1, x2, y2 = w.x1, w.y1, w.x2, w.y2
-    if px < min(x1, x2) - tol or px > max(x1, x2) + tol:
+def point_on_segment_coords(
+    px: int, py: int, x1: int, y1: int, x2: int, y2: int, tol: int = 2
+) -> bool:
+    """Return True if point (px, py) lies on segment (x1, y1)-(x2, y2) within tol."""
+    if px < (x1 if x1 < x2 else x2) - tol or px > (x2 if x2 > x1 else x1) + tol:
         return False
-    if py < min(y1, y2) - tol or py > max(y1, y2) + tol:
+    if py < (y1 if y1 < y2 else y2) - tol or py > (y2 if y2 > y1 else y1) + tol:
         return False
     # Cross product distance check for arbitrary/orthogonal segments
-    dx, dy = x2 - x1, y2 - y1
+    dx = x2 - x1
+    dy = y2 - y1
     seg_len_sq = dx * dx + dy * dy
     if seg_len_sq == 0:
-        return (px - x1) ** 2 + (py - y1) ** 2 <= tol * tol
+        return (px - x1) * (px - x1) + (py - y1) * (py - y1) <= tol * tol
     cross = abs((px - x1) * dy - (py - y1) * dx)
     return cross * cross <= (tol * tol) * seg_len_sq
+
+
+def point_on_segment(p: Point, w: WireModel, tol: int = 2) -> bool:
+    """Return True if point p lies on wire segment w (including endpoints)."""
+    return point_on_segment_coords(p[0], p[1], w.x1, w.y1, w.x2, w.y2, tol=tol)
 
 
 def is_ground_label(name: str) -> bool:

@@ -1,0 +1,754 @@
+{
+  "2N2222": {
+    "kind": "npn",
+    "era": "1962 Motorola TO-18",
+    "desc": "Classic general-purpose silicon NPN switching & audio transistor",
+    "params": {
+      "Is": 1.434e-14,
+      "Bf": 255.9,
+      "Br": 6.092,
+      "Vaf": 74.03,
+      "Nf": 1.0,
+      "Cje": 2.201e-11,
+      "Cjc": 7.306e-12,
+      "Rb": 10.0,
+      "Rc": 1.0,
+      "Re": 0.2
+    },
+    "spice_card": ".model 2N2222 NPN(Is=14.34f Xti=3 Eg=1.11 Vaf=74.03 Bf=255.9 Ne=1.307 Ise=14.34f Ikf=.2847 Xtb=1.5 Br=6.092 Nc=2 Isc=0 Ikr=0 Rc=1 Cjc=7.306p Mjc=.3416 Vjc=.75 Fc=.5 Cje=22.01p Mje=.377 Vje=.75 Tr=46.91n Tf=411.1p Itf=.6 Vtf=1.7 Xtf=3 Rb=10)"
+  },
+  "2N3904": {
+    "kind": "npn",
+    "era": "1960s Fairchild TO-92",
+    "desc": "Low-noise small-signal silicon NPN amplifier transistor",
+    "params": {
+      "Is": 6.734e-15,
+      "Bf": 300.0,
+      "Br": 4.0,
+      "Vaf": 74.03,
+      "Nf": 1.0,
+      "Cje": 4.493e-12,
+      "Cjc": 3.638e-12,
+      "Rb": 10.0,
+      "Rc": 1.0,
+      "Re": 0.2
+    },
+    "spice_card": ".model 2N3904 NPN(Is=6.734f Xti=3 Eg=1.11 Vaf=74.03 Bf=300 Ne=1.259 Ise=6.734f Ikf=66.78m Xtb=1.5 Br=4 Nc=2 Rc=1 Cjc=3.638p Mjc=.3085 Vjc=.75 Fc=.5 Cje=4.493p Mje=.2593 Vje=.75 Tr=239.5n Tf=301.2p Rb=10)"
+  },
+  "BC547": {
+    "kind": "npn",
+    "era": "1970s Philips/Mullard European",
+    "desc": "European general-purpose low-noise audio NPN transistor",
+    "params": {
+      "Is": 1.8e-14,
+      "Bf": 290.0,
+      "Br": 6.0,
+      "Vaf": 80.0,
+      "Nf": 1.0,
+      "Cje": 1.1e-11,
+      "Cjc": 4.5e-12,
+      "Rb": 10.0,
+      "Rc": 1.0,
+      "Re": 0.2
+    },
+    "spice_card": ".model BC547 NPN(Is=1.8e-14 Bf=290 Vaf=80 Ikf=0.14 Br=6 Cjc=4.5p Cje=11p Tf=0.45n Tr=10n Rb=10 Rc=1)"
+  },
+  "2N3055": {
+    "kind": "npn",
+    "era": "1960s RCA TO-3 Power",
+    "desc": "Legendary 15A/60V silicon power NPN for audio amps & linear PSUs",
+    "params": {
+      "Is": 9.7e-13,
+      "Bf": 70.0,
+      "Br": 3.5,
+      "Vaf": 50.0,
+      "Nf": 1.05,
+      "Cje": 2.5e-10,
+      "Cjc": 1.8e-10,
+      "Rb": 2.0,
+      "Rc": 0.15,
+      "Re": 0.05
+    },
+    "spice_card": ".model 2N3055 NPN(Is=9.7e-13 Bf=70 Vaf=50 Ikf=4.0 Br=3.5 Cjc=180p Cje=250p Tf=120n Tr=2u Rb=2 Rc=0.15 Re=0.05)"
+  },
+  "BC107": {
+    "kind": "npn",
+    "era": "1966 Mullard TO-18 Metal Can",
+    "desc": "Classic vintage metal-can European small-signal NPN",
+    "params": {
+      "Is": 1.5e-14,
+      "Bf": 240.0,
+      "Br": 5.0,
+      "Vaf": 75.0,
+      "Nf": 1.0,
+      "Cje": 1e-11,
+      "Cjc": 4e-12,
+      "Rb": 10.0,
+      "Rc": 1.0,
+      "Re": 0.2
+    },
+    "spice_card": ".model BC107 NPN(Is=1.5e-14 Bf=240 Vaf=75 Br=5 Cjc=4p Cje=10p Tf=0.5n Rb=10 Rc=1)"
+  },
+  "BC109": {
+    "kind": "npn",
+    "era": "1966 Mullard Low-Noise TO-18",
+    "desc": "High-gain low-noise vintage European audio NPN (sister to BC107)",
+    "params": {
+      "Is": 1.5e-14,
+      "Bf": 380.0,
+      "Br": 6.0,
+      "Vaf": 80.0,
+      "Nf": 1.0,
+      "Cje": 1e-11,
+      "Cjc": 4e-12,
+      "Rb": 10.0,
+      "Rc": 1.0,
+      "Re": 0.2
+    },
+    "spice_card": ".model BC109 NPN(Is=1.5e-14 Bf=380 Vaf=80 Br=6 Cjc=4p Cje=10p Tf=0.45n Rb=10 Rc=1)"
+  },
+  "BC549": {
+    "kind": "npn",
+    "era": "1970s Philips Low-Noise Audio",
+    "desc": "Low-noise European audio small-signal NPN (TO-92 successor to BC109)",
+    "params": {
+      "Is": 1.8e-14,
+      "Bf": 420.0,
+      "Br": 6.0,
+      "Vaf": 80.0,
+      "Nf": 1.0,
+      "Cje": 1.1e-11,
+      "Cjc": 4.5e-12,
+      "Rb": 10.0,
+      "Rc": 1.0,
+      "Re": 0.2
+    },
+    "spice_card": ".model BC549 NPN(Is=1.8e-14 Bf=420 Vaf=80 Br=6 Cjc=4.5p Cje=11p Tf=0.45n Rb=10 Rc=1)"
+  },
+  "BC338": {
+    "kind": "npn",
+    "era": "1970s Medium-Current European NPN",
+    "desc": "800mA medium-power switching/driver NPN transistor (complementary to BC327/BC328)",
+    "params": {
+      "Is": 5e-14,
+      "Bf": 220.0,
+      "Br": 5.0,
+      "Vaf": 55.0,
+      "Nf": 1.0,
+      "Cje": 3.2e-11,
+      "Cjc": 1.5e-11,
+      "Rb": 5.0,
+      "Rc": 0.4,
+      "Re": 0.1
+    },
+    "spice_card": ".model BC338 NPN(Is=5e-14 Bf=220 Vaf=55 Br=5 Cjc=15p Cje=32p Tf=0.7n Rb=5 Rc=0.4)"
+  },
+  "2SC945": {
+    "kind": "npn",
+    "era": "1970s NEC Japanese Audio TO-92",
+    "desc": "Ubiquitous 1970s Japanese general-purpose audio & switching NPN",
+    "params": {
+      "Is": 1.5e-14,
+      "Bf": 260.0,
+      "Br": 5.0,
+      "Vaf": 75.0,
+      "Nf": 1.0,
+      "Cje": 1.4e-11,
+      "Cjc": 3.5e-12,
+      "Rb": 10.0,
+      "Rc": 1.0,
+      "Re": 0.2
+    },
+    "spice_card": ".model 2SC945 NPN(Is=1.5e-14 Bf=260 Vaf=75 Br=5 Cjc=3.5p Cje=14p Tf=0.6n Rb=10 Rc=1)"
+  },
+  "2SC1312": {
+    "kind": "npn",
+    "era": "1970s Mitsubishi Low-Noise Audio",
+    "desc": "High-gain low-noise vintage Japanese phono/preamp NPN",
+    "params": {
+      "Is": 1.2e-14,
+      "Bf": 340.0,
+      "Br": 5.0,
+      "Vaf": 80.0,
+      "Nf": 1.0,
+      "Cje": 1.2e-11,
+      "Cjc": 3.2e-12,
+      "Rb": 10.0,
+      "Rc": 1.0,
+      "Re": 0.2
+    },
+    "spice_card": ".model 2SC1312 NPN(Is=1.2e-14 Bf=340 Vaf=80 Br=5 Cjc=3.2p Cje=12p Tf=0.5n Rb=10 Rc=1)"
+  },
+  "2SC1438": {
+    "kind": "npn",
+    "era": "1970s Pioneer/Toshiba VAS Driver",
+    "desc": "High-voltage audio voltage-amplifier-stage NPN transistor",
+    "params": {
+      "Is": 2e-14,
+      "Bf": 200.0,
+      "Br": 4.0,
+      "Vaf": 100.0,
+      "Nf": 1.0,
+      "Cje": 1.8e-11,
+      "Cjc": 4.5e-12,
+      "Rb": 10.0,
+      "Rc": 1.0,
+      "Re": 0.2
+    },
+    "spice_card": ".model 2SC1438 NPN(Is=2.0e-14 Bf=200 Vaf=100 Br=4 Cjc=4.5p Cje=18p Tf=0.8n Rb=10 Rc=1)"
+  },
+  "2SD313": {
+    "kind": "npn",
+    "era": "1970s Sanyo TO-220 Regulator/Driver",
+    "desc": "Classic 3A/60V vintage Japanese PSU pass & audio driver NPN",
+    "params": {
+      "Is": 2.5e-13,
+      "Bf": 110.0,
+      "Br": 4.0,
+      "Vaf": 60.0,
+      "Nf": 1.02,
+      "Cje": 9e-11,
+      "Cjc": 4.5e-11,
+      "Rb": 3.0,
+      "Rc": 0.25,
+      "Re": 0.08
+    },
+    "spice_card": ".model 2SD313 NPN(Is=2.5e-13 Bf=110 Vaf=60 Br=4 Cjc=45p Cje=90p Tf=25n Rb=3 Rc=0.25 Re=0.08)"
+  },
+  "2SD526": {
+    "kind": "npn",
+    "era": "1970s Toshiba TO-220 Audio Output",
+    "desc": "4A/80V vintage Japanese Hi-Fi power amplifier output NPN",
+    "params": {
+      "Is": 3.5e-13,
+      "Bf": 100.0,
+      "Br": 4.0,
+      "Vaf": 70.0,
+      "Nf": 1.02,
+      "Cje": 1.2e-10,
+      "Cjc": 5.5e-11,
+      "Rb": 2.5,
+      "Rc": 0.2,
+      "Re": 0.06
+    },
+    "spice_card": ".model 2SD526 NPN(Is=3.5e-13 Bf=100 Vaf=70 Br=4 Cjc=55p Cje=120p Tf=35n Rb=2.5 Rc=0.2 Re=0.06)"
+  },
+  "2N3906": {
+    "kind": "pnp",
+    "era": "1960s Fairchild TO-92",
+    "desc": "Complementary silicon PNP to 2N3904",
+    "params": {
+      "Is": 1.41e-15,
+      "Bf": 220.0,
+      "Br": 4.0,
+      "Vaf": 18.7,
+      "Nf": 1.0,
+      "Cje": 8.063e-12,
+      "Cjc": 4.528e-12,
+      "Rb": 10.0,
+      "Rc": 1.0,
+      "Re": 0.2
+    },
+    "spice_card": ".model 2N3906 PNP(Is=1.41f Xti=3 Eg=1.11 Vaf=18.7 Bf=220 Ne=1.5 Ise=0 Ikf=80m Xtb=1.5 Br=4 Nc=2 Rc=1 Cjc=4.528p Cje=8.063p Tr=111.4n Tf=321.2p Rb=10)"
+  },
+  "2N2907": {
+    "kind": "pnp",
+    "era": "1963 Motorola TO-18",
+    "desc": "Complementary silicon PNP to 2N2222",
+    "params": {
+      "Is": 6.5e-15,
+      "Bf": 230.0,
+      "Br": 5.0,
+      "Vaf": 60.0,
+      "Nf": 1.0,
+      "Cje": 1.9e-11,
+      "Cjc": 1.1e-11,
+      "Rb": 10.0,
+      "Rc": 1.0,
+      "Re": 0.2
+    },
+    "spice_card": ".model 2N2907 PNP(Is=6.5f Bf=230 Vaf=60 Br=5 Cjc=11p Cje=19p Tf=0.6n Rb=10 Rc=1)"
+  },
+  "BC557": {
+    "kind": "pnp",
+    "era": "1970s Philips/Mullard European",
+    "desc": "Complementary European low-noise PNP to BC547",
+    "params": {
+      "Is": 1.2e-14,
+      "Bf": 260.0,
+      "Br": 5.0,
+      "Vaf": 65.0,
+      "Nf": 1.0,
+      "Cje": 1.2e-11,
+      "Cjc": 5e-12,
+      "Rb": 10.0,
+      "Rc": 1.0,
+      "Re": 0.2
+    },
+    "spice_card": ".model BC557 PNP(Is=1.2e-14 Bf=260 Vaf=65 Br=5 Cjc=5p Cje=12p Tf=0.5n Rb=10 Rc=1)"
+  },
+  "BC559": {
+    "kind": "pnp",
+    "era": "1970s Philips Low-Noise Audio",
+    "desc": "Low-noise European audio PNP complementary to BC549",
+    "params": {
+      "Is": 1.2e-14,
+      "Bf": 350.0,
+      "Br": 5.0,
+      "Vaf": 65.0,
+      "Nf": 1.0,
+      "Cje": 1.2e-11,
+      "Cjc": 5e-12,
+      "Rb": 10.0,
+      "Rc": 1.0,
+      "Re": 0.2
+    },
+    "spice_card": ".model BC559 PNP(Is=1.2e-14 Bf=350 Vaf=65 Br=5 Cjc=5p Cje=12p Tf=0.5n Rb=10 Rc=1)"
+  },
+  "BC327": {
+    "kind": "pnp",
+    "era": "1970s Medium-Current European PNP",
+    "desc": "800mA medium-power switching/driver PNP transistor",
+    "params": {
+      "Is": 5e-14,
+      "Bf": 180.0,
+      "Br": 5.0,
+      "Vaf": 50.0,
+      "Nf": 1.0,
+      "Cje": 3.5e-11,
+      "Cjc": 1.8e-11,
+      "Rb": 5.0,
+      "Rc": 0.4,
+      "Re": 0.1
+    },
+    "spice_card": ".model BC327 PNP(Is=5e-14 Bf=180 Vaf=50 Br=5 Cjc=18p Cje=35p Tf=0.8n Rb=5 Rc=0.4)"
+  },
+  "2SA725": {
+    "kind": "pnp",
+    "era": "1970s Mitsubishi Low-Noise Audio",
+    "desc": "Iconic 1970s Japanese low-noise phono/preamp PNP",
+    "params": {
+      "Is": 1.4e-14,
+      "Bf": 320.0,
+      "Br": 5.0,
+      "Vaf": 75.0,
+      "Nf": 1.0,
+      "Cje": 1.5e-11,
+      "Cjc": 4.2e-12,
+      "Rb": 10.0,
+      "Rc": 1.0,
+      "Re": 0.2
+    },
+    "spice_card": ".model 2SA725 PNP(Is=1.4e-14 Bf=320 Vaf=75 Br=5 Cjc=4.2p Cje=15p Tf=0.6n Rb=10 Rc=1)"
+  },
+  "2SA726": {
+    "kind": "pnp",
+    "era": "1970s Mitsubishi Differential Input",
+    "desc": "Matched differential-pair audio input PNP used in Pioneer SX receivers",
+    "params": {
+      "Is": 1.4e-14,
+      "Bf": 300.0,
+      "Br": 5.0,
+      "Vaf": 80.0,
+      "Nf": 1.0,
+      "Cje": 1.5e-11,
+      "Cjc": 4e-12,
+      "Rb": 10.0,
+      "Rc": 1.0,
+      "Re": 0.2
+    },
+    "spice_card": ".model 2SA726 PNP(Is=1.4e-14 Bf=300 Vaf=80 Br=5 Cjc=4.0p Cje=15p Tf=0.6n Rb=10 Rc=1)"
+  },
+  "2SA733": {
+    "kind": "pnp",
+    "era": "1970s NEC Japanese Audio TO-92",
+    "desc": "Complementary PNP to 2SC945 for vintage Japanese receivers",
+    "params": {
+      "Is": 1.6e-14,
+      "Bf": 240.0,
+      "Br": 5.0,
+      "Vaf": 70.0,
+      "Nf": 1.0,
+      "Cje": 1.6e-11,
+      "Cjc": 4.5e-12,
+      "Rb": 10.0,
+      "Rc": 1.0,
+      "Re": 0.2
+    },
+    "spice_card": ".model 2SA733 PNP(Is=1.6e-14 Bf=240 Vaf=70 Br=5 Cjc=4.5p Cje=16p Tf=0.7n Rb=10 Rc=1)"
+  },
+  "2SA816": {
+    "kind": "pnp",
+    "era": "1970s NEC TO-220 Audio Driver",
+    "desc": "Medium-power Japanese audio driver & regulator PNP",
+    "params": {
+      "Is": 1.8e-13,
+      "Bf": 120.0,
+      "Br": 4.0,
+      "Vaf": 65.0,
+      "Nf": 1.02,
+      "Cje": 8e-11,
+      "Cjc": 3.5e-11,
+      "Rb": 3.5,
+      "Rc": 0.3,
+      "Re": 0.08
+    },
+    "spice_card": ".model 2SA816 PNP(Is=1.8e-13 Bf=120 Vaf=65 Br=4 Cjc=35p Cje=80p Tf=20n Rb=3.5 Rc=0.3)"
+  },
+  "2N5457": {
+    "kind": "njf",
+    "era": "1970s Motorola TO-92",
+    "desc": "Classic general-purpose N-channel JFET for guitar & audio preamps",
+    "params": {
+      "Vto": -1.8,
+      "Beta": 0.001125,
+      "Lambda": 0.0023,
+      "Is": 1e-14,
+      "Cgs": 4.5e-12,
+      "Cgd": 1.8e-12
+    },
+    "spice_card": ".model 2N5457 NJF(Beta=1.125m Vto=-1.8 Lambda=2.3m Rd=1 Rs=1 Cgd=1.8p Cgs=4.5p Is=1e-14)"
+  },
+  "J201": {
+    "kind": "njf",
+    "era": "1970s Siliconix TO-92",
+    "desc": "Low-pinchoff high-gain N-JFET prized for vintage pedals & tube emulators",
+    "params": {
+      "Vto": -0.85,
+      "Beta": 0.00162,
+      "Lambda": 0.0022,
+      "Is": 1e-14,
+      "Cgs": 4e-12,
+      "Cgd": 1.6e-12
+    },
+    "spice_card": ".model J201 NJF(Beta=1.62m Vto=-0.85 Lambda=2.2m Rd=1 Rs=1 Cgd=1.6p Cgs=4.0p Is=1e-14)"
+  },
+  "MPF102": {
+    "kind": "njf",
+    "era": "1960s Motorola RF/VHF",
+    "desc": "Vintage VHF/RF amplifier and high-Z buffer N-JFET",
+    "params": {
+      "Vto": -3.0,
+      "Beta": 0.00104,
+      "Lambda": 0.002,
+      "Is": 1e-14,
+      "Cgs": 3.5e-12,
+      "Cgd": 1.5e-12
+    },
+    "spice_card": ".model MPF102 NJF(Beta=1.04m Vto=-3.0 Lambda=2.0m Cgd=1.5p Cgs=3.5p Is=1e-14)"
+  },
+  "2SK30A": {
+    "kind": "njf",
+    "era": "1970s Toshiba Audio N-JFET",
+    "desc": "Classic Japanese low-noise N-JFET for Hi-Fi muting & preamps",
+    "params": {
+      "Vto": -2.2,
+      "Beta": 0.00095,
+      "Lambda": 0.0025,
+      "Is": 1e-14,
+      "Cgs": 5.5e-12,
+      "Cgd": 2.2e-12
+    },
+    "spice_card": ".model 2SK30A NJF(Beta=0.95m Vto=-2.2 Lambda=2.5m Cgd=2.2p Cgs=5.5p Is=1e-14)"
+  },
+  "2N5460": {
+    "kind": "pjf",
+    "era": "1970s Motorola TO-92",
+    "desc": "General-purpose vintage P-channel JFET",
+    "params": {
+      "Vto": -2.0,
+      "Beta": 0.0009,
+      "Lambda": 0.003,
+      "Is": 1e-14,
+      "Cgs": 5e-12,
+      "Cgd": 2e-12
+    },
+    "spice_card": ".model 2N5460 PJF(Beta=0.9m Vto=-2.0 Lambda=3.0m Cgd=2.0p Cgs=5.0p Is=1e-14)"
+  },
+  "2N7000": {
+    "kind": "nmos",
+    "era": "1980s Siliconix TO-92",
+    "desc": "Small-signal N-channel enhancement MOSFET",
+    "params": {
+      "Vto": 2.1,
+      "Kp": 0.12,
+      "Lambda": 0.01,
+      "Cgs": 2.5e-11,
+      "Cgd": 1e-11
+    },
+    "spice_card": ".model 2N7000 NMOS(Vto=2.1 Kp=0.12 Lambda=0.01 Cgs=25p Cgd=10p)"
+  },
+  "BS250": {
+    "kind": "pmos",
+    "era": "1980s Siliconix TO-92",
+    "desc": "Small-signal P-channel enhancement MOSFET",
+    "params": {
+      "Vto": -2.2,
+      "Kp": 0.08,
+      "Lambda": 0.015,
+      "Cgs": 3e-11,
+      "Cgd": 1.2e-11
+    },
+    "spice_card": ".model BS250 PMOS(Vto=-2.2 Kp=0.08 Lambda=0.015 Cgs=30p Cgd=12p)"
+  },
+  "1N4148": {
+    "kind": "diode",
+    "era": "1960s DO-35 Glass",
+    "desc": "Standard fast-switching silicon signal diode",
+    "params": {
+      "Is": 2.52e-09,
+      "N": 1.752,
+      "Rs": 0.568,
+      "Bv": 100.0,
+      "Ibv": 0.0001,
+      "Cjo": 4e-12
+    },
+    "spice_card": ".model 1N4148 D(Is=2.52n Rs=.568 N=1.752 Cjo=4p M=.4 tt=20n Iave=200m Vpk=75)"
+  },
+  "1S2473": {
+    "kind": "diode",
+    "era": "1970s NEC Japanese Glass Signal Diode",
+    "desc": "Japanese vintage equivalent to 1N4148 used across 1970s Hi-Fi gear",
+    "params": {
+      "Is": 2.5e-09,
+      "N": 1.75,
+      "Rs": 0.6,
+      "Bv": 75.0,
+      "Ibv": 0.0001,
+      "Cjo": 3.5e-12
+    },
+    "spice_card": ".model 1S2473 D(Is=2.5n Rs=0.6 N=1.75 Cjo=3.5p Bv=75 Ibv=100u)"
+  },
+  "1N4007": {
+    "kind": "diode",
+    "era": "1965 Motorola DO-41",
+    "desc": "1A 1000V silicon power rectifier diode",
+    "params": {
+      "Is": 7.02e-09,
+      "N": 1.77,
+      "Rs": 0.034,
+      "Bv": 1000.0,
+      "Ibv": 1e-05,
+      "Cjo": 1.5e-11
+    },
+    "spice_card": ".model 1N4007 D(Is=7.02n Rs=0.034 N=1.77 Cjo=15p Bv=1000 Ibv=10u)"
+  },
+  "UF4004": {
+    "kind": "diode",
+    "era": "1980s Ultrafast DO-41 Rectifier",
+    "desc": "1A 400V ultrafast recovery switching diode for buck/SMPS stages",
+    "params": {
+      "Is": 5.5e-09,
+      "N": 1.72,
+      "Rs": 0.04,
+      "Bv": 400.0,
+      "Ibv": 1e-05,
+      "Cjo": 1.2e-11
+    },
+    "spice_card": ".model UF4004 D(Is=5.5n Rs=0.04 N=1.72 Cjo=12p Bv=400 Ibv=10u tt=50n)"
+  },
+  "1N34A": {
+    "kind": "diode",
+    "era": "1950s Germanium Point-Contact",
+    "desc": "Vintage germanium detector/clipping diode (~0.3V forward drop)",
+    "params": {
+      "Is": 2.6e-06,
+      "N": 1.6,
+      "Rs": 8.0,
+      "Bv": 60.0,
+      "Ibv": 0.0001,
+      "Cjo": 1e-12
+    },
+    "spice_card": ".model 1N34A D(Is=2.6u Rs=8.0 N=1.6 Cjo=1p Bv=60 Ibv=100u)"
+  },
+  "1N4733A": {
+    "kind": "zener",
+    "era": "1960s 1W Glass/DO-41 Zener",
+    "desc": "5.1V 1W voltage reference Zener diode",
+    "params": {
+      "Is": 2.5e-09,
+      "N": 1.7,
+      "Rs": 1.0,
+      "Bv": 5.1,
+      "Ibv": 0.049,
+      "Cjo": 6e-11
+    },
+    "spice_card": ".model 1N4733A D(Is=2.5n Rs=1.0 N=1.7 Bv=5.1 Ibv=49m Cjo=60p)"
+  },
+  "1N4739A": {
+    "kind": "zener",
+    "era": "1960s 1W Zener",
+    "desc": "9.1V 1W voltage reference Zener diode",
+    "params": {
+      "Is": 2.5e-09,
+      "N": 1.7,
+      "Rs": 1.5,
+      "Bv": 9.1,
+      "Ibv": 0.028,
+      "Cjo": 4.5e-11
+    },
+    "spice_card": ".model 1N4739A D(Is=2.5n Rs=1.5 N=1.7 Bv=9.1 Ibv=28m Cjo=45p)"
+  },
+  "1N4742A": {
+    "kind": "zener",
+    "era": "1960s 1W Zener",
+    "desc": "12V 1W voltage reference Zener diode",
+    "params": {
+      "Is": 2.5e-09,
+      "N": 1.7,
+      "Rs": 2.0,
+      "Bv": 12.0,
+      "Ibv": 0.021,
+      "Cjo": 4e-11
+    },
+    "spice_card": ".model 1N4742A D(Is=2.5n Rs=2.0 N=1.7 Bv=12.0 Ibv=21m Cjo=40p)"
+  },
+  "WZ-140": {
+    "kind": "zener",
+    "era": "1970s Toshiba 14V Reference Zener",
+    "desc": "14V 0.5W Japanese voltage-regulator Zener diode (Pioneer SX series)",
+    "params": {
+      "Is": 2.5e-09,
+      "N": 1.7,
+      "Rs": 2.5,
+      "Bv": 14.0,
+      "Ibv": 0.015,
+      "Cjo": 3.5e-11
+    },
+    "spice_card": ".model WZ-140 D(Is=2.5n Rs=2.5 N=1.7 Bv=14.0 Ibv=15m Cjo=35p)"
+  },
+  "uA741": {
+    "kind": "opamp",
+    "era": "1968 Fairchild DIP-8",
+    "desc": "Iconic vintage general-purpose internally compensated op-amp (1 MHz GBW)",
+    "params": {
+      "Aol": 200000.0,
+      "Gbw": 1000000.0,
+      "Rin": 2000000.0,
+      "Rout": 75.0,
+      "Vsat_pos": 13.5,
+      "Vsat_neg": -13.5
+    },
+    "spice_card": "* uA741 vintage op-amp (Aol=200k, GBW=1MHz)"
+  },
+  "TL072": {
+    "kind": "opamp2",
+    "era": "1978 Texas Instruments JFET-Input",
+    "desc": "Low-noise JFET-input audio op-amp (3 MHz GBW)",
+    "params": {
+      "Aol": 200000.0,
+      "Gbw": 3000000.0,
+      "Rin": 1000000000000.0,
+      "Rout": 50.0,
+      "Vsat_pos": 13.5,
+      "Vsat_neg": -13.5
+    },
+    "spice_card": "* TL072 vintage JFET op-amp (Aol=200k, GBW=3MHz)"
+  },
+  "LM358": {
+    "kind": "opamp2",
+    "era": "1975 National Semiconductor",
+    "desc": "Dual single-supply general-purpose op-amp (1 MHz GBW)",
+    "params": {
+      "Aol": 100000.0,
+      "Gbw": 1000000.0,
+      "Rin": 2000000.0,
+      "Rout": 100.0,
+      "Vsat_pos": 13.5,
+      "Vsat_neg": 0.05
+    },
+    "spice_card": "* LM358 single-supply op-amp (Aol=100k, GBW=1MHz)"
+  },
+  "NE5532": {
+    "kind": "opamp2",
+    "era": "1979 Signetics Studio Audio",
+    "desc": "High-performance low-noise audio op-amp (10 MHz GBW)",
+    "params": {
+      "Aol": 100000.0,
+      "Gbw": 10000000.0,
+      "Rin": 300000.0,
+      "Rout": 30.0,
+      "Vsat_pos": 13.5,
+      "Vsat_neg": -13.5
+    },
+    "spice_card": "* NE5532 studio audio op-amp (Aol=100k, GBW=10MHz)"
+  },
+  "OPA2134": {
+    "kind": "opamp2",
+    "era": "1990s Burr-Brown Hi-Fi Audio FET",
+    "desc": "Ultra-low-distortion FET-input audio op-amp (8 MHz GBW)",
+    "params": {
+      "Aol": 200000.0,
+      "Gbw": 8000000.0,
+      "Rin": 10000000000000.0,
+      "Rout": 25.0,
+      "Vsat_pos": 13.5,
+      "Vsat_neg": -13.5
+    },
+    "spice_card": "* OPA2134 Burr-Brown FET-input audio op-amp (Aol=200k, GBW=8MHz)"
+  },
+  "HA1137": {
+    "kind": "ic",
+    "era": "1970s Hitachi DIP-16 FM IF",
+    "desc": "Vintage Hitachi FM IF Amplifier, Limiter & Quadrature Detector IC (Pioneer SX-550/SX-750)",
+    "params": {
+      "Rin": 100000.0,
+      "Rout": 2200.0
+    },
+    "spice_card": "* HA1137 Hitachi FM IF amplifier & quadrature detector IC (DIP-16)"
+  },
+  "HA1156W": {
+    "kind": "ic",
+    "era": "1970s Hitachi DIP-14 FM MPX",
+    "desc": "Vintage Hitachi PLL FM Stereo Multiplex Demodulator IC (Pioneer SX series)",
+    "params": {
+      "Rin": 50000.0,
+      "Rout": 1500.0
+    },
+    "spice_card": "* HA1156W Hitachi PLL FM stereo multiplex decoder IC (DIP-14)"
+  },
+  "HA1138": {
+    "kind": "ic",
+    "era": "1970s Hitachi DIP-16 AM Tuner",
+    "desc": "Vintage Hitachi AM RF/IF Converter, Detector & AGC Tuner System IC",
+    "params": {
+      "Rin": 100000.0,
+      "Rout": 2200.0
+    },
+    "spice_card": "* HA1138 Hitachi AM tuner system IC (DIP-16)"
+  },
+  "TA7136P": {
+    "kind": "opamp",
+    "era": "1970s Toshiba SIP-7 Audio Preamp",
+    "desc": "Vintage Toshiba low-noise high-gain audio preamplifier IC (Pioneer phono/tone stages)",
+    "params": {
+      "Aol": 100000.0,
+      "Gbw": 4000000.0,
+      "Rin": 1000000.0,
+      "Rout": 100.0,
+      "Vsat_pos": 13.5,
+      "Vsat_neg": -13.5
+    },
+    "spice_card": "* TA7136P Toshiba low-noise audio preamp IC (SIP-7)"
+  },
+  "NE555": {
+    "kind": "ic",
+    "era": "1971 Signetics DIP-8 Timer",
+    "desc": "Legendary general-purpose precision monolithic timer/oscillator IC",
+    "params": {
+      "Rin": 100000.0,
+      "Rout": 50.0
+    },
+    "spice_card": "* NE555 Signetics precision timer IC (DIP-8)"
+  },
+  "LM386": {
+    "kind": "ic",
+    "era": "1976 National Semiconductor DIP-8",
+    "desc": "Low-voltage 0.5W monolithic audio power amplifier IC (20x-200x gain)",
+    "params": {
+      "Rin": 50000.0,
+      "Rout": 8.0
+    },
+    "spice_card": "* LM386 National Semiconductor low-voltage audio power amp IC (DIP-8)"
+  }
+}

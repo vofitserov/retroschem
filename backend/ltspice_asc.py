@@ -28,7 +28,12 @@ from .models import (
     TextNoteModel,
     WireModel,
 )
-from .netlist import ExtractedTopology, extract_topology, point_on_segment
+from .netlist import (
+    ExtractedTopology,
+    _spice_inst_name,
+    extract_topology,
+    point_on_segment_coords,
+)
 from .vintage_library import (
     GRID_SIZE,
     SYMBOL_LIBRARY,
@@ -52,21 +57,6 @@ from .vintage_library import (
     split_tapped_inductance,
     transform_point,
 )
-
-
-def _point_on_seg_coords(px: int, py: int, x1: int, y1: int, x2: int, y2: int, tol: int = 2) -> bool:
-    """Fast scalar check matching `point_on_segment` without Pydantic model instantiation."""
-    if px < (x1 if x1 < x2 else x2) - tol or px > (x2 if x2 > x1 else x1) + tol:
-        return False
-    if py < (y1 if y1 < y2 else y2) - tol or py > (y2 if y2 > y1 else y1) + tol:
-        return False
-    dx = x2 - x1
-    dy = y2 - y1
-    seg_len_sq = dx * dx + dy * dy
-    if seg_len_sq == 0:
-        return (px - x1) * (px - x1) + (py - y1) * (py - y1) <= tol * tol
-    cross = abs((px - x1) * dy - (py - y1) * dx)
-    return cross * cross <= (tol * tol) * seg_len_sq
 
 
 def _split_wires_at_junctions(
@@ -123,7 +113,7 @@ def _split_wires_at_junctions(
                 for jx, jy in j_pts:
                     if (jx == x1 and jy == y1) or (jx == x2 and jy == y2):
                         continue
-                    if _point_on_seg_coords(jx, jy, x1, y1, x2, y2, tol=tol):
+                    if point_on_segment_coords(jx, jy, x1, y1, x2, y2, tol=tol):
                         splits.append((jx, jy))
                 if splits:
                     splits.sort(key=lambda pt: (pt[0] - x1) * dx + (pt[1] - y1) * dy)
@@ -412,27 +402,6 @@ def export_ltspice_asy_files(schematic: SchematicModel) -> Dict[str, str]:
 export_ltspice_asy_map = export_ltspice_asy_files
 
 
-def _spice_inst_name(comp: ComponentModel, used_upper: Set[str], sym: SymbolDef) -> str:
-    """
-    Derive a valid, unique LTspice `InstName` without mutating `comp.refdes`.
-    Uses `comp.refdes` verbatim when present and unique; uses `f"{sym.prefix}_{comp.id}"`
-    when `comp.refdes` is empty `""`, and appends `_{k}` for multi-board duplicates.
-    """
-    raw = (comp.refdes or "").strip()
-    if raw:
-        base = re.sub(r"\s+", "_", raw)
-    else:
-        safe_id = re.sub(r"[^A-Za-z0-9_]+", "_", (comp.id or "1").strip()).strip("_") or "1"
-        base = f"{sym.prefix}_{safe_id}"
-    cand = base
-    k = 2
-    while cand.upper() in used_upper:
-        cand = f"{base}_{k}"
-        k += 1
-    used_upper.add(cand.upper())
-    return cand
-
-
 def _ind_origin_and_rot_for_pins(
     ax: int, ay: int, bx: int, by: int
 ) -> Tuple[int, int, str]:
@@ -571,13 +540,13 @@ def _local_tapped_plan_collides(
             return True
         px, py = pt
         for x1, y1, x2, y2 in all_segs:
-            if _point_on_seg_coords(px, py, x1, y1, x2, y2, tol=2):
+            if point_on_segment_coords(px, py, x1, y1, x2, y2, tol=2):
                 return True
 
     # 2. No newly created candidate endpoint may land on an existing schematic wire
     for px, py in new_pts:
         for wx1, wy1, wx2, wy2 in other_wires:
-            if _point_on_seg_coords(px, py, wx1, wy1, wx2, wy2, tol=2):
+            if point_on_segment_coords(px, py, wx1, wy1, wx2, wy2, tol=2):
                 return True
 
     return False
