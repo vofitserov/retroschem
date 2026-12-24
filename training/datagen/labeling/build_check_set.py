@@ -108,10 +108,10 @@ def _ask(prompt: str, img: Path, thinking: str = "high") -> Labels:
 def _pipeline_candidates(img: Path) -> List[Dict[str, Any]]:
     import cv2
     from backend.models import CVOptions
-    from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+    from backend.recognition.pipeline import recognize
 
     h, w = cv2.imread(str(img)).shape[:2]
-    sch = extract_schematic_from_gif(img.read_bytes(), filename=img.name, options=CVOptions())["schematic"]
+    sch = recognize(img.read_bytes(), filename=img.name, options=CVOptions()).schematic
     out = []
     for c in sch.components:
         if not c.source_bbox:

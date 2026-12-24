@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 
 from backend.models import CVOptions
-from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.pipeline import recognize
 from backend.ocr.associate import _compatibility_weight, annotate_elements_with_ocr
 from backend.ocr.classify import classify_text_token
 from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
@@ -188,8 +188,8 @@ def test_pioneer_tiles_recover_r57_and_subscript_refdes():
         pytest.skip("Pioneer hires benchmark tiles not present")
 
     # 1. tile_09_phono_eq_rch.png: exact R57 (100k) resistor at ~[368, 328, 34, 69]
-    res09 = extract_schematic_from_gif(tile09.read_bytes(), tile09.name, CVOptions(enable_ocr=True))
-    comps09 = res09["schematic"].components
+    res09 = recognize(tile09.read_bytes(), tile09.name, CVOptions(enable_ocr=True))
+    comps09 = res09.schematic.components
     r57_cands = [
         c for c in comps09
         if c.type == "res"
@@ -205,16 +205,16 @@ def test_pioneer_tiles_recover_r57_and_subscript_refdes():
     assert {"R57", "R53", "R55", "R71", "C64", "C75"}.issubset(refs09)
 
     # 2. tile_01_mic_preamp.png: strong OCR RefDes recall including R121 (was R12!)
-    res01 = extract_schematic_from_gif(tile01.read_bytes(), tile01.name, CVOptions(enable_ocr=True))
-    comps01 = res01["schematic"].components
+    res01 = recognize(tile01.read_bytes(), tile01.name, CVOptions(enable_ocr=True))
+    comps01 = res01.schematic.components
     ocr01 = [c for c in comps01 if c.annotations.get("refdes_source") == "ocr"]
     assert len(ocr01) >= 10
     refs01 = {c.refdes for c in ocr01}
     assert {"R118", "R120", "R121", "R122", "R124", "Q13", "C108", "C110", "C111"}.issubset(refs01)
 
     # 3. tile_12_psu_reg.png: R56, R61, C50, R55, R60, R64 recovered
-    res12 = extract_schematic_from_gif(tile12.read_bytes(), tile12.name, CVOptions(enable_ocr=True))
-    comps12 = res12["schematic"].components
+    res12 = recognize(tile12.read_bytes(), tile12.name, CVOptions(enable_ocr=True))
+    comps12 = res12.schematic.components
     refs12 = {c.refdes for c in comps12 if c.annotations.get("refdes_source") == "ocr"}
     assert {"R55", "R56", "R60", "R61", "R64", "C50"}.issubset(refs12)
 
@@ -224,8 +224,8 @@ def test_full_pioneer_sx550_r57_and_ic_refdes_e2e():
     if not full_path.exists():
         pytest.skip("Full Pioneer SX-550 schematic not present")
 
-    res = extract_schematic_from_gif(full_path.read_bytes(), full_path.name, CVOptions(enable_ocr=True))
-    comps = res["schematic"].components
+    res = recognize(full_path.read_bytes(), full_path.name, CVOptions(enable_ocr=True))
+    comps = res.schematic.components
 
     # 1. Exact user-reported R57 at [1463, 5092, 37, 71] is labeled R57 (100k, refdes_source='ocr')
     r57_near = [

@@ -11,13 +11,10 @@ from typing import Any, List
 
 from . import core
 
-_LAZY_SUBMODULES = frozenset({"ic", "layered", "layout", "pipeline", "ports", "report", "stages", "tiling", "wires"})
+_LAZY_SUBMODULES = frozenset({"ic", "layout", "pipeline", "ports", "report", "stages", "tiling", "wires"})
 _LAZY_ATTRS = {
-    "LayeredDecomposition": ("backend.recognition.layered", "LayeredDecomposition"),
     "recognize": ("backend.recognition.pipeline", "recognize"),
-    "recognize_dict": ("backend.recognition.pipeline", "recognize_dict"),
     "recognize_sheet_bgr": ("backend.recognition.pipeline", "recognize_sheet_bgr"),
-    "run_layered_decomposition": ("backend.recognition.layered", "run_layered_decomposition"),
 }
 
 
@@ -40,18 +37,14 @@ def __dir__() -> List[str]:
 
 
 __all__ = [
-    "LayeredDecomposition",
     "core",
     "ic",
-    "layered",
     "layout",
     "pipeline",
     "ports",
     "recognize",
-    "recognize_dict",
     "recognize_sheet_bgr",
     "report",
-    "run_layered_decomposition",
     "stages",
     "tiling",
     "wires",

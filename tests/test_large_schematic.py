@@ -19,7 +19,7 @@ import numpy as np
 import pytest
 from scipy.optimize import linear_sum_assignment
 
-from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.pipeline import recognize
 from backend.ltspice_asc import export_ltspice_asc
 from backend.models import CVOptions
 from backend.netlist import extract_topology, generate_spice_netlist
@@ -628,10 +628,10 @@ def test_full_sheet_pioneer_sx550_9527x6806_end_to_end_and_12_tile_gemini_accura
     cached Gemini ground truth.
     """
     raw = FULL_SX550_PATH.read_bytes()
-    res = extract_schematic_from_gif(raw, filename=FULL_SX550_PATH.name, options=CVOptions())
+    res = recognize(raw, filename=FULL_SX550_PATH.name, options=CVOptions())
 
-    sch = res["schematic"]
-    meta = res["meta"]
+    sch = res.schematic
+    meta = res.meta
     topo = extract_topology(sch)
 
     # 1. Native-resolution tiled path engaged cleanly (NO 2000px downscale crush!)
@@ -657,7 +657,7 @@ def test_full_sheet_pioneer_sx550_9527x6806_end_to_end_and_12_tile_gemini_accura
     modules = meta.get("detected_modules", [])
     assert len(modules) >= 5, f"Expected >=5 detected subcircuit modules, got {len(modules)}"
     for layer in ("original", "preprocessed", "vectors", "wires", "detections"):
-        assert res["previews"][layer].startswith("data:image/png;base64,")
+        assert res.previews[layer].startswith("data:image/png;base64,")
 
     # 2. Rich multi-stage analog component coverage (>= 150 components across all major families)
     comps = sch.components
@@ -670,7 +670,7 @@ def test_full_sheet_pioneer_sx550_9527x6806_end_to_end_and_12_tile_gemini_accura
     assert any(lbl.name == "0" for lbl in sch.labels), "Expected global ground '0' flags on full sheet"
 
     # 3. Vintage OCR part-number & RefDes extraction
-    ocr_texts = {str(t.get("text", "")).upper() for t in res.get("ocr_tokens", [])}
+    ocr_texts = {str(t.get("text", "")).upper() for t in (res.ocr_tokens or [])}
     comp_pns = {str(c.part_number or "").upper() for c in comps if c.part_number}
     all_ocr = ocr_texts | comp_pns
     for target_part in ("2SC1312", "2SA733", "2SK55", "TA7136P", "HA1137", "HA1156"):

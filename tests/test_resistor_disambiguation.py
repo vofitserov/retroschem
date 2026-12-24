@@ -32,7 +32,7 @@ import cv2
 import numpy as np
 import pytest
 
-from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.pipeline import recognize
 from backend.recognition.stages.s1_scan import _preprocess_vintage_image
 from backend.models import CVOptions
 from backend.ocr.associate import annotate_elements_with_ocr
@@ -452,8 +452,8 @@ def test_real_yamaha_tiles_vr701_power_resistors_and_no_cap_rating_leak():
 
     # 1. Yamaha Power Driver (tr_18): VR701='10k' (now classified as varres, not '707'), R717='390' (from '2P390')
     p_tr18 = YAMAHA_TILE_DIR / "yamaha_tr_18_driver_upper_ic701_ic703.png"
-    res18 = extract_schematic_from_gif(p_tr18.read_bytes(), filename=p_tr18.name, options=CVOptions())
-    comps18 = res18["schematic"].components
+    res18 = recognize(p_tr18.read_bytes(), filename=p_tr18.name, options=CVOptions())
+    comps18 = res18.schematic.components
     _assert_no_non_e24_bare_res(comps18, "Yamaha tr_18")
     by_ref18 = {(c.refdes or "").upper(): c for c in comps18 if c.type in ("res", "varres")}
     assert "VR701" in by_ref18 and by_ref18["VR701"].value == "10k" and by_ref18["VR701"].type == "varres", (
@@ -464,8 +464,8 @@ def test_real_yamaha_tiles_vr701_power_resistors_and_no_cap_rating_leak():
     # 2. Yamaha MPX (val_02): no '25' cap-rating leak, R225 recovered
     p_v02 = YAMAHA_TILE_DIR / "yamaha_val_02_mpx_ic201.png"
     if p_v02.is_file():
-        res02 = extract_schematic_from_gif(p_v02.read_bytes(), filename=p_v02.name, options=CVOptions())
-        comps02 = res02["schematic"].components
+        res02 = recognize(p_v02.read_bytes(), filename=p_v02.name, options=CVOptions())
+        comps02 = res02.schematic.components
         _assert_no_non_e24_bare_res(comps02, "Yamaha val_02")
         res02_list = [c for c in comps02 if c.type == "res"]
         assert all((c.value or "").strip() != "25" for c in res02_list), "Cap rating '25' leaked onto resistor!"
@@ -475,8 +475,8 @@ def test_real_yamaha_tiles_vr701_power_resistors_and_no_cap_rating_leak():
     # 3. Yamaha Power Output (tr_21): 5P0.47 -> 0.47Ω, 1P4.7 -> 4.7Ω
     p_tr21 = YAMAHA_TILE_DIR / "yamaha_tr_21_driver_l701_out_upper.png"
     if p_tr21.is_file():
-        res21 = extract_schematic_from_gif(p_tr21.read_bytes(), filename=p_tr21.name, options=CVOptions())
-        comps21 = res21["schematic"].components
+        res21 = recognize(p_tr21.read_bytes(), filename=p_tr21.name, options=CVOptions())
+        comps21 = res21.schematic.components
         _assert_no_non_e24_bare_res(comps21, "Yamaha tr_21")
         by_ref21 = {(c.refdes or "").upper(): c for c in comps21 if c.type == "res"}
         assert "R721" in by_ref21 and parse_spice_value(by_ref21["R721"].value) == pytest.approx(0.47, rel=1e-2)
@@ -492,8 +492,8 @@ def test_real_pioneer_sx550_zero_non_e24_resistor_errors_and_all_28_part_numbers
         R104=34, R127=94, R189=58, R182=600).
       - All 28/28 printed Pioneer SX-550 part numbers remain matched!
     """
-    res = extract_schematic_from_gif(SX550_PATH.read_bytes(), filename=SX550_PATH.name, options=CVOptions())
-    comps = res["schematic"].components
+    res = recognize(SX550_PATH.read_bytes(), filename=SX550_PATH.name, options=CVOptions())
+    comps = res.schematic.components
 
     bad_res = []
     for c in comps:

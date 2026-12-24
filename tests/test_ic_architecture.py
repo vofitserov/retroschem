@@ -30,7 +30,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import main as main_mod
-from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.pipeline import recognize
 from backend.recognition.stages.s1_scan import decode_gif_bytes, rotate_image_ccw
 from backend.erc_validator import run_erc
 from backend.fullres_previews import FullResAssetCache
@@ -785,9 +785,9 @@ def test_pioneer_multi_pin_ics_first_class_end_to_end(
     if not tile_path.is_file():
         pytest.skip(f"Held-out Pioneer IC tile not found: {tile_path}")
 
-    res = extract_schematic_from_gif(tile_path.read_bytes(), filename=filename, options=CVOptions())
-    sch: SchematicModel = res["schematic"]
-    meta = res["meta"]
+    res = recognize(tile_path.read_bytes(), filename=filename, options=CVOptions())
+    sch: SchematicModel = res.schematic
+    meta = res.meta
 
     # Confirm wired wire_repair / dotted_outlines / external_ports metadata hooks are active
     assert isinstance(meta.get("wire_repair_stats"), dict)
@@ -835,9 +835,9 @@ def test_yamaha_la1240_first_class_ic_end_to_end():
     ok, enc = cv2.imencode(".png", crop)
     assert ok
 
-    res = extract_schematic_from_gif(enc.tobytes(), filename="yamaha_la1240_crop.png", options=CVOptions())
-    sch: SchematicModel = res["schematic"]
-    meta = res["meta"]
+    res = recognize(enc.tobytes(), filename="yamaha_la1240_crop.png", options=CVOptions())
+    sch: SchematicModel = res.schematic
+    meta = res.meta
 
     assert isinstance(meta.get("wire_repair_stats"), dict)
     assert isinstance(meta.get("dotted_outlines_suppressed"), dict)

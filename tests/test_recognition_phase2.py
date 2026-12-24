@@ -26,7 +26,7 @@ import pytest
 from backend.models import CVOptions
 from backend.ocr import associate as ocr_associate_mod
 from backend.ocr import large_sheet as ocr_large_sheet_mod
-from backend.recognition import recognize, recognize_dict
+from backend.recognition import recognize
 from backend.recognition.core import (
     PipelineConfig,
     StageContext,
@@ -526,10 +526,10 @@ def test_real_tiles_succeed_under_strict_mode_with_zero_degradations(
     assert len(res_cfg.schematic.wires) >= 20
 
     monkeypatch.setenv("RETROSCHEM_STRICT", "1")
-    res_env = recognize_dict(raw, filename=tile_path.name, options=CVOptions())
-    assert res_env["meta"]["config"]["strict"] is True
-    assert res_env["meta"]["degraded"] == []
-    assert len(res_env["schematic"].components) == len(res_cfg.schematic.components)
+    res_env = recognize(raw, filename=tile_path.name, options=CVOptions())
+    assert res_env.meta["config"]["strict"] is True
+    assert res_env.meta["degraded"] == []
+    assert len(res_env.schematic.components) == len(res_cfg.schematic.components)
 
 
 # ---------------------------------------------------------------------------
@@ -561,7 +561,7 @@ def test_forced_s7_values_error_strict_vs_nonstrict(monkeypatch: pytest.MonkeyPa
 
     monkeypatch.setenv("RETROSCHEM_STRICT", "1")
     with pytest.raises(StageDegradationError, match=r"\[s7_values\]"):
-        recognize_dict(raw, filename=TILE_01.name, options=CVOptions())
+        recognize(raw, filename=TILE_01.name, options=CVOptions())
 
 
 def test_forced_s5_magnetic_grouping_error_strict_vs_nonstrict(monkeypatch: pytest.MonkeyPatch):

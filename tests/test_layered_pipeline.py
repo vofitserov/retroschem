@@ -16,10 +16,9 @@ import cv2
 import numpy as np
 import pytest
 
-from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.pipeline import recognize
 from backend.recognition.stages.s1_scan import _preprocess_vintage_image, decode_gif_bytes
 from backend.models import CVOptions, ComponentModel
-from backend.recognition.layered import run_layered_decomposition
 from backend.recognition.report import render_layer_previews
 from backend.recognition.stages.s2_ocr import extract_text_layer, heal_wire_intersections_across_mask
 from backend.recognition.stages.s3_components import extract_components_layer
@@ -337,19 +336,19 @@ def test_layered_pipeline_eliminates_text_ghost_fps_on_buck_and_toshiba():
     """
     p_buck = _find_fixture("te_BuckRegulator.gif")
     if p_buck is not None:
-        res_b = extract_schematic_from_gif(p_buck.read_bytes(), filename=p_buck.name, options=CVOptions())
-        comps_b = res_b["schematic"].components
+        res_b = recognize(p_buck.read_bytes(), filename=p_buck.name, options=CVOptions())
+        comps_b = res_b.schematic.components
         assert sum(1 for c in comps_b if c.type == "transformer") == 0
-        assert "layers" in res_b["meta"]
+        assert "layers" in res_b.meta
         for k in ("layer_background", "layer_text", "layer_components", "layer_lines"):
-            assert res_b["previews"].get(k, "").startswith("data:image/png;base64,")
+            assert res_b.previews.get(k, "").startswith("data:image/png;base64,")
 
     p_tosh = _find_fixture("toshiba_val_06_psu_reg.png")
     if p_tosh is not None:
-        res_t = extract_schematic_from_gif(p_tosh.read_bytes(), filename=p_tosh.name, options=CVOptions())
-        comps_t = res_t["schematic"].components
+        res_t = recognize(p_tosh.read_bytes(), filename=p_tosh.name, options=CVOptions())
+        comps_t = res_t.schematic.components
         assert sum(1 for c in comps_t if c.type == "antenna") == 0
-        assert res_t["meta"]["layers"]["lines"]["dangling_tips_remaining"] == 0
+        assert res_t.meta["layers"]["lines"]["dangling_tips_remaining"] == 0
         pns_t = {(c.part_number or "").upper() for c in comps_t if c.part_number}
         assert "1S1885" in pns_t
         assert "02Z15A" in pns_t
@@ -363,13 +362,13 @@ def test_layered_pipeline_vertical_and_horizontal_labeling_on_yamaha_psu():
     if p_yam is None:
         pytest.skip("yamaha_val_06_power_supply_reg.png not available")
 
-    res = extract_schematic_from_gif(p_yam.read_bytes(), filename=p_yam.name, options=CVOptions())
-    meta_l = res["meta"]["layers"]
+    res = recognize(p_yam.read_bytes(), filename=p_yam.name, options=CVOptions())
+    meta_l = res.meta["layers"]
     assert meta_l["architecture"] == "5_stage_layered_v1"
     assert meta_l["text"]["counts_by_direction"].get("V", 0) >= 20
     assert meta_l["lines"]["dangling_tips_remaining"] == 0
 
-    comps = res["schematic"].components
+    comps = res.schematic.components
     by_ref = {(c.refdes or "").upper(): c for c in comps}
     assert "R810" in by_ref and by_ref["R810"].value == "3.9k"
     assert "R811" in by_ref and by_ref["R811"].value == "22k"
@@ -378,8 +377,8 @@ def test_layered_pipeline_vertical_and_horizontal_labeling_on_yamaha_psu():
     assert any((c.part_number or "").upper() == "2SD669" for c in comps)
 
     # Every returned OCR token exposes direction, angle_deg, category & bbox
-    assert res["ocr_tokens"]
-    for tok in res["ocr_tokens"][:15]:
+    assert res.ocr_tokens
+    for tok in res.ocr_tokens[:15]:
         assert tok["direction"] in ("H", "V", "V_DOWN")
         assert tok["category"] != ""
         assert len(tok["bbox"]) == 4

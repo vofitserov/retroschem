@@ -19,11 +19,43 @@ import cv2
 import numpy as np
 import pytest
 
-from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.pipeline import recognize
 from backend.recognition.stages.s1_scan import _preprocess_vintage_image
 from backend.models import CVOptions
 from backend.netlist import extract_topology
-from backend.recognition.layered import run_layered_decomposition
+from backend.recognition.stages import s2_ocr, s3_components, s4_outlines
+from backend.vector_decomp.wire_repair import estimate_wire_stroke_width
+
+
+def _run_perception_only(
+    gray: np.ndarray,
+    binary: np.ndarray,
+    *,
+    bgr: Optional[np.ndarray] = None,
+    enable_ocr: bool = True,
+    use_vision_model: bool = True,
+    is_dense_sheet: bool = False,
+    min_wire_length: int = 22,
+    resize_scale: float = 1.0,
+):
+    from types import SimpleNamespace
+    from backend.common.scale import context_stroke_width, ensure_scale, median_text_height, update_scale
+
+    with ensure_scale():
+        update_scale(stroke_w=context_stroke_width(binary))
+        bin_u8 = np.where(binary > 0, 255, 0).astype(np.uint8)
+        sw = estimate_wire_stroke_width(bin_u8)
+        text_layer = s2_ocr.extract_text_layer(
+            gray, bin_u8, bgr=bgr, stroke_w=sw, enable_ocr=enable_ocr,
+            is_dense_sheet=is_dense_sheet, min_wire_length=min_wire_length,
+        )
+        update_scale(text_h=median_text_height(text_layer.tokens))
+        bg_layer = s4_outlines.BackgroundLayer(orig_gray=gray, orig_binary=bin_u8, orig_bgr=bgr, stroke_width=sw)
+        comp_layer = s3_components.extract_components_layer(
+            bg_layer, text_layer, is_dense_sheet=is_dense_sheet,
+            use_vision_model=use_vision_model, enable_local_ocr=enable_ocr,
+        )
+        return SimpleNamespace(background=bg_layer, text=text_layer, components=comp_layer)
 from backend.recognition.stages.s2_ocr import extract_text_layer
 from backend.recognition.stages.s3_components import extract_components_layer
 from backend.recognition.stages.s4_outlines import (
@@ -357,7 +389,7 @@ def test_real_pioneer_sx626_q13_untouched_and_divider_preserved(tile_name: str):
     bgr = cv2.imread(str(p))
     gray, binary, rs, sk, dense = _preprocess_vintage_image(bgr, opts)
     bgr_w = bgr if (abs(sk) < 0.05 and bgr.shape[:2] == binary.shape[:2]) else None
-    decomp = run_layered_decomposition(
+    decomp = _run_perception_only(
         gray,
         binary,
         bgr=bgr_w,
@@ -395,7 +427,7 @@ def test_real_toshiba_sa500_val_001_opamp_zero_gnd_and_cct_text_erased():
     bgr = cv2.imread(str(p))
     gray, binary, rs, sk, dense = _preprocess_vintage_image(bgr, opts)
     bgr_w = bgr if (abs(sk) < 0.05 and bgr.shape[:2] == binary.shape[:2]) else None
-    decomp = run_layered_decomposition(
+    decomp = _run_perception_only(
         gray,
         binary,
         bgr=bgr_w,
@@ -425,7 +457,7 @@ def test_real_pioneer_sx3700_val_004_ic_zero_v1_erased_and_borders_preserved():
     bgr = cv2.imread(str(p))
     gray, binary, rs, sk, dense = _preprocess_vintage_image(bgr, opts)
     bgr_w = bgr if (abs(sk) < 0.05 and bgr.shape[:2] == binary.shape[:2]) else None
-    decomp = run_layered_decomposition(
+    decomp = _run_perception_only(
         gray,
         binary,
         bgr=bgr_w,
@@ -458,8 +490,8 @@ def test_real_pioneer_sx550_tr_006_clean_wiring_and_divider():
     if p is None:
         pytest.skip("Real tile not available: pioneer_sx550_tr_006.png")
     opts = CVOptions()
-    res = extract_schematic_from_gif(p.read_bytes(), p.name, opts)
-    sch = res["schematic"]
+    res = recognize(p.read_bytes(), p.name, opts)
+    sch = res.schematic
 
     unwired = []
     for c in sch.components:
@@ -490,7 +522,7 @@ def test_real_toshiba_t103_shield_and_yamaha_cr620_border_preserved():
         bgr = cv2.imread(str(p_t103))
         gray, binary, rs, sk, dense = _preprocess_vintage_image(bgr, opts)
         bgr_w = bgr if (abs(sk) < 0.05 and bgr.shape[:2] == binary.shape[:2]) else None
-        decomp = run_layered_decomposition(
+        decomp = _run_perception_only(
             gray, binary, bgr=bgr_w, enable_ocr=True, use_vision_model=True, is_dense_sheet=dense, resize_scale=rs
         )
         assert (
@@ -504,7 +536,7 @@ def test_real_toshiba_t103_shield_and_yamaha_cr620_border_preserved():
         bgr = cv2.imread(str(p_yam))
         gray, binary, rs, sk, dense = _preprocess_vintage_image(bgr, opts)
         bgr_w = bgr if (abs(sk) < 0.05 and bgr.shape[:2] == binary.shape[:2]) else None
-        decomp = run_layered_decomposition(
+        decomp = _run_perception_only(
             gray, binary, bgr=bgr_w, enable_ocr=True, use_vision_model=True, is_dense_sheet=dense, resize_scale=rs
         )
         assert (
@@ -1034,7 +1066,7 @@ def test_extract_tiled_layered_end_to_end_6ch_stitching_zero_extra_onnx(monkeypa
         force_tiled=True,
         max_workers=1,
         get_detector_fn=lambda: mock_det,
-    ).to_legacy_dict()
+    )
 
     # 1. Exactly 2 tile passes -> ZERO redundant ONNX calls in global wire tracing!
     assert mock_pred.full_image_calls == 2, (
@@ -1042,21 +1074,21 @@ def test_extract_tiled_layered_end_to_end_6ch_stitching_zero_extra_onnx(monkeypa
     )
 
     # 2. Global seamless neural outline metadata & layer_background amber-orange preview!
-    bg_meta = res["meta"]["layers"]["background"]
+    bg_meta = res.meta["layers"]["background"]
     assert bg_meta["counts_by_kind"].get("neural_outline", 0) >= 1
     assert bg_meta["dotted_tracks"] >= 1
     assert bg_meta["border_segments"] >= 1
     assert bg_meta["dotted_pixels_masked"] > 400
 
-    b64_payload = res["previews"]["layer_background"].split(",", 1)[-1]
+    b64_payload = res.previews["layer_background"].split(",", 1)[-1]
     img_bg = cv2.imdecode(np.frombuffer(base64.b64decode(b64_payload), dtype=np.uint8), cv2.IMREAD_COLOR)
     assert img_bg is not None
     orange_px = np.all(img_bg == np.array([45, 145, 255], dtype=np.uint8), axis=2)
     assert int(np.count_nonzero(orange_px)) > 400
 
     # 3. Cross-seam electrical wire connects R_left and R_right cleanly!
-    topo = extract_topology(res["schematic"])
-    resistors = [c for c in res["schematic"].components if c.type == "res"]
+    topo = extract_topology(res.schematic)
+    resistors = [c for c in res.schematic.components if c.type == "res"]
     assert len(resistors) == 2
     n0 = set(topo.component_pin_nets.get(resistors[0].id, {}).values())
     n1 = set(topo.component_pin_nets.get(resistors[1].id, {}).values())

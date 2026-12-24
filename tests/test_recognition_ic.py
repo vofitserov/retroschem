@@ -30,7 +30,6 @@ from backend.recognition import ic as ic_pkg
 from backend.recognition.ic import (
     bind_traced_nets_to_ic_pins,
     enrich_ic_elements_with_pins,
-    extract_ic_pins_and_geometry,
     extract_ic_pins_and_numbers,
     frame_snap,
     has_valid_ic_frame,
@@ -188,7 +187,7 @@ def test_ic_package_import_is_isolated_in_fresh_subprocess() -> None:
         "'backend.vector_decomp.external_ports', 'backend.vector_decomp.graph_tracer', "
         "'backend.recognition.pipeline', 'backend.vision_model'))]; "
         "assert not bad, f'Unexpected loaded modules: {bad}'; "
-        "assert hasattr(ic, 'extract_ic_pins_and_geometry') and hasattr(ic, 'enrich_ic_elements_with_pins')"
+        "assert hasattr(ic, 'extract_ic_pins_and_numbers') and hasattr(ic, 'enrich_ic_elements_with_pins')"
     )
     proc = subprocess.run(
         [sys.executable, "-c", code],
@@ -210,8 +209,7 @@ def test_ic_exports_identity_and_deleted_legacy_paths() -> None:
     assert not (REPO_ROOT / "backend" / "vector_decomp" / "ic_pin_extractor.py").exists()
 
     # Public + private symbol identity across backend.recognition.ic
-    assert extract_ic_pins_and_geometry is extract_ic_pins_and_numbers
-    assert ic_pkg.extract_ic_pins_and_geometry is nn_pins.extract_ic_pins_and_numbers
+    assert not hasattr(ic_pkg, "extract_ic_pins_and_geometry")
     assert ic_pkg.extract_ic_pins_and_numbers is nn_pins.extract_ic_pins_and_numbers
     assert ic_pkg.bind_traced_nets_to_ic_pins is nn_pins.bind_traced_nets_to_ic_pins
     assert ic_pkg.measure_ic_frame_walls is frame_snap.measure_ic_frame_walls
@@ -310,7 +308,7 @@ def test_nn_primary_dip_extraction_and_zero_nn_rect_fallback_deleted(monkeypatch
     )
 
     el_nn = DetectedElement("ic_nn", "ic", (x0, y0, bw, bh), x0 + bw / 2.0, y0 + bh / 2.0, "R0")
-    frame, pins = extract_ic_pins_and_geometry(gray, clean_bin, el_nn, ocr_tokens=toks, vision_ic_pins=nn_list)
+    frame, pins = extract_ic_pins_and_numbers(gray, clean_bin, el_nn, ocr_tokens=toks, vision_ic_pins=nn_list)
     assert el_nn.annotations.get("ic_pin_source") == "nn"
     assert len(pins) == 10
     top = [p["pin"] for p in sorted((p for p in pins if p["side"] == "T"), key=lambda d: d["x"])]
@@ -322,7 +320,7 @@ def test_nn_primary_dip_extraction_and_zero_nn_rect_fallback_deleted(monkeypatch
 
     # Zero-NN rectangular IC: legacy zero-NN rect fallback was ablated & deleted -> returns []
     el_zero = DetectedElement("ic_zero", "ic", (x0, y0, bw, bh), x0 + bw / 2.0, y0 + bh / 2.0, "R0")
-    snap_f, zero_pins = extract_ic_pins_and_geometry(gray, clean_bin, el_zero, ocr_tokens=toks, vision_ic_pins=[])
+    snap_f, zero_pins = extract_ic_pins_and_numbers(gray, clean_bin, el_zero, ocr_tokens=toks, vision_ic_pins=[])
     assert zero_pins == []
     assert abs(snap_f[0] - x0) <= 4 and abs(snap_f[2] - bw) <= 6
 

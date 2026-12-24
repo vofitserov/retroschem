@@ -31,7 +31,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from backend import main as main_mod
-from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.pipeline import recognize
 from backend.erc_validator import auto_fix_schematic, run_erc
 from backend.fullres_previews import VALID_LAYERS, FullResAssetCache
 from backend.ltspice_asc import export_ltspice_asc, import_ltspice_asc
@@ -263,8 +263,8 @@ def test_feature0_no_auto_numbers_on_real_pioneer_tiles():
     """Real Pioneer tiles emit zero auto-numbered RefDes and export cleanly to SPICE/LTspice/ERC."""
     for fname in ("tile_08_af_muting.png", "tile_12_psu_reg.png"):
         p = HIRES_TILES / fname
-        res = extract_schematic_from_gif(p.read_bytes(), p.name, CVOptions(enable_ocr=True))
-        sch = res["schematic"]
+        res = recognize(p.read_bytes(), p.name, CVOptions(enable_ocr=True))
+        sch = res.schematic
         assert len(sch.components) >= 10
 
         for c in sch.components:
@@ -325,8 +325,8 @@ def test_feature1_variable_passive_real_pioneer_tiles():
     # Real Pioneer tiles: tile_10 (varres pots with connected W wiper!) and tile_02 (varcap VC1/TC*)
     p10 = HIRES_TILES / "tile_10_tone_controls.png"
     if p10.is_file():
-        res10 = extract_schematic_from_gif(p10.read_bytes(), p10.name, CVOptions(enable_ocr=True))
-        sch10 = res10["schematic"]
+        res10 = recognize(p10.read_bytes(), p10.name, CVOptions(enable_ocr=True))
+        sch10 = res10.schematic
         topo10 = extract_topology(sch10)
         unconn_keys10 = {(cc.id, pn) for (cc, pn, _pt) in topo10.unconnected_pins}
         pots10 = [c for c in sch10.components if c.type == "varres" and (c.annotations or {}).get("variable_symbol")]
@@ -340,8 +340,8 @@ def test_feature1_variable_passive_real_pioneer_tiles():
 
     p02 = HIRES_TILES / "tile_02_rf_jfet.png"
     if p02.is_file():
-        res02 = extract_schematic_from_gif(p02.read_bytes(), p02.name, CVOptions(enable_ocr=True))
-        varcaps02 = [c for c in res02["schematic"].components if c.type == "varcap"]
+        res02 = recognize(p02.read_bytes(), p02.name, CVOptions(enable_ocr=True))
+        varcaps02 = [c for c in res02.schematic.components if c.type == "varcap"]
         assert len(varcaps02) >= 2, f"Expected >=2 varcaps (VC1/TC*) on tile_02, got {varcaps02}"
 
 
@@ -574,9 +574,9 @@ def test_feature3_capacitor_plus_polarity_on_real_pioneer_tile12_and_c43_connect
       - Regression guard for Bug 2: top-left `C43` polcap has BOTH `+` and `-` connected!
     """
     p12 = HIRES_TILES / "tile_12_psu_reg.png"
-    res = extract_schematic_from_gif(p12.read_bytes(), p12.name, CVOptions(enable_ocr=True))
-    sch = res["schematic"]
-    meta = res["meta"]
+    res = recognize(p12.read_bytes(), p12.name, CVOptions(enable_ocr=True))
+    sch = res.schematic
+    meta = res.meta
     topo = extract_topology(sch)
     unconn_keys = {(cc.id, pn) for (cc, pn, _pt) in topo.unconnected_pins}
 
@@ -684,9 +684,9 @@ def test_feature4_large_sheet_catalog_parity_with_single_tile():
     5-stage `meta['layers']['catalog']` schema as single-tile, with `varres`, `varcap`,
     and ZERO auto-numbered RefDes!
     """
-    res = extract_schematic_from_gif(FULL_SX550.read_bytes(), FULL_SX550.name, CVOptions(enable_ocr=True))
-    sch = res["schematic"]
-    meta = res["meta"]
+    res = recognize(FULL_SX550.read_bytes(), FULL_SX550.name, CVOptions(enable_ocr=True))
+    sch = res.schematic
+    meta = res.meta
 
     catalog = _assert_valid_5_layer_catalog(meta, ctx="large_sheet Pioneer SX-550")
     s3_sum = catalog[2]["summary"]

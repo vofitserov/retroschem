@@ -1012,14 +1012,22 @@ def _run_pipeline_on_tile(
     suite: str,
     save_overlay_path: Optional[str] = None,
 ) -> Dict[str, Any]:
-    from backend.common.scale import param as _sp, use_scale
+    from types import SimpleNamespace
+    from backend.common.scale import (
+        context_stroke_width,
+        median_text_height,
+        param as _sp,
+        update_scale,
+        use_scale,
+    )
     from backend.recognition.stages.s1_scan import (
         _preprocess_vintage_image,
         compute_symbol_normalization as _symbol_normalization,
         decode_gif_bytes,
     )
+    from backend.recognition.stages import s2_ocr, s3_components, s4_outlines, s6_layout, s7_values
     from backend.models import CVOptions
-    from backend.recognition.layered import run_layered_decomposition
+    from backend.vector_decomp.wire_repair import estimate_wire_stroke_width
     from backend.vision_model.scale_norm import detector_input_rescale
 
     t0 = time.perf_counter()
@@ -1050,16 +1058,59 @@ def _run_pipeline_on_tile(
                 bgr_work = cv2.resize(bgr, (w, h), interpolation=interp_b)
 
         with detector_input_rescale(nn_rescale):
-            decomp = run_layered_decomposition(
+            update_scale(stroke_w=context_stroke_width(binary))
+            bin_u8 = np.where(binary > 0, 255, 0).astype(np.uint8)
+            sw = estimate_wire_stroke_width(bin_u8)
+            text_layer = s2_ocr.extract_text_layer(
                 gray,
-                binary,
+                bin_u8,
                 bgr=bgr_work,
+                stroke_w=sw,
                 enable_ocr=bool(opts.enable_ocr),
-                use_vision_model=bool(opts.use_vision_model),
                 is_dense_sheet=is_dense_sheet,
                 min_wire_length=opts.min_wire_length,
+            )
+            update_scale(text_h=median_text_height(text_layer.tokens))
+            bg_layer = s4_outlines.BackgroundLayer(orig_gray=gray, orig_binary=bin_u8, orig_bgr=bgr_work, stroke_width=sw)
+            comp_layer = s3_components.extract_components_layer(
+                bg_layer,
+                text_layer,
+                is_dense_sheet=is_dense_sheet,
+                use_vision_model=bool(opts.use_vision_model),
+                enable_local_ocr=bool(opts.enable_ocr),
+            )
+            pre_annotated_counts = None
+            if opts.enable_ocr and comp_layer.elements:
+                ordered_for_ocr = sorted(
+                    [el for el in comp_layer.elements if el.comp_type != "ext_port"],
+                    key=lambda e: (int(e.cy // 40), int(e.cx)),
+                )
+                pre_annotated_counts = s3_components.reconcile_pre_wire_ocr_types(
+                    bg_layer, text_layer, comp_layer, ordered_for_ocr, is_dense_sheet=is_dense_sheet
+                )
+            line_layer = s6_layout.extract_line_layer(
+                bg_layer,
+                text_layer,
+                comp_layer,
                 resize_scale=resize_scale,
                 grid_scale_mult=float(opts.grid_scale),
+            )
+            labeled_components, labels, _notes, _stats = s7_values.label_circuit_from_layers(
+                bg_layer,
+                text_layer,
+                comp_layer,
+                line_layer,
+                enable_ocr=bool(opts.enable_ocr),
+                is_dense_sheet=is_dense_sheet,
+                _pre_annotated_counts=pre_annotated_counts,
+            )
+            decomp = SimpleNamespace(
+                background=bg_layer,
+                text=text_layer,
+                components=comp_layer,
+                lines=line_layer,
+                labeled_components=labeled_components,
+                labels=labels,
             )
 
     res = audit_decomposition(

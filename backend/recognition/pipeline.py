@@ -833,26 +833,7 @@ def recognize(
         )
 
 
-def recognize_dict(
-    image_bytes: bytes,
-    filename: str = "schematic.gif",
-    options: Optional[CVOptions] = None,
-    *,
-    config: Optional[PipelineConfig] = None,
-    max_workers: Optional[int] = None,
-) -> Dict[str, Any]:
-    """Legacy-schema dict entrypoint returning `schematic`, `meta`, `ocr_tokens`, `previews`, `vector_summary`, `vector_svg`."""
-    return recognize(
-        image_bytes,
-        filename=filename,
-        options=options,
-        config=config,
-        max_workers=max_workers,
-    ).to_legacy_dict()
-
-
 __all__ = [
     "recognize",
-    "recognize_dict",
     "recognize_sheet_bgr",
 ]

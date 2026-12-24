@@ -14,7 +14,7 @@ from typing import Dict, List, Set, Tuple
 
 import pytest
 
-from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.pipeline import recognize
 from backend.ltspice_asc import export_ltspice_asc, import_ltspice_asc
 from backend.models import ComponentModel, JunctionModel, NetLabelModel, SchematicModel, WireModel
 from backend.netlist import extract_topology
@@ -362,8 +362,8 @@ def test_ce_preamp_sample_gif_zero_dangling_stubs_and_preserved_nets():
     ref_sch = SAMPLE_CIRCUITS["ce_preamp"]["builder"]()
     gif_bytes = render_vintage_schematic_gif(ref_sch)
 
-    res = extract_schematic_from_gif(gif_bytes, filename="ce_preamp_1974.gif")
-    sch: SchematicModel = res["schematic"]
+    res = recognize(gif_bytes, filename="ce_preamp_1974.gif")
+    sch: SchematicModel = res.schematic
 
     stats = _analyze_wire_graph(sch)
     assert stats["collinear_overshoots_64"] == [], f"Unexpected overshoots: {stats['collinear_overshoots_64']}"
@@ -397,8 +397,8 @@ def test_real_vintage_gifs_zero_short_junction_overshoot_stubs(filename: str):
     """Real vintage GIFs must have ZERO short overshoot stubs past T-junctions/L-corners and 0 bogus L-dots."""
     path = REAL_DIR / filename
     assert path.exists(), f"Missing real circuit fixture: {path}"
-    res = extract_schematic_from_gif(path.read_bytes(), filename=filename)
-    sch: SchematicModel = res["schematic"]
+    res = recognize(path.read_bytes(), filename=filename)
+    sch: SchematicModel = res.schematic
 
     stats = _analyze_wire_graph(sch)
     assert stats["collinear_overshoots_64"] == [], (

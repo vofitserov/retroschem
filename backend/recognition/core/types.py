@@ -121,42 +121,6 @@ _PIN_KNOWN_FIELDS = (
     "nn_conf",
 )
 
-_TILE_RESULT_KNOWN_KEYS = frozenset(
-    {
-        "idx",
-        "tile_id",
-        "is_ic_tile",
-        "elements",
-        "grounds",
-        "external_ports",
-        "junction_tuples",
-        "crossing_tuples",
-        "tokens",
-        "core_paste_xywh",
-        "no_text_core",
-        "dotted_core",
-        "core_bar_core",
-        "probs_core",
-        "neural_outlines_used",
-        "resize_scale",
-        "dense",
-        "vision_detections",
-        "vision_junctions",
-        "vision_crossings",
-        "plus_marks",
-        "plus_junctions_suppressed",
-        "dotted_pixels_masked",
-        "dotted_tracks",
-        "dotted_counts",
-        "bg_healed",
-        "text_pixels_masked",
-        "text_healed",
-        "stroke_width",
-        "vg_stroke_width",
-        "runtime_s",
-    }
-)
-
 
 # ---------------------------------------------------------------------------
 # Pin & Junction primitives
@@ -702,116 +666,6 @@ class TileResult:
     def crossing_tuples(self) -> List[Tuple[float, float, float]]:
         return [c.to_tuple(rounded=False) for c in self.crossings]
 
-    @classmethod
-    def from_legacy_dict(cls, data: Mapping[str, Any]) -> "TileResult":
-        """Adapt a legacy `_run_one_tile` return dict into a typed `TileResult`."""
-        raw_elements = data.get("elements") or ()
-        elements = [
-            el if isinstance(el, Element) else Element.from_detected_element(el)
-            for el in raw_elements
-        ]
-        raw_grounds = data.get("grounds") or ()
-        grounds = [
-            g if isinstance(g, Element) else Element.from_detected_element(g)
-            for g in raw_grounds
-        ]
-        junctions = [
-            j if isinstance(j, Junction) else Junction.from_tuple(j, kind="dot", source="vision")
-            for j in (data.get("junction_tuples") or ())
-        ]
-        crossings = [
-            c if isinstance(c, Junction) else Junction.from_tuple(c, kind="crossing", source="vision")
-            for c in (data.get("crossing_tuples") or ())
-        ]
-        paste_raw = data.get("core_paste_xywh") or (0, 0, 0, 0)
-        masks = TileMasks(
-            core_paste_xywh=(
-                int(paste_raw[0]),
-                int(paste_raw[1]),
-                int(paste_raw[2]),
-                int(paste_raw[3]),
-            ),
-            no_text_core=data.get("no_text_core"),
-            dotted_core=data.get("dotted_core"),
-            core_bar_core=data.get("core_bar_core"),
-            probs_core=data.get("probs_core"),
-        )
-        extras = {
-            k: copy.deepcopy(v)
-            for k, v in data.items()
-            if k not in _TILE_RESULT_KNOWN_KEYS
-        }
-        return cls(
-            idx=int(data["idx"]),
-            tile_id=str(data["tile_id"]),
-            is_ic_tile=bool(data.get("is_ic_tile", False)),
-            elements=elements,
-            grounds=grounds,
-            external_ports=list(data.get("external_ports") or ()),
-            junctions=junctions,
-            crossings=crossings,
-            tokens=list(data.get("tokens") or ()),
-            masks=masks,
-            neural_outlines_used=bool(data.get("neural_outlines_used", False)),
-            resize_scale=float(data.get("resize_scale", 1.0)),
-            dense=bool(data.get("dense", False)),
-            vision_detections=int(data.get("vision_detections", 0)),
-            vision_junctions=int(data.get("vision_junctions", 0)),
-            vision_crossings=int(data.get("vision_crossings", 0)),
-            plus_marks=[dict(pm) for pm in (data.get("plus_marks") or ())],
-            plus_junctions_suppressed=int(data.get("plus_junctions_suppressed", 0)),
-            dotted_pixels_masked=int(data.get("dotted_pixels_masked", 0)),
-            dotted_tracks=[tuple(t) for t in (data.get("dotted_tracks") or ())],  # type: ignore[misc]
-            dotted_counts=dict(data.get("dotted_counts") or {}),
-            bg_healed=int(data.get("bg_healed", 0)),
-            text_pixels_masked=int(data.get("text_pixels_masked", 0)),
-            text_healed=int(data.get("text_healed", 0)),
-            stroke_width=float(data.get("stroke_width", 2.0)),
-            vg_stroke_width=float(data.get("vg_stroke_width", 2.0)),
-            runtime_s=float(data.get("runtime_s", 0.0)),
-            extras=extras,
-        )
-
-    def to_legacy_dict(self) -> Dict[str, Any]:
-        """Convert back into the exact dict layout returned by legacy `_run_one_tile`."""
-        out: Dict[str, Any] = {
-            "idx": self.idx,
-            "tile_id": self.tile_id,
-            "is_ic_tile": self.is_ic_tile,
-            "elements": [el.to_detected_element() for el in self.elements],
-            "grounds": [g.to_detected_element() for g in self.grounds],
-            "external_ports": list(self.external_ports),
-            "junction_tuples": self.junction_tuples,
-            "crossing_tuples": self.crossing_tuples,
-            "tokens": list(self.tokens),
-            "core_paste_xywh": self.masks.core_paste_xywh,
-            "no_text_core": self.masks.no_text_core,
-            "dotted_core": self.masks.dotted_core,
-            "core_bar_core": self.masks.core_bar_core,
-            "probs_core": self.masks.probs_core,
-            "neural_outlines_used": self.neural_outlines_used,
-            "resize_scale": float(self.resize_scale),
-            "dense": bool(self.dense),
-            "vision_detections": int(self.vision_detections),
-            "vision_junctions": int(self.vision_junctions),
-            "vision_crossings": int(self.vision_crossings),
-            "plus_marks": [dict(pm) for pm in self.plus_marks],
-            "plus_junctions_suppressed": int(self.plus_junctions_suppressed),
-            "dotted_pixels_masked": int(self.dotted_pixels_masked),
-            "dotted_tracks": list(self.dotted_tracks),
-            "dotted_counts": dict(self.dotted_counts),
-            "bg_healed": int(self.bg_healed),
-            "text_pixels_masked": int(self.text_pixels_masked),
-            "text_healed": int(self.text_healed),
-            "stroke_width": float(self.stroke_width),
-            "vg_stroke_width": float(self.vg_stroke_width),
-            "runtime_s": float(self.runtime_s),
-        }
-        for k, v in self.extras.items():
-            if k not in out:
-                out[k] = copy.deepcopy(v)
-        return out
-
 
 @dataclass
 class SheetState:
@@ -865,7 +719,7 @@ class SheetState:
 
 @dataclass
 class RecognitionResult:
-    """Top-level typed recognition output matching the legacy 6-key API contract."""
+    """Top-level typed recognition output."""
 
     schematic: SchematicModel
     meta: Dict[str, Any] = field(default_factory=dict)
@@ -873,27 +727,6 @@ class RecognitionResult:
     previews: Dict[str, str] = field(default_factory=dict)
     vector_summary: Dict[str, Any] = field(default_factory=dict)
     vector_svg: str = ""
-
-    def to_legacy_dict(self) -> Dict[str, Any]:
-        return {
-            "schematic": self.schematic,
-            "meta": self.meta,
-            "ocr_tokens": self.ocr_tokens,
-            "previews": self.previews,
-            "vector_summary": self.vector_summary,
-            "vector_svg": self.vector_svg,
-        }
-
-    @classmethod
-    def from_legacy_dict(cls, data: Mapping[str, Any]) -> "RecognitionResult":
-        return cls(
-            schematic=data["schematic"],
-            meta=dict(data.get("meta") or {}),
-            ocr_tokens=list(data.get("ocr_tokens") or ()),
-            previews=dict(data.get("previews") or {}),
-            vector_summary=dict(data.get("vector_summary") or {}),
-            vector_svg=str(data.get("vector_svg") or ""),
-        )
 
 
 __all__ = [

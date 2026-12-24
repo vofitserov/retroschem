@@ -13,7 +13,7 @@ from __future__ import annotations
 from pathlib import Path
 import pytest
 
-from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.pipeline import recognize
 from backend.ltspice_asc import export_ltspice_asc
 from backend.models import CVOptions, ComponentModel, SchematicModel
 from backend.netlist import generate_spice_netlist
@@ -116,8 +116,8 @@ def test_pioneer_dip_ic_recognition_and_pin_numbers(
     if not tile_path.is_file():
         pytest.skip(f"Held-out IC evaluation tile not found: {tile_path}")
 
-    res = extract_schematic_from_gif(tile_path.read_bytes(), filename=filename, options=CVOptions())
-    sch: SchematicModel = res["schematic"]
+    res = recognize(tile_path.read_bytes(), filename=filename, options=CVOptions())
+    sch: SchematicModel = res.schematic
 
     ics = [c for c in sch.components if c.type == "ic"]
     # Wide DIP IC must be detected cleanly as ONE unified IC (no split left/right boxes!)
@@ -149,8 +149,8 @@ def test_pioneer_dual_7pin_opamp_ta7136p_recognition_and_pin_numbers():
     if not tile_path.is_file():
         pytest.skip(f"Held-out IC evaluation tile not found: {tile_path}")
 
-    res = extract_schematic_from_gif(tile_path.read_bytes(), filename="ic_04_phono_ta7136p.png", options=CVOptions())
-    sch: SchematicModel = res["schematic"]
+    res = recognize(tile_path.read_bytes(), filename="ic_04_phono_ta7136p.png", options=CVOptions())
+    sch: SchematicModel = res.schematic
 
     opamps = [c for c in sch.components if c.type in ("opamp", "opamp2")]
     assert len(opamps) == 2, f"Expected 2 TA7136P op-amp ICs, got {[(c.refdes, c.part_number) for c in opamps]}"

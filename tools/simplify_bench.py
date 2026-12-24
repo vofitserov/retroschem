@@ -82,14 +82,14 @@ def _live(spec: Spec) -> bool:
 
 def port_bench() -> Dict[str, Any]:
     from backend.models import CVOptions
-    from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+    from backend.recognition.pipeline import recognize
 
     root = REPO / "training/benchmarks/external_ports"
     man = json.loads((root / "manifest.json").read_text())
     tot = hit = pred_tot = 0
     for ex in man["examples"]:
         img = root / ex["image"]
-        sch = extract_schematic_from_gif(img.read_bytes(), filename=img.name, options=CVOptions())["schematic"]
+        sch = recognize(img.read_bytes(), filename=img.name, options=CVOptions()).schematic
         preds = []
         for c in sch.components:
             if c.type == "ext_port" and c.source_bbox:

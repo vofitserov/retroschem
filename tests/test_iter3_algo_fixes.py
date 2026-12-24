@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 import pytest
 
-from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.pipeline import recognize
 from backend.recognition.stages.s1_scan import _preprocess_vintage_image
 from backend.models import CVOptions
 from backend.netlist import extract_topology
@@ -379,8 +379,8 @@ def test_real_eval_tiles_iter3_targets():
     # 1. TA-7054P triangular 16-pin IC + C307 intact
     p_ta = _find_eval_tile("toshiba_sa400_val_004_ic")
     if p_ta is not None:
-        res = extract_schematic_from_gif(p_ta.read_bytes())
-        comps = res["schematic"].components
+        res = recognize(p_ta.read_bytes())
+        comps = res.schematic.components
         ta_ics = [c for c in comps if c.type == "ic" and (c.annotations or {}).get("ic_shape") == "triangle"]
         assert ta_ics, "TA-7054P was not promoted to ic_shape='triangle'"
         ta = ta_ics[0]
@@ -392,26 +392,26 @@ def test_real_eval_tiles_iter3_targets():
     # 2. T103 stays 2-pin crystal; Z101 stays 3-pin + Q101 2SC1923-O + R104 bottom EXT_B*
     p_t103 = _find_eval_tile("toshiba_sa725_val_007_xtal")
     if p_t103 is not None:
-        res = extract_schematic_from_gif(p_t103.read_bytes())
-        xtals = [c for c in res["schematic"].components if c.type == "crystal"]
+        res = recognize(p_t103.read_bytes())
+        xtals = [c for c in res.schematic.components if c.type == "crystal"]
         assert xtals and all((c.params or {}).get("terminals", 2) == 2 for c in xtals), (
             f"T103 promoted to 3-pin: {[(c.refdes, c.params) for c in xtals]}"
         )
     p_z101 = _find_eval_tile("toshiba_sa725_val_001_xtal")
     if p_z101 is not None:
-        res = extract_schematic_from_gif(p_z101.read_bytes())
-        comps = res["schematic"].components
+        res = recognize(p_z101.read_bytes())
+        comps = res.schematic.components
         z101 = next((c for c in comps if c.type == "crystal"), None)
         assert z101 is not None and (z101.params or {}).get("terminals") == 3
         q101 = next((c for c in comps if c.refdes == "Q101"), None)
         assert q101 is not None and q101.part_number == "2SC1923-O"
-        assert any(l.name.startswith("EXT_B") for l in res["schematic"].labels), "R104 bottom edge port missing!"
+        assert any(l.name.startswith("EXT_B") for l in res.schematic.labels), "R104 bottom edge port missing!"
 
     # 3. yamaha_cr800 IC101 not shorted to GND & IC102 apex=R
     p_cr800 = _find_eval_tile("yamaha_cr800_val_003_opamp")
     if p_cr800 is not None:
-        res = extract_schematic_from_gif(p_cr800.read_bytes())
-        sch = res["schematic"]
+        res = recognize(p_cr800.read_bytes())
+        sch = res.schematic
         tri_ics = [c for c in sch.components if c.type in ("ic", "opamp", "opamp2")]
         assert len(tri_ics) >= 2
         assert all((c.annotations or {}).get("apex_dir") == "R" for c in tri_ics), (
@@ -424,6 +424,6 @@ def test_real_eval_tiles_iter3_targets():
     # 4. yamaha_cr1020 IC101 exact 6 pins (no phantom apex pin)
     p_cr1020 = _find_eval_tile("yamaha_cr1020_val_002_ic")
     if p_cr1020 is not None:
-        res = extract_schematic_from_gif(p_cr1020.read_bytes())
-        ics = [c for c in res["schematic"].components if c.type in ("ic", "opamp", "opamp2")]
+        res = recognize(p_cr1020.read_bytes())
+        ics = [c for c in res.schematic.components if c.type in ("ic", "opamp", "opamp2")]
         assert ics and len((ics[0].annotations or {}).get("ic_pins") or []) == 6

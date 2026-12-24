@@ -8,13 +8,13 @@ import json, sys, math
 from pathlib import Path
 sys.path.insert(0, ".")
 from backend.models import CVOptions
-from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.pipeline import recognize
 root = Path("training/benchmarks/external_ports")
 m = json.load(open(root / "manifest.json"))
 tot = hit = pred_tot = 0
 for ex in m["examples"]:
     img = root / ex["image"]
-    sch = extract_schematic_from_gif(img.read_bytes(), filename=img.name, options=CVOptions())["schematic"]
+    sch = recognize(img.read_bytes(), filename=img.name, options=CVOptions()).schematic
     preds = []
     for c in sch.components:
         if c.type == "ext_port" and c.source_bbox:

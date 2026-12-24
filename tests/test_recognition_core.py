@@ -139,10 +139,6 @@ class TestConfig:
         assert cfg.verifiers.bjt_polarity_tta is False
         assert cfg.verifiers.polcap_plus is True
 
-        # Round-trip back to CVOptions
-        rt_opts = cfg.to_cv_options()
-        assert rt_opts == opts
-
     def test_empty_env_dict_does_not_leak_os_environ(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("RETROSCHEM_WIRE_FIELD", "off")
         monkeypatch.setenv("RETROSCHEM_TILED_MIN", "777")
@@ -686,104 +682,31 @@ class TestTypesAndAdapters:
         det2.annotations["ic_pins"].append({"pin": "99", "x": 0.0, "y": 0.0})
         assert el.ic.ic_pins == []
 
-    def test_tile_result_legacy_dict_roundtrip_all_31_keys(self) -> None:
-        el_det = DetectedElement(
-            id="e1",
-            comp_type="res",
-            bbox=(10, 20, 30, 12),
-            cx=25.0,
-            cy=26.0,
-            rotation="R90",
-            confidence=0.89,
-            ports=[{"name": "p0", "x": 10.0, "y": 26.0, "side": "L"}],
-            refdes="R1",
-            value="10k",
-            annotations={"refdes_source": "ocr", "value_source": "ocr", "parsed_value": 10000.0},
-        )
-        gnd_det = DetectedElement(
-            id="g1",
-            comp_type="gnd",
-            bbox=(50, 80, 16, 14),
-            cx=58.0,
-            cy=87.0,
-            ports=[{"name": "gnd", "x": 58.0, "y": 80.0, "side": "T"}],
-        )
-        tok = AnnotatedTextToken(
-            text="10k",
-            raw_text="10K",
-            cx=25.0,
-            cy=12.0,
-            bbox=(15, 6, 20, 12),
-            score=0.95,
-            role="value",
-            parsed_value=10000.0,
-            direction="H",
-            angle_deg=0.0,
-            category="nominal_value",
-        )
+    def test_tile_result_and_masks_release(self) -> None:
         no_text_arr = np.zeros((32, 32), dtype=np.uint8)
         no_text_arr[10, :] = 255
         dotted_arr = np.zeros((32, 32), dtype=np.uint8)
         dotted_arr[2, ::2] = 255
         core_bar_arr = np.zeros((32, 32), dtype=np.uint8)
         probs_arr = np.zeros((6, 8, 8), dtype=np.uint8)
-        ext_port_stub = {"name": "PIN_1", "x": 4.0, "y": 10.0}
-
-        legacy_dict: Dict[str, Any] = {
-            "idx": 3,
-            "tile_id": "r0_c3",
-            "is_ic_tile": True,
-            "elements": [el_det],
-            "grounds": [gnd_det],
-            "external_ports": [ext_port_stub],
-            "junction_tuples": [(12.345, 56.789, 0.91234)],
-            "crossing_tuples": [(40.0, 20.5, 0.84)],
-            "tokens": [tok],
-            "core_paste_xywh": (512, 256, 32, 32),
-            "no_text_core": no_text_arr,
-            "dotted_core": dotted_arr,
-            "core_bar_core": core_bar_arr,
-            "probs_core": probs_arr,
-            "neural_outlines_used": True,
-            "resize_scale": 1.5,
-            "dense": True,
-            "vision_detections": 7,
-            "vision_junctions": 2,
-            "vision_crossings": 1,
-            "plus_marks": [{"x": 120.5, "y": 88.2, "side": "T"}],
-            "plus_junctions_suppressed": 1,
-            "dotted_pixels_masked": 16,
-            "dotted_tracks": [("H", 2.0, 0.0, 31.0)],
-            "dotted_counts": {"dotted": 1, "dashed": 0, "dash_dot": 0},
-            "bg_healed": 2,
-            "text_pixels_masked": 144,
-            "text_healed": 3,
-            "stroke_width": 2.3,
-            "vg_stroke_width": 2.1,
-            "runtime_s": 1.42,
-            "custom_extra_tile_key": "keep_me",
-        }
-
-        tr = TileResult.from_legacy_dict(legacy_dict)
-        assert tr.idx == 3
-        assert tr.tile_id == "r0_c3"
-        assert tr.is_ic_tile is True
-        assert len(tr.elements) == 1 and isinstance(tr.elements[0], Element)
-        assert tr.elements[0].labels is not None and tr.elements[0].labels.parsed_value == 10000.0
-        assert len(tr.junctions) == 1 and tr.junctions[0].kind == "dot"
-        assert len(tr.crossings) == 1 and tr.crossings[0].kind == "crossing"
+        tr = TileResult(
+            idx=3,
+            tile_id="r0_c3",
+            is_ic_tile=True,
+            junctions=[Junction(x=12.345, y=56.789, kind="dot", confidence=0.91234, source="vision")],
+            crossings=[Junction(x=40.0, y=20.5, kind="crossing", confidence=0.84, source="vision")],
+            masks=TileMasks(
+                core_paste_xywh=(512, 256, 32, 32),
+                no_text_core=no_text_arr,
+                dotted_core=dotted_arr,
+                core_bar_core=core_bar_arr,
+                probs_core=probs_arr,
+            ),
+        )
+        assert tr.junction_tuples == [(12.345, 56.789, 0.91234)]
+        assert tr.crossing_tuples == [(40.0, 20.5, 0.84)]
         assert tr.masks.core_paste_xywh == (512, 256, 32, 32)
         assert tr.masks.no_text_core is no_text_arr
-
-        rt = tr.to_legacy_dict()
-        assert set(rt.keys()) == set(legacy_dict.keys())
-        for k in legacy_dict:
-            if isinstance(legacy_dict[k], np.ndarray):
-                assert np.array_equal(rt[k], legacy_dict[k])
-            else:
-                assert rt[k] == legacy_dict[k], f"Mismatch on key {k!r}"
-
-        # Mask release clears memory references cleanly
         tr.masks.release()
         assert tr.masks.no_text_core is None
         assert tr.masks.dotted_core is None
@@ -864,9 +787,9 @@ class TestTypesAndAdapters:
             vector_summary={"width": 800},
             vector_svg="<svg/>",
         )
-        d = rec.to_legacy_dict()
-        assert set(d.keys()) == {"schematic", "meta", "ocr_tokens", "previews", "vector_summary", "vector_svg"}
-        assert RecognitionResult.from_legacy_dict(d) == rec
+        assert rec.schematic.title == "Test Amp"
+        assert rec.meta["components_detected"] == 0
+        assert rec.vector_svg == "<svg/>"
 
 
 # ---------------------------------------------------------------------------

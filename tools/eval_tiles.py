@@ -317,13 +317,13 @@ def norm_port(s: Optional[str]) -> str:
 class Pred:
     """Prediction accessors in tile-image pixel coordinates."""
 
-    def __init__(self, cv_res: Dict[str, Any]) -> None:
+    def __init__(self, cv_res: Any) -> None:
         from backend.netlist import extract_topology
 
         self.res = cv_res
-        self.sch = cv_res["schematic"]
-        self.w = int(cv_res["meta"]["orig_width"])
-        self.h = int(cv_res["meta"]["orig_height"])
+        self.sch = cv_res.schematic
+        self.w = int(cv_res.meta["orig_width"])
+        self.h = int(cv_res.meta["orig_height"])
         tf = getattr(self.sch, "image_transform", None) or {}
         self.sc = float(tf.get("scale") or 0.0)
         self.ox, self.oy = float(tf.get("offset_x", 0.0)), float(tf.get("offset_y", 0.0))
@@ -489,7 +489,7 @@ def nearest_pin(pred: Pred, comp: Any, x: float, y: float) -> Optional[Tuple[str
 
 
 def score_tile(tile: Dict[str, Any], manifest_dir: str, cv: Dict[str, Any]) -> Dict[str, Any]:
-    from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+    from backend.recognition.pipeline import recognize
     from backend.models import CVOptions
     from training.pipeline import golden_eval as ge
 
@@ -498,7 +498,7 @@ def score_tile(tile: Dict[str, Any], manifest_dir: str, cv: Dict[str, Any]) -> D
     t0 = time.perf_counter()
     c0 = time.process_time()
     try:
-        cv_res = extract_schematic_from_gif(img_p.read_bytes(), filename=img_p.name, options=CVOptions(**(cv or {})))
+        cv_res = recognize(img_p.read_bytes(), filename=img_p.name, options=CVOptions(**(cv or {})))
     except Exception as e:  # keep going; a crash is a result
         return {"tile_id": tid, "error": f"{type(e).__name__}: {e}", "latency_s": round(time.perf_counter() - t0, 3)}
     lat = time.perf_counter() - t0
@@ -748,7 +748,7 @@ def score_tile(tile: Dict[str, Any], manifest_dir: str, cv: Dict[str, Any]) -> D
     rep["pin_nets"] = {"oracle": o, "ext": e, "matched": both, "pins": len(keys)}
 
     # ---------------------------------------------------------------- ext ports
-    meta = cv_res.get("meta") or {}
+    meta = cv_res.meta or {}
     work_w = float(meta.get("work_width") or w)
     work_h = float(meta.get("work_height") or h)
     sx = w / work_w if work_w > 0 else 1.0
@@ -783,7 +783,7 @@ def score_tile(tile: Dict[str, Any], manifest_dir: str, cv: Dict[str, Any]) -> D
 
     # ---------------------------------------------------------------- text
     toks = []
-    for t in cv_res.get("ocr_tokens") or []:
+    for t in cv_res.ocr_tokens or []:
         bb = t.get("bbox")
         if not bb or len(bb) != 4 or not str(t.get("text") or "").strip():
             continue

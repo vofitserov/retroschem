@@ -1185,9 +1185,6 @@ def extract_ic_pins_and_numbers(
     return frame, leads
 
 
-extract_ic_pins_and_geometry = extract_ic_pins_and_numbers
-
-
 def _count_enclosed_components(
     elements: Sequence[DetectedElement],
     idx: int,
@@ -1548,6 +1545,5 @@ __all__ = [
     "_verify_nn_pin_exit_wire",
     "bind_traced_nets_to_ic_pins",
     "enrich_ic_elements_with_pins",
-    "extract_ic_pins_and_geometry",
     "extract_ic_pins_and_numbers",
 ]

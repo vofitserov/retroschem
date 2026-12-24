@@ -169,7 +169,7 @@ def _record_contexts(sink: List[Any]) -> Iterator[None]:
 
 
 def cmd_measure_refs(args: argparse.Namespace) -> int:
-    from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+    from backend.recognition.pipeline import recognize
     from backend.models import CVOptions
 
     seen: Dict[str, Dict[str, Any]] = {}
@@ -181,7 +181,7 @@ def cmd_measure_refs(args: argparse.Namespace) -> int:
         sink: List[Any] = []
         p = REPO / rel
         with _record_contexts(sink):
-            extract_schematic_from_gif(p.read_bytes(), filename=p.name, options=CVOptions())
+            recognize(p.read_bytes(), filename=p.name, options=CVOptions())
         c = sink[-1]
         rows.append({"tile": t["tile_id"], "hard_negative": bool(t.get("hard_negative")),
                      "stroke_w": c.stroke_w, "symbol_px": c.symbol_px, "text_h": c.text_h})

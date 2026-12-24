@@ -30,7 +30,7 @@ import pytest
 
 from backend.models import CVOptions, ComponentModel, WireModel
 import backend.recognition as recognition_pkg
-from backend.recognition import recognize, recognize_dict
+from backend.recognition import recognize
 from backend.recognition.core import (
     Element,
     PipelineConfig,
@@ -155,8 +155,8 @@ def test_recognition_package_lazy_exports_preserve_isolation():
         "loaded_before = [m for m in sys.modules if any(b in m for b in ("
         "'backend.cv_pipeline', 'backend.ocr', 'backend.vision_model', 'backend.recognition.pipeline'))]; "
         "assert not loaded_before, f'Eager imports leaked: {loaded_before}'; "
-        "fn = rec.recognize; fn_d = rec.recognize_dict; "
-        "assert callable(fn) and callable(fn_d)"
+        "fn = rec.recognize; fn_bgr = rec.recognize_sheet_bgr; "
+        "assert callable(fn) and callable(fn_bgr)"
     )
     proc = subprocess.run(
         [sys.executable, "-c", code],
@@ -180,7 +180,8 @@ def test_legacy_facades_retired_and_recognition_exports_canonical():
     ):
         assert not (REPO_ROOT / gone).exists(), f"Legacy facade still exists: {gone}"
     assert recognition_pkg.recognize is recognize
-    assert recognition_pkg.recognize_dict is recognize_dict
+    assert not hasattr(recognition_pkg, "recognize_dict")
+    assert not hasattr(recognition_pkg, "run_layered_decomposition")
 
 
 # ---------------------------------------------------------------------------
@@ -261,15 +262,6 @@ def test_recognize_1tile_schema_observability_and_cv_pipeline_parity(monkeypatch
     res = recognize(png_bytes, filename="demo_1tile.png", options=opts)
     assert isinstance(res, RecognitionResult)
 
-    as_dict = res.to_legacy_dict()
-    assert set(as_dict.keys()) == {
-        "schematic",
-        "meta",
-        "ocr_tokens",
-        "previews",
-        "vector_summary",
-        "vector_svg",
-    }
     meta = res.meta
     assert meta["orig_width"] == 480
     assert meta["orig_height"] == 320
@@ -285,12 +277,8 @@ def test_recognize_1tile_schema_observability_and_cv_pipeline_parity(monkeypatch
     timings = meta["stage_timings_s"]
     for stage_key in ("s1_scan", "plan_tiles", "s2_ocr", "s3_components", "stitch_tiles", "s5_wires", "s6_layout", "s7_values", "report"):
         assert stage_key in timings and timings[stage_key] >= 0.0
-
-    # `recognize_dict` returns the exact legacy dict schema with identical schematic
-    via_dict = recognize_dict(png_bytes, filename="demo_1tile.png", options=opts)
-    assert via_dict["schematic"].model_dump() == res.schematic.model_dump()
-    assert via_dict["vector_summary"] == res.vector_summary
-    assert set(via_dict["previews"].keys()) == set(res.previews.keys())
+    assert isinstance(res.vector_summary, dict)
+    assert isinstance(res.previews, dict) and "original" in res.previews
 
 
 def test_recognize_multitile_auto_routing_and_observability(monkeypatch):
@@ -420,7 +408,7 @@ def test_strict_mode_raises_stage_degradation_error_and_nonstrict_records_event(
     # Strict via RETROSCHEM_STRICT=1 environment variable
     monkeypatch.setenv("RETROSCHEM_STRICT", "1")
     with pytest.raises(StageDegradationError, match=r"\[s3_components\]"):
-        recognize_dict(png_bytes, filename="strict_env.png", options=CVOptions(enable_ocr=False, use_vision_model=True))
+        recognize(png_bytes, filename="strict_env.png", options=CVOptions(enable_ocr=False, use_vision_model=True))
 
 
 def test_strict_mode_raises_on_s4_outlines_failure(monkeypatch):

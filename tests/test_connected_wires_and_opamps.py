@@ -25,7 +25,7 @@ import cv2
 import numpy as np
 import pytest
 
-from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.pipeline import recognize
 from backend.ltspice_asc import export_ltspice_asc, export_ltspice_asy_files
 from backend.models import (
     CVOptions,
@@ -492,8 +492,8 @@ def test_real_schematics_strict_zero_dangling_and_zero_unconnected_wires(fixture
     if not fixture_path.is_file():
         pytest.skip(f"Fixture not found: {fixture_path}")
 
-    res = extract_schematic_from_gif(fixture_path.read_bytes(), filename=fixture_path.name, options=CVOptions())
-    sch: SchematicModel = res["schematic"]
+    res = recognize(fixture_path.read_bytes(), filename=fixture_path.name, options=CVOptions())
+    sch: SchematicModel = res.schematic
 
     audit = audit_strict_wire_connectivity(sch)
     assert audit["wire_count"] >= 15, f"{fixture_path.name}: too few wires ({audit['wire_count']})"
@@ -517,8 +517,8 @@ def test_lowres_phono_tile_zero_dangling_wires():
     if not tile_path.is_file():
         pytest.skip(f"Fixture not found: {tile_path}")
 
-    res = extract_schematic_from_gif(tile_path.read_bytes(), filename=tile_path.name, options=CVOptions())
-    sch: SchematicModel = res["schematic"]
+    res = recognize(tile_path.read_bytes(), filename=tile_path.name, options=CVOptions())
+    sch: SchematicModel = res.schematic
 
     audit = audit_strict_wire_connectivity(sch)
     assert audit["dangling_tips"] == []
@@ -529,8 +529,8 @@ def test_lowres_phono_tile_zero_dangling_wires():
 def test_sample_ce_preamp_strict_zero_dangling_wires():
     """Rendered 1974 CE Preamp sample GIF satisfies 0 dangling tips & 0 floating wire nets."""
     ref_sch = SAMPLE_CIRCUITS["ce_preamp"]["builder"]()
-    res = extract_schematic_from_gif(render_vintage_schematic_gif(ref_sch), filename="ce_preamp.gif")
-    sch: SchematicModel = res["schematic"]
+    res = recognize(render_vintage_schematic_gif(ref_sch), filename="ce_preamp.gif")
+    sch: SchematicModel = res.schematic
     audit = audit_strict_wire_connectivity(sch)
     assert audit["dangling_tips"] == []
     assert audit["zero_pin_wire_components"] == []

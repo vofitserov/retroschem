@@ -21,7 +21,8 @@ from backend.ltspice_asc import export_ltspice_asc
 from backend.models import ComponentModel, NetLabelModel, SchematicModel, WireModel
 from backend.netlist import extract_topology, generate_spice_netlist
 from backend.recognition.layout.router import project_trace_to_schematic_grid
-from backend.recognition.stages.s6_layout import trace_and_project_schematic_topology
+from backend.recognition.layout.router import project_trace_to_schematic_grid
+from backend.recognition.wires.tracer import trace_pin_connectivity
 from backend.recognition.wires.schema import GraphTraceResult, PinTouch, TraceSegment
 from backend.vector_decomp.magnetic_grouping import attach_extra_ind_spine_taps
 from backend.vector_decomp.magnetic_grouping import (
@@ -404,16 +405,21 @@ def test_2winding_vertical_iron_transformer_grouping_alignment_zero_core_crossin
     components = [c_r1, c_l, c_r, c_r2]
 
     vg = VectorGraph(width=w, height=h, avg_stroke_width=2.0)
-    wires, juncs, labels, _trace = trace_and_project_schematic_topology(
+    _trace = trace_pin_connectivity(
         no_text_bin=img,
         vg=vg,
+        elements=list(elements),
+        net_flags=[],
+        ocr_tokens=[],
+        core_bar_mask=mag_res.core_bar_mask,
+    )
+    wires, juncs, labels = project_trace_to_schematic_grid(
+        trace=_trace,
         comp_elements=elements,
         components=components,
-        gnd_elements=[],
         net_flags=[],
         ocr_tokens=[],
         px_to_sch=px_to_sch,
-        core_bar_mask=mag_res.core_bar_mask,
     )
 
     # Preserved facing rotations + exact shared vertical axis alignment + canonical spacing

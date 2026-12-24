@@ -150,11 +150,12 @@ print(json.dumps({
     assert res["has_lazy_exports"] is True
 
 
-def test_backwards_compatible_lazy_exports_from_backend_main():
-    """Lazy PEP 562 exports on backend.main preserve backwards compatibility for callers importing them."""
+def test_lazy_exports_from_backend_main():
+    """Lazy PEP 562 exports on backend.main expose canonical recognize & run_simulation."""
     import backend.main as main_mod
 
-    assert callable(main_mod.extract_schematic_from_gif)
+    assert callable(main_mod.recognize)
+    assert not hasattr(main_mod, "extract_schematic_from_gif")
     assert callable(main_mod.run_simulation)
     assert hasattr(main_mod, "schematic_store")
     assert hasattr(main_mod, "asset_cache")
@@ -282,10 +283,20 @@ def test_get_stored_large_job_omits_inline_base64_and_defers_fullres_decode(
         "vector_summary": {"total_segments": 4},
         "vector_svg": '<svg viewBox="0 0 64 48"></svg>',
     }
+    from types import SimpleNamespace
+
+    rec_stub = SimpleNamespace(
+        schematic=cv_res["schematic"],
+        meta=cv_res["meta"],
+        ocr_tokens=cv_res["ocr_tokens"],
+        previews=cv_res["previews"],
+        vector_summary=cv_res["vector_summary"],
+        vector_svg=cv_res["vector_svg"],
+    )
     saved = test_store.save_conversion_job(
         raw_bytes=png_bytes,
         filename="large_sheet.png",
-        cv_res=cv_res,
+        recognition=rec_stub,
         erc_dict={"valid": True, "error_count": 0, "warning_count": 0, "node_count": 2, "issues": [], "nets": []},
         asc_text="Version 4\nSHEET 1 880 680\n",
         cir_text="* test\n.end\n",

@@ -69,7 +69,6 @@ from backend.recognition.report import (
     serialize_ocr_tokens,
 )
 from backend.recognition.ports.nn_ports import ExternalPort
-from backend.recognition.layered import LayeredDecomposition
 from backend.recognition.report import (
     net_sort_key as legacy_net_sort_key,
     populate_diagnostic_vector_graph as legacy_populate_diagnostic_vector_graph,
@@ -498,7 +497,7 @@ def _make_synthetic_scene() -> Dict[str, Any]:
         offset_y=48.0,
         px_to_sch=lambda px, py: (snap_to_grid(px + 48.0), snap_to_grid(py + 48.0)),
     )
-    decomp = LayeredDecomposition(
+    decomp = SimpleNamespace(
         background=bg_layer,
         text=text_layer,
         components=comp_layer,
@@ -876,20 +875,23 @@ def test_build_layers_catalog_and_single_tile_meta_exact_parity():
     ]
     assert build_layers_catalog(**duck_kwargs) == legacy_build_layers_catalog(**common_kwargs)
 
-    # 2. `build_layered_decomposition_meta` parity against `LayeredDecomposition.to_meta_dict()`
-    #    both with `border_segments` and with `dotted_tracks` fallback
-    assert build_layered_decomposition_meta(decomp) == decomp.to_meta_dict()
+    # 2. `build_layered_decomposition_meta` both with `border_segments` and with `dotted_tracks` fallback
+    meta_full = build_layered_decomposition_meta(decomp)
+    assert meta_full["architecture"] == "5_stage_layered_v1"
+    assert len(meta_full["catalog"]) == 5
 
     decomp_tracks_only = copy.deepcopy(decomp)
     decomp_tracks_only.background.border_segments = []
     decomp_tracks_only.background.neural_outlines_used = False
     decomp_tracks_only.background.counts_by_kind = {"dotted": 2, "dashed": 0, "dash_dot": 0}
-    assert build_layered_decomposition_meta(decomp_tracks_only) == decomp_tracks_only.to_meta_dict()
+    meta_tracks = build_layered_decomposition_meta(decomp_tracks_only)
+    assert meta_tracks["background"]["dotted_tracks"] >= 1
 
-    # 3. `lines=None` fallback parity
+    # 3. `lines=None` fallback
     decomp_no_lines = copy.deepcopy(decomp)
     decomp_no_lines.lines = None
-    assert build_layered_decomposition_meta(decomp_no_lines) == decomp_no_lines.to_meta_dict()
+    meta_no_lines = build_layered_decomposition_meta(decomp_no_lines)
+    assert meta_no_lines["lines"]["wire_count"] == 0
 
 
 def test_build_tiled_layers_meta_exact_parity_and_readonly():

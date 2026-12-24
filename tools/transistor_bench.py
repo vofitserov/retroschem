@@ -204,10 +204,10 @@ def net_correctness(comp: Any, sch: Any, topo: Any, g: Dict[str, Any]) -> Dict[s
 # ------------------------------------------------------------------------ pipeline
 def run_pipeline(img_path: Path):
     from backend.models import CVOptions
-    from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+    from backend.recognition.pipeline import recognize
 
-    res = extract_schematic_from_gif(img_path.read_bytes(), filename=img_path.name, options=CVOptions())
-    return res["schematic"], res.get("image_meta") or res.get("meta") or {}
+    res = recognize(img_path.read_bytes(), filename=img_path.name, options=CVOptions())
+    return res.schematic, res.meta or {}
 
 
 def pred_list(sch: Any) -> List[Dict[str, Any]]:
@@ -460,20 +460,17 @@ def full_mode(args) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
         t0 = time.time()
         img = REPO / FULL_SHEETS[sheet]
         from backend.models import CVOptions
-        from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+        from backend.recognition.pipeline import recognize
 
-        res = extract_schematic_from_gif(img.read_bytes(), filename=img.name, options=CVOptions())
-        sch = res["schematic"]
-        rot = None
-        for k in ("image_meta", "meta", "img_meta"):
-            if isinstance(res.get(k), dict) and "page_rotation_deg" in res[k]:
-                rot = res[k]["page_rotation_deg"]
+        res = recognize(img.read_bytes(), filename=img.name, options=CVOptions())
+        sch = res.schematic
+        rot = res.meta.get("page_rotation_deg") if isinstance(res.meta, dict) else None
         dt = time.time() - t0
         preds = pred_list(sch)
         ntx = sum(1 for p in preds if p["comp"].type in TX_TYPES)
         meta[sheet] = {"runtime_s": round(dt, 1), "page_rotation_deg": rot, "expected_rotate_ccw": rot_expected,
                        "pred_transistors": ntx, "gt_transistors_dedup": len(gts), "y_axis_corr": check_y_axis(sch),
-                       "result_keys": sorted(res.keys())}
+                       "result_keys": ["meta", "ocr_tokens", "previews", "schematic", "vector_summary", "vector_svg"]}
         if rot is not None and int(rot) != rot_expected:
             print(f"WARNING {sheet}: pipeline page rotation {rot} != tiles rotate_ccw {rot_expected}; coordinates may not align", flush=True)
         ctx = {"tile_id": None, "brand": sheet.split("_")[0], "schematic_id": sheet, "bench_source": "full_sheet"}

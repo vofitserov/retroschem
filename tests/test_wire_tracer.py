@@ -731,12 +731,12 @@ def test_pioneer_h02_ha1137_center_end_to_end() -> None:
     if tile_path is None:
         pytest.skip("pioneer_tr_h02_ha1137_center.png not available in RETROSCHEM_DATA_ROOT")
 
-    from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+    from backend.recognition.pipeline import recognize
     from backend.models import CVOptions
     from backend.netlist import extract_topology
 
-    res = extract_schematic_from_gif(tile_path.read_bytes(), filename=tile_path.name, options=CVOptions())
-    sch = res["schematic"]
+    res = recognize(tile_path.read_bytes(), filename=tile_path.name, options=CVOptions())
+    sch = res.schematic
     topo = extract_topology(sch)
     pin_nets = topo.component_pin_nets
 

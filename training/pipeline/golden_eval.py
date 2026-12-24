@@ -570,9 +570,10 @@ def _is_touching_tile_border(comp: Any, img_w: int, img_h: int, margin_frac: flo
     return bx <= mx or by <= my or (bx + bw) >= (img_w - mx) or (by + bh) >= (img_h - my)
 
 
-def _extract_stage3_items(cv_res: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
-    """Extract Stage 3 `(plus_marks, junctions, crossings)` in image coordinates from `cv_res`."""
-    layers_meta = (cv_res.get("meta") or {}).get("layers") or {}
+def _extract_stage3_items(rec: Any) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Extract Stage 3 `(plus_marks, junctions, crossings)` in image coordinates from `RecognitionResult`."""
+    meta = rec.meta if hasattr(rec, "meta") else (rec.get("meta") or {})
+    layers_meta = (meta or {}).get("layers") or {}
     catalog = layers_meta.get("catalog")
     stages = catalog.get("stages", []) if isinstance(catalog, dict) else (catalog or [])
     for st in stages:
@@ -928,7 +929,7 @@ def _evaluate_single_tile(tile: Dict[str, Any]) -> Dict[str, Any]:
     import numpy as np
     from scipy.optimize import linear_sum_assignment
 
-    from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+    from backend.recognition.pipeline import recognize
     from backend.models import CVOptions
     from backend.netlist import extract_topology
 
@@ -937,12 +938,12 @@ def _evaluate_single_tile(tile: Dict[str, Any]) -> Dict[str, Any]:
     raw_bytes = img_p.read_bytes()
 
     t0 = time.perf_counter()
-    cv_res = extract_schematic_from_gif(raw_bytes, filename=img_p.name, options=CVOptions())
+    rec = recognize(raw_bytes, filename=img_p.name, options=CVOptions())
     latency_ms = (time.perf_counter() - t0) * 1000.0
 
-    sch = cv_res["schematic"]
-    img_w = int(cv_res["meta"]["orig_width"])
-    img_h = int(cv_res["meta"]["orig_height"])
+    sch = rec.schematic
+    img_w = int(rec.meta["orig_width"])
+    img_h = int(rec.meta["orig_height"])
     all_sch_comps = list(sch.components)
     # Exclude unified 1-pin external ports from legacy circuit-component CompF1 matching
     # (frozen GT manifests only annotate circuit symbols, not terminal posts/ports),
@@ -1125,7 +1126,7 @@ def _evaluate_single_tile(tile: Dict[str, Any]) -> Dict[str, Any]:
         conn_f1 = (2.0 * cp * cr / (cp + cr)) if (cp + cr) > 0 else 0.0
 
     # Capacitor '+' polarity & false junction/crossing collision check
-    plus_marks, junctions, crossings = _extract_stage3_items(cv_res)
+    plus_marks, junctions, crossings = _extract_stage3_items(rec)
     junc_and_cross = junctions + crossings
     false_junc_on_plus = 0
     for pm in plus_marks:
@@ -1165,7 +1166,7 @@ def _evaluate_single_tile(tile: Dict[str, Any]) -> Dict[str, Any]:
         "cap_plus_detected": len(plus_marks),
         "false_junction_on_plus_count": false_junc_on_plus,
         "routing_quality": routing_quality,
-        "vision_model_name": (cv_res.get("meta") or {}).get("vision_model_name"),
+        "vision_model_name": (rec.meta or {}).get("vision_model_name"),
     }
 
 

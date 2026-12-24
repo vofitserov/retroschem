@@ -828,9 +828,9 @@ class TestWireField6ChRuntimeIntegration(unittest.TestCase):
 
     @unittest.skipUnless(HAS_SCIPY, "scipy required for layers/wire_tracer integration test")
     def test_layers_caches_6ch_predictions_zero_redundant_onnx_calls(self) -> None:
+        from types import SimpleNamespace
         from unittest import mock
 
-        from backend.recognition.layered import LayeredDecomposition
         from backend.recognition.report import render_layer_previews
         from backend.recognition.stages import s2_ocr, s3_components, s4_outlines, s6_layout
         from backend.vector_decomp.schema import DetectedElement, VectorGraph
@@ -915,7 +915,7 @@ class TestWireField6ChRuntimeIntegration(unittest.TestCase):
                 self.assertTrue(r1_nets and r2_nets and (r1_nets & r2_nets), f"R1={r1_nets} R2={r2_nets}")
 
                 # UI layer_background preview renders neural dotted mask cleanly
-                decomp = LayeredDecomposition(
+                decomp = SimpleNamespace(
                     background=bg,
                     text=tl,
                     components=comp,

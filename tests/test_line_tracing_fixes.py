@@ -19,7 +19,7 @@ import numpy as np
 import pytest
 
 from backend.models import CVOptions
-from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.pipeline import recognize
 from backend.recognition.stages.s1_scan import decode_gif_bytes, _preprocess_vintage_image
 from backend.models import ComponentModel, WireModel
 from backend.recognition.layout.placement import (
@@ -27,7 +27,8 @@ from backend.recognition.layout.placement import (
     _assign_touches_to_world_pins,
 )
 from backend.recognition.layout.router import project_trace_to_schematic_grid
-from backend.recognition.stages.s6_layout import trace_and_project_schematic_topology
+from backend.recognition.layout.router import project_trace_to_schematic_grid
+from backend.recognition.wires.tracer import trace_pin_connectivity
 from backend.recognition.wires.schema import (
     GraphTraceResult,
     PinTouch,
@@ -315,14 +316,13 @@ def test_transistor_with_misaligned_keypoints_connects_all_3_pins(
     ]
 
     vg = VectorGraph(width=w, height=h, avg_stroke_width=2.5)
-    wires, juncs, labels, trace = trace_and_project_schematic_topology(
-        img,
-        vg,
-        [el],
-        [comp],
-        [],
-        flags,
-        [],
+    trace = trace_pin_connectivity(img, vg, [el], net_flags=flags, ocr_tokens=[])
+    wires, juncs, labels = project_trace_to_schematic_grid(
+        trace=trace,
+        comp_elements=[el],
+        components=[comp],
+        net_flags=flags,
+        ocr_tokens=[],
         px_to_sch=lambda x, y: (snap_to_grid(x), snap_to_grid(y)),
     )
 
@@ -614,6 +614,6 @@ def test_real_tiles_zero_2pin_swaps_zero_body_crossings_and_transistor_wiring(
         )
 
     # Full end-to-end zero dangling tips check
-    res = extract_schematic_from_gif(raw, filename=tile_path.name, options=opts)
-    audit = audit_strict_wire_connectivity(res["schematic"])
+    res = recognize(raw, filename=tile_path.name, options=opts)
+    audit = audit_strict_wire_connectivity(res.schematic)
     assert audit["dangling_tips"] == [], f"{tile_path.name}: dangling tips {audit['dangling_tips'][:5]}"

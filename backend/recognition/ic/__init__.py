@@ -18,14 +18,12 @@ from .frame_snap import (
 from .nn_pins import (
     bind_traced_nets_to_ic_pins,
     enrich_ic_elements_with_pins,
-    extract_ic_pins_and_geometry,
     extract_ic_pins_and_numbers,
 )
 
 __all__ = [
     "bind_traced_nets_to_ic_pins",
     "enrich_ic_elements_with_pins",
-    "extract_ic_pins_and_geometry",
     "extract_ic_pins_and_numbers",
     "frame_snap",
     "has_valid_ic_frame",

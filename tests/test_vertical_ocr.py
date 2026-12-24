@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 
 from backend.models import CVOptions
-from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.pipeline import recognize
 from backend.ocr.associate import annotate_elements_with_ocr
 from backend.ocr.classify import classify_text_token
 from backend.ocr.raw_box import _extract_tokens_from_raw_box
@@ -186,7 +186,7 @@ def test_diode_refdes_0807_recovered_as_d807():
 def _extract(path: Path):
     if not path.exists():
         pytest.skip(f"Fixture not available: {path}")
-    return extract_schematic_from_gif(path.read_bytes(), path.name, CVOptions())["schematic"]
+    return recognize(path.read_bytes(), path.name, CVOptions()).schematic
 
 
 def test_pioneer_tile08_vertical_resistors_all_nine_exact_values():

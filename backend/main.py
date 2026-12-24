@@ -33,13 +33,13 @@ from .training_browser import (
 from .vintage_library import SYMBOL_LIBRARY, VINTAGE_MODELS
 
 
-def _get_extract_schematic_from_gif():
-    fn = globals().get("extract_schematic_from_gif")
+def _get_recognize():
+    fn = globals().get("recognize")
     if fn is not None:
         return fn
-    from .recognition.pipeline import recognize_dict as _extract
+    from .recognition.pipeline import recognize as _recognize
 
-    return _extract
+    return _recognize
 
 
 def _get_run_simulation():
@@ -52,11 +52,11 @@ def _get_run_simulation():
 
 
 def __getattr__(name: str) -> Any:
-    """Lazy backwards-compatible exports for heavy recognition/simulation symbols."""
-    if name == "extract_schematic_from_gif":
-        from .recognition.pipeline import recognize_dict as _extract
+    """Lazy exports for heavy recognition/simulation symbols."""
+    if name == "recognize":
+        from .recognition.pipeline import recognize as _recognize
 
-        return _extract
+        return _recognize
     if name == "run_simulation":
         from .simulator import run_simulation as _sim
 
@@ -251,13 +251,13 @@ def load_sample(
             auto_deskew=auto_deskew,
             enable_ocr=enable_ocr,
         )
-        cv_res = _get_extract_schematic_from_gif()(gif_bytes, filename=f"{sample_id}.gif", options=opts)
-        chosen_sch = cv_res["schematic"]
-        meta_dict = cv_res["meta"]
-        ocr_tokens = cv_res["ocr_tokens"]
-        previews_dict = cv_res["previews"]
-        vector_summary = cv_res["vector_summary"]
-        vector_svg = cv_res["vector_svg"]
+        rec = _get_recognize()(gif_bytes, filename=f"{sample_id}.gif", options=opts)
+        chosen_sch = rec.schematic
+        meta_dict = rec.meta
+        ocr_tokens = rec.ocr_tokens
+        previews_dict = rec.previews
+        vector_summary = rec.vector_summary
+        vector_svg = rec.vector_svg
 
     topo = extract_topology(chosen_sch)
     erc = run_erc(chosen_sch, topo)
@@ -330,11 +330,11 @@ async def extract_from_upload(
         crop_h=crop_h,
     )
     try:
-        cv_res = _get_extract_schematic_from_gif()(raw, filename=file.filename or "vintage.gif", options=opts)
+        rec = _get_recognize()(raw, filename=file.filename or "vintage.gif", options=opts)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Failed to decode or analyze image: {exc}") from exc
 
-    sch: SchematicModel = cv_res["schematic"]
+    sch: SchematicModel = rec.schematic
     sch_dict = sch.model_dump()
     topo = extract_topology(sch)
     erc = run_erc(sch, topo)
@@ -352,27 +352,27 @@ async def extract_from_upload(
         filename=file.filename or "vintage.gif",
         content_type=file.content_type,
         schematic=sch_dict,
-        meta=cv_res["meta"],
-        vector_svg=cv_res.get("vector_svg") or "",
-        previews=cv_res.get("previews") or {},
+        meta=rec.meta,
+        vector_svg=rec.vector_svg or "",
+        previews=rec.previews or {},
         crop_box=crop_box,
     )
 
     mime = "image/gif" if (file.filename or "").lower().endswith(".gif") else (file.content_type or "image/png")
     underlay_b64 = (
-        cv_res["previews"]["original"]
-        if (cv_res["meta"].get("cropped") or cv_res["meta"].get("large_sheet_tiled"))
+        rec.previews["original"]
+        if (rec.meta.get("cropped") or rec.meta.get("large_sheet_tiled"))
         else f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")
     )
     return {
         "asset_id": asset_id,
         "schematic": sch_dict,
-        "meta": cv_res["meta"],
-        "ocr_tokens": cv_res["ocr_tokens"],
-        "previews": cv_res["previews"],
+        "meta": rec.meta,
+        "ocr_tokens": rec.ocr_tokens,
+        "previews": rec.previews,
         "preview_urls": asset_cache.build_preview_urls(asset_id),
-        "vector_summary": cv_res["vector_summary"],
-        "vector_svg": cv_res["vector_svg"],
+        "vector_summary": rec.vector_summary,
+        "vector_svg": rec.vector_svg,
         "gif_b64": underlay_b64,
         "erc": erc.model_dump(),
         "asc": asc,
@@ -499,11 +499,11 @@ def _run_and_store_job(
         crop_h=crop_h,
     )
     try:
-        cv_res = _get_extract_schematic_from_gif()(raw, filename=filename, options=opts)
+        rec = _get_recognize()(raw, filename=filename, options=opts)
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Failed to decode or convert schematic image: {exc}") from exc
 
-    sch: SchematicModel = cv_res["schematic"]
+    sch: SchematicModel = rec.schematic
     topo = extract_topology(sch)
     erc = run_erc(sch, topo)
     asc = export_ltspice_asc(sch)
@@ -512,8 +512,8 @@ def _run_and_store_job(
 
     mime = "image/gif" if filename.lower().endswith(".gif") else (content_type or "image/png")
     underlay_b64 = (
-        cv_res["previews"]["original"]
-        if (cv_res["meta"].get("cropped") or cv_res["meta"].get("large_sheet_tiled"))
+        rec.previews["original"]
+        if (rec.meta.get("cropped") or rec.meta.get("large_sheet_tiled"))
         else f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")
     )
     crop_box = (
@@ -524,7 +524,7 @@ def _run_and_store_job(
     return schematic_store.save_conversion_job(
         raw_bytes=raw,
         filename=filename,
-        cv_res=cv_res,
+        recognition=rec,
         erc_dict=erc.model_dump(),
         asc_text=asc,
         cir_text=cir,

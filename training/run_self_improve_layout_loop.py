@@ -49,7 +49,7 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.pipeline import recognize
 from backend.models import CVOptions
 from training.pipeline.gemini_layout_evaluator import (
     DEFAULT_GEMINI_LOCATION,
@@ -281,7 +281,7 @@ def run_layout_eval_iteration(
         raise ValueError("No tiles selected for layout evaluation!")
 
     extract_cb = extractor_fn or (
-        lambda raw_bytes, fname: extract_schematic_from_gif(raw_bytes, filename=fname, options=cv_options)
+        lambda raw_bytes, fname: recognize(raw_bytes, filename=fname, options=cv_options)
     )
 
     if verbose:
@@ -297,8 +297,8 @@ def run_layout_eval_iteration(
         t0 = time.perf_counter()
         raw_bytes = spec.image_path.read_bytes()
         extracted = extract_cb(raw_bytes, spec.image_path.name)
-        sch = extracted["schematic"]
-        meta = extracted.get("meta")
+        sch = extracted.schematic if hasattr(extracted, "schematic") else extracted["schematic"]
+        meta = extracted.meta if hasattr(extracted, "meta") else extracted.get("meta")
         dt_ms = (time.perf_counter() - t0) * 1000.0
         extract_times_ms.append(dt_ms)
 

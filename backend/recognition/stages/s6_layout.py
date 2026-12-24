@@ -37,10 +37,9 @@ from backend.recognition.stages.s5_wires import (
 )
 from backend.recognition.ic import bind_traced_nets_to_ic_pins
 from backend.recognition.ports import ExternalPort
-from backend.recognition.wires.schema import GraphTraceResult, WireCostField
-from backend.recognition.wires.tracer import trace_pin_connectivity
+from backend.recognition.wires.schema import GraphTraceResult
 from backend.vector_decomp.ic_geometry import build_grid_aligned_ic_geometry
-from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement, VectorGraph
+from backend.vector_decomp.schema import AnnotatedTextToken, DetectedElement
 from backend.vintage_library import (
     SYMBOL_LIBRARY,
     build_crystal_3pin_custom_pins,
@@ -128,9 +127,6 @@ def merge_element_annotations(el: DetectedElement) -> Dict[str, Any]:
     if ev:
         ann["vector_evidence"] = ev
     return ann
-
-
-_merge_element_annotations = merge_element_annotations
 
 
 def build_line_layer_components(
@@ -474,64 +470,9 @@ def extract_line_layer(
     )
 
 
-def trace_and_project_schematic_topology(
-    no_text_bin: np.ndarray,
-    vg: VectorGraph,
-    comp_elements: List[DetectedElement],
-    components: List[ComponentModel],
-    gnd_elements: List[DetectedElement],
-    net_flags: List[Dict[str, Any]],
-    ocr_tokens: List[AnnotatedTextToken],
-    px_to_sch: Callable[[float, float], Tuple[int, int]],
-    *,
-    yolo_junctions: Optional[Sequence[Any]] = None,
-    yolo_crossings: Optional[Sequence[Any]] = None,
-    gray: Optional[np.ndarray] = None,
-    bgr: Optional[np.ndarray] = None,
-    external_ports: Optional[Sequence[Any]] = None,
-    seam_margins_px: Optional[Tuple[int, int, int, int]] = None,
-    seam_sch_bounds: Optional[Tuple[Optional[int], Optional[int], Optional[int], Optional[int]]] = None,
-    core_bar_mask: Optional[np.ndarray] = None,
-    dotted_mask: Optional[np.ndarray] = None,
-    dotted_tracks: Optional[Sequence[Tuple[str, float, float, float]]] = None,
-    dotted_counts: Optional[Dict[str, int]] = None,
-    cost_field: Optional[WireCostField] = None,
-) -> Tuple[List[WireModel], List[JunctionModel], List[NetLabelModel], GraphTraceResult]:
-    """Run crossing-aware wire tracing (`wires`) and CAD grid routing (`layout`) end-to-end."""
-    trace = trace_pin_connectivity(
-        no_text_bin=no_text_bin,
-        vg=vg,
-        elements=list(comp_elements) + list(gnd_elements),
-        yolo_junctions=yolo_junctions,
-        yolo_crossings=yolo_crossings,
-        net_flags=net_flags,
-        ocr_tokens=ocr_tokens,
-        gray=gray,
-        bgr=bgr,
-        external_ports=external_ports,
-        seam_margins_px=seam_margins_px,
-        core_bar_mask=core_bar_mask,
-        dotted_mask=dotted_mask,
-        dotted_tracks=dotted_tracks,
-        dotted_counts=dotted_counts,
-        cost_field=cost_field,
-    )
-    sch_wires, sch_junctions, labels = project_trace_to_schematic_grid(
-        trace=trace,
-        comp_elements=comp_elements,
-        components=components,
-        net_flags=net_flags,
-        ocr_tokens=ocr_tokens,
-        px_to_sch=px_to_sch,
-        seam_sch_bounds=seam_sch_bounds,
-    )
-    return sch_wires, sch_junctions, labels, trace
-
-
 __all__ = [
     "GridPlacementResult",
     "LineLayer",
-    "_merge_element_annotations",
     "_place_component_for_center",
     "build_line_layer_components",
     "extract_line_layer",
@@ -541,5 +482,4 @@ __all__ = [
     "route_placed_components",
     "route_schematic_grid",
     "sync_ic_pin_nets",
-    "trace_and_project_schematic_topology",
 ]

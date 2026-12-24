@@ -37,11 +37,11 @@ def _run_set(name: str, params: Dict[str, Any]) -> Dict[str, Any]:
     from training.pipeline.golden_eval import evaluate_pipeline_on_golden_set
 
     metas: Dict[str, Any] = {}
-    orig = rec_pipeline.recognize_dict
+    orig = rec_pipeline.recognize
 
     def wrapped(raw, filename="", options=None, **kw):
         res = orig(raw, filename=filename, options=options, **kw)
-        m = res.get("meta") or {}
+        m = res.meta or {}
         metas[filename] = {
             "orig": [m.get("orig_width"), m.get("orig_height")],
             "work": [m.get("work_width"), m.get("work_height")],
@@ -51,7 +51,7 @@ def _run_set(name: str, params: Dict[str, Any]) -> Dict[str, Any]:
         }
         return res
 
-    rec_pipeline.recognize_dict = wrapped
+    rec_pipeline.recognize = wrapped
     t0 = time.perf_counter()
     with override_params(params):
         res = evaluate_pipeline_on_golden_set(manifest_path=SETS[name])

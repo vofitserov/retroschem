@@ -367,7 +367,7 @@ def test_layout_package_exports_and_retired_facades():
     assert layout_pkg.enforce_strictly_connected_wires is enforce_strictly_connected_wires
     assert hasattr(layout_placement, "_reconcile_partial_border_components")
     assert hasattr(layout_placement, "_separate_overlapping_2pin_bodies")
-    assert callable(s6_layout.trace_and_project_schematic_topology)
+    assert not hasattr(s6_layout, "trace_and_project_schematic_topology")
 
 
 # ---------------------------------------------------------------------------

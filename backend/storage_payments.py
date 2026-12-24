@@ -76,7 +76,7 @@ def _decode_data_url_bytes(data_url: str) -> Optional[bytes]:
         return None
 
 
-def _build_yolo_pose_labels(cv_res: Dict[str, Any]) -> Tuple[str, int]:
+def _build_yolo_pose_labels(recognition: Any) -> Tuple[str, int]:
     """
     Export detected components + junctions + crossings in standard YOLOv11n-pose
     format (`class cx cy w h kp0x kp0y v0 ... kp3x kp3y v3`) so stored uploads
@@ -84,10 +84,10 @@ def _build_yolo_pose_labels(cv_res: Dict[str, Any]) -> Tuple[str, int]:
     """
     from .vision_model.schema import CLASS_TO_ID, NUM_KEYPOINTS
 
-    meta = cv_res.get("meta") or {}
+    meta = recognition.meta or {}
     img_w = float(max(1, int(meta.get("orig_width") or 1)))
     img_h = float(max(1, int(meta.get("orig_height") or 1)))
-    sch = cv_res.get("schematic")
+    sch = recognition.schematic
     if sch is None:
         return "", 0
 
@@ -214,7 +214,7 @@ class SchematicStore:
         *,
         raw_bytes: bytes,
         filename: str,
-        cv_res: Dict[str, Any],
+        recognition: Any,
         erc_dict: Dict[str, Any],
         asc_text: str,
         cir_text: str,
@@ -228,9 +228,13 @@ class SchematicStore:
         created_at = _utc_now_iso()
         sha256 = hashlib.sha256(raw_bytes).hexdigest()
         ext = _safe_ext(filename)
-        sch = cv_res["schematic"]
+        sch = recognition.schematic
         sch_dict = sch.model_dump() if hasattr(sch, "model_dump") else dict(sch)
-        meta = cv_res.get("meta") or {}
+        meta = recognition.meta or {}
+        previews = recognition.previews or {}
+        ocr_tokens = recognition.ocr_tokens or []
+        vector_summary = recognition.vector_summary or {}
+        vector_svg = recognition.vector_svg or ""
 
         job_dir = self.training_dir / job_id
         job_dir.mkdir(parents=True, exist_ok=True)
@@ -249,25 +253,25 @@ class SchematicStore:
                 filename=filename,
                 schematic=sch_dict,
                 meta=meta,
-                previews=cv_res.get("previews") or {},
+                previews=previews,
                 crop_box=crop_box,
             )
             (job_dir / "training_input.png").write_bytes(full_orig_bytes)
         else:
-            norm_bytes = _decode_data_url_bytes((cv_res.get("previews") or {}).get("original", ""))
+            norm_bytes = _decode_data_url_bytes(previews.get("original", ""))
             if norm_bytes:
                 (job_dir / "training_input.png").write_bytes(norm_bytes)
             else:
                 (job_dir / "training_input.png").write_bytes(raw_bytes)
 
         # 3. Save auto-generated YOLOv11n-pose pseudo-labels for future training
-        yolo_txt, yolo_count = _build_yolo_pose_labels(cv_res)
+        yolo_txt, yolo_count = _build_yolo_pose_labels(recognition)
         (job_dir / "yolo_pose_labels.txt").write_text(yolo_txt, encoding="utf-8")
 
         # 4. Save gated downloadable schematic artifacts on disk (NOT sent to browser until paid!)
         (job_dir / "schematic.asc").write_text(asc_text, encoding="utf-8")
         (job_dir / "schematic.cir").write_text(cir_text, encoding="utf-8")
-        (job_dir / "vector.svg").write_text(cv_res.get("vector_svg") or "", encoding="utf-8")
+        (job_dir / "vector.svg").write_text(vector_svg, encoding="utf-8")
         (job_dir / "schematic.json").write_text(json.dumps(sch_dict, indent=2), encoding="utf-8")
 
         # 4b. Persist any auto-generated LTspice custom multi-pin IC `.asy` symbol files
@@ -290,8 +294,8 @@ class SchematicStore:
         view_meta_payload = {
             "meta": meta,
             "erc": erc_dict,
-            "ocr_tokens": cv_res.get("ocr_tokens") or [],
-            "vector_summary": cv_res.get("vector_summary") or {},
+            "ocr_tokens": ocr_tokens,
+            "vector_summary": vector_summary,
             "crop_box": list(crop_box) if crop_box else None,
         }
         (job_dir / "job_view.json").write_text(json.dumps(view_meta_payload), encoding="utf-8")
@@ -300,9 +304,9 @@ class SchematicStore:
             "schematic": sch_dict,
             "meta": meta,
             "erc": erc_dict,
-            "ocr_tokens": cv_res.get("ocr_tokens") or [],
-            "previews": cv_res.get("previews") or {},
-            "vector_summary": cv_res.get("vector_summary") or {},
+            "ocr_tokens": ocr_tokens,
+            "previews": previews,
+            "vector_summary": vector_summary,
             "gif_b64": underlay_b64,
             "crop_box": list(crop_box) if crop_box else None,
         }

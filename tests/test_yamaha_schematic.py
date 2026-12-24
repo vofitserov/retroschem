@@ -30,7 +30,7 @@ from typing import Dict, List, Set, Tuple
 import pytest
 from PIL import Image
 
-from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.pipeline import recognize
 from backend.recognition.stages.s1_scan import (
     decode_gif_bytes,
     detect_page_orientation_90,
@@ -170,7 +170,7 @@ def test_full_sheet_yamaha_cr620_end_to_end():
     try:
         with warnings.catch_warnings():
             warnings.simplefilter("error", Image.DecompressionBombWarning)
-            res = extract_schematic_from_gif(raw, filename=YAMAHA_PATH.name, options=CVOptions())
+            res = recognize(raw, filename=YAMAHA_PATH.name, options=CVOptions())
     finally:
         for w_eng, orig_db, orig_yd in originals:
             w_eng.detect_boxes = orig_db
@@ -185,8 +185,8 @@ def test_full_sheet_yamaha_cr620_end_to_end():
     )
     assert "rapidocr_onnxruntime" not in sys.modules
 
-    meta = res["meta"]
-    sch = res["schematic"]
+    meta = res.meta
+    sch = res.schematic
 
     # 1. Native upright geometry & tiled execution
     assert meta.get("page_rotation_deg") == 90
@@ -374,8 +374,8 @@ def test_full_sheet_yamaha_cr620_end_to_end():
             content_type="image/jpeg",
             schematic=sch.model_dump(),
             meta=meta,
-            vector_svg=res.get("vector_svg", ""),
-            previews=res.get("previews", {}),
+            vector_svg=(res.vector_svg or ""),
+            previews=(res.previews or {}),
         )
         c_bytes, c_mime, cw, ch = cache.get_layer(aid, "original")
         assert (cw, ch) == (13200, 10200)

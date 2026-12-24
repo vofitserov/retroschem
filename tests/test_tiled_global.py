@@ -24,13 +24,14 @@ from typing import Any, List, Sequence
 import cv2
 import numpy as np
 
+from types import SimpleNamespace
 from backend.models import CVOptions
 from backend.netlist import extract_topology
-from backend.recognition import layered as rec_layered
 from backend.recognition import pipeline as rec_pipeline
 from backend.recognition import report as rec_report
 from backend.recognition import tiling as tiled_layered
-from backend.recognition.stages import s6_layout, s7_values
+from backend.recognition.core import PipelineConfig, StageContext, TileFrame, TileSpec
+from backend.recognition.stages import s2_ocr, s3_components, s4_outlines, s6_layout, s7_values
 from backend.recognition.ports.nn_ports import ExternalPort
 from backend.vector_decomp.schema import DetectedElement
 from backend.vision_model.schema import CLASS_TO_ID, VisionDetection, VisionKeypoint, VisionResult
@@ -71,17 +72,17 @@ def test_tiled_layered_has_no_legacy_imports_or_obsolete_stitchers():
         assert not hasattr(tiled_layered, sym), f"Obsolete per-tile seam helper '{sym}' still present!"
 
 
-def test_run_layered_decomposition_skip_layer4_runs_perception_only(monkeypatch):
-    """`skip_layer4=True` must run Layers 1-3 only and NEVER invoke `extract_line_layer`."""
+def test_perceive_tile_runs_perception_only_without_layer4_or_stage5(monkeypatch):
+    """`perceive_tile` must run Stages 1-3 only and NEVER invoke `extract_line_layer` or `label_circuit_from_layers`."""
     called = {"layer4": 0, "stage5": 0}
 
     def _boom_l4(*args: Any, **kwargs: Any) -> Any:
         called["layer4"] += 1
-        raise AssertionError("extract_line_layer must not be called when skip_layer4=True")
+        raise AssertionError("extract_line_layer must not be called during tile perception")
 
     def _boom_s5(*args: Any, **kwargs: Any) -> Any:
         called["stage5"] += 1
-        raise AssertionError("label_circuit_from_layers must not be called when skip_layer4=True")
+        raise AssertionError("label_circuit_from_layers must not be called during tile perception")
 
     monkeypatch.setattr(s6_layout, "extract_line_layer", _boom_l4)
     monkeypatch.setattr(s7_values, "label_circuit_from_layers", _boom_s5)
@@ -91,25 +92,26 @@ def test_run_layered_decomposition_skip_layer4_runs_perception_only(monkeypatch)
     binary = (gray < 128).astype(np.uint8) * 255
     bgr = cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)
 
-    decomp = rec_layered.run_layered_decomposition(
-        gray,
-        binary,
-        bgr=bgr,
-        enable_ocr=False,
-        use_vision_model=False,
-        skip_layer4=True,
-        is_tiled_crop=True,
+    cfg = PipelineConfig(enable_ocr=False, use_vision_model=False, wire_field_mode="off")
+    ctx = StageContext(config=cfg)
+    spec = TileSpec(
+        idx=0,
+        tile_id="t0",
+        frame=TileFrame(tile_id="t0", x0=0, y0=0, w=256, h=256),
+        core_px=(0, 0, 256, 256),
         seam_edges=(False, False, True, False),
     )
+    tr = tiled_layered.perceive_tile(ctx, spec, bgr, is_tiled=True)
     assert called["layer4"] == 0
     assert called["stage5"] == 0
-    assert decomp.lines is None
-    assert decomp.background is not None
-    assert decomp.text is not None
-    assert decomp.components is not None
-    assert decomp.labeled_components == []
+    assert tr.tile_id == "t0"
+
     # Diagnostic metadata & previews must still succeed gracefully when lines is None
-    meta = decomp.to_meta_dict()
+    bg = s4_outlines.BackgroundLayer.from_scan(gray, binary, bgr=bgr)
+    tl = s2_ocr.extract_text_layer(gray, binary, bgr=bgr, enable_ocr=False)
+    cl = s3_components.extract_components_layer(bg, tl, use_vision_model=False, enable_local_ocr=False)
+    decomp = SimpleNamespace(background=bg, text=tl, components=cl, lines=None, labeled_components=[], labels=[], notes=[], labeling_stats={})
+    meta = rec_report.build_layered_decomposition_meta(decomp)
     assert meta["lines"]["wire_count"] == 0
     previews = rec_report.render_layer_previews(decomp)
     assert "layer_components" in previews and "layer_lines" in previews
@@ -324,14 +326,14 @@ def test_extract_tiled_layered_global_v2_end_to_end_zero_seams(monkeypatch):
         force_tiled=True,
         max_workers=1,
         get_detector_fn=lambda: mock_det,
-    ).to_legacy_dict()
+    )
 
     assert l4_calls["n"] == 0, f"extract_line_layer was called {l4_calls['n']} times!"
 
     # 1. API contract & tiling_stats checks
-    for key in ("schematic", "meta", "ocr_tokens", "previews", "vector_summary", "vector_svg"):
-        assert key in res
-    meta = res["meta"]
+    for attr in ("schematic", "meta", "ocr_tokens", "previews", "vector_summary", "vector_svg"):
+        assert hasattr(res, attr)
+    meta = res.meta
     tstats = meta["tiling_stats"]
     assert tstats["global_wire_tracing"] is True
     assert tstats["cut_ends"] == 0
@@ -343,10 +345,10 @@ def test_extract_tiled_layered_global_v2_end_to_end_zero_seams(monkeypatch):
     assert tstats["global_trace_s"] >= 0.0
     assert tstats["global_route_s"] >= 0.0
     assert meta["layers"]["architecture"] == "5_stage_layered_global"
-    assert res["vector_svg"].startswith("<svg ")
+    assert res.vector_svg.startswith("<svg ")
 
     # 2. Electrical topology verification across ALL 3 tiles (zero tile seams!)
-    sch = res["schematic"]
+    sch = res.schematic
     topo = extract_topology(sch)
     resistors = [c for c in sch.components if c.type == "res"]
     assert len(resistors) == 4, f"Expected 4 resistors across 3 tiles, got {len(resistors)}"

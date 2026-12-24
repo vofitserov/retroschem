@@ -72,9 +72,10 @@ def _make_minimal_png(width: int, height: int, rgb: bytes = b"\xee\xee\xee") -> 
     )
 
 
-def _build_stub_cv_result(raw_bytes: bytes, filename: str) -> Dict[str, Any]:
-    """Fast deterministic stub mimicking extract_schematic_from_gif for cache/concurrency tests."""
+def _build_stub_cv_result(raw_bytes: bytes, filename: str) -> Any:
+    """Fast deterministic stub mimicking backend.recognition.pipeline.recognize for cache/concurrency tests."""
     from backend.models import SchematicModel
+    from backend.recognition.core import RecognitionResult
 
     dims = parse_png_dimensions(raw_bytes) or (320, 240)
     w, h = dims
@@ -97,9 +98,9 @@ def _build_stub_cv_result(raw_bytes: bytes, filename: str) -> Dict[str, Any]:
         labels=[],
         notes=[],
     )
-    return {
-        "schematic": sch,
-        "meta": {
+    return RecognitionResult(
+        schematic=sch,
+        meta={
             "orig_width": w,
             "orig_height": h,
             "work_width": w,
@@ -108,11 +109,11 @@ def _build_stub_cv_result(raw_bytes: bytes, filename: str) -> Dict[str, Any]:
             "page_rotation_deg": 0,
             "layers": {"catalog": catalog},
         },
-        "ocr_tokens": [],
-        "previews": previews,
-        "vector_summary": {"total_segments": 0},
-        "vector_svg": f'<svg viewBox="0 0 {w} {h}"></svg>',
-    }
+        ocr_tokens=[],
+        previews=previews,
+        vector_summary={"total_segments": 0},
+        vector_svg=f'<svg viewBox="0 0 {w} {h}"></svg>',
+    )
 
 
 def _build_mini_training_root(tmp_path: Path, tile_names: List[str]) -> Path:
@@ -438,7 +439,7 @@ def test_layer_cache_lru_eviction_model_invalidation_and_cold_image_fetch(
         call_count += 1
         return _build_stub_cv_result(image_bytes, filename)
 
-    monkeypatch.setattr(rec_mod, "recognize_dict", _fake_extract)
+    monkeypatch.setattr(rec_mod, "recognize", _fake_extract)
 
     train_root = _build_mini_training_root(tmp_path, ["tile_a", "tile_b", "tile_c"])
     weights_dir = tmp_path / "weights"
@@ -528,7 +529,7 @@ def test_per_item_lock_deduplicates_parallel_cv_inference(
             call_count += 1
         return _build_stub_cv_result(image_bytes, filename)
 
-    monkeypatch.setattr(rec_mod, "recognize_dict", _slow_extract)
+    monkeypatch.setattr(rec_mod, "recognize", _slow_extract)
 
     train_root = _build_mini_training_root(tmp_path, ["tile_parallel"])
     cat = TrainingDataCatalog(training_root=train_root, max_layer_cache=4)

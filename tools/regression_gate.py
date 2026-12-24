@@ -107,12 +107,12 @@ def _canonical(sch: Any) -> Dict[str, Any]:
 
 def _fingerprint(path: Path) -> Dict[str, Any]:
     from backend.models import CVOptions
-    from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+    from backend.recognition.pipeline import recognize
 
     t0 = time.perf_counter()
-    res = extract_schematic_from_gif(path.read_bytes(), filename=path.name, options=CVOptions())
+    res = recognize(path.read_bytes(), filename=path.name, options=CVOptions())
     dt = time.perf_counter() - t0
-    canon = _canonical(res["schematic"])
+    canon = _canonical(res.schematic)
     blob = json.dumps(canon, sort_keys=True, default=str).encode()
     return {
         "sha256": hashlib.sha256(blob).hexdigest(),

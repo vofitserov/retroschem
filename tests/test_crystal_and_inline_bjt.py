@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import cv2
 import pytest
 
-from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.pipeline import recognize
 from backend.ltspice_asc import export_ltspice_asc, export_ltspice_asy_files
 from backend.models import CVOptions, ComponentModel, SchematicModel, WireModel
 from backend.netlist import extract_topology
@@ -274,8 +274,8 @@ def test_toshiba_sa725_z101_tight_crop_and_q101_inline_collector_e2e():
 
     # 1. Tight crop around R101 + Z101 10.7MM + R103 (where YOLO alone misses Z101 and predicts vertical cap!)
     sub = img[1500:2250, 4450:5150]
-    res = extract_schematic_from_gif(cv2.imencode(".png", sub)[1].tobytes(), filename="z101_tight.png", options=CVOptions())
-    sch = res["schematic"]
+    res = recognize(cv2.imencode(".png", sub)[1].tobytes(), filename="z101_tight.png", options=CVOptions())
+    sch = res.schematic
     topo = extract_topology(sch)
 
     xtals = [c for c in sch.components if c.type == "crystal"]
@@ -297,8 +297,8 @@ def test_toshiba_sa725_z101_tight_crop_and_q101_inline_collector_e2e():
 
     # 2. Full val_001_xtal region (Z101 + Q101 inline-collector BL CR ED)
     val1 = img[900:2244, 4500:5844]
-    res_v = extract_schematic_from_gif(cv2.imencode(".png", val1)[1].tobytes(), filename="toshiba_val1.png", options=CVOptions())
-    sch_v = res_v["schematic"]
+    res_v = recognize(cv2.imencode(".png", val1)[1].tobytes(), filename="toshiba_val1.png", options=CVOptions())
+    sch_v = res_v.schematic
     q101 = next((c for c in sch_v.components if c.type == "npn"), None)
     assert q101 is not None
     assert is_inline_transistor(q101)

@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.pipeline import recognize
 from backend.recognition.ports.nn_ports import _is_solid_dot_not_hollow_post
 from backend.vector_decomp.ic_geometry import (
     _clip_seg_outside_ic_boxes,
@@ -86,8 +86,8 @@ def test_toshiba_q401_rc4558_exact_8_pins_distinct_nets_and_sloped_geometry() ->
     between kissing badges 7 & 1, or via red 0.03V arrow between 8 & 6, or
     crossing below pin 4 & 2), and place sloped T/B pins on the diagonal walls."""
     path = MB_IMAGES / "toshiba_tr_h04_tone_rc4558_upper.png"
-    res = extract_schematic_from_gif(path.read_bytes(), filename=path.name)
-    sch = res["schematic"].model_dump()
+    res = recognize(path.read_bytes(), filename=path.name)
+    sch = res.schematic.model_dump()
 
     opamps = [c for c in sch["components"] if c["type"] in ("opamp", "opamp2")]
     assert len(opamps) == 1
@@ -125,8 +125,8 @@ def test_toshiba_q103_ha11211_all_18_circled_pins_wired() -> None:
     """Toshiba Q103 HA11211 shaded rectangular DIP with circled badges on all 4 sides
     must recover all 18 pins 1..18 wired to 18 distinct nets."""
     path = MB_IMAGES / "toshiba_tr_h02_if_ha11211_center.png"
-    res = extract_schematic_from_gif(path.read_bytes(), filename=path.name)
-    sch = res["schematic"].model_dump()
+    res = recognize(path.read_bytes(), filename=path.name)
+    sch = res.schematic.model_dump()
 
     ics = [c for c in sch["components"] if c["type"] == "ic"]
     assert len(ics) >= 1
@@ -148,8 +148,8 @@ def test_toshiba_q201_upc1161_all_16_circled_pins_exact_ocr() -> None:
     """Toshiba Q201 uPC1161 must extract all 16 circled pins 1..16 cleanly without
     stripping leading '1' off two-digit badges 13/15/16."""
     path = MB_IMAGES / "toshiba_val_01_mpx_upc1161.png"
-    res = extract_schematic_from_gif(path.read_bytes(), filename=path.name)
-    sch = res["schematic"].model_dump()
+    res = recognize(path.read_bytes(), filename=path.name)
+    sch = res.schematic.model_dump()
 
     ics = [c for c in sch["components"] if c["type"] == "ic"]
     q201 = max(ics, key=lambda c: len(c.get("custom_pins") or []))

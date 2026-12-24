@@ -20,7 +20,7 @@ import cv2
 import numpy as np
 import pytest
 
-from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.pipeline import recognize
 from backend.recognition.stages.s1_scan import _preprocess_vintage_image
 from backend.models import CVOptions
 from backend.ocr.associate import _link_stacked_multi_refdes
@@ -267,7 +267,7 @@ def test_full_sheet_pioneer_sx550_zero_downscale_and_part_number_accuracy():
         w_eng.detector.detect = _make_yd_spy(orig_yd)
 
     try:
-        res = extract_schematic_from_gif(
+        res = recognize(
             FULL_SX550_PATH.read_bytes(),
             filename=FULL_SX550_PATH.name,
             options=CVOptions(),
@@ -286,10 +286,10 @@ def test_full_sheet_pioneer_sx550_zero_downscale_and_part_number_accuracy():
     )
     assert "rapidocr_onnxruntime" not in sys.modules
 
-    meta = res["meta"]
+    meta = res.meta
     assert (meta["orig_width"], meta["orig_height"]) == (meta["work_width"], meta["work_height"])
 
-    sch = res["schematic"]
+    sch = res.schematic
     comps = sch.components
     comp_pns = Counter((c.part_number or "").upper() for c in comps if c.part_number)
     comp_refs = {(c.refdes or "").upper() for c in comps}

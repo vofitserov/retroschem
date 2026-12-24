@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 import pytest
 
-from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.pipeline import recognize
 from backend.models import CVOptions
 from backend.netlist import extract_topology
 from backend.recognition.wires.tracer import trace_pin_connectivity
@@ -243,22 +243,22 @@ def test_cv_pipeline_vision_metadata_and_toggle():
     tile_path = BENCH_DIR / "tiles_sx550_hires" / "tile_01_mic_preamp.png"
     raw = tile_path.read_bytes()
 
-    res_on = extract_schematic_from_gif(raw, tile_path.name, CVOptions(use_vision_model=True))
-    assert res_on["meta"]["vision_model_active"] is True
-    assert res_on["meta"]["vision_model_name"] == DEFAULT_WEIGHTS_PATH.name
-    assert res_on["meta"]["vision_detections"] >= 10
-    assert res_on["meta"]["vision_junctions"] >= 5
-    assert res_on["previews"]["detections"].startswith("data:image/png;base64,")
-    assert len(res_on["schematic"].components) >= 12
-    assert extract_topology(res_on["schematic"]).nets
+    res_on = recognize(raw, tile_path.name, CVOptions(use_vision_model=True))
+    assert res_on.meta["vision_model_active"] is True
+    assert res_on.meta["vision_model_name"] == DEFAULT_WEIGHTS_PATH.name
+    assert res_on.meta["vision_detections"] >= 10
+    assert res_on.meta["vision_junctions"] >= 5
+    assert res_on.previews["detections"].startswith("data:image/png;base64,")
+    assert len(res_on.schematic.components) >= 12
+    assert extract_topology(res_on.schematic).nets
 
     # Toggling the vision model off is honoured: no YOLO detections and fewer components
     # (the layered path only keeps non-YOLO pixel detections such as diagonal bridge diodes).
-    res_off = extract_schematic_from_gif(raw, tile_path.name, CVOptions(use_vision_model=False))
-    assert res_off["meta"]["vision_model_active"] is False
-    assert res_off["meta"]["vision_detections"] == 0
-    assert "vision_model_name" in res_off["meta"]
-    assert len(res_off["schematic"].components) < len(res_on["schematic"].components)
+    res_off = recognize(raw, tile_path.name, CVOptions(use_vision_model=False))
+    assert res_off.meta["vision_model_active"] is False
+    assert res_off.meta["vision_detections"] == 0
+    assert "vision_model_name" in res_off.meta
+    assert len(res_off.schematic.components) < len(res_on.schematic.components)
 
 
 @pytest.mark.skipif(not HIRES_MANIFEST.is_file(), reason="SX-550 hi-res benchmark manifest not present")

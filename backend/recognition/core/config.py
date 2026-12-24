@@ -286,25 +286,6 @@ class PipelineConfig:
             normalize_symbol_scale=False,
         )
 
-    def to_cv_options(self) -> CVOptions:
-        """Project back onto legacy `CVOptions` for adapter boundaries."""
-        return CVOptions(
-            threshold_offset=self.threshold_offset,
-            denoise_strength=self.denoise_strength,
-            min_wire_length=self.min_wire_length,
-            gap_bridge=self.gap_bridge,
-            auto_deskew=self.auto_deskew,
-            enable_ocr=self.enable_ocr,
-            use_vision_model=self.use_vision_model,
-            grid_scale=self.grid_scale,
-            crop_x=self.crop_x,
-            crop_y=self.crop_y,
-            crop_w=self.crop_w,
-            crop_h=self.crop_h,
-            normalize_symbol_scale=self.normalize_symbol_scale,
-            unified_tiling=self.unified_tiling,
-        )
-
     def to_meta_dict(self) -> Dict[str, Any]:
         """Return a JSON-serializable dictionary suitable for `meta["config"]`."""
         return {

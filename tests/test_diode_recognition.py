@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 from backend.models import CVOptions
-from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.pipeline import recognize
 from backend.vector_decomp.diode_verifier import (
     cathode_dir_to_rotation,
     classify_diode_or_polcap,
@@ -264,7 +264,7 @@ def test_japanese_diode_and_zener_ocr_patterns(raw: str, expected_text: str, exp
 def _extract(path: Path):
     if not path.exists():
         pytest.skip(f"Fixture not available: {path}")
-    return extract_schematic_from_gif(path.read_bytes(), path.name, CVOptions())["schematic"]
+    return recognize(path.read_bytes(), path.name, CVOptions()).schematic
 
 
 def test_pioneer_tile08_af_muting_d1_1s2473_not_polcap():

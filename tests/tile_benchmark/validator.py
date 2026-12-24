@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-from backend.recognition.pipeline import recognize_dict as extract_schematic_from_gif
+from backend.recognition.pipeline import recognize
 from backend.models import CVOptions
 from backend.netlist import extract_topology
 from tests.tile_benchmark.gemini_oracle import OracleElement, TileGroundTruth, extract_ground_truth_with_gemini
@@ -105,11 +105,11 @@ def validate_tile_against_oracle(
 ) -> TileValidationReport:
     """Run RetroSchem extraction on a tile and validate elements + connections against Gemini oracle."""
     raw = tile_image_path.read_bytes()
-    cv_res = extract_schematic_from_gif(raw, filename=tile_image_path.name, options=cv_options or CVOptions())
-    sch = cv_res["schematic"]
+    cv_res = recognize(raw, filename=tile_image_path.name, options=cv_options or CVOptions())
+    sch = cv_res.schematic
     topo = extract_topology(sch)
-    img_w = cv_res["meta"]["orig_width"]
-    img_h = cv_res["meta"]["orig_height"]
+    img_w = cv_res.meta["orig_width"]
+    img_h = cv_res.meta["orig_height"]
 
     # 1. Filter oracle elements: keep ONLY complete non-border analog elements (excluding GND which is a net flag)
     oracle_els: List[OracleElement] = [
