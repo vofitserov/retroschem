@@ -1,8 +1,8 @@
 """Coupled magnetic winding grouping, core classification, and grid layout package.
 
 Acyclic intra-package DAG:
-  - ``layout``: schematic-grid alignment, core-corridor wire obstacles, and spine tap attachment
-  - ``grouping``: image-space coupled winding clustering & core-bar pixel detection
+  - ``grouping`` (Rank 0): image-space coupled winding clustering & core-bar pixel detection
+  - ``layout`` (Rank 1): schematic-grid alignment, core-corridor wire obstacles, and spine tap attachment
 """
 
 from __future__ import annotations

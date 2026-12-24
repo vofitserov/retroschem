@@ -275,9 +275,9 @@ def test_nn_ic_pins_drive_primary_extraction_without_legacy_perimeter_scan(monke
     def _forbid(*args, **kwargs):
         raise AssertionError("Legacy ad-hoc perimeter scanner must NOT be called when >=2 NN ic_pins exist!")
 
-    from backend.recognition.ic import legacy_pins
+    from backend.recognition.ic import hybrid_pins
 
-    monkeypatch.setattr(legacy_pins, "_detect_rect_perimeter_leads", _forbid)
+    monkeypatch.setattr(hybrid_pins, "_detect_rect_perimeter_leads", _forbid)
 
     enriched = enrich_ic_elements_with_pins(gray, binary, [el], ocr_tokens=[], vision_ic_pins=nn_pins)
     assert enriched == 1
@@ -301,7 +301,7 @@ def test_nn_ic_pins_drive_primary_extraction_without_legacy_perimeter_scan(monke
     assert all(p.source == "nn_ic_pin" for p in el.pins)
 
 
-def test_nn_ic_pins_on_triangular_opamp_and_legacy_fallback():
+def test_nn_ic_pins_on_triangular_opamp_and_hybrid_completion():
     img = np.full((260, 300), 255, dtype=np.uint8)
     tri = np.array([[80, 70], [80, 190], [210, 130]], dtype=np.int32)
     cv2.polylines(img, [tri], True, 0, 3)
@@ -328,12 +328,16 @@ def test_nn_ic_pins_on_triangular_opamp_and_legacy_fallback():
     assert {p.side for p in pins_nn} == {"L", "R"}
     assert all(p.connected for p in pins_nn)
 
-    # Legacy fallback when vision_ic_pins is None (older 24-class ONNX)
-    el_leg = Element("op_leg", "opamp", (80, 70, 130, 120), 145.0, 130.0, "R0", 0.92)
-    _, pins_leg = extract_ic_pins_and_numbers(img, binary, el_leg, vision_ic_pins=None)
-    assert el_leg.ic is not None
-    assert el_leg.ic.ic_pin_source == "legacy"
-    assert len(pins_leg) >= 3
+    # Partial NN pins (2 of 3) still recover the missed 3rd wired lead via hybrid completion
+    el_partial = Element("op_part", "opamp", (80, 70, 130, 120), 145.0, 130.0, "R0", 0.92)
+    _, pins_part = extract_ic_pins_and_numbers(img, binary, el_partial, vision_ic_pins=nn_op_pins[:2])
+    assert el_partial.ic is not None and el_partial.ic.ic_pin_source == "nn"
+    assert len(pins_part) == 3
+
+    # Zero-NN op-amp: retired zero-NN legacy fallback returns [] cleanly
+    el_zero = Element("op_zero", "opamp", (80, 70, 130, 120), 145.0, 130.0, "R0", 0.92)
+    _, pins_zero = extract_ic_pins_and_numbers(img, binary, el_zero, vision_ic_pins=None)
+    assert pins_zero == []
 
 
 # ---------------------------------------------------------------------------

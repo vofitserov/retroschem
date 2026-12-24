@@ -47,8 +47,8 @@ def _make_nn_ic_pin(px: float, py: float, ex: float, ey: float, conf: float = 0.
 
 
 def test_triangular_multi_pin_ic_promotion_and_rect_dip_preservation():
-    """Target 1: 16-pin triangular `15:ic` (TA-7054P style) promotes to ic_shape='triangle' leaving neighbor C307 untouched; rect DIP stays rect."""
-    # Case A: 16-pin right-pointing triangular IC (like Toshiba TA-7054P) with 8 top-slant & 8 bottom-slant pins
+    """Target 1: 16-pin triangular op-amp (TA-7054P style) fits ic_shape='triangle' leaving neighbor C307 untouched; rect DIP stays rect."""
+    # Case A: 16-pin right-pointing triangular op-amp (like Toshiba TA-7054P) with 8 top-slant & 8 bottom-slant pins
     h, w = 640, 760
     clean_bin = np.zeros((h, w), dtype=np.uint8)
     v_top = (120, 100)
@@ -66,7 +66,7 @@ def test_triangular_multi_pin_ic_promotion_and_rect_dip_preservation():
         by = int(round(v_bot[1] + t * (v_apex[1] - v_bot[1])))
         cv2.line(clean_bin, (lx, ty), (lx, ty - 55), 255, 3)
         cv2.line(clean_bin, (lx, by), (lx, by + 55), 255, 3)
-        # Provide only partial NN pins (5 top + 5 bottom) to also verify triangular hybrid completion
+        # Provide partial NN pins (5 top + 5 bottom) to also verify triangular op-amp hybrid completion
         if k < 5:
             nn_pins.append(_make_nn_ic_pin(lx, ty, lx, ty - 24))
             nn_pins.append(_make_nn_ic_pin(lx, by, lx, by + 24))
@@ -74,7 +74,7 @@ def test_triangular_multi_pin_ic_promotion_and_rect_dip_preservation():
 
     tri_ic = Element(
         id="vis_ta7054",
-        comp_type="ic",
+        comp_type="opamp",
         bbox=(120, 100, 480, 400),
         cx=360.0,
         cy=300.0,
@@ -92,7 +92,7 @@ def test_triangular_multi_pin_ic_promotion_and_rect_dip_preservation():
     elements = [tri_ic, c307]
     enrich_ic_elements_with_pins(gray, clean_bin, elements, [], vision_ic_pins=nn_pins)
 
-    assert tri_ic.comp_type == "ic", "Triangular multi-pin IC must preserve comp_type='ic'"
+    assert tri_ic.comp_type == "opamp"
     assert tri_ic.ic is not None
     assert tri_ic.ic.ic_shape == "triangle"
     assert tri_ic.ic.apex_dir == "R"
@@ -383,7 +383,11 @@ def test_real_eval_tiles_iter3_targets():
     if p_ta is not None:
         res = recognize(p_ta.read_bytes())
         comps = res.schematic.components
-        ta_ics = [c for c in comps if c.type == "ic" and (c.annotations or {}).get("ic_shape") == "triangle"]
+        ta_ics = [
+            c
+            for c in comps
+            if c.type in ("ic", "opamp", "opamp2") and (c.annotations or {}).get("ic_shape") == "triangle"
+        ]
         assert ta_ics, "TA-7054P was not promoted to ic_shape='triangle'"
         ta = ta_ics[0]
         assert (ta.annotations or {}).get("apex_dir") == "R"

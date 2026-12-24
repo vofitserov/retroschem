@@ -18,9 +18,9 @@ Implements image-space coupled coil grouping and core-style classification:
        - `"air"`:         blank / negligible ink
      Also returns an isolated `core_bar_mask` so wire tracing never mistakes core
      bars for electrical wires shorting primary to secondary.
-  3. **Grid Alignment, Core Obstacles & Spine Taps (re-exported from `.layout`)**:
-     Re-exports `align_magnetic_groups_on_grid`, `get_magnetic_core_obstacles`, and
-     `attach_extra_ind_spine_taps` so all existing callers remain backward-compatible.
+  3. **Winding Orientation & Pixel-Space Outward Tap Clearance**:
+     Provides `_ind_axis_and_bulge` and `_ensure_outward_tap_clearance_px` directly
+     (Rank-0 module with zero dependency on `.layout`).
 """
 
 from __future__ import annotations
@@ -37,23 +37,88 @@ import numpy as np
 from backend.common.color import extract_clean_black_ink
 from backend.common.geometry import UnionFind
 from backend.recognition.core.types import Element
-
-from .layout import (
-    _attach_extra_ind_spine_taps,
-    _check_outward_tap_against_trace,
-    _ensure_outward_tap_clearance_px,
-    _ind_axis_and_bulge,
-    _ind_end_pins_world,
-    _ind_has_tap_on_world_side,
-    _origin_for_ind_coords,
-    align_magnetic_groups_on_grid,
-    attach_extra_ind_spine_taps,
-    get_magnetic_core_obstacles,
-)
+from backend.vintage_library import transform_side
 
 
 VALID_CORE_TYPES: frozenset[str] = frozenset({"iron", "ferrite", "tuning_slug", "air"})
 _MAG_REFDES_RE = re.compile(r"^(?:T|IT|L|IF|XF|TR|F)\d+[A-Z]?$", re.IGNORECASE)
+
+
+def _ind_axis_and_bulge(el: Element) -> Tuple[str, int]:
+    """
+    Return `(axis, bulge_sign)` for an `ind` element:
+      - `"V"` (`R0`/`R180`): `bulge_sign = +1` (`R0`, +x right), `-1` (`R180`, -x left)
+      - `"H"` (`R90`/`R270`): `bulge_sign = +1` (`R90`, +y down), `-1` (`R270`, -y up)
+    """
+    rot = str(el.rotation or "R0").upper()
+    if rot in ("R90", "M90"):
+        return "H", 1
+    if rot in ("R270", "M270"):
+        return "H", -1
+    if rot in ("R180", "M180"):
+        return "V", -1
+    if rot in ("R0", "M0"):
+        return "V", 1
+    ann_ax = str((el.coil.winding_axis if el.coil is not None else None) or "").upper()
+    if ann_ax == "H":
+        return "H", 1
+    if ann_ax == "V":
+        return "V", 1
+    return ("H", 1) if el.bbox[2] > el.bbox[3] * 1.15 else ("V", 1)
+
+
+def _ensure_outward_tap_clearance_px(
+    elements: Sequence[Element],
+    members: Sequence[int],
+    info: Dict[int, Dict[str, Any]],
+    axis: str,
+) -> None:
+    """
+    If a grouped winding carries a middle tap whose NN keypoint was ambiguous (right on
+    the spine, `|lat_px| <= 3.5`) AND defaulted onto the side facing INTO the core gap
+    between adjacent coupled columns, flip its local exit side outward away from the core.
+    """
+    lat_mids = [info[i]["lat_mid"] for i in members]
+    if max(lat_mids) - min(lat_mids) < 8.0:
+        return
+
+    for idx in members:
+        el = elements[idx]
+        taps = el.coil.coil_taps if el.coil is not None else None
+        if not taps:
+            continue
+        rot = str(el.rotation or "R0").upper()
+        if rot not in ("R0", "R90", "R180", "R270"):
+            continue
+        my_lat = info[idx]["lat_mid"]
+        lat_thresh = max(12.0, 0.50 * info[idx]["lat_w"])
+        has_pos_nbr = any((info[o]["lat_mid"] - my_lat) > lat_thresh for o in members if o != idx)
+        has_neg_nbr = any((my_lat - info[o]["lat_mid"]) > lat_thresh for o in members if o != idx)
+        if has_pos_nbr == has_neg_nbr:
+            continue
+        out_world = ("L" if has_pos_nbr else "R") if axis == "V" else ("T" if has_pos_nbr else "B")
+
+        changed = False
+        for tap in taps:
+            if abs(float(tap.get("lat_px", 99.0))) > 3.5:
+                continue
+            cur_local = str(tap.get("side", "R")).upper()
+            if transform_side(cur_local, rot) == out_world:
+                continue
+            new_local = "L" if cur_local == "R" else "R"
+            if transform_side(new_local, rot) != out_world:
+                continue
+            tap["side"] = new_local
+            tap["world_side"] = out_world
+            changed = True
+            tname = str(tap.get("name", ""))
+            for p in el.pins:
+                if p.is_middle_tap and str(p.name or "") == tname:
+                    p.side = out_world
+                    p.lead_exit_dir = out_world
+                    p.local_side = new_local
+        if changed and el.vector_evidence is not None:
+            el.vector_evidence["coil_taps"] = [dict(t) for t in taps]
 
 
 @dataclass
@@ -91,6 +156,40 @@ def _winding_span(el: Element, axis: str) -> Tuple[float, float, float, float]:
     return float(bx), float(bx + bw), float(by), float(by + bh)
 
 
+def _pair_parallel_tracks(
+    primary_tracks: Sequence[Tuple[float, float, float]],
+    cross_tracks: Sequence[Tuple[float, float, float]],
+    *,
+    primary_is_v: bool,
+    tol: float = 22.0,
+    min_dim: float = 42.0,
+    max_dim: float = 680.0,
+) -> List[Tuple[float, float, float, float]]:
+    """Pair opposite parallel tracks linked by >= 1 perpendicular track into `(x0, y0, x1, y1)` boxes."""
+    ordered = sorted(primary_tracks, key=lambda t: t[0])
+    boxes: List[Tuple[float, float, float, float]] = []
+    for i, (c0, s0_a, s1_a) in enumerate(ordered):
+        for c1, s0_b, s1_b in ordered[i + 1 :]:
+            span_c = c1 - c0
+            if span_c < min_dim or span_c > max_dim:
+                continue
+            ov = min(s1_a, s1_b) - max(s0_a, s0_b)
+            if ov < min_dim or ov > max_dim:
+                continue
+            p0, p1 = min(s0_a, s0_b), max(s1_a, s1_b)
+            if (p1 - p0) > max_dim:
+                continue
+            has_end = any(
+                (abs(cc - p0) <= tol or abs(cc - p1) <= tol)
+                and cs0 <= c0 + tol
+                and cs1 >= c1 - tol
+                for cc, cs0, cs1 in cross_tracks
+            )
+            if has_end:
+                boxes.append((c0, p0, c1, p1) if primary_is_v else (p0, c0, p1, c1))
+    return boxes
+
+
 def _extract_dashed_shield_boxes(
     dotted_tracks: Optional[Sequence[Tuple[str, float, float, float]]],
 ) -> List[Tuple[float, float, float, float]]:
@@ -115,68 +214,8 @@ def _extract_dashed_shield_boxes(
         elif orient == "V":
             v_tracks.append((coord, lo, hi))
 
-    boxes: List[Tuple[float, float, float, float]] = []
-    tol = 22.0
-    max_dim = 680.0
-    min_dim = 42.0
-
-    # Pair vertical tracks forming left & right shield walls with >= 1 connecting H track
-    v_tracks.sort(key=lambda t: t[0])
-    for i in range(len(v_tracks)):
-        x0, vy0_a, vy1_a = v_tracks[i]
-        for j in range(i + 1, len(v_tracks)):
-            x1, vy0_b, vy1_b = v_tracks[j]
-            w_box = x1 - x0
-            if w_box < min_dim or w_box > max_dim:
-                continue
-            ov_y0 = max(vy0_a, vy0_b)
-            ov_y1 = min(vy1_a, vy1_b)
-            h_box = ov_y1 - ov_y0
-            if h_box < min_dim or h_box > max_dim:
-                continue
-            y0 = min(vy0_a, vy0_b)
-            y1 = max(vy1_a, vy1_b)
-            if (y1 - y0) > max_dim:
-                continue
-            has_top = any(
-                abs(hy - y0) <= tol and hx0 <= x0 + tol and hx1 >= x1 - tol
-                for hy, hx0, hx1 in h_tracks
-            )
-            has_bot = any(
-                abs(hy - y1) <= tol and hx0 <= x0 + tol and hx1 >= x1 - tol
-                for hy, hx0, hx1 in h_tracks
-            )
-            if has_top or has_bot:
-                boxes.append((x0, y0, x1, y1))
-
-    # Also pair horizontal tracks forming top & bottom shield walls with >= 1 connecting V track
-    h_tracks.sort(key=lambda t: t[0])
-    for i in range(len(h_tracks)):
-        y0, hx0_a, hx1_a = h_tracks[i]
-        for j in range(i + 1, len(h_tracks)):
-            y1, hx0_b, hx1_b = h_tracks[j]
-            h_box = y1 - y0
-            if h_box < min_dim or h_box > max_dim:
-                continue
-            ov_x0 = max(hx0_a, hx0_b)
-            ov_x1 = min(hx1_a, hx1_b)
-            if ov_x1 - ov_x0 < min_dim or ov_x1 - ov_x0 > max_dim:
-                continue
-            x0 = min(hx0_a, hx0_b)
-            x1 = max(hx1_a, hx1_b)
-            if (x1 - x0) > max_dim:
-                continue
-            has_left = any(
-                abs(vx - x0) <= tol and vy0 <= y0 + tol and vy1 >= y1 - tol
-                for vx, vy0, vy1 in v_tracks
-            )
-            has_right = any(
-                abs(vx - x1) <= tol and vy0 <= y0 + tol and vy1 >= y1 - tol
-                for vx, vy0, vy1 in v_tracks
-            )
-            if has_left or has_right:
-                boxes.append((x0, y0, x1, y1))
-
+    boxes = _pair_parallel_tracks(v_tracks, h_tracks, primary_is_v=True)
+    boxes.extend(_pair_parallel_tracks(h_tracks, v_tracks, primary_is_v=False))
     return boxes
 
 
@@ -233,30 +272,26 @@ def _shared_magnetic_refdes(
     return best_txt
 
 
-def _has_intervening_component(
-    el_a: Element,
-    el_b: Element,
+def _has_non_ind_in_rect(
+    elements: Sequence[Element],
+    exclude: Tuple[Element, Element],
     axis: str,
-    other_elements: Sequence[Element],
+    ax_lo: float,
+    ax_hi: float,
+    lat_lo: float,
+    lat_hi: float,
 ) -> bool:
-    """Return True if a non-inductor component sits inside the gap strictly between `el_a` and `el_b`."""
-    ax0_a, ax1_a, lat0_a, lat1_a = _winding_span(el_a, axis)
-    ax0_b, ax1_b, lat0_b, lat1_b = _winding_span(el_b, axis)
-    g_lat0 = min(lat1_a, lat1_b)
-    g_lat1 = max(lat0_a, lat0_b)
-    if g_lat1 - g_lat0 < 6.0:
-        return False
-    g_ax0 = min(ax0_a, ax0_b)
-    g_ax1 = max(ax1_a, ax1_b)
-    for other in other_elements:
+    """Return True if a non-inductor component's center lies inside `[ax_lo, ax_hi] x [lat_lo, lat_hi]`."""
+    el_a, el_b = exclude
+    is_v = axis == "V"
+    for other in elements:
         if other is el_a or other is el_b:
             continue
         if other.comp_type in ("ind", "ind_tapped", "gnd", "ext_port"):
             continue
-        ocx, ocy = float(other.cx), float(other.cy)
-        o_lat = ocx if axis == "V" else ocy
-        o_ax = ocy if axis == "V" else ocx
-        if (g_lat0 + 2.0) <= o_lat <= (g_lat1 - 2.0) and (g_ax0 - 4.0) <= o_ax <= (g_ax1 + 4.0):
+        o_ax = float(other.cy) if is_v else float(other.cx)
+        o_lat = float(other.cx) if is_v else float(other.cy)
+        if ax_lo <= o_ax <= ax_hi and lat_lo <= o_lat <= lat_hi:
             return True
     return False
 
@@ -264,6 +299,66 @@ def _has_intervening_component(
 # ---------------------------------------------------------------------------
 # Gap-Strip Core-Bar Pixel Detection (`iron` / `ferrite` / `tuning_slug` / `air`)
 # ---------------------------------------------------------------------------
+
+
+def _has_patch_ink(roi_bin: np.ndarray, xf: float, yf: float, half_r: int) -> bool:
+    """Return True when any foreground pixel sits within `+-half_r` of `(xf, yf)`."""
+    rh, rw = roi_bin.shape[:2]
+    ix, iy = int(round(xf)), int(round(yf))
+    x0, x1 = max(0, ix - half_r), min(rw, ix + half_r + 1)
+    y0, y1 = max(0, iy - half_r), min(rh, iy + half_r + 1)
+    return x1 > x0 and y1 > y0 and bool(np.any(roi_bin[y0:y1, x0:x1] > 0))
+
+
+def _ray_arm_run(
+    roi_bin: np.ndarray,
+    cx_s: float,
+    cy_s: float,
+    ux: float,
+    uy: float,
+    reach: int,
+    half_r: int,
+) -> int:
+    """March along `(ux, uy)` from `(cx_s, cy_s)` up to `reach` steps allowing <= 2px gaps."""
+    run = 0
+    gap = 0
+    for s in range(1, reach + 1):
+        if _has_patch_ink(roi_bin, cx_s + s * ux, cy_s + s * uy, half_r):
+            run = s
+            gap = 0
+        else:
+            gap += 1
+            if gap > 2:
+                break
+    return run
+
+
+def _diagonal_flanks_clear(
+    roi_bin: np.ndarray,
+    cx: float,
+    cy: float,
+    ux: float,
+    uy: float,
+    neg_run: int,
+    pos_run: int,
+    flank_lo: int,
+    flank_hi: int,
+) -> bool:
+    """Verify clean flanking whitespace (<= 28% ink) on both perpendicular sides of a diagonal shaft."""
+    rh, rw = roi_bin.shape[:2]
+    s_vals = np.arange(-neg_run + 2, pos_run - 1, 2, dtype=np.float64)
+    d_vals = np.arange(flank_lo, flank_hi + 1, dtype=np.float64)
+    if s_vals.size == 0 or d_vals.size == 0:
+        return True
+    px, py = -uy, ux
+    for sgn in (-1.0, 1.0):
+        fx = np.rint(cx + s_vals[:, None] * ux + sgn * d_vals[None, :] * px).astype(np.int32)
+        fy = np.rint(cy + s_vals[:, None] * uy + sgn * d_vals[None, :] * py).astype(np.int32)
+        valid = (fx >= 0) & (fx < rw) & (fy >= 0) & (fy < rh)
+        f_tot = int(valid.sum())
+        if f_tot > 0 and float(np.count_nonzero(roi_bin[fy[valid], fx[valid]] > 0)) / float(f_tot) > 0.28:
+            return False
+    return True
 
 
 def _detect_diagonal_arrow_in_gap(
@@ -283,77 +378,37 @@ def _detect_diagonal_arrow_in_gap(
     with clean flanking whitespace on BOTH perpendicular sides of the shaft — never
     false-firing on twin solid iron bars or closely-spaced facing helical coil loops!
     """
-    rh, rw = roi_bin.shape[:2]
-    gw = gx1 - gx0
-    gh = gy1 - gy0
+    rh, _ = roi_bin.shape[:2]
+    gw, gh = gx1 - gx0, gy1 - gy0
     if gw < 5 or gh < 20:
         return False
     mid_x = 0.5 * (gx0 + gx1)
     reach = max(14, min(int(round(0.42 * gh)), max(18, int(round(gw * 1.10)))))
     min_arm_run = max(9, int(round(0.55 * reach)))
+    min_total_run = max(20, int(round(1.25 * reach)))
+    min_horiz_span = max(12.0, min(20.0, 0.70 * gw + 6.0))
     half_r = max(1, int(round(0.45 * sw)))
-
-    def _has_ink(xf: float, yf: float) -> bool:
-        ix, iy = int(round(xf)), int(round(yf))
-        x0 = max(0, ix - half_r)
-        x1 = min(rw, ix + half_r + 1)
-        y0 = max(0, iy - half_r)
-        y1 = min(rh, iy + half_r + 1)
-        return x1 > x0 and y1 > y0 and bool(np.any(roi_bin[y0:y1, x0:x1] > 0))
-
-    def _contiguous_arm_len(cx_s: float, cy_s: float, ux: float, uy: float) -> int:
-        run = 0
-        gap = 0
-        for s in range(1, reach + 1):
-            if _has_ink(cx_s + s * ux, cy_s + s * uy):
-                run = s
-                gap = 0
-            else:
-                gap += 1
-                if gap > 2:
-                    break
-        return run
+    flank_lo = max(3, int(round(1.8 * sw)))
+    flank_hi = max(flank_lo + 2, int(round(3.4 * sw)))
 
     y_lo = max(2, int(round(gy0 + 0.20 * gh)))
     y_hi = min(rh - 3, int(round(gy1 - 0.20 * gh)))
     step_y = max(2, int(round(sw)))
+    angle_dirs = tuple((math.cos(math.radians(a)), math.sin(math.radians(a))) for a in (45.0, -45.0, 35.0, -35.0, 55.0, -55.0))
 
     for cy in range(y_lo, y_hi + 1, step_y):
-        if not _has_ink(mid_x, float(cy)):
+        if not _has_patch_ink(roi_bin, mid_x, float(cy), half_r):
             continue
-        for ang_deg in (45.0, -45.0, 35.0, -35.0, 55.0, -55.0):
-            rad = math.radians(ang_deg)
-            ux, uy = math.cos(rad), math.sin(rad)
-            pos_run = _contiguous_arm_len(mid_x, float(cy), ux, uy)
+        for ux, uy in angle_dirs:
+            pos_run = _ray_arm_run(roi_bin, mid_x, float(cy), ux, uy, reach, half_r)
             if pos_run < min_arm_run:
                 continue
-            neg_run = _contiguous_arm_len(mid_x, float(cy), -ux, -uy)
-            if neg_run < min_arm_run:
+            neg_run = _ray_arm_run(roi_bin, mid_x, float(cy), -ux, -uy, reach, half_r)
+            if neg_run < min_arm_run or (pos_run + neg_run) < min_total_run:
                 continue
-            if (pos_run + neg_run) < max(20, int(round(1.25 * reach))):
+            if ((pos_run + neg_run) * abs(ux)) < min_horiz_span:
                 continue
-            if ((pos_run + neg_run) * abs(ux)) < max(12.0, min(20.0, 0.70 * gw + 6.0)):
-                continue
-
-            px, py = -uy, ux
-            flank_lo = max(3, int(round(1.8 * sw)))
-            flank_hi = max(flank_lo + 2, int(round(3.4 * sw)))
-            flank_ok = True
-            for sgn in (-1.0, 1.0):
-                f_tot = 0
-                f_hit = 0
-                for s in range(-neg_run + 2, pos_run - 1, 2):
-                    for d in range(flank_lo, flank_hi + 1):
-                        fx = int(round(mid_x + s * ux + sgn * d * px))
-                        fy = int(round(cy + s * uy + sgn * d * py))
-                        if 0 <= fx < rw and 0 <= fy < rh:
-                            f_tot += 1
-                            if roi_bin[fy, fx] > 0:
-                                f_hit += 1
-                if f_tot > 0 and (float(f_hit) / float(f_tot)) > 0.28:
-                    flank_ok = False
-                    break
-            if flank_ok:
+            if _diagonal_flanks_clear(roi_bin, mid_x, float(cy), ux, uy, neg_run, pos_run, flank_lo, flank_hi):
                 return True
     return False
 
@@ -734,7 +789,16 @@ def _evaluate_parallel_winding_pair(
         return None
     if lat_gap > max(56.0, 2.25 * mean_w) or lat_gap > 1.20 * max_ax:
         return None
-    if _has_intervening_component(el_a, el_b, axis, elements):
+    g_lat0, g_lat1 = min(fa["lat1"], fb["lat1"]), max(fa["lat0"], fb["lat0"])
+    if g_lat1 - g_lat0 >= 6.0 and _has_non_ind_in_rect(
+        elements,
+        (el_a, el_b),
+        axis,
+        min(fa["ax0"], fb["ax0"]) - 4.0,
+        max(fa["ax1"], fb["ax1"]) + 4.0,
+        g_lat0 + 2.0,
+        g_lat1 - 2.0,
+    ):
         return None
 
     in_shield = _share_shield_box(el_a, el_b, shield_boxes)
@@ -816,28 +880,6 @@ def _cluster_parallel_windings(
     return parallel_coupled, pair_core_info, pair_shield, pair_refdes
 
 
-def _has_intervening_axial_component(
-    fa: Dict[str, Any],
-    fb: Dict[str, Any],
-    elements: Sequence[Element],
-) -> bool:
-    """Return True if a non-inductor component sits inside the axial gap between stacked coils."""
-    ax_g0 = min(fa["ax1"], fb["ax1"])
-    ax_g1 = max(fa["ax0"], fb["ax0"])
-    lat_lo = min(fa["lat0"], fb["lat0"])
-    lat_hi = max(fa["lat1"], fb["lat1"])
-    for other in elements:
-        if other is fa["el"] or other is fb["el"]:
-            continue
-        if other.comp_type in ("ind", "ind_tapped", "gnd", "ext_port"):
-            continue
-        o_ax = float(other.cy) if fa["axis"] == "V" else float(other.cx)
-        o_lat = float(other.cx) if fa["axis"] == "V" else float(other.cy)
-        if (ax_g0 + 2.0) <= o_ax <= (ax_g1 - 2.0) and (lat_lo - 4.0) <= o_lat <= (lat_hi + 4.0):
-            return True
-    return False
-
-
 def _cluster_coaxial_split_windings(
     ind_indices: Sequence[int],
     info: Dict[int, Dict[str, Any]],
@@ -874,7 +916,15 @@ def _cluster_coaxial_split_windings(
                 if (in_shield or shared_ref)
                 else min(45.0, max(24.0, 0.55 * min_ax))
             )
-            if ax_gap > max_ax_gap or _has_intervening_axial_component(fa, fb, elements):
+            if ax_gap > max_ax_gap or _has_non_ind_in_rect(
+                elements,
+                (fa["el"], fb["el"]),
+                fa["axis"],
+                min(fa["ax1"], fb["ax1"]) + 2.0,
+                max(fa["ax0"], fb["ax0"]) - 2.0,
+                min(fa["lat0"], fb["lat0"]) - 4.0,
+                max(fa["lat1"], fb["lat1"]) + 4.0,
+            ):
                 continue
             uf.union(ia, ib)
 
@@ -1028,17 +1078,9 @@ __all__ = [
     "MagneticGroupInfo",
     "MagneticGroupingResult",
     "VALID_CORE_TYPES",
-    "_attach_extra_ind_spine_taps",
-    "_check_outward_tap_against_trace",
     "_ensure_outward_tap_clearance_px",
     "_extract_dashed_shield_boxes",
     "_ind_axis_and_bulge",
-    "_ind_end_pins_world",
-    "_ind_has_tap_on_world_side",
-    "_origin_for_ind_coords",
-    "align_magnetic_groups_on_grid",
-    "attach_extra_ind_spine_taps",
     "classify_core_bar_strip",
     "detect_and_annotate_magnetic_groups",
-    "get_magnetic_core_obstacles",
 ]

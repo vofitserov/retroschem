@@ -1,29 +1,27 @@
-"""Ablation-proven legacy IC / op-amp geometry fallbacks and hybrid completion helpers.
+"""Ablation-proven hybrid IC / op-amp perimeter-lead completion & glyph helpers.
 
 Rank-2 module in ``backend.recognition.ic`` (depends only on ``.frame_snap`` and
-``.pin_ocr``). Every heuristic retained here is either:
-  1. Proven essential by individual ablation on commit ``54a45ab`` against Golden Eval,
-     ``eval20``, and ``wire_audit`` (measured deltas documented per function), OR
-  2. Directly exercised by active unowned unit tests while exhibiting 0-delta overhead
-     in NN-primary mode (explicitly noted).
+``.pin_ocr``). Retains ONLY the 4 individually ablation-proven hybrid helpers:
+  1. ``_complete_nn_rect_ic_leads`` (DIP perimeter-lead completion)
+  2. ``_complete_nn_opamp_leads`` (triangular op-amp perimeter-lead completion)
+  3. ``_discover_opamp_exterior_digit_cands`` (op-amp exterior pin-digit CRNN discovery)
+  4. ``_maybe_reclassify_boxed_opamp_as_ic`` (4-walled boxed op-amp -> rectangular IC)
 
-Legacy paths DELETED after passing every ablation gate + active IC test suite (-510 LOC):
-  - ``_extract_legacy_rect_ic_leads`` (zero-NN DIP fallback; 0.0 Δ Golden/eval20/WA)
-  - ``_discover_dip_interior_digit_pins`` + ``_fuse_rect_leads_and_interior_digits``
-    (-244 LOC; Golden 0.0 Δ, eval20 ic_num_r 0.9756 >= 0.975, ic_pos_r 0.8862 >= 0.885,
-    ic_net_acc 0.7347 0.0 Δ, WA 96.86% 0.0 Δ)
-  - ``_reverify_dip_unconnected_leads`` (-32 LOC; 0.0 Δ)
-  - ``_reverify_low_conf_nn_wall_pins`` (-21 LOC; 0.0 Δ)
-  - ``_infer_single_missing_opamp_pin`` (-11 LOC; 0.0 Δ)
-  - ``_rescan_nn_badges_at_median_radius`` (-63 LOC; 0.0 Δ incl. Toshiba Q401/Q103/Q201)
-  - ``_enforce_rect_badge_outward_sides`` (-39 LOC; 0.0 Δ incl. Toshiba Q103/Q201)
-  - ``_align_tri_base_badges`` (-28 LOC; 0.0 Δ incl. Toshiba Q401)
+Zero-delta legacy fallbacks retired in Waves 3 & 7 (~960 LOC deleted total):
+  - Wave 3: ``_extract_legacy_rect_ic_leads``, ``_discover_dip_interior_digit_pins``,
+    ``_fuse_rect_leads_and_interior_digits``, ``_reverify_dip_unconnected_leads``,
+    ``_reverify_low_conf_nn_wall_pins``, ``_infer_single_missing_opamp_pin``,
+    ``_rescan_nn_badges_at_median_radius``, ``_enforce_rect_badge_outward_sides``,
+    ``_align_tri_base_badges``.
+  - Wave 7: ``_complete_nn_triangle_ic_leads``, ``_extract_legacy_opamp_leads``,
+    ``_classify_opamp_polarity_patch``, ``_detect_opamp_input_polarities``,
+    ``_promote_triangular_multi_pin_ic``, ``_extrapolate_tri_edge_sequence``.
 """
 
 from __future__ import annotations
 
 import math
-from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 import cv2
 import numpy as np
@@ -36,10 +34,8 @@ from .frame_snap import (
     _SnapCache,
     _TriInfo,
     _canonical_opamp_triangle_for_bbox,
-    _fit_opamp_triangle_geom,
-    _is_isosceles_opamp_triangle,
+    _fit_opamp_triangle_geom_cached,
     _median_pin_pitch,
-    _round_tri_vertices,
     _side_min_separations,
     _snap_ic_frame_cached,
     measure_ic_frame_walls,
@@ -156,7 +152,7 @@ def _cluster_rect_wire_peaks(
     return out
 
 
-def _probe_rect_tb_leads(
+def _probe_rect_axis_leads(
     ink: np.ndarray,
     x0: int,
     y0: int,
@@ -164,79 +160,46 @@ def _probe_rect_tb_leads(
     bh: int,
     probe_start: int,
     probe_end: int,
+    *,
+    transpose: bool = False,
 ) -> List[Dict[str, Any]]:
-    """Probe top and bottom walls of a rectangular IC frame for exiting wire leads."""
-    ih, iw = ink.shape[:2]
-    x1, y1 = x0 + bw, y0 + bh
-    inset_x = max(6, min(10, int(bw * 0.08)))
-    x_lo, x_hi = max(0, x0 + inset_x), min(iw, x1 - inset_x)
+    """Probe top/bottom (`transpose=False`) or left/right (`transpose=True`) walls of an IC frame."""
+    work = ink.T if transpose else ink
+    ax0, ay0, aw, ah = (y0, x0, bh, bw) if transpose else (x0, y0, bw, bh)
+    ih, iw = work.shape[:2]
+    ax1, ay1 = ax0 + aw, ay0 + ah
+    inset = max(6, min(10, int(aw * 0.08)))
+    x_lo, x_hi = max(0, ax0 + inset), min(iw, ax1 - inset)
     if x_hi <= x_lo + 4:
         return []
     leads: List[Dict[str, Any]] = []
     for side, ya, yb, border_y in (
-        ("T", max(0, y0 - probe_end), max(0, y0 - probe_start), y0),
-        ("B", min(ih, y1 + probe_start), min(ih, y1 + probe_end), y1),
+        ("T", max(0, ay0 - probe_end), max(0, ay0 - probe_start), ay0),
+        ("B", min(ih, ay1 + probe_start), min(ih, ay1 + probe_end), ay1),
     ):
         if yb - ya < 6:
             continue
-        strip = ink[ya:yb, x_lo:x_hi]
+        strip = work[ya:yb, x_lo:x_hi]
         raw_ratio = strip.mean(axis=0)
         s_left = np.pad(strip[:, 1:], ((0, 0), (0, 1)))
         s_right = np.pad(strip[:, :-1], ((0, 0), (1, 0)))
         col_ratio = 0.65 * raw_ratio + 0.35 * np.maximum(strip, np.maximum(s_left, s_right)).mean(axis=0)
         near_a = max(0, border_y - 5) if side == "T" else min(ih, border_y + 2)
         near_b = max(0, border_y - 1) if side == "T" else min(ih, border_y + 6)
-        near_ok = ink[near_a:near_b, x_lo:x_hi].mean(axis=0) >= 0.75 if near_b > near_a else np.ones(x_hi - x_lo, dtype=bool)
-        for cx_rel in _cluster_rect_wire_peaks(col_ratio, near_ok, min_ratio=0.78, min_gap=max(9, int(bw * 0.022))):
+        near_ok = (
+            work[near_a:near_b, x_lo:x_hi].mean(axis=0) >= 0.75
+            if near_b > near_a
+            else np.ones(x_hi - x_lo, dtype=bool)
+        )
+        for cx_rel in _cluster_rect_wire_peaks(col_ratio, near_ok, min_ratio=0.78, min_gap=max(9, int(aw * 0.022))):
             gx = x_lo + cx_rel
+            out_side = _OPAMP_TRANSPOSE_SIDE[side] if transpose else side
+            out_x, out_y = (float(border_y), float(gx)) if transpose else (float(gx), float(border_y))
             leads.append({
-                "side": side,
-                "x": round(float(gx), 1),
-                "y": round(float(border_y), 1),
-                "rel_pos": round(float((gx - x0) / max(1.0, float(bw))), 4),
-                "connected": True,
-            })
-    return leads
-
-
-def _probe_rect_lr_leads(
-    ink: np.ndarray,
-    x0: int,
-    y0: int,
-    bw: int,
-    bh: int,
-    probe_start: int,
-    probe_end: int,
-) -> List[Dict[str, Any]]:
-    """Probe left and right walls of a rectangular IC frame for exiting wire leads."""
-    ih, iw = ink.shape[:2]
-    x1, y1 = x0 + bw, y0 + bh
-    inset_y = max(6, min(10, int(bh * 0.08)))
-    y_lo, y_hi = max(0, y0 + inset_y), min(ih, y1 - inset_y)
-    if y_hi <= y_lo + 4:
-        return []
-    leads: List[Dict[str, Any]] = []
-    for side, xa, xb, border_x in (
-        ("L", max(0, x0 - probe_end), max(0, x0 - probe_start), x0),
-        ("R", min(iw, x1 + probe_start), min(iw, x1 + probe_end), x1),
-    ):
-        if xb - xa < 6:
-            continue
-        strip = ink[y_lo:y_hi, xa:xb]
-        raw_ratio = strip.mean(axis=1)
-        s_up = np.pad(strip[1:, :], ((0, 1), (0, 0)))
-        s_dn = np.pad(strip[:-1, :], ((1, 0), (0, 0)))
-        row_ratio = 0.65 * raw_ratio + 0.35 * np.maximum(strip, np.maximum(s_up, s_dn)).mean(axis=1)
-        near_a = max(0, border_x - 5) if side == "L" else min(iw, border_x + 2)
-        near_b = max(0, border_x - 1) if side == "L" else min(iw, border_x + 6)
-        near_ok = ink[y_lo:y_hi, near_a:near_b].mean(axis=1) >= 0.75 if near_b > near_a else np.ones(y_hi - y_lo, dtype=bool)
-        for cy_rel in _cluster_rect_wire_peaks(row_ratio, near_ok, min_ratio=0.78, min_gap=max(9, int(bh * 0.022))):
-            gy = y_lo + cy_rel
-            leads.append({
-                "side": side,
-                "x": round(float(border_x), 1),
-                "y": round(float(gy), 1),
-                "rel_pos": round(float((gy - y0) / max(1.0, float(bh))), 4),
+                "side": out_side,
+                "x": round(out_x, 1),
+                "y": round(out_y, 1),
+                "rel_pos": round(float((gx - ax0) / max(1.0, float(aw))), 4),
                 "connected": True,
             })
     return leads
@@ -253,8 +216,8 @@ def _detect_rect_perimeter_leads(
     x0, y0, bw, bh = frame
     ink = (binary > 0).astype(np.uint8)
     probe_start, probe_end = 4, 26
-    leads = _probe_rect_tb_leads(ink, x0, y0, bw, bh, probe_start, probe_end)
-    leads.extend(_probe_rect_lr_leads(ink, x0, y0, bw, bh, probe_start, probe_end))
+    leads = _probe_rect_axis_leads(ink, x0, y0, bw, bh, probe_start, probe_end, transpose=False)
+    leads.extend(_probe_rect_axis_leads(ink, x0, y0, bw, bh, probe_start, probe_end, transpose=True))
     return leads
 
 
@@ -594,10 +557,11 @@ def _detect_opamp_perimeter_leads(
     bbox: Tuple[int, int, int, int],
     *,
     forced_apex_dir: Optional[str] = None,
+    geom_cache: Optional[_SnapCache] = None,
 ) -> Tuple[List[Dict[str, Any]], _TriInfo]:
     """Detect all physical wires entering a triangular op-amp along its 3 edges across all 4 orientations."""
     _, _, bw, bh = [int(v) for v in bbox]
-    v_a, v_b, v_apex, apex_dir, fill_r, _, fitted_ok = _fit_opamp_triangle_geom(binary, bbox)
+    v_a, v_b, v_apex, apex_dir, fill_r, _, fitted_ok = _fit_opamp_triangle_geom_cached(binary, bbox, geom_cache)
     if (
         forced_apex_dir in ("R", "L", "U", "D")
         and ((not fitted_ok) or fill_r < 0.40)
@@ -626,6 +590,8 @@ def _complete_nn_opamp_leads(
     frame: Tuple[int, int, int, int],
     leads: List[Dict[str, Any]],
     tri_info: Optional[_TriInfo],
+    *,
+    geom_cache: Optional[_SnapCache] = None,
 ) -> List[Dict[str, Any]]:
     """Prune un-wired phantom NC pins on plain op-amps and add wired perimeter leads the NN missed."""
     wired_nn = [ld for ld in leads if ld.get("connected")]
@@ -639,7 +605,9 @@ def _complete_nn_opamp_leads(
     if tri_info is None:
         return leads
     apex_d_o = str(tri_info[3])
-    leg_op_leads, _ = _detect_opamp_perimeter_leads(clean_bin, frame, forced_apex_dir=apex_d_o)
+    leg_op_leads, _ = _detect_opamp_perimeter_leads(
+        clean_bin, frame, forced_apex_dir=apex_d_o, geom_cache=geom_cache
+    )
     _, _, ffw_o, ffh_o = frame
     min_op_sep = max(18.0, min(32.0, 0.14 * float(min(ffw_o, ffh_o))))
     base_sd_o = {"R": "L", "L": "R", "D": "T", "U": "B"}.get(apex_d_o, "L")
@@ -659,62 +627,6 @@ def _complete_nn_opamp_leads(
         new_ld["source"] = "hybrid_perimeter"
         leads.append(new_ld)
     return leads
-
-
-def _complete_nn_triangle_ic_leads(
-    clean_bin: np.ndarray,
-    frame: Tuple[int, int, int, int],
-    leads: List[Dict[str, Any]],
-    tri_info: _TriInfo,
-) -> List[Dict[str, Any]]:
-    """
-    Fill missed wired pins along the sloped edges of a triangular multi-pin IC; prune phantoms.
-
-    Ablation: 0.0 Δ on Golden/eval20/wire_audit; retained for active synthetic regression test
-    `tests/test_iter3_algo_fixes.py::test_triangular_multi_pin_ic_promotion_and_rect_dip_preservation`.
-    """
-    apex_d_ti = str(tri_info[3])
-    leg_ti_leads, _ = _detect_opamp_perimeter_leads(clean_bin, frame, forced_apex_dir=apex_d_ti)
-    side_min_sep_t = _side_min_separations(leg_ti_leads, 16.0, 30.0)
-    for lld in leg_ti_leads:
-        if not lld.get("connected"):
-            continue
-        sd_l = lld["side"]
-        lx_l, ly_l = float(lld["x"]), float(lld["y"])
-        sep_req = side_min_sep_t.get(sd_l, 18.0)
-        if any(
-            (nld["side"] == sd_l and abs((float(nld["x"]) - lx_l) if sd_l in ("T", "B") else (float(nld["y"]) - ly_l)) <= sep_req)
-            or math.hypot(float(nld["x"]) - lx_l, float(nld["y"]) - ly_l) <= 18.0
-            for nld in leads
-        ):
-            continue
-        new_ld = dict(lld)
-        new_ld.setdefault("pin", "")
-        new_ld.setdefault("ocr_pin", None)
-        new_ld["source"] = "hybrid_perimeter"
-        leads.append(new_ld)
-    wired_ti = [ld for ld in leads if ld.get("connected")]
-    if len(wired_ti) >= 4:
-        leads = [ld for ld in leads if ld.get("connected") or ld.get("ocr_pin") is not None]
-    return leads
-
-
-def _extract_legacy_opamp_leads(
-    clean_bin: np.ndarray,
-    element: Element,
-    bbox: Tuple[int, int, int, int],
-) -> Tuple[Tuple[int, int, int, int], List[Dict[str, Any]], _TriInfo]:
-    """
-    Deterministic op-amp pins (fallback when < 2 NN pins): triangle-perimeter leads.
-
-    Ablation: 0 calls / 0.0 Δ on Golden/eval20/wire_audit (26-class NN covers all op-amps);
-    retained for 3 active no-vision unit tests (`test_crystal_and_nn_ic_pins`,
-    `test_iter1_algo_fixes`, `test_connected_wires_and_opamps`).
-    """
-    element.ensure_ic().ic_pin_source = "legacy"
-    leads, tri_info = _detect_opamp_perimeter_leads(clean_bin, bbox)
-    _annotate_opamp_triangle(element, clean_bin, tri_info, leads)
-    return bbox, leads, tri_info
 
 
 # ---------------------------------------------------------------------------
@@ -890,7 +802,7 @@ def _maybe_reclassify_boxed_opamp_as_ic(
     amplifier triangle (e.g. TA7061AP, HA1201) back to `ic`.
     """
     _ = gray
-    _, _, _, _, _, _, tri_fit_ok = _fit_opamp_triangle_geom(clean_bin, el.bbox)
+    _, _, _, _, _, _, tri_fit_ok = _fit_opamp_triangle_geom_cached(clean_bin, el.bbox, snap_cache)
     snapped_sq, valid_sq = _snap_ic_frame_cached(clean_bin, el.bbox, snap_cache)
     sq_walls_min = min(measure_ic_frame_walls(clean_bin, snapped_sq))
     tight_box_match = (
@@ -915,242 +827,17 @@ def _maybe_reclassify_boxed_opamp_as_ic(
         el.ic.apex_dir = None
 
 
-# ---------------------------------------------------------------------------
-# 5. Legacy triangle promotion, +/- input polarity glyph detection & sloped-edge
-#    extrapolation (0.0 Δ on Golden/eval20/wire_audit; retained for active unowned
-#    unit tests in test_connected_wires_and_opamps, test_iter3_algo_fixes, and
-#    test_ic_pins_and_routing).
-# ---------------------------------------------------------------------------
-
-
-def _classify_opamp_polarity_patch(sub: np.ndarray) -> Tuple[str, float]:
-    """Classify a local interior patch next to an op-amp base input as ``'+'``, ``'-'``, or ``'?'``."""
-    n_l, _, st, _ = cv2.connectedComponentsWithStats(sub, connectivity=8)
-    best_kind, best_conf = "?", 0.0
-    sh, sw = sub.shape[:2]
-    for lid in range(1, n_l):
-        bx_c = int(st[lid, cv2.CC_STAT_LEFT])
-        by_c = int(st[lid, cv2.CC_STAT_TOP])
-        bw_c = int(st[lid, cv2.CC_STAT_WIDTH])
-        bh_c = int(st[lid, cv2.CC_STAT_HEIGHT])
-        area_c = int(st[lid, cv2.CC_STAT_AREA])
-        if area_c < 4 or max(bw_c, bh_c) < 4 or bw_c >= sw - 1 or bh_c >= sh - 1:
-            continue
-        aspect = bw_c / float(max(1, bh_c))
-        fill = area_c / float(max(1, bw_c * bh_c))
-        if aspect >= 1.85 and bh_c <= max(5, int(round(bw_c * 0.55))) and fill >= 0.45:
-            conf = min(1.0, aspect * 0.35)
-            if conf > best_conf:
-                best_kind, best_conf = "-", conf
-        elif 0.62 <= aspect <= 1.60 and bw_c >= 5 and bh_c >= 5 and 0.18 <= fill <= 0.72:
-            sub_cc = sub[by_c : by_c + bh_c, bx_c : bx_c + bw_c]
-            mid_r, mid_c = bh_c // 2, bw_c // 2
-            h_cov = float((sub_cc[max(0, mid_r - 1) : min(bh_c, mid_r + 2), :] > 0).any(axis=0).mean())
-            v_cov = float((sub_cc[:, max(0, mid_c - 1) : min(bw_c, mid_c + 2)] > 0).any(axis=1).mean())
-            if h_cov >= 0.75 and v_cov >= 0.75:
-                conf = 0.5 * (h_cov + v_cov)
-                if conf > best_conf:
-                    best_kind, best_conf = "+", conf
-    return best_kind, best_conf
-
-
-def _detect_opamp_input_polarities(
-    binary: np.ndarray,
-    v_base_a: Tuple[float, float],
-    v_base_b: Tuple[float, float],
-    v_apex: Tuple[float, float],
-    apex_dir: str,
-    leads: List[Dict[str, Any]],
-) -> Optional[bool]:
-    """
-    Inspect the interior of the op-amp triangle immediately inward of the two flat-base
-    input leads to detect `+` and `-` polarity glyphs.
-
-    Ablation: 0.0 Δ on Golden/eval20/wire_audit; retained for active unit test
-    `tests/test_connected_wires_and_opamps.py::test_triangular_opamp_polarity_flip_and_ic_misclassification_rescue`.
-    """
-    base_side = {"R": "L", "L": "R", "U": "B", "D": "T"}[apex_dir]
-    base_leads = [ld for ld in leads if ld.get("side") == base_side]
-    if len(base_leads) != 2:
-        return None
-    base_leads.sort(key=lambda d: float(d["y"]) if apex_dir in ("R", "L") else float(d["x"]))
-
-    ih, iw = binary.shape[:2]
-    ink = (binary > 0).astype(np.uint8)
-    tri_span = max(
-        20.0,
-        abs(v_apex[0] - 0.5 * (v_base_a[0] + v_base_b[0]))
-        if apex_dir in ("R", "L")
-        else abs(v_apex[1] - 0.5 * (v_base_a[1] + v_base_b[1])),
-    )
-    depth_min = max(4, int(round(tri_span * 0.05)))
-    depth_max = max(16, min(32, int(round(tri_span * 0.30))))
-    half_lat = max(7, min(15, int(round(tri_span * 0.14))))
-
-    scores: List[Tuple[str, float]] = []
-    for ld in base_leads:
-        lx, ly = int(round(float(ld["x"]))), int(round(float(ld["y"])))
-        if apex_dir == "R":
-            x0, x1, y0, y1 = min(iw, lx + depth_min), min(iw, lx + depth_max), max(0, ly - half_lat), min(ih, ly + half_lat + 1)
-        elif apex_dir == "L":
-            x0, x1, y0, y1 = max(0, lx - depth_max), max(0, lx - depth_min), max(0, ly - half_lat), min(ih, ly + half_lat + 1)
-        elif apex_dir == "D":
-            x0, x1, y0, y1 = max(0, lx - half_lat), min(iw, lx + half_lat + 1), min(ih, ly + depth_min), min(ih, ly + depth_max)
-        else:
-            x0, x1, y0, y1 = max(0, lx - half_lat), min(iw, lx + half_lat + 1), max(0, ly - depth_max), max(0, ly - depth_min)
-        scores.append(_classify_opamp_polarity_patch(ink[y0:y1, x0:x1] * 255) if (x1 - x0 >= 5 and y1 - y0 >= 5) else ("?", 0.0))
-
-    k0, k1 = scores[0][0], scores[1][0]
-    if (k0, k1) in (("-", "+"), ("-", "?"), ("?", "+")):
-        base_leads[0]["input_polarity"], base_leads[1]["input_polarity"] = "-", "+"
-        return False
-    if (k0, k1) in (("+", "-"), ("+", "?"), ("?", "-")):
-        base_leads[0]["input_polarity"], base_leads[1]["input_polarity"] = "+", "-"
-        return True
-    return None
-
-
-def _annotate_opamp_triangle(
-    element: Element,
-    clean_bin: np.ndarray,
-    tri_info: _TriInfo,
-    leads: List[Dict[str, Any]],
-) -> None:
-    """Detect input polarities on `leads` and record triangle geometry on `element`."""
-    va_t, vb_t, vapex_t, apex_dir_t = tri_info
-    pol_flipped = _detect_opamp_input_polarities(clean_bin, va_t, vb_t, vapex_t, apex_dir_t, leads)
-    ic = element.ensure_ic()
-    ic.ic_shape = "triangle"
-    ic.apex_dir = apex_dir_t
-    ic.tri_vertices = _round_tri_vertices(va_t, vb_t, vapex_t)
-    element.vector_evidence["ic_shape"] = "triangle"
-    element.vector_evidence["apex_dir"] = apex_dir_t
-    if pol_flipped is not None:
-        ic.invert_polarity_flipped = bool(pol_flipped)
-
-
-def _promote_triangular_multi_pin_ic(
-    clean_bin: np.ndarray,
-    el: Element,
-    bw: Any,
-    bh: Any,
-    has_nn_ic_pins: Union[bool, Callable[[], bool]],
-) -> bool:
-    """
-    Promote a YOLO `ic` box that is really a strongly drawn triangle to
-    `ic_shape = "triangle"` (or `opamp` when small & zero-NN).
-
-    Ablation: 0.0 Δ on Golden/eval20/wire_audit; retained for active unit tests
-    (`test_connected_wires_and_opamps`, `test_iter3_algo_fixes`).
-    """
-    va_c, vb_c, vapex_c, tri_dir_c, tri_fill_c, tri_wc_c, tri_ok_c = _fit_opamp_triangle_geom(clean_bin, el.bbox)
-    if not (
-        tri_ok_c
-        and tri_fill_c >= 0.72
-        and min(tri_wc_c) >= 0.55
-        and _is_isosceles_opamp_triangle(va_c, vb_c, vapex_c, tri_dir_c)
-    ):
-        return False
-    txs_c = [va_c[0], vb_c[0], vapex_c[0]]
-    tys_c = [va_c[1], vb_c[1], vapex_c[1]]
-    tw_c = max(txs_c) - min(txs_c)
-    th_c = max(tys_c) - min(tys_c)
-    rect_wc_c = measure_ic_frame_walls(clean_bin, el.bbox)
-    perp_rect_ok = (
-        (max(rect_wc_c[0], rect_wc_c[1]) < 0.60)
-        if tri_dir_c in ("L", "R")
-        else (max(rect_wc_c[2], rect_wc_c[3]) < 0.60)
-    )
-    if not (
-        tw_c >= 0.65 * bw
-        and th_c >= 0.65 * bh
-        and sum(1 for c in rect_wc_c if c >= 0.55) < 3
-        and perp_rect_ok
-    ):
-        return False
-    ih_c, iw_c = clean_bin.shape[:2]
-    tx0_c = max(0, int(round(min(txs_c))))
-    ty0_c = max(0, int(round(min(tys_c))))
-    tx1_c = min(iw_c - 1, int(round(max(txs_c))))
-    ty1_c = min(ih_c - 1, int(round(max(tys_c))))
-    el.bbox = (tx0_c, ty0_c, max(1, tx1_c - tx0_c), max(1, ty1_c - ty0_c))
-    el.cx = tx0_c + 0.5 * (tx1_c - tx0_c)
-    el.cy = ty0_c + 0.5 * (ty1_c - ty0_c)
-    el.rotation = {"R": "R0", "L": "M0", "D": "R90", "U": "R270"}[tri_dir_c]
-    ic = el.ensure_ic()
-    ic.ic_shape = "triangle"
-    ic.apex_dir = tri_dir_c
-    ic.tri_vertices = _round_tri_vertices(va_c, vb_c, vapex_c)
-    el.vector_evidence["ic_shape"] = "triangle"
-    el.vector_evidence["apex_dir"] = tri_dir_c
-    if max(tw_c, th_c) < 240:
-        has_nn = has_nn_ic_pins() if callable(has_nn_ic_pins) else bool(has_nn_ic_pins)
-        if not has_nn:
-            el.comp_type = "opamp"
-    return True
-
-
-def _extrapolate_tri_edge_sequence(leads: List[Dict[str, Any]]) -> None:
-    """
-    On multi-pin triangular ICs, fill unlabeled leads along a sloped side when >= 3
-    OCR-confirmed pins already form an exact step +/-1 arithmetic progression.
-
-    Ablation: 0.0 Δ on Golden/eval20/wire_audit; retained for direct unit test
-    `tests/test_ic_pins_and_routing.py::test_pitch_gapped_dip_sequence_and_tri_edge_extrapolation`.
-    """
-    used_nums = {int(ld["pin"]) for ld in leads if ld.get("pin") and str(ld["pin"]).isdigit()}
-    for sd in ("T", "B", "L", "R"):
-        ax_k = "x" if sd in ("T", "B") else "y"
-        s_lds = sorted([ld for ld in leads if ld["side"] == sd], key=lambda d: float(d[ax_k]))
-        if len(s_lds) < 4:
-            continue
-        obs = [(i, int(ld["ocr_pin"]), float(ld[ax_k])) for i, ld in enumerate(s_lds) if ld.get("ocr_pin") is not None]
-        if len(obs) < 3 or len(obs) == len(s_lds):
-            continue
-        med_p = _median_pin_pitch(
-            [float(ld[ax_k]) for ld in s_lds], min_diff=10.0, default=0.0, already_sorted=True
-        )
-        if med_p <= 0.0:
-            continue
-        x0 = float(s_lds[0][ax_k])
-        slots = [int(round((float(ld[ax_k]) - x0) / med_p)) for ld in s_lds]
-        best_step: Optional[int] = None
-        best_start: Optional[int] = None
-        for step in (1, -1):
-            starts = [val - step * slots[idx] for idx, val, _ in obs]
-            if len(set(starts)) == 1:
-                best_step = step
-                best_start = starts[0]
-                break
-        if best_step is None or best_start is None:
-            continue
-        for idx, ld in enumerate(s_lds):
-            if ld.get("pin"):
-                continue
-            cand_p = best_start + best_step * slots[idx]
-            if 1 <= cand_p <= 40 and cand_p not in used_nums:
-                ld["pin"] = str(cand_p)
-                ld["source"] = "tri_seq"
-                used_nums.add(cand_p)
-
-
 __all__ = [
-    "_annotate_opamp_triangle",
     "_cluster_lead_indices",
     "_complete_nn_opamp_leads",
     "_complete_nn_rect_ic_leads",
-    "_complete_nn_triangle_ic_leads",
-    "_detect_opamp_input_polarities",
     "_detect_opamp_perimeter_leads",
     "_detect_rect_perimeter_leads",
     "_discover_opamp_exterior_digit_cands",
-    "_extract_legacy_opamp_leads",
-    "_extrapolate_tri_edge_sequence",
     "_mask_exterior_alpha_text_for_ic",
     "_maybe_reclassify_boxed_opamp_as_ic",
     "_merge_hybrid_rect_leads",
     "_nn_dip_needs_hybrid_completion",
     "_opamp_leads_horizontal",
     "_opamp_leads_vertical",
-    "_promote_triangular_multi_pin_ic",
 ]
