@@ -9,8 +9,8 @@ tall uppercase prefix letter followed by lowered smaller subscript digits
 
 This module provides fast, batched, 100% RapidOCR-free local ONNX passes powered
 exclusively by our dedicated vintage `electronics_ocr` CRNN:
-  1. `rescue_subscript_refdes_tokens`: rescues garbled `role="other"` tokens,
-     noisy `role="refdes"` tokens, and combined `RefDes + Value` boxes in one
+  1. `rescue_subscript_refdes_tokens`: verifies lowered-subscript / moderate-conf
+     `role="refdes"` tokens and rescues garbled `role="other"` tokens in one
      batched `electronics_ocr` forward pass.
   2. `rescue_missing_component_refdes`: component-anchored RefDes rescue for ALL
      detected components (vertical/horizontal 2-terminal parts, transistors,
@@ -45,6 +45,7 @@ from .primitives import (
 from .vertical_ocr import clean_image_for_vertical_ocr
 
 BBox = Tuple[int, int, int, int]
+_CCEntry = Tuple[int, int, int, int, int, int]  # (x, y, w, h, area, cid)
 
 # Position-aware CTC visual alias weights (real character = 1.0, strong visual lookalikes < 1.0)
 _DIGIT_WEIGHTS: Dict[str, List[Tuple[str, float]]] = {
@@ -105,34 +106,16 @@ _RE_SUSPICIOUS_RAW_REFDES = re.compile(
 #    (strip_crop_borders_smooth is imported & re-exported from backend.ocr.primitives)
 # ---------------------------------------------------------------------------
 
-def segment_prefix_and_subscript(
-    crop_gray: np.ndarray,
-) -> Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
-    """
-    Detect lowered-subscript RefDes geometry (`R₅₇`, `C₇₅`, `C₁₀₀`, `R₆₁`, `Q₁₆`)
-    in an upright horizontal-reading crop and synthesize 4 smooth-grayscale BGR views:
-      - `orig_bgr`: isolated prefix + subscript region (trailing values & borders stripped)
-      - `comb_bgr`: prefix + lifted/scaled subscript aligned on shared baseline
-      - `pref_bgr`: prefix glyph(s) alone
-      - `sub_bgr`:  subscript digit(s) alone (breaks BiLSTM lowercase-word bias!)
 
-    Returns `None` if the crop does NOT exhibit lowered subscript geometry (acting
-    as a high-precision geometric filter against ordinary full-height labels/values).
-    """
-    clean = strip_crop_borders_smooth(crop_gray)
-    if clean is None or clean.size == 0:
-        return None
-    ch_in, cw_in = clean.shape[:2]
-    if ch_in < 10 or cw_in < 10:
-        return None
-
+def _extract_sorted_ink_ccs(clean: np.ndarray) -> Tuple[np.ndarray, np.ndarray, List[_CCEntry], int]:
+    """Binarize border-stripped crop and return `(bw, lbl, sorted_ccs, paper)`."""
     bg = float(np.percentile(clean, 90))
     paper = int(np.clip(round(bg), 240, 255))
     thr = min(205, max(125, int(round(bg - 35))))
     bw = (clean < thr).astype(np.uint8)
     n_l, lbl, st, _ = cv2.connectedComponentsWithStats(bw, connectivity=8)
 
-    ccs: List[Tuple[int, int, int, int, int, int]] = []
+    ccs: List[_CCEntry] = []
     for cid in range(1, n_l):
         x = int(st[cid, cv2.CC_STAT_LEFT])
         y = int(st[cid, cv2.CC_STAT_TOP])
@@ -142,113 +125,88 @@ def segment_prefix_and_subscript(
         if area < 5 or max(wc, hc) < 3:
             continue
         ccs.append((x, y, wc, hc, area, cid))
-    if not ccs:
-        return None
     ccs.sort(key=lambda c: c[0])
+    return bw, lbl, ccs, paper
 
-    y_min = min(c[1] for c in ccs)
-    y_max = max(c[1] + c[3] for c in ccs)
-    H_line = max(1, y_max - y_min)
-    if H_line < 10:
-        return None
 
-    tall_top_lim = y_min + max(3, int(round(0.22 * H_line)))
-    start_idx = 0
-    while start_idx < len(ccs) and ccs[start_idx][3] < 0.42 * H_line and ccs[start_idx][4] < 16:
-        start_idx += 1
-    if start_idx >= len(ccs):
-        return None
+def _split_touching_prefix_cc(
+    lbl: np.ndarray,
+    pcid0: int,
+    px0: int,
+    py0: int,
+    pw0: int,
+    ph0: int,
+    prefix_mask: np.ndarray,
+    sub_mask: np.ndarray,
+) -> Tuple[bool, Optional[int], Optional[int]]:
+    """Split a wide leading CC where prefix touches the first lowered subscript digit."""
+    if pw0 < 0.78 * ph0:
+        return False, None, None
+    cmask = lbl == pcid0
+    sub_bw_c = cmask[py0 : py0 + ph0, px0 : px0 + pw0]
+    tall_t = max(3, int(round(ph0 * 0.22)))
+    min_px = max(4, int(round(0.40 * ph0)))
+    split_rel = -1
+    for rx in range(min_px, pw0 - 3):
+        rows = np.nonzero(sub_bw_c[:, rx])[0]
+        if rows.size == 0 or int(rows[0]) >= tall_t:
+            right_tops = [
+                int(np.nonzero(sub_bw_c[:, xx])[0][0])
+                for xx in range(rx, pw0)
+                if np.any(sub_bw_c[:, xx])
+            ]
+            if len(right_tops) >= 4 and min(right_tops) >= tall_t:
+                split_rel = rx
+                break
+    if split_rel == -1:
+        return False, None, None
 
-    px0, py0, pw0, ph0, _, pcid0 = ccs[start_idx]
-    if py0 > tall_top_lim or ph0 < 0.48 * H_line:
-        return None
+    # Skip low bottom-bridge columns right at the join (e.g. C's bottom serif touching '100')
+    sub_col_start = split_rel
+    while sub_col_start < pw0 - 3:
+        rows_s = np.nonzero(sub_bw_c[:, sub_col_start])[0]
+        if rows_s.size == 0 or (
+            int(rows_s[0]) >= int(round(0.65 * ph0))
+            and (int(rows_s[-1]) - int(rows_s[0]) + 1) <= max(4, int(round(0.22 * ph0)))
+        ):
+            sub_col_start += 1
+        else:
+            break
+    prefix_mask[py0 : py0 + ph0, px0 : px0 + split_rel] = sub_bw_c[:, :split_rel].astype(np.uint8)
+    sub_mask[py0 : py0 + ph0, px0 + sub_col_start : px0 + pw0] = sub_bw_c[:, sub_col_start:].astype(np.uint8)
+    sy_tmp = np.nonzero(sub_mask)[0]
+    if sy_tmp.size < 8:
+        return False, None, None
+    y0_sub = int(sy_tmp.min())
+    return True, y0_sub, int(sy_tmp.max()) - y0_sub + 1
 
-    prefix_mask = np.zeros_like(bw)
-    sub_mask = np.zeros_like(bw)
-    sub_first_y0: Optional[int] = None
-    sub_first_h: Optional[int] = None
-    did_touch_split = False
 
-    # Case A: Leading CC is wide enough to contain prefix touching first subscript digit
-    # (e.g. Pioneer C100, C69, R67, R61 where C's curve or R's foot touches the first digit)
-    if pw0 >= 0.78 * ph0:
-        cmask = lbl == pcid0
-        sub_bw_c = cmask[py0 : py0 + ph0, px0 : px0 + pw0]
-        tall_t = max(3, int(round(ph0 * 0.22)))
-        min_px = max(4, int(round(0.40 * ph0)))
-        split_rel = -1
-        for rx in range(min_px, pw0 - 3):
-            rows = np.nonzero(sub_bw_c[:, rx])[0]
-            if rows.size == 0 or int(rows[0]) >= tall_t:
-                right_tops = [
-                    int(np.nonzero(sub_bw_c[:, xx])[0][0])
-                    for xx in range(rx, pw0)
-                    if np.any(sub_bw_c[:, xx])
-                ]
-                if len(right_tops) >= 4 and min(right_tops) >= tall_t:
-                    split_rel = rx
-                    break
-        if split_rel != -1:
-            # Skip low bottom-bridge columns right at the join (e.g. C's bottom serif touching '100')
-            sub_col_start = split_rel
-            while sub_col_start < pw0 - 3:
-                rows_s = np.nonzero(sub_bw_c[:, sub_col_start])[0]
-                if rows_s.size == 0 or (
-                    int(rows_s[0]) >= int(round(0.65 * ph0))
-                    and (int(rows_s[-1]) - int(rows_s[0]) + 1) <= max(4, int(round(0.22 * ph0)))
-                ):
-                    sub_col_start += 1
-                else:
-                    break
-            prefix_mask[py0 : py0 + ph0, px0 : px0 + split_rel] = sub_bw_c[:, :split_rel].astype(np.uint8)
-            sub_mask[py0 : py0 + ph0, px0 + sub_col_start : px0 + pw0] = sub_bw_c[:, sub_col_start:].astype(np.uint8)
-            sy_tmp = np.nonzero(sub_mask)[0]
-            if sy_tmp.size >= 8:
-                sub_first_y0 = int(sy_tmp.min())
-                sub_first_h = int(sy_tmp.max()) - sub_first_y0 + 1
-                did_touch_split = True
-
-    if did_touch_split:
-        rest_ccs = ccs[start_idx + 1 :]
-    else:
-        prefix_mask[lbl == pcid0] = 1
-        rest_ccs = ccs[start_idx + 1 :]
-        # Support 2-letter prefixes (`VR`, `TC`, `VC`, `IC`, `ZD`, `TR`, `CR`) before lowered subscripts
-        if len(rest_ccs) >= 2:
-            c2 = rest_ccs[0]
-            if (
-                c2[1] <= tall_top_lim
-                and c2[3] >= 0.72 * ph0
-                and (c2[0] - (px0 + pw0)) <= max(6, int(0.45 * ph0))
-            ):
-                c3 = rest_ccs[1]
-                if c3[1] >= py0 + max(2, int(round(0.18 * ph0))) and c3[3] <= 0.82 * ph0:
-                    prefix_mask[lbl == c2[5]] = 1
-                    rest_ccs = rest_ccs[1:]
-
-    sub_ccs_used = 1 if did_touch_split else 0
-    last_x1 = (
-        int(np.nonzero(sub_mask)[1].max()) + 1
-        if did_touch_split
-        else int(np.nonzero(prefix_mask)[1].max()) + 1
-    )
+def _collect_subscript_ccs(
+    rest_ccs: Sequence[_CCEntry],
+    lbl: np.ndarray,
+    sub_mask: np.ndarray,
+    *,
+    py0: int,
+    ph0: int,
+    cw_in: int,
+    sub_ccs_used: int,
+    last_x1: int,
+    sub_first_y0: Optional[int],
+    sub_first_h: Optional[int],
+) -> int:
+    """Append lowered subscript CCs to `sub_mask`, stopping at trailing values or border junk."""
     sub_top_min = py0 + max(2, int(round(0.16 * ph0)))
-
     for cx, cy, cw_c, ch_c, carea, ccid in rest_ccs:
         gap_x = cx - last_x1
-        # Wide whitespace gap after subscript digits started -> trailing value or neighboring token
         if sub_ccs_used > 0 and gap_x > max(6, int(round(0.28 * ph0))):
             break
         if gap_x > max(12, int(round(0.85 * ph0))):
             break
-        # Full-height CC -> trailing nominal value (e.g. 'R61 1.1K', 'C100 5', 'C69 4')
         if cy < sub_top_min and ch_c >= 0.75 * ph0:
             break
-        # Upward baseline jump + taller glyph after subscript started -> trailing value (e.g. 'C50 10', 'R56 15')
         if sub_ccs_used > 0 and sub_first_y0 is not None and sub_first_h is not None:
             if (cy <= sub_first_y0 - max(4, int(round(0.14 * ph0)))) and (ch_c >= sub_first_h * 1.08):
                 break
-        # Clipped stray edge fragment at far-right border
         if (
             sub_ccs_used > 0
             and sub_first_h is not None
@@ -268,18 +226,24 @@ def segment_prefix_and_subscript(
             sub_first_h = ch_c
         sub_ccs_used += 1
         last_x1 = max(last_x1, cx + cw_c)
+    return sub_ccs_used
 
-    if sub_ccs_used == 0 or not np.any(sub_mask):
-        return None
 
+def _render_subscript_views(
+    clean: np.ndarray,
+    prefix_mask: np.ndarray,
+    sub_mask: np.ndarray,
+    paper: int,
+) -> Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, float]]:
+    """Synthesize `(orig_bgr, comb_bgr, pref_bgr, sub_bgr, sub_aspect)` smooth grayscale views."""
+    ch_in, cw_in = clean.shape[:2]
     k3 = np.ones((3, 3), dtype=np.uint8)
 
     def _extract_smooth_patch(mask_u8: np.ndarray, other_u8: np.ndarray) -> Tuple[np.ndarray, int, int]:
         ys, xs = np.nonzero(mask_u8)
         y0_m, y1_m = int(ys.min()), int(ys.max()) + 1
         x0_m, x1_m = int(xs.min()), int(xs.max()) + 1
-        dil = cv2.dilate(mask_u8, k3) > 0
-        keep = dil & (other_u8 == 0)
+        keep = (cv2.dilate(mask_u8, k3) > 0) & (other_u8 == 0)
         by0, by1 = max(0, y0_m - 1), min(ch_in, y1_m + 1)
         bx0, bx1 = max(0, x0_m - 1), min(cw_in, x1_m + 1)
         patch = np.full((by1 - by0, bx1 - bx0), paper, dtype=np.uint8)
@@ -294,16 +258,12 @@ def segment_prefix_and_subscript(
     if p_hc < 8 or s_hc < 4 or s_wc < 3:
         return None
 
-    # View A: Clean original prefix + subscript (border junk & trailing value stripped)
     sc_o = 34.0 / float(max(1, orig_patch.shape[0]))
     orig_res = cv2.resize(
-        orig_patch,
-        (max(8, int(round(orig_patch.shape[1] * sc_o))), 34),
-        interpolation=cv2.INTER_CUBIC,
+        orig_patch, (max(8, int(round(orig_patch.shape[1] * sc_o))), 34), interpolation=cv2.INTER_CUBIC
     )
     orig_im = cv2.copyMakeBorder(orig_res, 7, 7, 14, 14, cv2.BORDER_CONSTANT, value=paper)
 
-    # View B: Combined prefix + lifted/scaled subscript aligned on shared baseline
     t_ph, t_sh = 34, 31
     t_pw = max(6, int(round(p_patch.shape[1] * (t_ph / float(max(1, p_patch.shape[0]))))))
     t_sw = max(6, int(round(s_patch.shape[1] * (t_sh / float(max(1, s_patch.shape[0]))))))
@@ -314,21 +274,98 @@ def segment_prefix_and_subscript(
     comb[7 : 7 + t_ph, 14 : 14 + t_pw] = p_res
     comb[7 + (t_ph - t_sh) : 7 + t_ph, 14 + t_pw + gap : 14 + t_pw + gap + t_sw] = s_res
 
-    # View C: Prefix alone + Subscript digits alone (h=30 balances bold 2-3 digit subscripts!)
     pref_im = cv2.copyMakeBorder(p_res, 7, 7, 16, 16, cv2.BORDER_CONSTANT, value=paper)
     t_sub_only = 30
     t_sw_only = max(8, int(round(s_patch.shape[1] * (t_sub_only / float(max(1, s_patch.shape[0]))))))
     s_only_res = cv2.resize(s_patch, (t_sw_only, t_sub_only), interpolation=cv2.INTER_CUBIC)
     sub_im = cv2.copyMakeBorder(s_only_res, 9, 9, 16, 16, cv2.BORDER_CONSTANT, value=paper)
 
-    sub_aspect = float(s_wc) / float(max(1, s_hc))
     return (
         cv2.cvtColor(orig_im, cv2.COLOR_GRAY2BGR),
         cv2.cvtColor(comb, cv2.COLOR_GRAY2BGR),
         cv2.cvtColor(pref_im, cv2.COLOR_GRAY2BGR),
         cv2.cvtColor(sub_im, cv2.COLOR_GRAY2BGR),
-        sub_aspect,
+        float(s_wc) / float(max(1, s_hc)),
     )
+
+
+def segment_prefix_and_subscript(
+    crop_gray: np.ndarray,
+) -> Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, float]]:
+    """
+    Detect lowered-subscript RefDes geometry (`R₅₇`, `C₇₅`, `C₁₀₀`, `R₆₁`, `Q₁₆`)
+    in an upright horizontal-reading crop and synthesize 4 smooth-grayscale BGR views
+    plus `sub_aspect`. Returns `None` if the crop does NOT exhibit lowered subscript geometry.
+    """
+    clean = strip_crop_borders_smooth(crop_gray)
+    if clean is None or clean.size == 0:
+        return None
+    ch_in, cw_in = clean.shape[:2]
+    if ch_in < 10 or cw_in < 10:
+        return None
+
+    bw, lbl, ccs, paper = _extract_sorted_ink_ccs(clean)
+    if not ccs:
+        return None
+    y_min = min(c[1] for c in ccs)
+    y_max = max(c[1] + c[3] for c in ccs)
+    h_line = max(1, y_max - y_min)
+    if h_line < 10:
+        return None
+
+    tall_top_lim = y_min + max(3, int(round(0.22 * h_line)))
+    start_idx = 0
+    while start_idx < len(ccs) and ccs[start_idx][3] < 0.42 * h_line and ccs[start_idx][4] < 16:
+        start_idx += 1
+    if start_idx >= len(ccs):
+        return None
+
+    px0, py0, pw0, ph0, _, pcid0 = ccs[start_idx]
+    if py0 > tall_top_lim or ph0 < 0.48 * h_line:
+        return None
+
+    prefix_mask = np.zeros_like(bw)
+    sub_mask = np.zeros_like(bw)
+    did_touch_split, sub_first_y0, sub_first_h = _split_touching_prefix_cc(
+        lbl, pcid0, px0, py0, pw0, ph0, prefix_mask, sub_mask
+    )
+
+    rest_ccs = ccs[start_idx + 1 :]
+    if not did_touch_split:
+        prefix_mask[lbl == pcid0] = 1
+        # Support 2-letter prefixes (`VR`, `TC`, `VC`, `IC`, `ZD`, `TR`, `CR`) before lowered subscripts
+        if len(rest_ccs) >= 2:
+            c2, c3 = rest_ccs[0], rest_ccs[1]
+            if (
+                c2[1] <= tall_top_lim
+                and c2[3] >= 0.72 * ph0
+                and (c2[0] - (px0 + pw0)) <= max(6, int(0.45 * ph0))
+                and c3[1] >= py0 + max(2, int(round(0.18 * ph0)))
+                and c3[3] <= 0.82 * ph0
+            ):
+                prefix_mask[lbl == c2[5]] = 1
+                rest_ccs = rest_ccs[1:]
+
+    last_x1 = (
+        int(np.nonzero(sub_mask)[1].max()) + 1
+        if did_touch_split
+        else int(np.nonzero(prefix_mask)[1].max()) + 1
+    )
+    sub_ccs_used = _collect_subscript_ccs(
+        rest_ccs,
+        lbl,
+        sub_mask,
+        py0=py0,
+        ph0=ph0,
+        cw_in=cw_in,
+        sub_ccs_used=1 if did_touch_split else 0,
+        last_x1=last_x1,
+        sub_first_y0=sub_first_y0,
+        sub_first_h=sub_first_h,
+    )
+    if sub_ccs_used == 0 or not np.any(sub_mask):
+        return None
+    return _render_subscript_views(clean, prefix_mask, sub_mask, paper)
 
 
 def prepare_plain_refdes_view(crop_gray: np.ndarray) -> Optional[np.ndarray]:
@@ -356,7 +393,7 @@ def prepare_plain_refdes_view(crop_gray: np.ndarray) -> Optional[np.ndarray]:
 
 
 # ---------------------------------------------------------------------------
-# 3. Position-Aware Constrained CTC Decode & Pure electronics_ocr Multi-View Ensemble
+# 2. Position-Aware Constrained CTC Decode
 # ---------------------------------------------------------------------------
 
 
@@ -430,10 +467,10 @@ def _build_score_matrix(
     keys: Sequence[str],
     c2i: Dict[str, int],
 ) -> np.ndarray:
-    T = prob_tv.shape[0]
-    out = np.zeros((T, len(keys)), dtype=np.float32)
+    t_len = prob_tv.shape[0]
+    out = np.zeros((t_len, len(keys)), dtype=np.float32)
     for ki, k in enumerate(keys):
-        acc = np.zeros(T, dtype=np.float32)
+        acc = np.zeros(t_len, dtype=np.float32)
         for ch, wt in weights_dict.get(k, ()):
             ci = c2i.get(ch)
             if ci is not None and ci < prob_tv.shape[1]:
@@ -449,15 +486,10 @@ def _extract_nonblank_runs(
 ) -> List[List[int]]:
     """
     Segment `(T, V)` CTC probabilities into distinct character peaks separated by
-    genuine blank valleys (`1 - P(blank) < nonblank_thr`).
-
-    NEVER splits oscillating frames of the SAME physical character (e.g. `s`->`5`,
-    `g`->`9`, `?`->`7`, `O`->`0`) into duplicate digits (`R54->R554`, `C92->C992`,
-    `R57->R577`)! Only splits adjacent non-blank frames without a blank between
-    them when BOTH frames are sharply peaked (`>= 0.72` on `symbol_scores` or raw
-    argmax) AND map to strictly DIFFERENT target symbols.
+    genuine blank valleys (`1 - P(blank) < nonblank_thr`), never splitting oscillating
+    frames of the same physical digit/prefix alias.
     """
-    T = prob_tv.shape[0]
+    t_len = prob_tv.shape[0]
     p_nonblank = 1.0 - prob_tv[:, 0]
     top_idx = np.argmax(prob_tv, axis=1)
     sym_top = np.argmax(symbol_scores, axis=1) if symbol_scores is not None else None
@@ -465,36 +497,32 @@ def _extract_nonblank_runs(
 
     runs: List[List[int]] = []
     cur: List[int] = []
-    for t in range(T):
+    for t in range(t_len):
         if p_nonblank[t] >= nonblank_thr:
             should_split = False
             if cur:
                 prev_t = cur[-1]
                 if sym_top is not None and sym_max is not None:
-                    # Only split adjacent non-blank frames if they map to DIFFERENT digits/prefixes
-                    # with very high confidence on both sides (never split same-digit aliases!)
                     if (
                         int(sym_top[t]) != int(sym_top[prev_t])
                         and float(sym_max[t]) >= 0.72
                         and float(sym_max[prev_t]) >= 0.72
                     ):
                         should_split = True
-                else:
-                    if (
-                        int(top_idx[t]) != int(top_idx[prev_t])
-                        and float(prob_tv[t, int(top_idx[t])]) >= 0.78
-                        and float(prob_tv[prev_t, int(top_idx[prev_t])]) >= 0.78
-                    ):
-                        should_split = True
+                elif (
+                    int(top_idx[t]) != int(top_idx[prev_t])
+                    and float(prob_tv[t, int(top_idx[t])]) >= 0.78
+                    and float(prob_tv[prev_t, int(top_idx[prev_t])]) >= 0.78
+                ):
+                    should_split = True
             if should_split:
                 runs.append(cur)
                 cur = [t]
             else:
                 cur.append(t)
-        else:
-            if cur:
-                runs.append(cur)
-                cur = []
+        elif cur:
+            runs.append(cur)
+            cur = []
     if cur:
         runs.append(cur)
     return runs
@@ -518,7 +546,6 @@ def decode_full_refdes_ctc(
     ps = _build_score_matrix(prob_tv, _PREFIX_WEIGHTS, prefixes, c2i)
     ds = _build_score_matrix(prob_tv, _DIGIT_WEIGHTS, digits, c2i)
 
-    # Combine prefix & digit score columns for alias-safe nonblank splitting
     runs = _extract_nonblank_runs(prob_tv, nonblank_thr=0.40, symbol_scores=ds)
     clean_runs: List[List[int]] = []
     for r in runs:
@@ -544,7 +571,6 @@ def decode_full_refdes_ctc(
             return None, 0.0
     dig_start = 1
 
-    # Check 2-letter prefixes (`VR`, `TC`, `VC`, `IC`, `ZD`, `TR`, `CR`)
     if len(clean_runs) >= 3:
         r1 = clean_runs[1]
         raw1 = vocab[int(top_idx[r1[int(np.argmax(p_nonblank[r1]))]])].upper()
@@ -576,191 +602,10 @@ def decode_full_refdes_ctc(
     return f"{pref}{''.join(d_chars)}", float(np.mean([min(1.0, psc)] + d_confs))
 
 
-def decode_prefix_only_ctc(
-    prob_tv: np.ndarray,
-    c2i: Dict[str, int],
-    *,
-    allowed_prefixes: Optional[Sequence[str]] = None,
-    valid_full_prefixes: Optional[Set[str]] = None,
-    strict_exact_prefix_min: float = 0.0,
-) -> Tuple[Optional[str], float]:
-    prefixes = list(allowed_prefixes) if allowed_prefixes else ["R", "C", "Q", "D", "L", "T", "V", "U", "J", "I", "Z"]
-    ps = _build_score_matrix(prob_tv, _PREFIX_WEIGHTS, prefixes, c2i)
-    runs = _extract_nonblank_runs(prob_tv, nonblank_thr=0.40, symbol_scores=ps)
-    if not runs or len(runs) > 2:
-        return None, 0.0
-
-    chars: List[str] = []
-    confs: List[float] = []
-    for r in runs:
-        pv = np.max(ps[r], axis=0)
-        pi = int(np.argmax(pv))
-        psc = float(pv[pi])
-        if psc < 0.35:
-            return None, 0.0
-        pref_ch = prefixes[pi]
-        if strict_exact_prefix_min > 0.0:
-            exact_ci = c2i.get(pref_ch)
-            exact_p = float(np.max(prob_tv[r, exact_ci])) if exact_ci is not None else 0.0
-            if exact_p < strict_exact_prefix_min:
-                return None, 0.0
-        chars.append(pref_ch)
-        confs.append(min(1.0, psc))
-
-    pstr = "".join(chars)
-    if len(pstr) == 2 and pstr not in _TWO_LETTER_PREFIXES:
-        idx_b = int(np.argmax(confs))
-        pstr = chars[idx_b]
-        conf = confs[idx_b]
-    else:
-        conf = float(np.mean(confs))
-
-    if valid_full_prefixes is not None and pstr not in valid_full_prefixes:
-        return None, 0.0
-    return pstr, conf
-
-
-def decode_digits_only_ctc(
-    prob_tv: np.ndarray,
-    vocab: Sequence[str],
-    c2i: Dict[str, int],
-) -> Tuple[Optional[str], float]:
-    p_nonblank = 1.0 - prob_tv[:, 0]
-    top_idx = np.argmax(prob_tv, axis=1)
-    digits = list("0123456789")
-    ds = _build_score_matrix(prob_tv, _DIGIT_WEIGHTS, digits, c2i)
-    runs = _extract_nonblank_runs(prob_tv, nonblank_thr=0.40, symbol_scores=ds)
-
-    out_d: List[str] = []
-    out_c: List[float] = []
-    for r in runs:
-        peak_t = r[int(np.argmax(p_nonblank[r]))]
-        top_ch = vocab[int(top_idx[peak_t])]
-        dv = np.max(ds[r], axis=0)
-        di = int(np.argmax(dv))
-        dsc = float(dv[di])
-        if top_ch in _PUNCT_SKIP and dsc < 0.25:
-            continue
-        if dsc < 0.16:
-            return None, 0.0
-        out_d.append(digits[di])
-        out_c.append(min(1.0, dsc))
-
-    if not out_d or len(out_d) > 3 or out_d[0] == "0":
-        return None, 0.0
-    return "".join(out_d), float(np.mean(out_c))
-
-
-def decode_refdes_multiview_electronics(
-    prob_orig: Optional[np.ndarray],
-    prob_comb: Optional[np.ndarray],
-    prob_pref: Optional[np.ndarray],
-    prob_sub: Optional[np.ndarray],
-    vocab: Sequence[str],
-    c2i: Dict[str, int],
-    *,
-    prob_raw: Optional[np.ndarray] = None,
-    allowed_prefixes: Optional[Sequence[str]] = None,
-    valid_full_prefixes: Optional[Set[str]] = None,
-    sub_aspect: float = 0.0,
-    strict_exact_prefix_min: float = 0.0,
-    blank_idx: int = 0,
-) -> Tuple[Optional[str], float]:
-    """
-    Pure `electronics_ocr` multi-view ensemble combining:
-      - `ORIG`: isolated prefix + natural lowered subscript (native training domain)
-      - `RAW`:  smooth border-stripped unsegmented crop (guards against CC over-splitting)
-      - `COMB`: lifted/scaled subscript aligned on shared baseline
-      - `SPLIT`: CC-split prefix-only + subscript-digits-only views
-    Zero RapidOCR dependencies.
-    """
-    o_cand, o_sc = _decode_electronics_full_view(
-        prob_orig,
-        vocab,
-        c2i,
-        allowed_prefixes=allowed_prefixes,
-        valid_full_prefixes=valid_full_prefixes,
-        strict_exact_prefix_min=strict_exact_prefix_min,
-        blank_idx=blank_idx,
-    )
-    r_cand, r_sc = _decode_electronics_full_view(
-        prob_raw,
-        vocab,
-        c2i,
-        allowed_prefixes=allowed_prefixes,
-        valid_full_prefixes=valid_full_prefixes,
-        strict_exact_prefix_min=strict_exact_prefix_min,
-        blank_idx=blank_idx,
-    )
-    c_cand, c_sc = _decode_electronics_full_view(
-        prob_comb,
-        vocab,
-        c2i,
-        allowed_prefixes=allowed_prefixes,
-        valid_full_prefixes=valid_full_prefixes,
-        strict_exact_prefix_min=strict_exact_prefix_min,
-        blank_idx=blank_idx,
-    )
-    p_cand, p_sc = (
-        decode_prefix_only_ctc(
-            prob_pref,
-            c2i,
-            allowed_prefixes=allowed_prefixes,
-            valid_full_prefixes=valid_full_prefixes,
-            strict_exact_prefix_min=strict_exact_prefix_min,
-        )
-        if prob_pref is not None
-        else (None, 0.0)
-    )
-    d_cand, d_sc = (
-        decode_digits_only_ctc(prob_sub, vocab, c2i)
-        if prob_sub is not None
-        else (None, 0.0)
-    )
-    sp_cand = f"{p_cand}{d_cand}" if (p_cand and d_cand) else None
-    sp_sc = 0.5 * (p_sc + d_sc) if sp_cand else 0.0
-
-    raw_cands: List[Tuple[Optional[str], float, float]] = [
-        (o_cand, o_sc, 1.32),
-        (r_cand, r_sc, 1.18),
-        (c_cand, c_sc, 1.04),
-        (sp_cand, sp_sc, 1.00),
-    ]
-
-    has_multi_digit = any(
-        c is not None and len(re.sub(r"^[A-Z]+", "", c)) >= 2 for c, sc, _ in raw_cands if sc > 0.0
-    )
-
-    vote_scores: Dict[str, float] = {}
-    vote_counts: Dict[str, int] = {}
-    best_single: Dict[str, float] = {}
-    for cand, sc, wt in raw_cands:
-        if not cand or sc <= 0.0:
-            continue
-        n_dig = len(re.sub(r"^[A-Z]+", "", cand))
-        eff_wt = wt
-        if n_dig == 1 and sub_aspect >= 0.85 and has_multi_digit:
-            eff_wt *= 0.68
-        vote_scores[cand] = vote_scores.get(cand, 0.0) + eff_wt * sc
-        vote_counts[cand] = vote_counts.get(cand, 0) + 1
-        best_single[cand] = max(best_single.get(cand, 0.0), sc)
-
-    if not vote_scores:
-        return None, 0.0
-
-    for cand, cnt in vote_counts.items():
-        if cnt >= 2:
-            vote_scores[cand] += 0.22 * (cnt - 1)
-
-    winner = max(vote_scores.items(), key=lambda kv: (kv[1], best_single.get(kv[0], 0.0)))[0]
-    w_cnt = vote_counts[winner]
-    eff_conf = min(0.99, best_single[winner] + (0.04 if w_cnt >= 2 else 0.0))
-    return winner, float(eff_conf)
-
-
 # ---------------------------------------------------------------------------
-# 4. Pass A: Rescue Garbled Subscript Tokens (in extract_ocr_tokens)
+# 3. Pass A: Verify RefDes & Rescue Garbled Non-Subscript `other` Tokens
 # ---------------------------------------------------------------------------
+
 
 def _is_garbled_refdes_candidate(tok: AnnotatedTextToken) -> bool:
     raw = (tok.raw_text or tok.text or "").strip()
@@ -770,45 +615,168 @@ def _is_garbled_refdes_candidate(tok: AnnotatedTextToken) -> bool:
     if min(bw, bh) < 10 or max(bw, bh) > 260:
         return False
     if tok.role == "refdes":
-        # Only re-check refdes whose raw_text had trailing '!' or non-repaired lowercase noise
-        # (Never clobber already-clean 'R6s->R65' 2-digit repairs!)
         if raw.endswith("!"):
             return True
         return bool(_RE_SUSPICIOUS_RAW_REFDES.fullmatch(raw)) and len(re.sub(r"[^0-9]", "", tok.text)) < 2
-    if tok.role == "value":
-        # Combined vintage 'RefDes + Value' boxes (e.g. 'C₇₇ 4.7/25', 'R₆₃ 75K', 'C₄₃ 100/25',
-        # 'R₇₁ 11K', 'C₁₀₀ 56P') where CRNN read the full-height value cleanly while dropping or
-        # garbling the leading lowered-subscript RefDes!
-        long_side = max(bw, bh)
-        short_side = max(1, min(bw, bh))
-        return long_side >= 58 and (long_side / float(short_side)) >= 1.75
     if tok.role != "other":
         return False
-    if raw[0] not in _CAND_FIRST_CHARS:
+    if raw[0] not in _CAND_FIRST_CHARS or _RE_NOT_REFDES_CAND.fullmatch(raw):
         return False
-    if _RE_NOT_REFDES_CAND.fullmatch(raw):
-        return False
-    # Reject multi-word English prose phrases
-    if len(raw.split()) >= 3:
-        return False
-    return True
+    return len(raw.split()) < 3
 
 
-def _has_overlapping_refdes_token(
-    tok: AnnotatedTextToken,
-    ref_tokens: Sequence[AnnotatedTextToken],
-) -> bool:
-    tx, ty, tw, th = tok.bbox
-    ta = float(max(1, tw * th))
-    for rt in ref_tokens:
-        rx, ry, rw, rh = rt.bbox
-        ix0, iy0 = max(tx, rx), max(ty, ry)
-        ix1, iy1 = min(tx + tw, rx + rw), min(ty + th, ry + rh)
-        if ix1 > ix0 and iy1 > iy0:
-            inter = float((ix1 - ix0) * (iy1 - iy0))
-            if inter / max(1.0, min(ta, float(max(1, rw * rh)))) >= 0.45:
-                return True
-    return False
+def _crop_upright_token(
+    src_gray: np.ndarray, tok: AnnotatedTextToken
+) -> Optional[Tuple[np.ndarray, str, bool]]:
+    """Return `(crop_upright, used_dir, is_vert)` for `tok`, or None if out of bounds."""
+    h_img, w_img = src_gray.shape[:2]
+    x, y, w, h = tok.bbox
+    x0, y0 = max(0, int(x)), max(0, int(y))
+    x1, y1 = min(w_img, int(x + w)), min(h_img, int(y + h))
+    if x1 - x0 < 10 or y1 - y0 < 10:
+        return None
+    rc = src_gray[y0:y1, x0:x1]
+    is_v = (tok.direction in ("V", "V_DOWN")) or (h > 1.35 * max(1, w))
+    if is_v:
+        rot_c = cv2.ROTATE_90_COUNTERCLOCKWISE if tok.direction == "V_DOWN" else cv2.ROTATE_90_CLOCKWISE
+        udir = tok.direction if tok.direction in ("V", "V_DOWN") else "V"
+        return cv2.rotate(rc, rot_c), udir, True
+    return rc, "H", False
+
+
+def _collect_pass_a_candidates(
+    src_gray: np.ndarray,
+    tokens: Sequence[AnnotatedTextToken],
+) -> Tuple[
+    List[Tuple[AnnotatedTextToken, str, np.ndarray, bool]],
+    List[Tuple[AnnotatedTextToken, str, np.ndarray]],
+]:
+    """Collect existing `refdes` verification crops and plain garbled `other` rescue crops."""
+    elec_ref_verify: List[Tuple[AnnotatedTextToken, str, np.ndarray, bool]] = []
+    elec_other_plain: List[Tuple[AnnotatedTextToken, str, np.ndarray]] = []
+
+    for tok in tokens:
+        if not _is_garbled_refdes_candidate(tok):
+            if tok.role != "refdes":
+                continue
+            bw_t, bh_t = tok.bbox[2], tok.bbox[3]
+            if not (10 <= min(bw_t, bh_t) and max(bw_t, bh_t) <= 220):
+                continue
+            cropped = _crop_upright_token(src_gray, tok)
+            if cropped is None:
+                continue
+            crop_u, udir, _ = cropped
+            seg_r = segment_prefix_and_subscript(crop_u)
+            if seg_r is not None:
+                elec_ref_verify.append((tok, udir, cv2.cvtColor(seg_r[0], cv2.COLOR_BGR2GRAY), True))
+            elif tok.score < 0.86:
+                pv_r = prepare_plain_refdes_view(crop_u)
+                if pv_r is not None:
+                    elec_ref_verify.append((tok, udir, cv2.cvtColor(pv_r, cv2.COLOR_BGR2GRAY), False))
+            continue
+
+        if tok.role != "other":
+            continue
+        cropped = _crop_upright_token(src_gray, tok)
+        if cropped is None:
+            continue
+        crop_up, used_dir, is_vert = cropped
+        seg = segment_prefix_and_subscript(crop_up)
+        if seg is None and is_vert:
+            crop_alt = cv2.rotate(crop_up, cv2.ROTATE_180)
+            if segment_prefix_and_subscript(crop_alt) is not None:
+                continue
+        if seg is None:
+            pv_o = prepare_plain_refdes_view(crop_up)
+            if pv_o is not None:
+                elec_other_plain.append((tok, used_dir, cv2.cvtColor(pv_o, cv2.COLOR_BGR2GRAY)))
+
+    return elec_ref_verify, elec_other_plain
+
+
+def _apply_refdes_verify_results(
+    elec_ref_verify: Sequence[Tuple[AnnotatedTextToken, str, np.ndarray, bool]],
+    probs: Sequence[Optional[np.ndarray]],
+    vocab: Sequence[str],
+    c2i: Dict[str, int],
+    blank_idx: int,
+    classify_fn: Callable[[str], Dict[str, Any]],
+    classify_cat_fn: Callable[[AnnotatedTextToken], str],
+) -> int:
+    """Apply batched verification results to existing `role='refdes'` tokens in place."""
+    rescued = 0
+    for k, (tok, _used_dir, _crop_g, has_sub_geom) in enumerate(elec_ref_verify):
+        p_tv = probs[k] if k < len(probs) else None
+        if p_tv is None:
+            continue
+        old_m = re.match(r"^([A-Z]+)(\d+)", tok.text.strip().upper())
+        if not old_m:
+            continue
+        old_pref, old_digs = old_m.group(1), old_m.group(2)
+        e_cand, e_sc = _electronics_ocr._validate_and_decode_refdes(
+            p_tv, vocab, c2i, allowed_prefixes=[old_pref[0]], blank_idx=blank_idx
+        )
+        if not e_cand or e_cand.upper() == tok.text.strip().upper():
+            continue
+        info = classify_fn(e_cand)
+        if info.get("role") != "refdes":
+            continue
+        new_text = str(info["text"])
+        new_digs = re.sub(r"[^0-9]", "", new_text)
+        if len(new_digs) > len(old_digs):
+            min_bar = 0.80 if has_sub_geom else 0.88
+        elif len(new_digs) == len(old_digs):
+            min_bar = 0.85 if (has_sub_geom or tok.score < 0.85) else 0.93
+            tex = tok.extra or {}
+            if tex.get("native_eocr") or tex.get("source") == "yolo_text":
+                min_bar = max(min_bar, float(tok.score) + 0.04)
+        else:
+            min_bar = 0.95 if tok.score < 0.72 else 1.01
+        if e_sc >= min_bar:
+            tok.text = new_text
+            tok.comp_hint = info.get("comp_hint")
+            tok.score = max(float(tok.score), round(float(e_sc), 3))
+            tok.category = classify_cat_fn(tok)
+            rescued += 1
+    return rescued
+
+
+def _apply_other_plain_results(
+    elec_other_plain: Sequence[Tuple[AnnotatedTextToken, str, np.ndarray]],
+    probs: Sequence[Optional[np.ndarray]],
+    vocab: Sequence[str],
+    c2i: Dict[str, int],
+    blank_idx: int,
+    classify_fn: Callable[[str], Dict[str, Any]],
+    classify_cat_fn: Callable[[AnnotatedTextToken], str],
+) -> int:
+    """Apply batched rescue results to non-subscript garbled `role='other'` tokens in place."""
+    rescued = 0
+    for k, (tok, used_dir, _crop_g) in enumerate(elec_other_plain):
+        p_tv = probs[k] if k < len(probs) else None
+        if p_tv is None:
+            continue
+        raw_s = (tok.raw_text or tok.text or "").strip()
+        is_all_digs = bool(re.fullmatch(r"\d+", raw_s))
+        ap = ["R", "C", "Q", "D"] if is_all_digs else None
+        e_cand, e_sc = _electronics_ocr._validate_and_decode_refdes(
+            p_tv, vocab, c2i, allowed_prefixes=ap, blank_idx=blank_idx
+        )
+        min_bar = 0.90 if is_all_digs else 0.80
+        if not e_cand or e_sc < min_bar:
+            continue
+        info = classify_fn(e_cand)
+        if info.get("role") != "refdes":
+            continue
+        tok.text = str(info["text"])
+        tok.role = "refdes"
+        tok.comp_hint = info.get("comp_hint")
+        tok.score = max(float(tok.score), round(float(e_sc), 3))
+        tok.direction = used_dir
+        tok.angle_deg = direction_to_angle(used_dir)
+        tok.category = classify_cat_fn(tok)
+        rescued += 1
+    return rescued
 
 
 def rescue_subscript_refdes_tokens(
@@ -822,135 +790,26 @@ def rescue_subscript_refdes_tokens(
     min_conf: float = 0.56,
 ) -> int:
     """
-    100% RapidOCR-free in-place batched rescue of garbled vintage subscript RefDes tokens
-    powered exclusively by `electronics_ocr` multi-view ensemble across:
-      1. `role="other"` garbled subscripts (`RsT->R57`, `Cns->C75`, `Cso->C50`, `Rs1->R61`, `Rn!->R71`)
-      2. Truncated/noisy `role="refdes"` (`R12!->R121`) and lowered-subscript verification
-      3. Combined `RefDes + Value` boxes (`C₇₇ 4.7/25`, `R₆₃ 75K`, `C₄₃ 100/25`, `R₇₁ 11K`)
-         where initial OCR emitted only the `value` token and dropped the leading subscript RefDes
-         (appends a new `refdes` token WITHOUT disturbing the existing `value` token!).
+    100% RapidOCR-free in-place batched verification & rescue of RefDes tokens
+    powered exclusively by `electronics_ocr`:
+      1. Verifies existing lowered-subscript / moderate-conf `role="refdes"` tokens.
+      2. Rescues non-subscript garbled `role="other"` tokens.
 
-    Returns the number of tokens rescued / appended.
+    Returns the number of tokens rescued / refined.
     """
-    _ = eng  # Kept in signature for API backwards compatibility; pure electronics_ocr is used.
+    del eng, min_conf  # Kept in signature for API backwards compatibility
     if gray is None or gray.size == 0 or not tokens or not _electronics_ocr.is_electronics_ocr_available():
         return 0
 
-    if classify_fn is None or classify_cat_fn is None:
-        classify_fn = classify_fn or classify_text_token
-        classify_cat_fn = classify_cat_fn or classify_token_category
-
+    eff_classify = classify_fn or classify_text_token
+    eff_classify_cat = classify_cat_fn or classify_token_category
     src_gray = strip_colored_highlights_for_ocr(to_gray_uint8(gray), bgr)
 
-    H, W = src_gray.shape[:2]
-    existing_refs = [t for t in tokens if t.role in ("refdes", "multi_refdes")]
-
-    # Candidate entries: (tok, used_dir, mode ['other'|'refdes'|'combined_val'], sub_aspect, raw_view_idx)
-    cand_entries: List[Tuple[AnnotatedTextToken, str, str, float, int]] = []
-    batch_orig: List[np.ndarray] = []
-    batch_comb: List[np.ndarray] = []
-    batch_pref: List[np.ndarray] = []
-    batch_sub: List[np.ndarray] = []
-    batch_raw: List[np.ndarray] = []
-
-    elec_ref_verify: List[Tuple[AnnotatedTextToken, str, np.ndarray, bool]] = []
-    elec_other_plain: List[Tuple[AnnotatedTextToken, str, np.ndarray]] = []
-
-    for tok in list(tokens):
-        is_garbled = _is_garbled_refdes_candidate(tok)
-        if not is_garbled:
-            # Also verify existing role='refdes' tokens with lowered-subscript geometry or moderate confidence
-            # (equal-length native electronics_ocr replacements require beating tok.score + 0.04 below!)
-            if tok.role == "refdes":
-                bw_t, bh_t = tok.bbox[2], tok.bbox[3]
-                if 10 <= min(bw_t, bh_t) and max(bw_t, bh_t) <= 220:
-                    x, y, w, h = tok.bbox
-                    x0, y0 = max(0, int(x)), max(0, int(y))
-                    x1, y1 = min(W, int(x + w)), min(H, int(y + h))
-                    if x1 - x0 >= 10 and y1 - y0 >= 10:
-                        rc = src_gray[y0:y1, x0:x1]
-                        is_v = (tok.direction in ("V", "V_DOWN")) or (h > 1.35 * max(1, w))
-                        if is_v:
-                            rot_c = cv2.ROTATE_90_COUNTERCLOCKWISE if tok.direction == "V_DOWN" else cv2.ROTATE_90_CLOCKWISE
-                            crop_u = cv2.rotate(rc, rot_c)
-                            udir = tok.direction if tok.direction in ("V", "V_DOWN") else "V"
-                        else:
-                            crop_u = rc
-                            udir = "H"
-                        seg_r = segment_prefix_and_subscript(crop_u)
-                        if seg_r is not None:
-                            elec_ref_verify.append((tok, udir, cv2.cvtColor(seg_r[0], cv2.COLOR_BGR2GRAY), True))
-                        elif tok.score < 0.86:
-                            pv_r = prepare_plain_refdes_view(crop_u)
-                            if pv_r is not None:
-                                elec_ref_verify.append((tok, udir, cv2.cvtColor(pv_r, cv2.COLOR_BGR2GRAY), False))
-            continue
-
-        mode = "combined_val" if tok.role == "value" else ("refdes" if tok.role == "refdes" else "other")
-        if mode == "combined_val" and _has_overlapping_refdes_token(tok, existing_refs):
-            continue
-
-        x, y, w, h = tok.bbox
-        # For combined_val boxes, pad by 2px so slightly clipped leading prefix letters stay intact
-        pad = 2 if mode == "combined_val" else 0
-        x0, y0 = max(0, int(x) - pad), max(0, int(y) - pad)
-        x1, y1 = min(W, int(x + w) + pad), min(H, int(y + h) + pad)
-        if x1 - x0 < 10 or y1 - y0 < 10:
-            continue
-        raw_crop = src_gray[y0:y1, x0:x1]
-        is_vert = (tok.direction in ("V", "V_DOWN")) or (h > 1.35 * max(1, w))
-        if is_vert:
-            rot_code = cv2.ROTATE_90_COUNTERCLOCKWISE if tok.direction == "V_DOWN" else cv2.ROTATE_90_CLOCKWISE
-            crop_up = cv2.rotate(raw_crop, rot_code)
-            seg = segment_prefix_and_subscript(crop_up)
-            used_dir = tok.direction if tok.direction in ("V", "V_DOWN") else "V"
-            if seg is None:
-                crop_alt = cv2.rotate(crop_up, cv2.ROTATE_180)
-                seg_alt = segment_prefix_and_subscript(crop_alt)
-                if seg_alt is not None:
-                    seg = seg_alt
-                    crop_up = crop_alt
-                    used_dir = "V_DOWN" if used_dir == "V" else "V"
-        else:
-            used_dir = "H"
-            crop_up = raw_crop
-            seg = segment_prefix_and_subscript(raw_crop)
-
-        if seg is None:
-            if mode == "other":
-                pv_o = prepare_plain_refdes_view(crop_up)
-                if pv_o is not None:
-                    elec_other_plain.append((tok, used_dir, cv2.cvtColor(pv_o, cv2.COLOR_BGR2GRAY)))
-            continue
-
-        o_im, c_im, p_im, s_im, sub_aspect = seg
-        raw_idx = -1
-        if mode != "combined_val":
-            pv_c = prepare_plain_refdes_view(crop_up)
-            if pv_c is not None:
-                raw_idx = len(batch_raw)
-                batch_raw.append(cv2.cvtColor(pv_c, cv2.COLOR_BGR2GRAY))
-        cand_entries.append((tok, used_dir, mode, sub_aspect, raw_idx))
-        batch_orig.append(cv2.cvtColor(o_im, cv2.COLOR_BGR2GRAY))
-        batch_comb.append(cv2.cvtColor(c_im, cv2.COLOR_BGR2GRAY))
-        batch_pref.append(cv2.cvtColor(p_im, cv2.COLOR_BGR2GRAY))
-        batch_sub.append(cv2.cvtColor(s_im, cv2.COLOR_BGR2GRAY))
-
-    if not cand_entries and not elec_ref_verify and not elec_other_plain:
+    elec_ref_verify, elec_other_plain = _collect_pass_a_candidates(src_gray, tokens)
+    if not elec_ref_verify and not elec_other_plain:
         return 0
 
-    n = len(cand_entries)
-    n_raw = len(batch_raw)
-    n_ref = len(elec_ref_verify)
-    elec_inputs = (
-        batch_orig
-        + batch_comb
-        + batch_pref
-        + batch_sub
-        + batch_raw
-        + [item[2] for item in elec_ref_verify]
-        + [item[2] for item in elec_other_plain]
-    )
+    elec_inputs = [item[2] for item in elec_ref_verify] + [item[2] for item in elec_other_plain]
     elec_probs_all, elec_meta = _electronics_ocr._infer_probs_batched(elec_inputs, strip_borders=False)
     if elec_meta is None or len(elec_probs_all) != len(elec_inputs):
         return 0
@@ -958,203 +817,21 @@ def rescue_subscript_refdes_tokens(
     vocab: Sequence[str] = elec_meta["vocab"]
     c2i: Dict[str, int] = elec_meta["c2i"]
     blank_idx = int(elec_meta.get("blank_idx", 0))
+    n_ref = len(elec_ref_verify)
 
-    p_orig_list = elec_probs_all[0:n]
-    p_comb_list = elec_probs_all[n : 2 * n]
-    p_pref_list = elec_probs_all[2 * n : 3 * n]
-    p_sub_list = elec_probs_all[3 * n : 4 * n]
-    raw_off = 4 * n
-    ref_off = raw_off + n_raw
-    oth_off = ref_off + n_ref
-
-    rescued_count = 0
-    appended_tokens: List[AnnotatedTextToken] = []
-
-    for idx, (tok, used_dir, mode, sub_aspect, raw_idx) in enumerate(cand_entries):
-        raw_s = (tok.raw_text or tok.text or "").strip()
-        # Constrain prefix & exactness based on token origin so pin numbers ('123') never become 'T123'!
-        is_all_digits = bool(re.fullmatch(r"\d+", raw_s))
-        allowed_p: Optional[List[str]] = None
-        valid_fp: Optional[Set[str]] = None
-        strict_exact = 0.0
-
-        if mode == "combined_val":
-            # Only decode RefDes prefixes compatible with this value token's component family!
-            hint_key = tok.comp_hint
-            if hint_key == "polcap":
-                hint_key = "cap"
-            if hint_key in ("res", "varres", "cap", "varcap", "ind", "transformer", "diode", "zener"):
-                allowed_p = _COMP_ALLOWED_PREFIXES[hint_key]
-                valid_fp = _COMP_VALID_FULL_PREFIXES[hint_key]
-            else:
-                allowed_p, valid_fp = ["R", "C", "L", "D"], {"R", "C", "L", "D"}
-            strict_exact = 0.48
-            eff_min_conf = 0.62
-        elif is_all_digits:
-            allowed_p, valid_fp = ["R", "C", "Q", "D"], {"R", "C", "Q", "D"}
-            strict_exact = 0.45
-            eff_min_conf = max(min_conf, 0.65)
-        else:
-            eff_min_conf = min_conf if raw_s[0].upper() in "RCQLDTUVIZJ" else max(min_conf, 0.64)
-
-        prob_raw = elec_probs_all[raw_off + raw_idx] if raw_idx >= 0 else None
-        cand, conf = decode_refdes_multiview_electronics(
-            p_orig_list[idx],
-            p_comb_list[idx],
-            p_pref_list[idx],
-            p_sub_list[idx],
-            vocab,
-            c2i,
-            prob_raw=prob_raw,
-            allowed_prefixes=allowed_p,
-            valid_full_prefixes=valid_fp,
-            sub_aspect=sub_aspect,
-            strict_exact_prefix_min=strict_exact,
-            blank_idx=blank_idx,
-        )
-        if not cand or conf < eff_min_conf:
-            continue
-
-        info = classify_fn(cand)
-        if info.get("role") != "refdes":
-            continue
-
-        new_text = str(info["text"])
-        if mode == "refdes":
-            old_p = re.match(r"^[A-Z]+", tok.text.upper())
-            new_p = re.match(r"^[A-Z]+", new_text.upper())
-            if old_p and new_p and old_p.group(0)[0] != new_p.group(0)[0]:
-                continue
-            # Never shorten an existing valid RefDes (`R65` -> `R1`)!
-            old_digs = re.sub(r"[^0-9]", "", tok.text)
-            new_digs = re.sub(r"[^0-9]", "", new_text)
-            if len(new_digs) < len(old_digs):
-                continue
-
-        if mode == "combined_val":
-            # Emit a dedicated RefDes token on the leading half of the combined box, keeping `tok` intact!
-            bx, by, bw_b, bh_b = tok.bbox
-            if used_dir == "V":
-                # Reading bottom-to-top: leading RefDes sits on the bottom half
-                ry0 = by + bh_b // 2
-                rbbox = (bx, ry0, bw_b, max(10, by + bh_b - ry0))
-            elif used_dir == "V_DOWN":
-                # Reading top-to-bottom: leading RefDes sits on the top half
-                rbbox = (bx, by, bw_b, max(10, bh_b // 2))
-            else:
-                # Reading left-to-right: leading RefDes sits on the left half
-                rbbox = (bx, by, max(10, bw_b // 2), bh_b)
-            new_tok = AnnotatedTextToken(
-                text=new_text,
-                raw_text=raw_s,
-                cx=rbbox[0] + 0.5 * rbbox[2],
-                cy=rbbox[1] + 0.5 * rbbox[3],
-                bbox=rbbox,
-                score=round(float(conf), 3),
-                role="refdes",
-                comp_hint=info.get("comp_hint"),
-                direction=used_dir,
-                angle_deg=direction_to_angle(used_dir),
-            )
-            new_tok.category = classify_cat_fn(new_tok)
-            appended_tokens.append(new_tok)
-            existing_refs.append(new_tok)
-            rescued_count += 1
-        else:
-            tok.text = new_text
-            tok.role = "refdes"
-            tok.comp_hint = info.get("comp_hint")
-            tok.score = max(float(tok.score), round(float(conf), 3))
-            tok.direction = used_dir
-            tok.angle_deg = direction_to_angle(used_dir)
-            tok.category = classify_cat_fn(tok)
-            rescued_count += 1
-
-    # Verification of existing lowered-subscript / moderate-conf RefDes tokens
-    if elec_ref_verify:
-        for k, (tok, used_dir, _crop_g, has_sub_geom) in enumerate(elec_ref_verify):
-            p_tv = elec_probs_all[ref_off + k] if (ref_off + k) < len(elec_probs_all) else None
-            if p_tv is None:
-                continue
-            old_m = re.match(r"^([A-Z]+)(\d+)", tok.text.strip().upper())
-            if not old_m:
-                continue
-            old_pref, old_digs = old_m.group(1), old_m.group(2)
-            # Keep same prefix letter family (guards against flipping C <-> R on unrelated ink!)
-            e_cand, e_sc = _electronics_ocr._validate_and_decode_refdes(
-                p_tv,
-                vocab,
-                c2i,
-                allowed_prefixes=[old_pref[0]],
-                blank_idx=blank_idx,
-            )
-            if not e_cand or e_cand.upper() == tok.text.strip().upper():
-                continue
-            info = classify_fn(e_cand)
-            if info.get("role") != "refdes":
-                continue
-            new_text = str(info["text"])
-            new_digs = re.sub(r"[^0-9]", "", new_text)
-            if len(new_digs) > len(old_digs):
-                # Fixing dropped lowered-subscript digits (e.g. R13->R123, C1->C100, D4->D14)
-                min_bar = 0.80 if has_sub_geom else 0.88
-            elif len(new_digs) == len(old_digs):
-                # Fixing misread lowered-subscript digits (e.g. C307->C107, C105->C109, R51->R61),
-                # never allowing a lower-scoring view to overwrite a stronger native electronics_ocr read!
-                min_bar = 0.85 if (has_sub_geom or tok.score < 0.85) else 0.93
-                _tex = tok.extra or {}
-                if _tex.get("native_eocr") or _tex.get("source") == "yolo_text":
-                    min_bar = max(min_bar, float(tok.score) + 0.04)
-            else:
-                # Only shorten if previous OCR was clearly uncertain and electronics_ocr is near-certain
-                min_bar = 0.95 if tok.score < 0.72 else 1.01
-            if e_sc >= min_bar:
-                tok.text = new_text
-                tok.comp_hint = info.get("comp_hint")
-                tok.score = max(float(tok.score), round(float(e_sc), 3))
-                tok.category = classify_cat_fn(tok)
-                rescued_count += 1
-
-    # Rescue of non-subscript garbled `role="other"` tokens
-    if elec_other_plain:
-        for k, (tok, used_dir, _crop_g) in enumerate(elec_other_plain):
-            p_tv = elec_probs_all[oth_off + k] if (oth_off + k) < len(elec_probs_all) else None
-            if p_tv is None:
-                continue
-            raw_s = (tok.raw_text or tok.text or "").strip()
-            is_all_digs = bool(re.fullmatch(r"\d+", raw_s))
-            ap = ["R", "C", "Q", "D"] if is_all_digs else None
-            e_cand, e_sc = _electronics_ocr._validate_and_decode_refdes(
-                p_tv,
-                vocab,
-                c2i,
-                allowed_prefixes=ap,
-                blank_idx=blank_idx,
-            )
-            min_bar = 0.90 if is_all_digs else 0.80
-            if not e_cand or e_sc < min_bar:
-                continue
-            info = classify_fn(e_cand)
-            if info.get("role") != "refdes":
-                continue
-            tok.text = str(info["text"])
-            tok.role = "refdes"
-            tok.comp_hint = info.get("comp_hint")
-            tok.score = max(float(tok.score), round(float(e_sc), 3))
-            tok.direction = used_dir
-            tok.angle_deg = direction_to_angle(used_dir)
-            tok.category = classify_cat_fn(tok)
-            rescued_count += 1
-
-    if appended_tokens:
-        tokens.extend(appended_tokens)
-
-    return rescued_count
+    rescued = _apply_refdes_verify_results(
+        elec_ref_verify, elec_probs_all[:n_ref], vocab, c2i, blank_idx, eff_classify, eff_classify_cat
+    )
+    rescued += _apply_other_plain_results(
+        elec_other_plain, elec_probs_all[n_ref:], vocab, c2i, blank_idx, eff_classify, eff_classify_cat
+    )
+    return rescued
 
 
 # ---------------------------------------------------------------------------
-# 5. Pass B: Component-Anchored RefDes Rescue (All Missing Components!)
+# 4. Pass B: Component-Anchored RefDes Rescue (All Missing Components!)
 # ---------------------------------------------------------------------------
+
 
 def _extract_compact_horizontal_boxes(strip_gray: np.ndarray) -> List[BBox]:
     """Segment compact horizontal text-word candidate boxes `(x0, y0, x1, y1)` in a clean strip."""
@@ -1163,19 +840,15 @@ def _extract_compact_horizontal_boxes(strip_gray: np.ndarray) -> List[BBox]:
 
 def _extract_compact_vertical_boxes(strip_gray: np.ndarray) -> List[BBox]:
     """Segment compact vertical text-word candidate boxes `(x0, y0, x1, y1)` in a clean strip."""
-    # Rotate 90° CW -> reuse horizontal box finder -> rotate boxes back!
     sh, sw = strip_gray.shape[:2]
     if sh < 16 or sw < 12:
         return []
     rot = cv2.rotate(strip_gray, cv2.ROTATE_90_CLOCKWISE)
-    # rot has shape (sw, sh): point (xr, yr) in rot comes from (x_orig = yr, y_orig = sh - 1 - xr)
     hboxes = _extract_compact_horizontal_boxes(rot)
     out: List[BBox] = []
     for rx0, ry0, rx1, ry1 in hboxes:
-        ox0 = max(0, ry0)
-        ox1 = min(sw, ry1)
-        oy0 = max(0, sh - rx1)
-        oy1 = min(sh, sh - rx0)
+        ox0, ox1 = max(0, ry0), min(sw, ry1)
+        oy0, oy1 = max(0, sh - rx1), min(sh, sh - rx0)
         if ox1 - ox0 >= 12 and oy1 - oy0 >= 18:
             out.append((ox0, oy0, ox1, oy1))
     return out
@@ -1206,6 +879,185 @@ def _element_has_nearby_compatible_refdes(
     return False
 
 
+def _is_strip_box_covered(
+    bx0: int,
+    by0: int,
+    bx1: int,
+    by1: int,
+    direction: str,
+    near_toks: Sequence[AnnotatedTextToken],
+    seen_boxes: Sequence[Tuple[int, int, int, int, str]],
+    exclude_rects: Optional[Sequence[Tuple[int, int, int, int]]],
+) -> bool:
+    """Return True if candidate strip box is excluded, already covered by a RefDes/PN, or duplicate."""
+    if exclude_rects:
+        cx_m, cy_m = 0.5 * (bx0 + bx1), 0.5 * (by0 + by1)
+        for rx0, ry0, rx1, ry1 in exclude_rects:
+            if rx0 <= cx_m <= rx1 and ry0 <= cy_m <= ry1:
+                return True
+    ba = float(max(1, (bx1 - bx0) * (by1 - by0)))
+    for tk in near_toks:
+        if tk.role in ("refdes", "multi_refdes", "part_number") and tk.score >= 0.50:
+            tx, ty, tw, th = tk.bbox
+            ix0, iy0 = max(bx0, tx), max(by0, ty)
+            ix1, iy1 = min(bx1, tx + tw), min(by1, ty + th)
+            if ix1 > ix0 and iy1 > iy0:
+                if float((ix1 - ix0) * (iy1 - iy0)) / max(1.0, min(ba, float(max(1, tw * th)))) >= 0.65:
+                    return True
+    for px0, py0, px1, py1, pdir in seen_boxes:
+        if pdir != direction:
+            continue
+        ix0, iy0 = max(bx0, px0), max(by0, py0)
+        ix1, iy1 = min(bx1, px1), min(by1, py1)
+        if ix1 > ix0 and iy1 > iy0:
+            pa = float(max(1, (px1 - px0) * (py1 - py0)))
+            if float((ix1 - ix0) * (iy1 - iy0)) / max(1.0, min(ba, pa)) >= 0.68:
+                return True
+    return False
+
+
+def _build_component_search_strips(
+    el: Element, is_ic: bool, lx0: int, ly0: int, lx1: int, ly1: int, rw: int, rh: int
+) -> List[Tuple[int, int, int, int, str]]:
+    """Build flanking search strips `(sx0, sy0, sx1, sy1, mode)` around a component."""
+    if is_ic:
+        return [(max(0, lx0 - 16), max(0, ly0 - 42), min(rw, lx1 + 16), min(rh, ly1 + 42), "H")]
+    if _is_vertical_element(el):
+        return [
+            (0, max(0, ly0 - 38), max(0, lx0 + 2), min(rh, ly1 + 38), "BOTH"),
+            (min(rw, lx1 - 2), max(0, ly0 - 38), rw, min(rh, ly1 + 38), "BOTH"),
+            (max(0, lx0 - 36), 0, min(rw, lx1 + 36), max(0, ly0 + 2), "BOTH"),
+            (max(0, lx0 - 36), min(rh, ly1 - 2), min(rw, lx1 + 36), rh, "BOTH"),
+        ]
+    return [
+        (max(0, lx0 - 36), 0, min(rw, lx1 + 36), max(0, ly0 + 2), "H"),
+        (max(0, lx0 - 36), min(rh, ly1 - 2), min(rw, lx1 + 36), rh, "H"),
+        (0, max(0, ly0 - 28), max(0, lx0 + 2), min(rh, ly1 + 28), "BOTH"),
+        (min(rw, lx1 - 2), max(0, ly0 - 28), rw, min(rh, ly1 + 28), "BOTH"),
+    ]
+
+
+def _collect_missing_refdes_candidates(
+    src_gray: np.ndarray,
+    bgr: Optional[np.ndarray],
+    target_els: Sequence[Element],
+    tok_grid: Dict[Tuple[int, int], List[AnnotatedTextToken]],
+    el_grid: Dict[Tuple[int, int], List[BBox]],
+    cell: int,
+    exclude_rects: Optional[Sequence[Tuple[int, int, int, int]]],
+) -> Tuple[List[Tuple[int, int, int, int, str, str]], List[np.ndarray]]:
+    """Scan flanking strips around unlabeled elements and prepare plain RefDes crops."""
+    h_img, w_img = src_gray.shape[:2]
+    plain_meta: List[Tuple[int, int, int, int, str, str]] = []
+    plain_imgs: List[np.ndarray] = []
+    seen_boxes: List[Tuple[int, int, int, int, str]] = []
+
+    for el in target_els:
+        ex, ey, ew, eh = el.bbox
+        gx, gy = int(el.cx // cell), int(el.cy // cell)
+        near_toks = [t for dy in (-1, 0, 1) for dx in (-1, 0, 1) for t in tok_grid.get((gx + dx, gy + dy), ())]
+        span = max(ew, eh)
+        is_ic = el.comp_type in ("ic", "opamp", "opamp2")
+        pad_x = max(48, min(95, int(round(0.45 * span)))) if is_ic else max(56, min(115, int(round(1.55 * span))))
+        pad_y = max(48, min(95, int(round(0.45 * span)))) if is_ic else max(46, min(95, int(round(1.20 * span))))
+        rx0, ry0 = max(0, ex - pad_x), max(0, ey - pad_y)
+        rx1, ry1 = min(w_img, ex + ew + pad_x), min(h_img, ey + eh + pad_y)
+        if rx1 - rx0 < 24 or ry1 - ry0 < 24:
+            continue
+
+        has_bgr = bgr is not None and bgr.shape[:2] == (h_img, w_img)
+        roi_bgr = bgr[ry0:ry1, rx0:rx1] if has_bgr else cv2.cvtColor(src_gray[ry0:ry1, rx0:rx1], cv2.COLOR_GRAY2BGR)
+        near_boxes: List[BBox] = [
+            (bx - rx0, by - ry0, bw_o, bh_o)
+            for dy in (-1, 0, 1)
+            for dx in (-1, 0, 1)
+            for bx, by, bw_o, bh_o in el_grid.get((gx + dx, gy + dy), ())
+            if not (is_ic and (bx, by, bw_o, bh_o) == (ex, ey, ew, eh))
+            and (bx + bw_o) >= rx0 and bx <= rx1 and (by + bh_o) >= ry0 and by <= ry1
+        ]
+        clean_roi_bgr = clean_image_for_vertical_ocr(
+            roi_bgr, None, bgr=roi_bgr if has_bgr else None, component_bboxes=near_boxes, min_wire_len=44
+        )
+        clean_roi_g = cv2.cvtColor(clean_roi_bgr, cv2.COLOR_BGR2GRAY)
+        rh, rw = clean_roi_g.shape[:2]
+        strips = _build_component_search_strips(el, is_ic, ex - rx0, ey - ry0, ex - rx0 + ew, ey - ry0 + eh, rw, rh)
+
+        for sx0, sy0, sx1, sy1, mode in strips:
+            if sx1 - sx0 < 14 or sy1 - sy0 < 14:
+                continue
+            sub_strip = clean_roi_g[sy0:sy1, sx0:sx1]
+            axis_runs: List[Tuple[str, List[BBox]]] = []
+            if mode in ("H", "BOTH"):
+                axis_runs.append(("H", _extract_compact_horizontal_boxes(sub_strip)))
+            if mode in ("V", "BOTH"):
+                axis_runs.append(("V", _extract_compact_vertical_boxes(sub_strip)))
+            for base_dir, boxes in axis_runs:
+                for cx0, cy0, cx1, cy1 in boxes:
+                    gx0, gy0 = rx0 + sx0 + cx0, ry0 + sy0 + cy0
+                    gx1, gy1 = rx0 + sx0 + cx1, ry0 + sy0 + cy1
+                    if _is_strip_box_covered(gx0, gy0, gx1, gy1, base_dir, near_toks, seen_boxes, exclude_rects):
+                        continue
+                    seen_boxes.append((gx0, gy0, gx1, gy1, base_dir))
+                    raw_g = src_gray[gy0:gy1, gx0:gx1]
+                    crop_base = cv2.rotate(raw_g, cv2.ROTATE_90_CLOCKWISE) if base_dir == "V" else raw_g
+                    pv = prepare_plain_refdes_view(crop_base)
+                    if pv is not None:
+                        plain_meta.append((gx0, gy0, gx1, gy1, base_dir, el.comp_type))
+                        plain_imgs.append(cv2.cvtColor(pv, cv2.COLOR_BGR2GRAY))
+
+    return plain_meta, plain_imgs
+
+
+def _decode_and_emit_missing_refdes(
+    plain_meta: Sequence[Tuple[int, int, int, int, str, str]],
+    all_probs: Sequence[Optional[np.ndarray]],
+    vocab: Sequence[str],
+    c2i: Dict[str, int],
+    blank_idx: int,
+) -> List[AnnotatedTextToken]:
+    """Decode plain component-anchored RefDes candidates with exact prefix verification."""
+    new_tokens: List[AnnotatedTextToken] = []
+    strict_types = ("transformer", "ind", "ic", "opamp", "opamp2")
+    for j, (gx0, gy0, gx1, gy1, tdir, ctype) in enumerate(plain_meta):
+        prob_tv = all_probs[j]
+        if prob_tv is None:
+            continue
+        allowed_p = _COMP_ALLOWED_PREFIXES.get(ctype) or []
+        valid_fp = _COMP_VALID_FULL_PREFIXES.get(ctype) or set()
+        strict_exact = 0.55 if ctype in strict_types else 0.45
+        min_plain = 0.84 if ctype in strict_types else 0.74
+
+        cand, conf = _decode_electronics_full_view(
+            prob_tv,
+            vocab,
+            c2i,
+            allowed_prefixes=allowed_p,
+            valid_full_prefixes=valid_fp,
+            strict_exact_prefix_min=strict_exact,
+            blank_idx=blank_idx,
+        )
+        if not cand or conf < min_plain:
+            continue
+        info = classify_text_token(cand)
+        if info.get("role") != "refdes":
+            continue
+        tok = AnnotatedTextToken(
+            text=str(info["text"]),
+            raw_text=cand,
+            cx=0.5 * (gx0 + gx1),
+            cy=0.5 * (gy0 + gy1),
+            bbox=(gx0, gy0, gx1 - gx0, gy1 - gy0),
+            score=round(float(conf), 3),
+            role="refdes",
+            comp_hint=info.get("comp_hint"),
+            direction=tdir,
+            angle_deg=direction_to_angle(tdir),
+        )
+        tok.category = classify_token_category(tok)
+        new_tokens.append(tok)
+    return new_tokens
+
+
 def rescue_missing_component_refdes(
     gray: np.ndarray,
     binary: Optional[np.ndarray],
@@ -1221,18 +1073,14 @@ def rescue_missing_component_refdes(
     still lacking a nearby compatible RefDes token:
       - Inspects left/right/top/bottom flanking strips (plus IC/op-amp interiors),
         masking neighboring component bodies & long orthogonal wires.
-      - Runs ONE single batched `electronics_ocr` ONNX forward pass over our
-        multi-view smooth subscript + plain crops constrained strictly to each
-        component's valid RefDes prefixes!
+      - Runs ONE single batched `electronics_ocr` ONNX forward pass over smooth plain
+        crops constrained strictly to each component's valid RefDes prefixes.
     """
-    _ = eng  # Kept in signature for API backwards compatibility; pure electronics_ocr is used.
+    del binary, eng  # Kept in signature for API backwards compatibility
     if not elements or gray is None or gray.size == 0 or not _electronics_ocr.is_electronics_ocr_available():
         return []
 
-    H, W = gray.shape[:2]
     src_gray = cv2.cvtColor(gray, cv2.COLOR_BGR2GRAY) if gray.ndim == 3 else gray
-
-    # Spatial indices for O(1) neighbor lookup on giant 9527x6806 sheets
     cell = 160
     tok_grid: Dict[Tuple[int, int], List[AnnotatedTextToken]] = defaultdict(list)
     for tk in existing_tokens:
@@ -1243,274 +1091,45 @@ def rescue_missing_component_refdes(
         if e.comp_type != "gnd":
             el_grid[(int(e.cx // cell), int(e.cy // cell))].append(e.bbox)
 
-    target_els: List[Element] = []
-    for el in elements:
-        if el.comp_type not in _COMP_ALLOWED_PREFIXES:
-            continue
-        gx, gy = int(el.cx // cell), int(el.cy // cell)
-        near_toks = [
-            t
-            for dy in (-1, 0, 1)
-            for dx in (-1, 0, 1)
-            for t in tok_grid.get((gx + dx, gy + dy), ())
-        ]
-        if not _element_has_nearby_compatible_refdes(el, near_toks):
-            target_els.append(el)
-
+    target_els = [
+        el
+        for el in elements
+        if el.comp_type in _COMP_ALLOWED_PREFIXES
+        and not _element_has_nearby_compatible_refdes(
+            el,
+            [
+                t
+                for dy in (-1, 0, 1)
+                for dx in (-1, 0, 1)
+                for t in tok_grid.get((int(el.cx // cell) + dx, int(el.cy // cell) + dy), ())
+            ],
+        )
+    ]
     if not target_els:
         return []
 
-    # Candidate records: (gx0, gy0, gx1, gy1, direction, comp_type, sub_aspect, raw_idx)
-    cand_meta: List[Tuple[int, int, int, int, str, str, float, int]] = []
-    sub_orig: List[np.ndarray] = []
-    sub_comb: List[np.ndarray] = []
-    sub_pref: List[np.ndarray] = []
-    sub_only: List[np.ndarray] = []
-    sub_raw: List[np.ndarray] = []
-    plain_meta: List[Tuple[int, int, int, int, str, str]] = []
-    plain_imgs: List[np.ndarray] = []
-
-    seen_boxes: List[Tuple[int, int, int, int, str]] = []
-
-    def _is_dup_or_covered(
-        bx0: int,
-        by0: int,
-        bx1: int,
-        by1: int,
-        direction: str,
-        near_toks: Sequence[AnnotatedTextToken],
-    ) -> bool:
-        if exclude_rects:
-            cx_m, cy_m = 0.5 * (bx0 + bx1), 0.5 * (by0 + by1)
-            for rx0, ry0, rx1, ry1 in exclude_rects:
-                if rx0 <= cx_m <= rx1 and ry0 <= cy_m <= ry1:
-                    return True
-        ba = float(max(1, (bx1 - bx0) * (by1 - by0)))
-        for tk in near_toks:
-            # Skip ONLY boxes already covered by an existing RefDes or PartNumber!
-            # NEVER skip a box covered by a 'value' token, because combined 'C77 4.7/25'
-            # or 'R63 75K' lines carry BOTH the RefDes and Value inside one bbox!
-            if tk.role in ("refdes", "multi_refdes", "part_number") and tk.score >= 0.50:
-                tx, ty, tw, th = tk.bbox
-                ix0, iy0 = max(bx0, tx), max(by0, ty)
-                ix1, iy1 = min(bx1, tx + tw), min(by1, ty + th)
-                if ix1 > ix0 and iy1 > iy0:
-                    inter = float((ix1 - ix0) * (iy1 - iy0))
-                    if inter / max(1.0, min(ba, float(max(1, tw * th)))) >= 0.65:
-                        return True
-        for px0, py0, px1, py1, pdir in seen_boxes:
-            if pdir != direction:
-                continue
-            ix0, iy0 = max(bx0, px0), max(by0, py0)
-            ix1, iy1 = min(bx1, px1), min(by1, py1)
-            if ix1 > ix0 and iy1 > iy0:
-                inter = float((ix1 - ix0) * (iy1 - iy0))
-                pa = float(max(1, (px1 - px0) * (py1 - py0)))
-                if inter / max(1.0, min(ba, pa)) >= 0.68:
-                    return True
-        return False
-
-    for el in target_els:
-        ex, ey, ew, eh = el.bbox
-        gx, gy = int(el.cx // cell), int(el.cy // cell)
-        near_toks = [
-            t
-            for dy in (-1, 0, 1)
-            for dx in (-1, 0, 1)
-            for t in tok_grid.get((gx + dx, gy + dy), ())
-        ]
-
-        span = max(ew, eh)
-        is_ic = el.comp_type in ("ic", "opamp", "opamp2")
-        pad_x = max(56, min(115, int(round(1.55 * span)))) if not is_ic else max(48, min(95, int(round(0.45 * span))))
-        pad_y = max(46, min(95, int(round(1.20 * span)))) if not is_ic else max(48, min(95, int(round(0.45 * span))))
-        rx0, ry0 = max(0, ex - pad_x), max(0, ey - pad_y)
-        rx1, ry1 = min(W, ex + ew + pad_x), min(H, ey + eh + pad_y)
-        if rx1 - rx0 < 24 or ry1 - ry0 < 24:
-            continue
-
-        roi_bgr = (
-            bgr[ry0:ry1, rx0:rx1]
-            if (bgr is not None and bgr.shape[:2] == (H, W))
-            else cv2.cvtColor(src_gray[ry0:ry1, rx0:rx1], cv2.COLOR_GRAY2BGR)
-        )
-        # Mask other component bodies (and this component's body UNLESS it is an IC/op-amp whose RefDes sits inside!)
-        near_boxes: List[BBox] = []
-        for dy in (-1, 0, 1):
-            for dx in (-1, 0, 1):
-                for bx, by, bw_o, bh_o in el_grid.get((gx + dx, gy + dy), ()):
-                    if is_ic and (bx, by, bw_o, bh_o) == (ex, ey, ew, eh):
-                        continue
-                    if (bx + bw_o) >= rx0 and bx <= rx1 and (by + bh_o) >= ry0 and by <= ry1:
-                        near_boxes.append((bx - rx0, by - ry0, bw_o, bh_o))
-
-        clean_roi_bgr = clean_image_for_vertical_ocr(
-            roi_bgr,
-            None,
-            bgr=roi_bgr if (bgr is not None and bgr.shape[:2] == (H, W)) else None,
-            component_bboxes=near_boxes,
-            min_wire_len=44,
-        )
-        clean_roi_g = cv2.cvtColor(clean_roi_bgr, cv2.COLOR_BGR2GRAY)
-        rh, rw = clean_roi_g.shape[:2]
-        lx0, ly0 = ex - rx0, ey - ry0
-        lx1, ly1 = lx0 + ew, ly0 + eh
-
-        # Build candidate strips around the component depending on its geometry
-        strips: List[Tuple[int, int, int, int, str]] = []  # (sx0, sy0, sx1, sy1, mode: 'H'|'V'|'BOTH')
-        if is_ic:
-            # Check inside IC/op-amp AND immediately above/below/left/right
-            strips.append((max(0, lx0 - 16), max(0, ly0 - 42), min(rw, lx1 + 16), min(rh, ly1 + 42), "H"))
-        elif _is_vertical_element(el):
-            # Left & right flanking strips (both V and H labels can sit beside vertical components!)
-            strips.append((0, max(0, ly0 - 38), max(0, lx0 + 2), min(rh, ly1 + 38), "BOTH"))
-            strips.append((min(rw, lx1 - 2), max(0, ly0 - 38), rw, min(rh, ly1 + 38), "BOTH"))
-            # Top/bottom strips also check BOTH H and V (e.g. Pioneer vertical C61 / C73 above a cap!)
-            strips.append((max(0, lx0 - 36), 0, min(rw, lx1 + 36), max(0, ly0 + 2), "BOTH"))
-            strips.append((max(0, lx0 - 36), min(rh, ly1 - 2), min(rw, lx1 + 36), rh, "BOTH"))
-        else:
-            # Horizontal 2-pin, transistor, diode, transformer: top/bottom + left/right strips
-            strips.append((max(0, lx0 - 36), 0, min(rw, lx1 + 36), max(0, ly0 + 2), "H"))
-            strips.append((max(0, lx0 - 36), min(rh, ly1 - 2), min(rw, lx1 + 36), rh, "H"))
-            strips.append((0, max(0, ly0 - 28), max(0, lx0 + 2), min(rh, ly1 + 28), "BOTH"))
-            strips.append((min(rw, lx1 - 2), max(0, ly0 - 28), rw, min(rh, ly1 + 28), "BOTH"))
-
-        def _enqueue_strip_box(gx0: int, gy0: int, gx1: int, gy1: int, base_dir: str) -> None:
-            if _is_dup_or_covered(gx0, gy0, gx1, gy1, base_dir, near_toks):
-                return
-            raw_g = src_gray[gy0:gy1, gx0:gx1]
-            crop_base = cv2.rotate(raw_g, cv2.ROTATE_90_CLOCKWISE) if base_dir == "V" else raw_g
-            crop_used = crop_base
-            seg = segment_prefix_and_subscript(crop_base)
-            used_dir = base_dir
-            if seg is None and base_dir == "V":
-                crop_alt = cv2.rotate(crop_base, cv2.ROTATE_180)
-                seg_alt = segment_prefix_and_subscript(crop_alt)
-                if seg_alt is not None:
-                    seg, crop_used, used_dir = seg_alt, crop_alt, "V_DOWN"
-            seen_boxes.append((gx0, gy0, gx1, gy1, base_dir))
-            if seg is not None:
-                pv = prepare_plain_refdes_view(crop_used)
-                r_idx = -1
-                if pv is not None:
-                    r_idx = len(sub_raw)
-                    sub_raw.append(cv2.cvtColor(pv, cv2.COLOR_BGR2GRAY))
-                cand_meta.append((gx0, gy0, gx1, gy1, used_dir, el.comp_type, seg[4], r_idx))
-                sub_orig.append(cv2.cvtColor(seg[0], cv2.COLOR_BGR2GRAY))
-                sub_comb.append(cv2.cvtColor(seg[1], cv2.COLOR_BGR2GRAY))
-                sub_pref.append(cv2.cvtColor(seg[2], cv2.COLOR_BGR2GRAY))
-                sub_only.append(cv2.cvtColor(seg[3], cv2.COLOR_BGR2GRAY))
-            else:
-                pv = prepare_plain_refdes_view(crop_base)
-                if pv is not None:
-                    plain_meta.append((gx0, gy0, gx1, gy1, base_dir, el.comp_type))
-                    plain_imgs.append(cv2.cvtColor(pv, cv2.COLOR_BGR2GRAY))
-
-        for sx0, sy0, sx1, sy1, mode in strips:
-            if sx1 - sx0 < 14 or sy1 - sy0 < 14:
-                continue
-            sub_strip = clean_roi_g[sy0:sy1, sx0:sx1]
-            if mode in ("H", "BOTH"):
-                for cx0, cy0, cx1, cy1 in _extract_compact_horizontal_boxes(sub_strip):
-                    _enqueue_strip_box(rx0 + sx0 + cx0, ry0 + sy0 + cy0, rx0 + sx0 + cx1, ry0 + sy0 + cy1, "H")
-            if mode in ("V", "BOTH"):
-                for cx0, cy0, cx1, cy1 in _extract_compact_vertical_boxes(sub_strip):
-                    _enqueue_strip_box(rx0 + sx0 + cx0, ry0 + sy0 + cy0, rx0 + sx0 + cx1, ry0 + sy0 + cy1, "V")
-
-    if not cand_meta and not plain_meta:
+    plain_meta, plain_imgs = _collect_missing_refdes_candidates(
+        src_gray, bgr, target_els, tok_grid, el_grid, cell, exclude_rects
+    )
+    if not plain_meta:
         return []
 
-    # Single unified batched electronics_ocr ONNX call across ALL subscript + plain candidates!
-    n_sub = len(cand_meta)
-    n_raw = len(sub_raw)
-    all_batch = sub_orig + sub_comb + sub_pref + sub_only + sub_raw + plain_imgs
-    all_probs, elec_meta = _electronics_ocr._infer_probs_batched(all_batch, strip_borders=False)
-    if elec_meta is None or len(all_probs) != len(all_batch):
+    all_probs, elec_meta = _electronics_ocr._infer_probs_batched(plain_imgs, strip_borders=False)
+    if elec_meta is None or len(all_probs) != len(plain_imgs):
         return []
 
-    vocab: Sequence[str] = elec_meta["vocab"]
-    c2i: Dict[str, int] = elec_meta["c2i"]
-    blank_idx = int(elec_meta.get("blank_idx", 0))
-    raw_offset = 4 * n_sub
-    plain_offset = raw_offset + n_raw
-
-    new_tokens: List[AnnotatedTextToken] = []
-
-    def _emit_refdes(gx0: int, gy0: int, gx1: int, gy1: int, cand: str, conf: float, tdir: str) -> None:
-        info = classify_text_token(cand)
-        if info.get("role") != "refdes":
-            return
-        tok = AnnotatedTextToken(
-            text=str(info["text"]),
-            raw_text=cand,
-            cx=0.5 * (gx0 + gx1),
-            cy=0.5 * (gy0 + gy1),
-            bbox=(gx0, gy0, gx1 - gx0, gy1 - gy0),
-            score=round(float(conf), 3),
-            role="refdes",
-            comp_hint=info.get("comp_hint"),
-            direction=tdir,
-            angle_deg=direction_to_angle(tdir),
-        )
-        tok.category = classify_token_category(tok)
-        new_tokens.append(tok)
-
-    # Decode subscript candidates via pure electronics_ocr multi-view ensemble
-    for i, (gx0, gy0, gx1, gy1, tdir, ctype, sub_aspect, r_idx) in enumerate(cand_meta):
-        allowed_p = _COMP_ALLOWED_PREFIXES.get(ctype)
-        valid_fp = _COMP_VALID_FULL_PREFIXES.get(ctype)
-        # Guard transformers/ICs against bare pin-number strings ('123' -> 'T123')!
-        strict_exact = 0.55 if ctype in ("transformer", "ind", "ic", "opamp", "opamp2") else 0.42
-        prob_raw = all_probs[raw_offset + r_idx] if r_idx >= 0 else None
-        cand, conf = decode_refdes_multiview_electronics(
-            all_probs[i],
-            all_probs[n_sub + i],
-            all_probs[2 * n_sub + i],
-            all_probs[3 * n_sub + i],
-            vocab,
-            c2i,
-            prob_raw=prob_raw,
-            allowed_prefixes=allowed_p,
-            valid_full_prefixes=valid_fp,
-            sub_aspect=sub_aspect,
-            strict_exact_prefix_min=strict_exact,
-            blank_idx=blank_idx,
-        )
-        if cand and conf >= 0.60:
-            _emit_refdes(gx0, gy0, gx1, gy1, cand, conf, tdir)
-
-    # Decode plain non-subscript candidates via pure electronics_ocr (exact prefix verification!)
-    for j, (gx0, gy0, gx1, gy1, tdir, ctype) in enumerate(plain_meta):
-        prob_tv = all_probs[plain_offset + j]
-        if prob_tv is None:
-            continue
-        allowed_p = _COMP_ALLOWED_PREFIXES.get(ctype) or []
-        valid_fp = _COMP_VALID_FULL_PREFIXES.get(ctype) or set()
-        strict_exact = 0.55 if ctype in ("transformer", "ind", "ic", "opamp", "opamp2") else 0.45
-        min_plain = 0.84 if ctype in ("transformer", "ind", "ic", "opamp", "opamp2") else 0.74
-
-        cand, conf = _decode_electronics_full_view(
-            prob_tv,
-            vocab,
-            c2i,
-            allowed_prefixes=allowed_p,
-            valid_full_prefixes=valid_fp,
-            strict_exact_prefix_min=strict_exact,
-            blank_idx=blank_idx,
-        )
-        if cand and conf >= min_plain:
-            _emit_refdes(gx0, gy0, gx1, gy1, cand, conf, tdir)
-
-    return new_tokens
+    return _decode_and_emit_missing_refdes(
+        plain_meta, all_probs, elec_meta["vocab"], elec_meta["c2i"], int(elec_meta.get("blank_idx", 0))
+    )
 
 
 # ---------------------------------------------------------------------------
-# 6. Two-Pass Collision-Free RefDes Assignment (No Stealing + Source Tagging)
+# 5. Two-Pass Collision-Free RefDes Assignment (No Stealing + Source Tagging)
 # ---------------------------------------------------------------------------
+
 
 def assign_collision_free_refdes(
     items: Sequence[Tuple[Element, str]],
 ) -> List[Tuple[str, str, Optional[str]]]:
     """Preserve exact OCR-recognized RefDes without inventing synthetic auto-numbers."""
     return [(r, "ocr", None) if (r := (el.refdes or "").strip()) else ("", "none", None) for el, _ in items]
-
