@@ -529,11 +529,6 @@ def classify_diode_or_polcap(
     return cands[0][1]
 
 
-def detect_diagonal_bridge_diodes(*_args: Any, **_kwargs: Any) -> List[Element]:
-    """Retired compatibility stub (26-class YOLO natively detects 45° bridge diodes)."""
-    return []
-
-
 # ---------------------------------------------------------------------------
 # Whole-Element List Pixel Verdict Annotation (Downstream OCR Guard Support)
 # ---------------------------------------------------------------------------

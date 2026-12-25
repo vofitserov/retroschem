@@ -39,7 +39,6 @@ ABLATIONS: Dict[str, List[Tuple[str, str, Callable]]] = {
     "diode_polcap_pixel": [
         ("backend.vision_model.fusion", "reconcile_diodes_and_polcaps_pixel", _noop),
     ],
-    "diag_bridge_diodes": [("backend.vision_model.fusion", "detect_diagonal_bridge_diodes", _empty)],
     "refdes_rescue": [("backend.ocr.subscript_refdes", "rescue_missing_component_refdes", _empty)],
 }
 
