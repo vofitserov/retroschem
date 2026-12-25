@@ -39,6 +39,10 @@ export STRIPE_WEBHOOK_SECRET="whsec_..."      # optional, verifies POST /api/pay
 ./.venv/bin/uvicorn backend.main:app --host 127.0.0.1 --port 8000
 ```
 
+## Core Recognition Algorithm
+
+For a complete, stage-by-stage technical walkthrough of the unified single-tile and multi-tile schematic recognition pipeline (Stages 0–8, coordinate spaces, ONNX model inventory, hybrid neural wire tracing, Steiner A* layout, semantic OCR labeling, and module-to-stage map), see [docs/RECOGNITION_ALGORITHM.md](docs/RECOGNITION_ALGORITHM.md).
+
 ## Original Schematics
 
 Reference full-resolution receiver service-manual scans (`pioneer_sx550.png`, `pioneer_sx3700.jpg`, `yamaha_cr620.jpg`, `toshiba_sa725.jpg`, `pioneer_sx550_overview.jpg`) and vintage single-circuit `.gif` schematics live under `schematics/` (see `schematics/README.md`). Strictly held-out scans reserved for validation only live under `schematics/validation/`.
