@@ -1,6 +1,8 @@
 """
 Schematic connectivity extraction (Union-Find net builder respecting LTspice
 wire-crossing vs junction rules) and standard SPICE (.cir) netlist generation.
+
+Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Topology Extraction & SPICE Netlist Generation).
 """
 
 from __future__ import annotations
@@ -41,7 +43,12 @@ _UnionFind = UnionFind
 def point_on_segment_coords(
     px: int, py: int, x1: int, y1: int, x2: int, y2: int, tol: int = 2
 ) -> bool:
-    """Return True if point (px, py) lies on segment (x1, y1)-(x2, y2) within tol."""
+    """Check whether integer point (px, py) lies within tolerance of segment (x1, y1)-(x2, y2).
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Topology Extraction & SPICE Netlist Generation).
+    Inputs: px, py (query point ints), x1, y1, x2, y2 (segment endpoint ints), tol (distance tolerance in grid units, default 2).
+    Outputs: True if (px, py) is inside the expanded bounding box and within `tol` perpendicular distance, else False.
+    """
     if px < (x1 if x1 < x2 else x2) - tol or px > (x2 if x2 > x1 else x1) + tol:
         return False
     if py < (y1 if y1 < y2 else y2) - tol or py > (y2 if y2 > y1 else y1) + tol:
@@ -57,16 +64,31 @@ def point_on_segment_coords(
 
 
 def point_on_segment(p: Point, w: WireModel, tol: int = 2) -> bool:
-    """Return True if point p lies on wire segment w (including endpoints)."""
+    """Check whether a grid point lies on a wire segment within tolerance.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Topology Extraction & SPICE Netlist Generation).
+    Inputs: p (Point tuple (x, y)), w (WireModel), tol (distance tolerance in grid units, default 2).
+    Outputs: True if `p` lies on `w` (including endpoints) within `tol`, else False.
+    """
     return point_on_segment_coords(p[0], p[1], w.x1, w.y1, w.x2, w.y2, tol=tol)
 
 
 def is_ground_label(name: str) -> bool:
+    """Check whether a net label string denotes SPICE reference ground ('0').
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Topology Extraction & SPICE Netlist Generation).
+    Inputs: name (str) net label text.
+    Outputs: True if stripped uppercase `name` is in {"0", "GND", "AGND", "DGND", "EARTH", "COM"}, else False.
+    """
     return name.strip().upper() in {"0", "GND", "AGND", "DGND", "EARTH", "COM"}
 
 
 @dataclass
 class ExtractedTopology:
+    """Extracted electrical connectivity graph and net assignments for a schematic.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Topology Extraction & SPICE Netlist Generation).
+    """
     point_to_net: Dict[Point, str]
     component_pin_nets: Dict[str, Dict[str, str]]  # comp.id -> {pin_name: net_name}
     net_to_pins: Dict[str, List[str]]              # net_name -> ["R1.1", "Q1.B", ...]
@@ -90,7 +112,12 @@ def _build_point_net_index(
     Dict[Point, List[str]],
     Set[Point],
 ]:
-    """Core O(P + W) spatial Union-Find net builder shared by `extract_topology` and `extract_point_to_net`."""
+    """Build O(P + W) Union-Find electrical connectivity and deterministic net names for schematic geometry.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Topology Extraction & SPICE Netlist Generation).
+    Inputs: components, wires, junctions, labels sequences, and keyword flag `include_nc_pins` (default True).
+    Outputs: 6-tuple of (point_to_net, net_to_points, comp_pins_world, all_pin_points, label_points, points_touching_wire).
+    """
     uf: UnionFind[Point] = UnionFind()
 
     # 1. Add all wire endpoints and connect endpoints of each wire
@@ -247,7 +274,12 @@ def extract_point_to_net(
     *,
     include_nc_pins: bool = False,
 ) -> Dict[Point, str]:
-    """Lightweight O(P + W) point-to-net map matching `extract_topology(...).point_to_net`."""
+    """Compute a lightweight point-to-net dictionary matching `extract_topology(...).point_to_net`.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Topology Extraction & SPICE Netlist Generation).
+    Inputs: components, wires, junctions, labels sequences, and keyword flag `include_nc_pins` (default False).
+    Outputs: Dict mapping each connected grid Point (x, y) to its canonical net name string.
+    """
     point_to_net, _, _, _, _, _ = _build_point_net_index(
         components, wires, junctions, labels, include_nc_pins=include_nc_pins
     )
@@ -255,10 +287,11 @@ def extract_point_to_net(
 
 
 def extract_topology(schematic: SchematicModel) -> ExtractedTopology:
-    """
-    Build electrical connectivity from wires, junctions, labels, and component pins.
-    Respects LTspice rule: orthogonal crossing wires do NOT connect unless a
-    junction, wire endpoint, pin, or net label exists at the intersection.
+    """Extract full schematic electrical topology respecting LTspice crossing-wire and NC-pin rules.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Topology Extraction & SPICE Netlist Generation).
+    Inputs: schematic (SchematicModel) containing components, wires, junctions, and net labels.
+    Outputs: ExtractedTopology with point-to-net, per-component pin nets, net-to-pins/points, unconnected pins, and sorted NetInfo list.
     """
     (
         point_to_net,
@@ -326,10 +359,11 @@ def extract_topology(schematic: SchematicModel) -> ExtractedTopology:
 
 
 def _spice_inst_name(comp: ComponentModel, used_upper: Set[str], sym: SymbolDef) -> str:
-    """
-    Derive a valid, unique SPICE instance name without mutating `comp.refdes`.
-    Uses `comp.refdes` verbatim when present and unique; uses `f"{sym.prefix}_{comp.id}"`
-    when `comp.refdes` is empty `""`, and appends `_{k}` for multi-board duplicates.
+    """Derive a collision-free SPICE instance name without mutating `comp.refdes`.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Topology Extraction & SPICE Netlist Generation).
+    Inputs: comp (ComponentModel), used_upper (mutable set of uppercase used names), sym (SymbolDef providing fallback prefix).
+    Outputs: Unique SPICE instance name string; registers its uppercase form in `used_upper`.
     """
     raw = (comp.refdes or "").strip()
     if raw:
@@ -348,7 +382,10 @@ def _spice_inst_name(comp: ComponentModel, used_upper: Set[str], sym: SymbolDef)
 
 @dataclass
 class _NetlistEmitState:
-    """Mutable accumulator shared across SPICE per-device-family emitters."""
+    """Mutable accumulator shared across SPICE per-device-family netlist emitters.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Topology Extraction & SPICE Netlist Generation).
+    """
 
     lines: List[str]
     used_models: Set[str] = field(default_factory=set)
@@ -361,6 +398,12 @@ class _NetlistEmitState:
     needs_opamp_sub: bool = False
 
     def unique_k_name(self, base_tag: str) -> str:
+        """Generate a unique SPICE `K_<tag>` mutual-coupling identifier.
+
+        Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Topology Extraction & SPICE Netlist Generation).
+        Inputs: base_tag (str) raw tag sanitized to alphanumeric/underscore characters.
+        Outputs: Unique `K_*` identifier string; registers its uppercase form in `self.used_k_upper`.
+        """
         safe = re.sub(r"[^A-Za-z0-9_]+", "_", str(base_tag).strip()).strip("_") or "MG"
         cand = f"K_{safe}"
         idx_k = 2
@@ -387,7 +430,12 @@ def _emit_spice_two_pin_value(
     val: str,
     model_name: str,
 ) -> None:
-    """Emit standard 2-pin value cards (`res`, `cap`, `polcap`, `voltage`, `current`)."""
+    """Emit a standard two-terminal SPICE value card (`res`, `cap`, `polcap`, `voltage`, `current`).
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Topology Extraction & SPICE Netlist Generation).
+    Inputs: state (_NetlistEmitState), comp, sym, inst, pin_map, nodes (2-element list), val, model_name.
+    Outputs: None; appends `<inst> <n1> <n2> <val>` to `state.lines`.
+    """
     _ = (comp, sym, pin_map, model_name)
     state.lines.append(f"{inst} {nodes[0]} {nodes[1]} {val}")
 
@@ -402,7 +450,12 @@ def _emit_spice_varres(
     val: str,
     model_name: str,
 ) -> None:
-    """Emit a 2-terminal or wiper-split potentiometer (`varres`)."""
+    """Emit a 2-terminal variable resistor or wiper-split potentiometer SPICE resistor pair.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Topology Extraction & SPICE Netlist Generation).
+    Inputs: state (_NetlistEmitState), comp (carrying optional `params["wiper"]`), sym, inst, pin_map, nodes, val, model_name.
+    Outputs: None; appends comment and either `_A`/`_B` split resistor cards or one resistor card to `state.lines`.
+    """
     _ = (sym, pin_map, model_name)
     try:
         wiper = float((comp.params or {}).get("wiper", 0.5))
@@ -434,7 +487,12 @@ def _emit_spice_varcap(
     val: str,
     model_name: str,
 ) -> None:
-    """Emit a variable / trimmer capacitor (`varcap`)."""
+    """Emit a SPICE capacitor card and comment for a variable or trimmer capacitor.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Topology Extraction & SPICE Netlist Generation).
+    Inputs: state (_NetlistEmitState), comp, sym, inst, pin_map, nodes, val, model_name.
+    Outputs: None; appends comment and `C`-prefixed capacitor line to `state.lines`.
+    """
     _ = (comp, sym, pin_map, model_name)
     c_name = inst if inst.upper().startswith("C") else f"C_{inst}"
     state.lines.append(f"* Variable Capacitor {inst} ({val})")
@@ -451,7 +509,12 @@ def _emit_spice_tapped_inductor(
     nodes: List[str],
     val: str,
 ) -> None:
-    """Emit a single- or multi-tap coupled inductor chain (or plain inductor if taps unconnected)."""
+    """Emit a coupled series-inductor chain for connected taps or a plain inductor when taps float.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Topology Extraction & SPICE Netlist Generation).
+    Inputs: state (_NetlistEmitState), comp, inst, l_base (L-prefixed base name), mag_gid (optional group ID), pin_map, nodes, val.
+    Outputs: None; appends sub-inductor cards and either a self-coupling `K_` line or magnetic group entry.
+    """
     ordered_taps = get_tapped_ind_ordered_tap_pins(comp)
     raw_fracs = get_tapped_ind_tap_fractions(comp)
     n_ord = len(ordered_taps)
@@ -537,7 +600,12 @@ def _emit_spice_inductor(
     val: str,
     model_name: str,
 ) -> None:
-    """Emit plain or tapped inductors (`ind`, `ind_tapped`) and record magnetic groups."""
+    """Emit a plain or tapped inductor SPICE card and record magnetic coupling group membership.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Topology Extraction & SPICE Netlist Generation).
+    Inputs: state (_NetlistEmitState), comp, sym, inst, pin_map, nodes, val, model_name.
+    Outputs: None; delegates tapped coils or appends an inductor line and updates `state.magnetic_groups`.
+    """
     _ = (sym, model_name)
     mag_gid = get_magnetic_group_id(comp)
     l_base = inst if inst.upper().startswith("L") else f"L_{inst}"
@@ -560,7 +628,12 @@ def _emit_spice_transformer(
     val: str,
     model_name: str,
 ) -> None:
-    """Emit a 2-winding coupled transformer (`L_*_P`, `L_*_S`, and `K_*`)."""
+    """Emit coupled primary/secondary inductors and a `K_` mutual-coupling card for a transformer.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Topology Extraction & SPICE Netlist Generation).
+    Inputs: state (_NetlistEmitState), comp, sym, inst, pin_map, nodes (4 winding nets), val (e.g. '10m:10m k=0.99'), model_name.
+    Outputs: None; appends optional core comment, `L_<inst>_P`, `L_<inst>_S`, and `K_` directive to `state.lines`.
+    """
     _ = (sym, pin_map, model_name)
     lp, ls, k = parse_transformer_value(val)
     lp_name = f"L_{inst}_P"
@@ -590,7 +663,12 @@ def _emit_spice_crystal(
     val: str,
     model_name: str,
 ) -> None:
-    """Emit a 2-pin quartz crystal or 3-pin ceramic crystal filter."""
+    """Emit a capacitive SPICE equivalent network for a 2-pin crystal or 3-pin ceramic filter.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Topology Extraction & SPICE Netlist Generation).
+    Inputs: state (_NetlistEmitState), comp, sym, inst, pin_map, nodes, val, model_name.
+    Outputs: None; appends crystal comment and equivalent capacitor cards to `state.lines`.
+    """
     _ = (sym, model_name)
     c_base = inst if inst.upper().startswith("C") else f"C_{inst}"
     if is_3pin_crystal(comp):
@@ -616,7 +694,12 @@ def _emit_spice_antenna(
     val: str,
     model_name: str,
 ) -> None:
-    """Emit a 1-pin RF antenna source + matching impedance resistor to GND."""
+    """Emit an RF voltage source and matching source-impedance resistor (50/75/300 ohm) for an antenna.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Topology Extraction & SPICE Netlist Generation).
+    Inputs: state (_NetlistEmitState), comp, sym, inst, pin_map, nodes (1-element RF net list), val, model_name.
+    Outputs: None; appends comment, `V_<inst>`, and `R_<inst>` lines to `state.lines`.
+    """
     _ = (pin_map, model_name)
     ann_type = (comp.annotations or {}).get("antenna_type", "")
     z_ant = "300" if ("300" in val or ann_type == "dipole") else ("75" if "75" in val else "50")
@@ -636,7 +719,12 @@ def _emit_spice_ext_port(
     val: str,
     model_name: str,
 ) -> None:
-    """Emit an informational comment for a passive external port."""
+    """Emit an informational SPICE comment recording an external port label and net.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Topology Extraction & SPICE Netlist Generation).
+    Inputs: state (_NetlistEmitState), comp, sym, inst, pin_map, nodes, val, model_name.
+    Outputs: None; appends `* External Port ...` comment line to `state.lines`.
+    """
     _ = (sym, pin_map, val, model_name)
     port_lbl = (
         (comp.annotations or {}).get("port_label")
@@ -657,7 +745,12 @@ def _emit_spice_diode(
     val: str,
     model_name: str,
 ) -> None:
-    """Emit a diode or zener diode card and register its `.model`."""
+    """Emit a SPICE diode or zener card and register its device model name.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Topology Extraction & SPICE Netlist Generation).
+    Inputs: state (_NetlistEmitState), comp, sym, inst, pin_map, nodes (2-element anode/cathode nets), val, model_name.
+    Outputs: None; appends diode line to `state.lines` and adds `model_name` to `state.used_models`.
+    """
     _ = (comp, sym, pin_map, val)
     state.lines.append(f"{inst} {nodes[0]} {nodes[1]} {model_name}")
     state.used_models.add(model_name)
@@ -673,7 +766,12 @@ def _emit_spice_transistor(
     val: str,
     model_name: str,
 ) -> None:
-    """Emit BJT, JFET, or 4-terminal MOSFET card and register its `.model`."""
+    """Emit a BJT, JFET, or 4-terminal MOSFET SPICE card and register its model name.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Topology Extraction & SPICE Netlist Generation).
+    Inputs: state (_NetlistEmitState), comp, sym, inst, pin_map, nodes (3 terminal nets), val, model_name.
+    Outputs: None; appends transistor card (duplicating source as bulk for MOSFETs) and records `model_name`.
+    """
     _ = (sym, pin_map, val)
     if comp.type in ("nmos", "pmos"):
         state.lines.append(f"{inst} {nodes[0]} {nodes[1]} {nodes[2]} {nodes[2]} {model_name}")
@@ -692,7 +790,12 @@ def _emit_spice_opamp(
     val: str,
     model_name: str,
 ) -> None:
-    """Emit a stock or multi-pin custom op-amp subcircuit call."""
+    """Emit a stock or custom multi-pin op-amp `X` subcircuit call and pin summary comment.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Topology Extraction & SPICE Netlist Generation).
+    Inputs: state (_NetlistEmitState), comp, sym, inst, pin_map, nodes, val, model_name.
+    Outputs: None; appends comment and `X<inst>` card, updates `state.used_models`, and sets `needs_opamp_sub` for stock op-amps.
+    """
     _ = (sym, val)
     ic_pins = (comp.annotations or {}).get("ic_pins") or []
     volt_by_pin = {
@@ -738,7 +841,12 @@ def _emit_spice_ic(
     val: str,
     model_name: str,
 ) -> None:
-    """Emit a multi-pin IC subcircuit call with custom or annotated pin numbering."""
+    """Emit a multi-pin IC `X` subcircuit call using custom pins, annotated pins, or stock nodes.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Topology Extraction & SPICE Netlist Generation).
+    Inputs: state (_NetlistEmitState), comp, sym, inst, pin_map, nodes, val, model_name.
+    Outputs: None; appends optional pin summary comment and `X<inst>` line and adds resolved IC name to `state.used_models`.
+    """
     _ = model_name
     ic_name = (comp.part_number or val or comp.model or sym.default_model or "IC").strip()
     ic_pins = (comp.annotations or {}).get("ic_pins") or []
@@ -806,7 +914,12 @@ _SPICE_DEVICE_EMITTERS: Dict[str, _SpiceEmitter] = {
 
 
 def _emit_spice_magnetic_groups(state: _NetlistEmitState) -> None:
-    """Emit unified SPICE mutual coupling directives across coupled magnetic groups."""
+    """Emit unified SPICE `K_` mutual-coupling directives for multi-winding magnetic groups.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Topology Extraction & SPICE Netlist Generation).
+    Inputs: state (_NetlistEmitState) holding `magnetic_groups` winding entries.
+    Outputs: None; appends descriptive comment and `K_` card to `state.lines` for each group with >= 2 inductors.
+    """
     for gid, entries in state.magnetic_groups.items():
         all_inductors = [lname for _, names in entries for lname in names]
         if len(all_inductors) < 2:
@@ -826,7 +939,12 @@ def _emit_spice_footer(
     schematic: SchematicModel,
     analysis_directives: Optional[List[str]],
 ) -> None:
-    """Emit custom SPICE notes, `.model` cards, `.lib opamp.sub`, and analysis footer."""
+    """Append SPICE notes, `.model` definitions, `.lib opamp.sub`, analysis commands, and `.end`.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Topology Extraction & SPICE Netlist Generation).
+    Inputs: state (_NetlistEmitState), schematic (SchematicModel), analysis_directives (optional list of SPICE analysis lines).
+    Outputs: None; mutates `state.lines` in place with footer directives.
+    """
     for note in schematic.notes:
         if note.is_spice and note.text.strip():
             state.lines.append(note.text.strip())
@@ -858,7 +976,12 @@ def generate_spice_netlist(
     topology: Optional[ExtractedTopology] = None,
     analysis_directives: Optional[List[str]] = None,
 ) -> str:
-    """Generate a clean, standard SPICE (.cir) netlist compatible with LTspice & ngspice."""
+    """Generate a complete LTspice- and ngspice-compatible SPICE (.cir) netlist string.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Topology Extraction & SPICE Netlist Generation).
+    Inputs: schematic (SchematicModel), optional precomputed topology (ExtractedTopology), optional analysis_directives list.
+    Outputs: Newline-terminated SPICE netlist string with header, device cards, coupling directives, models, and footer.
+    """
     topo = topology or extract_topology(schematic)
     state = _NetlistEmitState(
         lines=[

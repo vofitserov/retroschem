@@ -1,4 +1,7 @@
-"""Pydantic request DTOs and typed service bundles for the thin HTTP/Python API."""
+"""Pydantic request DTOs and typed service bundles for the thin HTTP/Python API.
+
+Algorithm stage: Web API Layer / Storefront & Workbench (request schemas and conversion bundle).
+"""
 
 from __future__ import annotations
 
@@ -11,28 +14,51 @@ from ..models import SchematicModel
 
 
 class ExportRequest(BaseModel):
+    """Pydantic request schema for LTspice `.asc`/`.asy` and SPICE `.cir` export endpoints.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (request schemas and conversion bundle).
+    """
+
     schematic: SchematicModel
     sim_directive: Optional[str] = None
     include_models: bool = True
 
 
 class ImportAscRequest(BaseModel):
+    """Pydantic request schema for importing an LTspice `.asc` schematic text payload.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (request schemas and conversion bundle).
+    """
+
     asc_text: str
     title: str = "Imported LTspice Schematic"
 
 
 class CheckoutCreateRequest(BaseModel):
+    """Pydantic request schema for creating a Storefront checkout session.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (request schemas and conversion bundle).
+    """
+
     buyer_email: Optional[str] = None
 
 
 class CheckoutConfirmRequest(BaseModel):
+    """Pydantic request schema for confirming a demo Storefront checkout order.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (request schemas and conversion bundle).
+    """
+
     order_id: Optional[str] = None
     buyer_email: Optional[str] = None
 
 
 @dataclass(frozen=True)
 class ConversionBundle:
-    """Complete output of converting a schematic image through recognition + ERC + optional exports."""
+    """Immutable bundle of recognition, topology, ERC, preview, vector, and export artifacts.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (request schemas and conversion bundle).
+    """
 
     recognition: Any
     schematic: SchematicModel

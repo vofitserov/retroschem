@@ -1,6 +1,8 @@
 """
 Electrical Rule Check (ERC) Validation Engine & Auto-Fixer for Vintage Analog Schematics.
 
+Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Electrical Rule Check & Auto-Fix).
+
 Checks:
 1. Missing ground reference node ('0' / GND)
 2. Unconnected component pins (floating leads from broken GIF traces)
@@ -37,14 +39,29 @@ from .vintage_library import (
 
 
 def _comp_display_name(comp: ComponentModel) -> str:
+    """Return a human-readable identifier for a component in ERC messages.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Electrical Rule Check & Auto-Fix).
+    Inputs: comp (ComponentModel) whose refdes, type, and id are inspected.
+    Outputs: Stripped refdes string when present, otherwise "<type> (<id>)".
+    """
     ref = (comp.refdes or "").strip()
     return ref if ref else f"{comp.type} ({comp.id})"
 
 
 class _ERCIssueCollector:
-    """Sequential collector assigning deterministic `erc_1..erc_N` IDs."""
+    """Sequential ERC issue collector assigning deterministic `erc_1..erc_N` IDs.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Electrical Rule Check & Auto-Fix).
+    """
 
     def __init__(self) -> None:
+        """Initialize an empty ERC issue list and 1-based issue counter.
+
+        Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Electrical Rule Check & Auto-Fix).
+        Inputs: None.
+        Outputs: Initializes `self.issues` and `self._counter` in place.
+        """
         self.issues: List[ERCIssue] = []
         self._counter = 1
 
@@ -60,6 +77,12 @@ class _ERCIssueCollector:
         net_name: Optional[str] = None,
         auto_fixable: bool = False,
     ) -> None:
+        """Create and append a numbered ERCIssue to the collector.
+
+        Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Electrical Rule Check & Auto-Fix).
+        Inputs: severity, code, message, suggestion, optional (x, y) coordinates, component_id, net_name, and auto_fixable flag.
+        Outputs: Appends an ERCIssue with ID `erc_<N>` to `self.issues` and increments `self._counter`.
+        """
         self.issues.append(
             ERCIssue(
                 id=f"erc_{self._counter}",
@@ -82,7 +105,12 @@ def _check_empty_and_ground(
     topo: ExtractedTopology,
     collector: _ERCIssueCollector,
 ) -> bool:
-    """Checks 1 & 2: empty schematic and missing SPICE ground reference ('0')."""
+    """Check whether the schematic has components and a SPICE ground node ('0').
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Electrical Rule Check & Auto-Fix).
+    Inputs: schematic (SchematicModel), topo (ExtractedTopology), collector (_ERCIssueCollector).
+    Outputs: True if net '0' exists in `topo.net_to_points`; appends EMPTY_SCHEMATIC or NO_GROUND errors to collector.
+    """
     if not schematic.components:
         collector.add(
             "error",
@@ -107,7 +135,12 @@ def _check_refdes(
     schematic: SchematicModel,
     collector: _ERCIssueCollector,
 ) -> None:
-    """Check 3: flag unlabeled components as info and duplicate RefDes as error."""
+    """Flag unlabeled components as info and case-insensitive duplicate RefDes as errors.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Electrical Rule Check & Auto-Fix).
+    Inputs: schematic (SchematicModel), collector (_ERCIssueCollector).
+    Outputs: None; appends UNLABELED_REFDES and auto-fixable DUPLICATE_REFDES issues to collector.
+    """
     refdes_map: Dict[str, List[ComponentModel]] = defaultdict(list)
     for comp in schematic.components:
         ref_clean = (comp.refdes or "").strip()
@@ -144,7 +177,12 @@ def _check_unconnected_pins(
     unconnected_keys: Set[Tuple[str, str]],
     collector: _ERCIssueCollector,
 ) -> None:
-    """Check 4: report floating/unconnected component pins (softening 2-pin varres wiper)."""
+    """Report floating component pins while softening 2-terminal varres wiper pins to info.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Electrical Rule Check & Auto-Fix).
+    Inputs: topo (ExtractedTopology), unconnected_keys (set of (comp_id, pin_name) tuples), collector (_ERCIssueCollector).
+    Outputs: None; appends UNCONNECTED_WIPER info or UNCONNECTED_PIN error issues to collector.
+    """
     for comp, pin_name, pt in topo.unconnected_pins:
         if (
             comp.type == "varres"
@@ -178,7 +216,12 @@ def _check_floating_nets(
     topo: ExtractedTopology,
     collector: _ERCIssueCollector,
 ) -> None:
-    """Check 5: detect dangling single-pin nets (skipping intentional external ports)."""
+    """Warn on non-ground dangling nets attached to only one pin, excluding external ports.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Electrical Rule Check & Auto-Fix).
+    Inputs: schematic (SchematicModel), topo (ExtractedTopology), collector (_ERCIssueCollector).
+    Outputs: None; appends FLOATING_NET warning issues to collector.
+    """
     ext_port_ids = {c.id for c in schematic.components if c.type == "ext_port"}
     for net_name, pins in topo.net_to_pins.items():
         if len(pins) == 1 and net_name != "0":
@@ -204,7 +247,12 @@ def _resolve_component_pin_nets(
     sym: object,
     pmap: Dict[str, str],
 ) -> List[str]:
-    """Return ordered connected pin net names for `comp`."""
+    """Return ordered connected pin net names for a component from custom or stock pin definitions.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Electrical Rule Check & Auto-Fix).
+    Inputs: comp (ComponentModel), sym (SymbolDef), pmap (mapping of pin name to net name).
+    Outputs: List of net names in SPICE pin order (excluding empty/NC custom pins).
+    """
     if comp.custom_pins:
         ordered_cp = sorted(
             comp.custom_pins,
@@ -223,7 +271,12 @@ def _check_passive_value(
     cname: str,
     collector: _ERCIssueCollector,
 ) -> None:
-    """Validate SPICE syntax and vintage notation on passive component values."""
+    """Validate passive component values for positive SPICE syntax and vintage notation.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Electrical Rule Check & Auto-Fix).
+    Inputs: comp (ComponentModel), cname (display name), collector (_ERCIssueCollector).
+    Outputs: None; appends INVALID_VALUE error or auto-fixable VINTAGE_NOTATION info to collector.
+    """
     if comp.type not in ("res", "varres", "cap", "polcap", "varcap", "ind"):
         return
     raw_val_s = (comp.value or "").strip()
@@ -263,7 +316,12 @@ def _check_shorted_component(
     pin_nets: List[str],
     collector: _ERCIssueCollector,
 ) -> None:
-    """Flag shorted 2-terminal components and shorted varres end terminals."""
+    """Detect shorted 2-terminal components and variable resistors with shorted end terminals.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Electrical Rule Check & Auto-Fix).
+    Inputs: comp (ComponentModel), cname (display name), pin_nets (ordered pin net names), collector (_ERCIssueCollector).
+    Outputs: None; appends SHORTED_COMPONENT error (for voltage sources) or warning to collector.
+    """
     if len(pin_nets) == 2 and pin_nets[0] and pin_nets[0] == pin_nets[1]:
         sev = "error" if comp.type == "voltage" else "warning"
         collector.add(
@@ -295,7 +353,12 @@ def _check_semiconductor_sanity(
     pin_nets: List[str],
     collector: _ERCIssueCollector,
 ) -> None:
-    """Check shorted transistor terminals and unknown transistor/diode models."""
+    """Check transistors for all-pins-shorted faults and semiconductors for unknown library models.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Electrical Rule Check & Auto-Fix).
+    Inputs: comp (ComponentModel), cname (display name), pin_nets (ordered pin net names), collector (_ERCIssueCollector).
+    Outputs: None; appends SHORTED_TRANSISTOR error or UNKNOWN_MODEL warning issues to collector.
+    """
     if comp.type in ("npn", "pnp", "njf", "pjf", "nmos", "pmos"):
         if len(set(pin_nets)) == 1:
             collector.add(
@@ -340,7 +403,12 @@ def _record_dc_conduction_edges(
     unconnected_keys: Set[Tuple[str, str]],
     dc_adj: Dict[str, Set[str]],
 ) -> None:
-    """Add DC-conducting edges for `comp` into `dc_adj` (excluding caps and crystals)."""
+    """Add undirected DC-conducting net adjacency edges for a component into `dc_adj`.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Electrical Rule Check & Auto-Fix).
+    Inputs: comp (ComponentModel), pmap (pin-to-net map), pin_nets (ordered nets), unconnected_keys (set), dc_adj (adjacency dict).
+    Outputs: None; mutates `dc_adj` in place (skipping capacitors/crystals and separating transformer windings).
+    """
     if comp.type in ("cap", "polcap", "varcap", "crystal"):
         return
     if comp.type == "varres":
@@ -392,7 +460,12 @@ def _check_components_and_build_graphs(
     unconnected_keys: Set[Tuple[str, str]],
     collector: _ERCIssueCollector,
 ) -> Tuple[List[Tuple[ComponentModel, str, str]], Dict[str, Set[str]]]:
-    """Check 6: per-component value, short, semiconductor checks + DC/voltage graph edges."""
+    """Run per-component ERC checks while assembling voltage-source and DC-conduction graphs.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Electrical Rule Check & Auto-Fix).
+    Inputs: schematic (SchematicModel), topo (ExtractedTopology), unconnected_keys (set), collector (_ERCIssueCollector).
+    Outputs: Tuple of (voltage_edges list of (comp, n1, n2), dc_adj undirected net adjacency dict).
+    """
     voltage_edges: List[Tuple[ComponentModel, str, str]] = []
     dc_adj: Dict[str, Set[str]] = defaultdict(set)
 
@@ -418,7 +491,12 @@ def _check_voltage_source_loops(
     voltage_edges: List[Tuple[ComponentModel, str, str]],
     collector: _ERCIssueCollector,
 ) -> None:
-    """Check 7: detect parallel / cyclic loops of ideal voltage sources."""
+    """Detect cycles or parallel loops among ideal voltage sources via BFS.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Electrical Rule Check & Auto-Fix).
+    Inputs: voltage_edges (list of (ComponentModel, net1, net2) tuples), collector (_ERCIssueCollector).
+    Outputs: None; appends VOLTAGE_SOURCE_LOOP errors to collector when a cycle is found.
+    """
     if len(voltage_edges) < 2:
         return
     v_adj: Dict[str, List[Tuple[str, ComponentModel]]] = defaultdict(list)
@@ -462,7 +540,12 @@ def _check_dc_paths_to_ground(
     dc_adj: Dict[str, Set[str]],
     collector: _ERCIssueCollector,
 ) -> None:
-    """Check 8: detect capacitively or magnetically isolated floating DC islands."""
+    """Detect multi-pin nets lacking a DC conduction path to ground ('0') via BFS.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Electrical Rule Check & Auto-Fix).
+    Inputs: schematic (SchematicModel), topo (ExtractedTopology), has_ground (bool), dc_adj (DC net graph), collector (_ERCIssueCollector).
+    Outputs: None; appends NO_DC_PATH warnings for each unreachable multi-pin net.
+    """
     if not (has_ground and schematic.components):
         return
     reachable_dc: Set[str] = {"0"}
@@ -491,7 +574,12 @@ def _check_low_cv_confidence(
     schematic: SchematicModel,
     collector: _ERCIssueCollector,
 ) -> None:
-    """Check 9: emit informational review hints for low-confidence CV extractions."""
+    """Emit informational review hints for components extracted with CV confidence below 0.72.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Electrical Rule Check & Auto-Fix).
+    Inputs: schematic (SchematicModel), collector (_ERCIssueCollector).
+    Outputs: None; appends LOW_CV_CONFIDENCE info issues to collector.
+    """
     for comp in schematic.components:
         if comp.confidence < 0.72:
             collector.add(
@@ -512,7 +600,12 @@ def _check_dc_operating_point(
     dc_voltages: Optional[Dict[str, float]],
     collector: _ERCIssueCollector,
 ) -> None:
-    """Check 10: post-DC polarity check on electrolytics & 1/4W power rating check on resistors."""
+    """Validate DC operating point for reverse-biased electrolytics and >0.25W resistor dissipation.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Electrical Rule Check & Auto-Fix).
+    Inputs: schematic (SchematicModel), topo (ExtractedTopology), unconnected_keys (set), dc_voltages (optional net-to-volts dict), collector (_ERCIssueCollector).
+    Outputs: None; appends REVERSE_POLCAP and HIGH_RESISTOR_POWER warnings when limits are violated.
+    """
     if not dc_voltages:
         return
     for comp in schematic.components:
@@ -566,7 +659,12 @@ def run_erc(
     topology: Optional[ExtractedTopology] = None,
     dc_voltages: Optional[Dict[str, float]] = None,
 ) -> ERCReport:
-    """Run full Electrical Rule Check on a schematic and return structured ERCReport."""
+    """Run all Electrical Rule Checks on a schematic and return a structured ERC report.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Electrical Rule Check & Auto-Fix).
+    Inputs: schematic (SchematicModel), optional precomputed topology (ExtractedTopology), optional dc_voltages (net-to-volts dict).
+    Outputs: ERCReport summarizing validity (`error_count == 0`), severity counts, issues, nets, and component/node counts.
+    """
     topo = topology or extract_topology(schematic)
     collector = _ERCIssueCollector()
     unconnected_keys: Set[Tuple[str, str]] = {(c.id, pn) for c, pn, _ in topo.unconnected_pins}
@@ -601,7 +699,12 @@ def run_erc(
 
 
 def auto_fix_schematic(schematic: SchematicModel) -> Tuple[SchematicModel, List[str]]:
-    """Apply safe deterministic auto-fixes (duplicate RefDes, vintage values, missing GND)."""
+    """Apply safe deterministic repairs for duplicate RefDes, vintage passive notation, and missing GND.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Electrical Rule Check & Auto-Fix).
+    Inputs: schematic (SchematicModel) to copy and repair without mutating the input instance.
+    Outputs: Tuple of (fixed SchematicModel deep copy, list of human-readable change descriptions).
+    """
     fixed = schematic.model_copy(deep=True)
     changes: List[str] = []
 

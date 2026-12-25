@@ -7,6 +7,8 @@ Design invariant:
   zero heavy CV/ML/API imports.
 - All file mutations validate paths strictly inside `training_root` and validate
   ALL requested sections before writing a single byte to disk.
+
+Algorithm stage: Training Data Browser (Label Validation & Atomic Editor).
 """
 
 from __future__ import annotations
@@ -73,6 +75,12 @@ _VALID_EDGE_SIDES: Set[str] = {
 
 
 def _clamp01(val: float) -> float:
+    """Clamp a floating-point coordinate value to the closed unit interval [0.0, 1.0].
+
+    Algorithm stage: Training Data Browser (Label Validation & Atomic Editor).
+    Inputs: val (float) scalar value to clamp.
+    Outputs: Float clamped to [0.0, 1.0].
+    """
     if val < 0.0:
         return 0.0
     if val > 1.0:
@@ -81,12 +89,24 @@ def _clamp01(val: float) -> float:
 
 
 def _is_finite_number(val: Any) -> bool:
+    """Check whether a value is a non-boolean finite int or float.
+
+    Algorithm stage: Training Data Browser (Label Validation & Atomic Editor).
+    Inputs: val (Any) candidate numeric field from a JSON payload.
+    Outputs: True when val is an int or float (excluding bool) and math.isfinite, else False.
+    """
     if isinstance(val, bool) or not isinstance(val, (int, float)):
         return False
     return math.isfinite(float(val))
 
 
 def _backup_path_for(path: Path) -> Path:
+    """Construct the sibling `.bak` backup path for a training label or annotation file.
+
+    Algorithm stage: Training Data Browser (Label Validation & Atomic Editor).
+    Inputs: path (Path) original annotation file path.
+    Outputs: Path in the same directory named `<path.name>.bak`.
+    """
     return path.with_name(f"{path.name}.bak")
 
 
@@ -95,7 +115,12 @@ def _backup_path_for(path: Path) -> Path:
 # ---------------------------------------------------------------------------
 
 def verify_within_root(training_root: Path, path: Path) -> Path:
-    """Verify `path` (and its parent/symlink target) resolves strictly inside `training_root`."""
+    """Verify a target path, its parent, and any symlink target resolve inside training_root.
+
+    Algorithm stage: Training Data Browser (Label Validation & Atomic Editor).
+    Inputs: training_root (Path) resolved training root directory; path (Path) candidate path.
+    Outputs: Resolved Path strictly relative to training_root; raises InvalidItemIdError on escape.
+    """
     if ".." in path.parts:
         raise InvalidItemIdError(f"Path traversal rejected: {path}")
     parent_resolved = path.parent.resolve()
@@ -111,7 +136,12 @@ def verify_within_root(training_root: Path, path: Path) -> Path:
 
 
 def atomic_write_bytes(training_root: Path, target: Path, data: bytes) -> None:
-    """Atomically write `data` to `target` inside `training_root` via temp-file + fsync + replace."""
+    """Atomically persist bytes to target inside training_root using temp file, fsync, and replace.
+
+    Algorithm stage: Training Data Browser (Label Validation & Atomic Editor).
+    Inputs: training_root (Path) allowed root; target (Path) destination file; data (bytes) payload.
+    Outputs: None (atomically writes target and cleans up any temporary file on failure).
+    """
     verify_within_root(training_root, target)
     target.parent.mkdir(parents=True, exist_ok=True)
     # Re-verify after mkdir in case parent was created or traversed
@@ -144,7 +174,13 @@ def ensure_backup_once(
     target: Path,
     fallback_original: bytes = b"",
 ) -> None:
-    """Create a one-time `.bak` sibling backup before the first edit to `target`."""
+    """Create a one-time sibling `.bak` snapshot of target before its first destructive edit.
+
+    Algorithm stage: Training Data Browser (Label Validation & Atomic Editor).
+    Inputs: training_root (Path) allowed root; target (Path) file being edited;
+        fallback_original (bytes) snapshot bytes used when target does not yet exist on disk.
+    Outputs: None (writes `<target.name>.bak` atomically if absent; no-op if backup already exists).
+    """
     verify_within_root(training_root, target)
     bak_path = _backup_path_for(target)
     verify_within_root(training_root, bak_path)
@@ -165,6 +201,13 @@ def _validate_yolo_class(
     class_to_id: Dict[str, int],
     id_to_class: Dict[int, str],
 ) -> Tuple[int, str]:
+    """Validate and resolve a YOLO box's class name and integer class_id consistently.
+
+    Algorithm stage: Training Data Browser (Label Validation & Atomic Editor).
+    Inputs: box (dict) YOLO box payload; idx (int) list index for errors; class_names,
+        class_to_id, and id_to_class schema lookup tables.
+    Outputs: Tuple (class_id, class_name); raises InvalidLabelDataError on unknown or mismatched class.
+    """
     raw_cls = box.get("cls")
     raw_cid = box.get("class_id")
     if raw_cls is not None:
@@ -196,6 +239,12 @@ def _validate_yolo_class(
 
 
 def _parse_unit_xywh_to_xyxy(vals: Sequence[Any], ctx: str, label: str) -> Tuple[float, float, float, float]:
+    """Validate normalized [x, y, w, h] box values in [0, 1] and convert to (x0, y0, x1, y1).
+
+    Algorithm stage: Training Data Browser (Label Validation & Atomic Editor).
+    Inputs: vals (Sequence) four numeric values [x, y, w, h]; ctx (str) item context; label (str) field name.
+    Outputs: Clamped (x0, y0, x1, y1) float tuple in [0, 1]; raises InvalidLabelDataError if invalid.
+    """
     if not all(_is_finite_number(v) for v in vals):
         raise InvalidLabelDataError(f"{ctx}: non-finite {label}")
     nx, ny, nw, nh = (float(v) for v in vals)
@@ -205,6 +254,12 @@ def _parse_unit_xywh_to_xyxy(vals: Sequence[Any], ctx: str, label: str) -> Tuple
 
 
 def _parse_unit_cxcywh_to_xyxy(vals: Sequence[Any], ctx: str, label: str) -> Tuple[float, float, float, float]:
+    """Validate normalized center-form [cx, cy, w, h] values in [0, 1] and convert to (x0, y0, x1, y1).
+
+    Algorithm stage: Training Data Browser (Label Validation & Atomic Editor).
+    Inputs: vals (Sequence) four numeric values [cx, cy, w, h]; ctx (str) item context; label (str) field name.
+    Outputs: Clamped (x0, y0, x1, y1) float tuple in [0, 1]; raises InvalidLabelDataError if invalid.
+    """
     if not all(_is_finite_number(v) for v in vals):
         raise InvalidLabelDataError(f"{ctx}: non-finite {label}")
     cx_in, cy_in, bw_in, bh_in = (float(v) for v in vals)
@@ -219,6 +274,12 @@ def _parse_unit_cxcywh_to_xyxy(vals: Sequence[Any], ctx: str, label: str) -> Tup
 
 
 def _parse_unit_xyxy(vals: Sequence[Any], ctx: str, label: str) -> Tuple[float, float, float, float]:
+    """Validate normalized corner-form [x0, y0, x1, y1] coordinates within [0, 1].
+
+    Algorithm stage: Training Data Browser (Label Validation & Atomic Editor).
+    Inputs: vals (Sequence) four numeric corner values; ctx (str) item context; label (str) field name.
+    Outputs: Tuple (x0, y0, x1, y1) of floats in [0, 1]; raises InvalidLabelDataError if invalid.
+    """
     if not all(_is_finite_number(v) for v in vals):
         raise InvalidLabelDataError(f"{ctx}: non-finite {label}")
     nx0, ny0, nx1, ny1 = (float(v) for v in vals)
@@ -228,6 +289,12 @@ def _parse_unit_xyxy(vals: Sequence[Any], ctx: str, label: str) -> Tuple[float, 
 
 
 def _parse_milli_xyxy(vals: Sequence[Any], ctx: str, label: str) -> Tuple[float, float, float, float]:
+    """Validate [0, 1000] Gemini corner coordinates and rescale them to unit [0, 1] corners.
+
+    Algorithm stage: Training Data Browser (Label Validation & Atomic Editor).
+    Inputs: vals (Sequence) four [x0, y0, x1, y1] values in [0, 1000]; ctx (str) context; label (str) field name.
+    Outputs: Tuple (x0, y0, x1, y1) normalized to [0, 1]; raises InvalidLabelDataError if invalid.
+    """
     if not all(_is_finite_number(v) for v in vals):
         raise InvalidLabelDataError(f"{ctx}: non-finite {label}")
     x0m, y0m, x1m, y1m = (float(v) for v in vals)
@@ -239,6 +306,13 @@ def _parse_milli_xyxy(vals: Sequence[Any], ctx: str, label: str) -> Tuple[float,
 def _parse_px_xywh_to_xyxy(
     vals: Sequence[Any], wf: float, hf: float, ctx: str
 ) -> Tuple[float, float, float, float]:
+    """Validate pixel-space [x, y, w, h] coordinates against image bounds and normalize to (x0, y0, x1, y1).
+
+    Algorithm stage: Training Data Browser (Label Validation & Atomic Editor).
+    Inputs: vals (Sequence) four pixel values [x, y, w, h]; wf, hf (float) image width and height;
+        ctx (str) error context string.
+    Outputs: Clamped unit (x0, y0, x1, y1) float tuple; raises InvalidLabelDataError if out of bounds.
+    """
     if not all(_is_finite_number(v) for v in vals):
         raise InvalidLabelDataError(f"{ctx}: non-finite px_bbox")
     px0, py0, pbw, pbh = (float(v) for v in vals)
@@ -253,6 +327,13 @@ def _parse_yolo_bbox(
     wf: float,
     hf: float,
 ) -> Tuple[float, float, float, float]:
+    """Extract and validate a YOLO bounding box from any supported payload representation.
+
+    Algorithm stage: Training Data Browser (Label Validation & Atomic Editor).
+    Inputs: box (dict) containing (cx,cy,w,h), (x,y,w,h), norm_bbox, bbox, or px_bbox;
+        idx (int) box index; wf, hf (float) tile pixel dimensions.
+    Outputs: Normalized center-form tuple (cx, cy, bw, bh) with positive area; raises InvalidLabelDataError.
+    """
     ctx = f"yolo_boxes[{idx}]"
     if all(k in box and box[k] is not None for k in ("cx", "cy", "w", "h")):
         x0, y0, x1, y1 = _parse_unit_cxcywh_to_xyxy([box["cx"], box["cy"], box["w"], box["h"]], ctx, "bbox")
@@ -286,6 +367,14 @@ def _parse_yolo_keypoints(
     cname: str,
     class_pin_names: Dict[str, Tuple[str, ...]],
 ) -> List[Tuple[float, float, int]]:
+    """Validate and slot up to 4 YOLO-pose keypoints into fixed (x, y, visibility) positions.
+
+    Algorithm stage: Training Data Browser (Label Validation & Atomic Editor).
+    Inputs: box (dict) optional 'keypoints' list of tuples or dicts; idx (int) box index;
+        cname (str) resolved class name; class_pin_names (dict) pin-name to slot mapping.
+    Outputs: 4-element list of (kx, ky, vis) tuples in [0, 1] and vis in {0, 1, 2};
+        raises InvalidLabelDataError on invalid slots, visibility, or out-of-range coordinates.
+    """
     slots: List[Tuple[float, float, int]] = [(0.0, 0.0, 0)] * 4
     raw_kps = box.get("keypoints")
     if raw_kps is None:
@@ -359,7 +448,14 @@ def serialize_yolo_boxes(
     id_to_class: Dict[int, str],
     class_pin_names: Dict[str, Tuple[str, ...]],
 ) -> str:
-    """Validate and serialize edited YOLO-pose boxes into 17-token `.txt` lines."""
+    """Validate edited YOLO-pose box payloads and serialize them into 17-token `.txt` lines.
+
+    Algorithm stage: Training Data Browser (Label Validation & Atomic Editor).
+    Inputs: raw_boxes (Any) list of box dicts; width, height (int) tile pixel dimensions;
+        class_names, id_to_class, and class_pin_names schema lookup mappings.
+    Outputs: Newline-terminated YOLO-pose `.txt` string (or empty string when raw_boxes is empty);
+        raises InvalidLabelDataError on any validation failure.
+    """
     if not isinstance(raw_boxes, list):
         raise InvalidLabelDataError("'yolo_boxes' must be a list")
 
@@ -386,7 +482,12 @@ def serialize_yolo_boxes(
 # ---------------------------------------------------------------------------
 
 def _detect_gemini_unit_xyxy(existing_data: Dict[str, Any], dataset: str) -> bool:
-    """Preserve existing schema convention (`0..1` x0/y0/x1/y1 vs `0..1000` xmin/ymin/xmax/ymax)."""
+    """Detect whether a tile's Gemini JSON uses [0..1] x0/y0/x1/y1 or [0..1000] xmin/ymin/xmax/ymax.
+
+    Algorithm stage: Training Data Browser (Label Validation & Atomic Editor).
+    Inputs: existing_data (dict) current on-disk Gemini JSON; dataset (str) dataset identifier.
+    Outputs: True for unit [0..1] x0/y0/x1/y1 schema, False for [0..1000] integer corner schema.
+    """
     existing_objs = existing_data.get("objects")
     if isinstance(existing_objs, list):
         for ex in existing_objs:
@@ -404,6 +505,13 @@ def _parse_gemini_bbox(
     wf: float,
     hf: float,
 ) -> Tuple[float, float, float, float]:
+    """Parse and validate a Gemini object's bounding box into unit (x0, y0, x1, y1) corners.
+
+    Algorithm stage: Training Data Browser (Label Validation & Atomic Editor).
+    Inputs: obj (dict) Gemini object payload with norm_bbox, bbox, x0/y0/x1/y1, xmin/ymin/xmax/ymax,
+        or px_bbox; idx (int) object index; wf, hf (float) tile pixel dimensions.
+    Outputs: Validated (nx0, ny0, nx1, ny1) tuple with positive width and height; raises InvalidLabelDataError.
+    """
     ctx = f"gemini_objects[{idx}]"
     bbox_val = obj.get("bbox")
     if isinstance(obj.get("norm_bbox"), list) and len(obj["norm_bbox"]) == 4:
@@ -452,7 +560,14 @@ def serialize_gemini_objects(
     *,
     class_names: Sequence[str],
 ) -> List[Dict[str, Any]]:
-    """Validate and serialize Gemini objects, preserving the tile's coordinate convention."""
+    """Validate edited Gemini object dicts and serialize them matching the tile's JSON schema.
+
+    Algorithm stage: Training Data Browser (Label Validation & Atomic Editor).
+    Inputs: raw_objects (Any) list of object dicts; existing_data (dict) on-disk JSON used to
+        preserve coordinate convention; dataset (str); width, height (int); class_names (Sequence[str]).
+    Outputs: List of serialized Gemini object dicts ready for JSON persistence;
+        raises InvalidLabelDataError on unknown class, conflicting cls/type, or invalid geometry.
+    """
     if not isinstance(raw_objects, list):
         raise InvalidLabelDataError("'gemini_objects' must be a list")
 
@@ -549,7 +664,14 @@ def serialize_external_ports(
     width: int,
     height: int,
 ) -> List[Dict[str, Any]]:
-    """Validate and serialize external terminal port annotations."""
+    """Validate edited external terminal port entries and serialize them to pixel-space JSON dicts.
+
+    Algorithm stage: Training Data Browser (Label Validation & Atomic Editor).
+    Inputs: raw_ports (Any) list of port dicts with (x, y) or (norm_x, norm_y), label/pin_number,
+        edge_side, kind, and optional radius; width, height (int) tile pixel dimensions.
+    Outputs: List of validated external port dicts with rounded pixel coordinates;
+        raises InvalidLabelDataError on invalid coordinates, edge_side, kind, or radius.
+    """
     if not isinstance(raw_ports, list):
         raise InvalidLabelDataError("'external_ports' must be a list")
 
@@ -620,6 +742,12 @@ def serialize_external_ports(
 # ---------------------------------------------------------------------------
 
 def _read_existing_json_dict(path: Path, description: str) -> Dict[str, Any]:
+    """Read an existing JSON file into a dict, returning an empty dict if absent.
+
+    Algorithm stage: Training Data Browser (Label Validation & Atomic Editor).
+    Inputs: path (Path) JSON file path; description (str) label kind used in error messages.
+    Outputs: Parsed dict (empty if file does not exist or root is non-dict); raises InvalidLabelDataError on I/O/parse errors.
+    """
     if not path.is_file():
         return {}
     try:
@@ -630,6 +758,12 @@ def _read_existing_json_dict(path: Path, description: str) -> Dict[str, Any]:
 
 
 def _build_default_ground_truth(rec: Any) -> Dict[str, Any]:
+    """Construct an initial external-ports ground-truth JSON payload from a hydrated tile record.
+
+    Algorithm stage: Training Data Browser (Label Validation & Atomic Editor).
+    Inputs: rec (_TileRecord-like) holding tile metadata, notes, and existing external_ports.
+    Outputs: Dict matching the external-ports ground-truth JSON schema.
+    """
     return {
         "id": rec.tile_id,
         "brand": rec.brand,
@@ -653,7 +787,13 @@ def _build_default_ground_truth(rec: Any) -> Dict[str, Any]:
 
 
 def validate_save_payload(payload: Any) -> Tuple[bool, bool, bool]:
-    """Validate top-level save payload shape and return `(has_yolo, has_gemini, has_ports)`."""
+    """Validate the top-level label save payload and detect which annotation layers are included.
+
+    Algorithm stage: Training Data Browser (Label Validation & Atomic Editor).
+    Inputs: payload (Any) parsed HTTP JSON body.
+    Outputs: Tuple (has_yolo, has_gemini, has_ports) booleans; raises InvalidLabelDataError if
+        payload is not a dict or includes none of the editable label sections.
+    """
     if not isinstance(payload, dict):
         raise InvalidLabelDataError("Request body must be a JSON object")
 
@@ -681,9 +821,13 @@ def persist_item_labels(
     id_to_class: Dict[int, str],
     class_pin_names: Dict[str, Tuple[str, ...]],
 ) -> None:
-    """
-    Phase 1: Validate & serialize ALL requested layers before any disk mutation.
-    Phase 2: Create one-time `.bak` backups and atomically write all target files.
+    """Validate and serialize all requested label layers, then back up once and atomically write disk files.
+
+    Algorithm stage: Training Data Browser (Label Validation & Atomic Editor).
+    Inputs: rec (_TileRecord-like); payload (dict); layer flags (has_yolo, has_gemini, has_ports);
+        training_root (Path); and YOLO schema mappings (class_names, id_to_class, class_pin_names).
+    Outputs: None (creates one-time `.bak` backups and atomically writes all modified files;
+        raises InvalidLabelDataError or InvalidItemIdError before touching disk if any check fails).
     """
     writes: List[Tuple[Path, bytes, bytes]] = []
 
@@ -765,7 +909,13 @@ def persist_item_labels(
 
 
 def restore_item_backups(rec: Any, *, training_root: Path) -> None:
-    """Restore `.bak` backup file(s) for `rec` atomically and remove `.bak` files."""
+    """Atomically restore all `.bak` backup files for a training tile and remove the backups.
+
+    Algorithm stage: Training Data Browser (Label Validation & Atomic Editor).
+    Inputs: rec (_TileRecord-like) with label/annotation/ground_truth paths; training_root (Path).
+    Outputs: None (overwrites active label files from `.bak` snapshots and unlinks `.bak` files;
+        raises BackupNotFoundError if no `.bak` files exist or InvalidItemIdError on path escape).
+    """
     restore_pairs: List[Tuple[Path, Path]] = []
     for target in (rec.label_path, rec.annotation_path, rec.ground_truth_path):
         if target is None:

@@ -1,5 +1,7 @@
 """Pure-stdlib image header dimension readers and data-URL byte decoder.
 
+Algorithm stage: Shared Common Infrastructure (pure-stdlib image header and data-URL parsing).
+
 Zero heavy dependencies (`cv2`, `numpy`, `PIL` are never imported here) so callers
 such as `backend.fullres_previews`, `backend.storage_payments`, `backend.training_browser`,
 and `training.pipeline.catalog` stay cold-start safe.
@@ -14,7 +16,12 @@ from typing import Optional, Tuple, Union
 
 
 def parse_png_dimensions(png_bytes: bytes) -> Optional[Tuple[int, int]]:
-    """Fast O(1) IHDR PNG header dimension reader without decoding pixel buffers."""
+    """Parse `(width, height)` directly from a PNG `IHDR` chunk header in O(1) time.
+
+    Algorithm stage: Shared Common Infrastructure (pure-stdlib image header and data-URL parsing).
+    Inputs: `png_bytes` raw byte prefix (at least 24 bytes starting with the PNG signature).
+    Outputs: `(width, height)` integer tuple if valid PNG `IHDR` header, otherwise `None`.
+    """
     if len(png_bytes) < 24 or png_bytes[:8] != b"\x89PNG\r\n\x1a\n":
         return None
     if png_bytes[12:16] != b"IHDR":
@@ -24,7 +31,12 @@ def parse_png_dimensions(png_bytes: bytes) -> Optional[Tuple[int, int]]:
 
 
 def parse_jpeg_dimensions(jpeg_bytes: bytes) -> Optional[Tuple[int, int]]:
-    """Fast pure-Python JPEG SOF marker dimension reader without importing PIL or decoding pixels."""
+    """Scan JPEG markers in pure Python to extract `(width, height)` from the SOF segment.
+
+    Algorithm stage: Shared Common Infrastructure (pure-stdlib image header and data-URL parsing).
+    Inputs: `jpeg_bytes` raw JPEG stream or header prefix starting with SOI marker `0xFFD8`.
+    Outputs: `(width, height)` integer tuple from the first SOF marker before SOS, or `None`.
+    """
     n = len(jpeg_bytes)
     if n < 4 or jpeg_bytes[:2] != b"\xff\xd8":
         return None
@@ -59,7 +71,13 @@ def parse_jpeg_dimensions(jpeg_bytes: bytes) -> Optional[Tuple[int, int]]:
 
 
 def decode_data_url_bytes(data_url: Optional[str]) -> Optional[bytes]:
-    """Decode raw bytes from a base64 ``data:<mime>;base64,<payload>`` URL."""
+    """Decode raw bytes from the base64 payload of a `data:<mime>;base64,...` URL.
+
+    Algorithm stage: Shared Common Infrastructure (pure-stdlib image header and data-URL parsing).
+    Inputs: Optional `data_url` string containing a comma-delimited base64 payload.
+    Outputs: Decoded `bytes` object on success, or `None` if input is empty, malformed,
+        or fails base64 decoding.
+    """
     if not data_url or "," not in data_url:
         return None
     try:
@@ -69,7 +87,13 @@ def decode_data_url_bytes(data_url: Optional[str]) -> Optional[bytes]:
 
 
 def read_image_dimensions_header(path: Union[Path, str]) -> Tuple[int, int]:
-    """Read ``(width, height)`` from a PNG IHDR or JPEG SOF header without decoding pixels."""
+    """Read `(width, height)` from a PNG or JPEG file header without decoding image pixels.
+
+    Algorithm stage: Shared Common Infrastructure (pure-stdlib image header and data-URL parsing).
+    Inputs: Filesystem `path` (`Path` or `str`) to an image file.
+    Outputs: `(width, height)` integer tuple parsed from the initial 64 KB (or full JPEG
+        file when EXIF/APP headers exceed 64 KB), or `(0, 0)` on I/O or format failure.
+    """
     p = Path(path)
     try:
         with open(p, "rb") as fh:

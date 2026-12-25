@@ -1,5 +1,7 @@
 """Canonical electronics & part-number knowledge registry.
 
+Algorithm stage: Shared Common Infrastructure (electronics part-number and SPICE model registry).
+
 Single source of truth for:
   - ``REFDES_PREFIX_TO_TYPE``: IEEE / IEC / JIS reference designator prefix -> component type.
   - ``E24_MANTISSAS`` & ``E24_TWO_DIGIT``: standard IEC 60063 E24 series values.
@@ -25,7 +27,12 @@ VINTAGE_MODELS_JSON: Path = Path(__file__).with_name("vintage_models.json")
 
 
 def _load_vintage_models() -> Dict[str, Dict[str, Any]]:
-    """Load curated vintage discrete solid-state SPICE device models from JSON."""
+    """Load curated vintage discrete solid-state SPICE device models from JSON.
+
+    Algorithm stage: Shared Common Infrastructure (electronics part-number and SPICE model registry).
+    Inputs: None (reads `VINTAGE_MODELS_JSON` adjacent to this module).
+    Outputs: Dictionary mapping canonical model names to their metadata and SPICE card dicts.
+    """
     return json.loads(VINTAGE_MODELS_JSON.read_text(encoding="utf-8"))
 
 
@@ -97,7 +104,13 @@ E24_RES_INT_VALS: FrozenSet[int] = (
 # Curated Part Tables (loaded from backend/common/parts.json + VINTAGE_MODELS)
 # ---------------------------------------------------------------------------
 def _load_part_tables() -> Tuple[Dict[str, str], Set[str], Dict[str, str]]:
-    """Load the curated tables once and merge in any VINTAGE_MODELS kinds not already listed."""
+    """Load curated part hint, dual-transistor, and display-case tables from JSON.
+
+    Algorithm stage: Shared Common Infrastructure (electronics part-number and SPICE model registry).
+    Inputs: None (reads `PARTS_JSON` and merges device kinds from `VINTAGE_MODELS`).
+    Outputs: Tuple `(known_part_hints, dual_transistor_parts, display_case_parts)` used
+        to populate module-level lookup registries.
+    """
     data = json.loads(PARTS_JSON.read_text(encoding="utf-8"))
     hints: Dict[str, str] = {}
     for group in data["known_part_hints"]:
@@ -238,12 +251,23 @@ _RE_VALUE_LIKE = re.compile(r"^\d+(?:\.\d+)?(?:[VvAaΩ]|[KkMmUuNnPp][FfHhVvAaΩ]
 
 
 def _sanitize_spice_model_name(raw: str) -> str:
-    """Return a whitespace-free SPICE model token."""
+    """Convert a raw part or model string into a whitespace-free SPICE model token.
+
+    Algorithm stage: Shared Common Infrastructure (electronics part-number and SPICE model registry).
+    Inputs: `raw` part name string.
+    Outputs: Trimmed string with internal whitespace runs replaced by underscores.
+    """
     return re.sub(r"\s+", "_", (raw or "").strip())
 
 
 def _resolve_curated_model_key(up_disp: str, up_disp_base: str) -> Optional[str]:
-    """Match an uppercase part string against curated `VINTAGE_MODELS` keys."""
+    """Match an uppercase part string against curated `VINTAGE_MODELS` registry keys.
+
+    Algorithm stage: Shared Common Infrastructure (electronics part-number and SPICE model registry).
+    Inputs: `up_disp` full uppercase display part string and `up_disp_base` without JIS hFE suffix.
+    Outputs: Canonical `VINTAGE_MODELS` key (including `uA741` aliases and 1-2 char grade
+        suffix matches), or `None` when no curated entry matches.
+    """
     if up_disp_base in ("LM741", "UA741", "MC1741"):
         return "uA741"
     exact = _VINTAGE_MODELS_BY_UPPER.get(up_disp) or _VINTAGE_MODELS_BY_UPPER.get(up_disp_base)
@@ -257,12 +281,13 @@ def _resolve_curated_model_key(up_disp: str, up_disp_base: str) -> Optional[str]
 
 
 def match_part_number(part_str: str) -> Optional[Tuple[str, str, Optional[str]]]:
-    """
-    Canonical part-number lookup (clean input; no OCR fuzzy repair).
+    """Resolve a clean electronics part number to display name, component hint, and vintage model key.
 
-    Returns ``(display_part_number, comp_hint, vintage_model_key_or_None)`` if
-    ``part_str`` matches either ``KNOWN_PART_HINTS`` (including standard 1-2 char
-    grade / JIS hFE suffixes) or ``PART_FAMILY_RULES``; otherwise ``None``.
+    Algorithm stage: Shared Common Infrastructure (electronics part-number and SPICE model registry).
+    Inputs: `part_str` clean part-number string (micro-sign variants normalized to `"U"`).
+    Outputs: Tuple `(display_part_number, comp_hint, vintage_model_key_or_None)` matched
+        against `KNOWN_PART_HINTS` (with JIS hFE / 1-2 char grade suffixes) or
+        `PART_FAMILY_RULES`, or `None` if unrecognized.
     """
     if not part_str:
         return None
@@ -305,7 +330,13 @@ def match_part_number(part_str: str) -> Optional[Tuple[str, str, Optional[str]]]
 
 
 def resolve_vintage_model(part_name: str) -> Optional[Tuple[str, Dict[str, Any]]]:
-    """Resolve ``part_name`` to ``(model_key, VINTAGE_MODELS[model_key])`` if curated."""
+    """Look up a curated `VINTAGE_MODELS` entry by exact or grade-suffixed part name.
+
+    Algorithm stage: Shared Common Infrastructure (electronics part-number and SPICE model registry).
+    Inputs: `part_name` component value or model name string.
+    Outputs: Tuple `(model_key, model_info_dict)` when matched directly or through
+        `match_part_number()`, otherwise `None`.
+    """
     raw = (part_name or "").strip()
     if not raw:
         return None
@@ -325,18 +356,13 @@ def lookup_part_spice_model(
     *,
     generic_fallback: bool = True,
 ) -> Optional[str]:
-    """
-    Look up a SPICE ``.model`` (or curated model comment) card for ``part_name``.
+    """Resolve a SPICE `.model` card for a part name with curated and generic family fallbacks.
 
-    Resolution order:
-      1. Exact / case-insensitive hit in curated ``VINTAGE_MODELS`` -> returns its
-         ``spice_card`` verbatim.
-      2. Grade/suffix match via ``match_part_number()`` to a curated ``VINTAGE_MODELS``
-         entry (e.g. ``2N2222A`` -> ``2N2222``, ``BC547B`` -> ``BC547``) -> returns
-         that ``.model`` card renamed to ``part_name`` (or the curated comment card).
-      3. When ``generic_fallback=True``, if ``part_name`` is a recognized semiconductor
-         device (or an explicit semiconductor ``comp_type`` is given for a non-value
-         model name), returns a clean generic family ``.model`` card.
+    Algorithm stage: Shared Common Infrastructure (electronics part-number and SPICE model registry).
+    Inputs: `part_name` string, optional explicit `comp_type` semiconductor family hint,
+        and `generic_fallback` flag enabling synthesized generic `.model` templates.
+    Outputs: SPICE `.model` (or curated comment) card string from exact `VINTAGE_MODELS`,
+        renamed grade/suffix alias, or generic semiconductor template; `None` if unresolved.
     """
     raw = (part_name or "").strip()
     if not raw:

@@ -8,6 +8,8 @@ Design invariant:
   `backend.fullres_previews`.
 - All heavy CV/ML/API modules (`cv2`, `numpy`, `backend.api.service`,
   `backend.models`, full-res layer renderer) are imported lazily inside methods.
+
+Algorithm stage: Training Data Browser (Image Loading & Layer Cache).
 """
 
 from __future__ import annotations
@@ -59,19 +61,37 @@ _EXT_TO_MIME: Dict[str, str] = {
 
 
 def _get_cv2():
+    """Lazily import and return the OpenCV (`cv2`) module on first image processing call.
+
+    Algorithm stage: Training Data Browser (Image Loading & Layer Cache).
+    Inputs: None.
+    Outputs: Imported `cv2` module object.
+    """
     import cv2
 
     return cv2
 
 
 def _get_np():
+    """Lazily import and return the NumPy (`numpy`) module on first image processing call.
+
+    Algorithm stage: Training Data Browser (Image Loading & Layer Cache).
+    Inputs: None.
+    Outputs: Imported `numpy` module object.
+    """
     import numpy as np
 
     return np
 
 
 def _compute_model_signature(weights_dir: Optional[Path] = None) -> str:
-    """Stat-only signature of active ONNX weights & registry.json for cache auto-invalidation."""
+    """Compute a stat-only signature over active ONNX weights, registry, and env overrides.
+
+    Algorithm stage: Training Data Browser (Image Loading & Layer Cache).
+    Inputs: weights_dir (Optional[Path]) directory holding ONNX weight files; defaults to
+        _DEFAULT_WEIGHTS_DIR, plus optional YOLO_TEXT_WEIGHTS / ELECTRONICS_OCR_WEIGHTS env vars.
+    Outputs: Pipe-delimited mtime_ns/size signature string for automatic cache invalidation.
+    """
     wdir = weights_dir if weights_dir is not None else _DEFAULT_WEIGHTS_DIR
     parts: list[str] = []
     for fname in _MODEL_SIG_FILES:
@@ -93,6 +113,12 @@ def _compute_model_signature(weights_dir: Optional[Path] = None) -> str:
 
 
 def _detect_mime(path: Path, raw_bytes: bytes) -> str:
+    """Sniff image MIME type from magic header bytes with file-extension fallback.
+
+    Algorithm stage: Training Data Browser (Image Loading & Layer Cache).
+    Inputs: path (Path) image file path for extension fallback; raw_bytes (bytes) image bytes.
+    Outputs: MIME media type string (e.g., 'image/png', 'image/jpeg', 'image/webp').
+    """
     if raw_bytes[:8] == b"\x89PNG\r\n\x1a\n":
         return "image/png"
     if raw_bytes[:2] == b"\xff\xd8":
@@ -103,7 +129,12 @@ def _detect_mime(path: Path, raw_bytes: bytes) -> str:
 
 
 def normalize_image_variant(variant: Optional[str]) -> str:
-    """Validate and normalize an image variant (`raw`, `pass1`, or `pass2`)."""
+    """Validate and normalize a tile image variant query string to lowercase.
+
+    Algorithm stage: Training Data Browser (Image Loading & Layer Cache).
+    Inputs: variant (Optional[str]) requested variant ('raw', 'pass1', 'pass2', or None).
+    Outputs: Normalized variant string in _VALID_VARIANTS; raises InvalidVariantError if unsupported.
+    """
     var = (variant or "raw").strip().lower()
     if var not in _VALID_VARIANTS:
         raise InvalidVariantError(
@@ -118,7 +149,14 @@ def resolve_variant_image_path(
     *,
     variant: str = "raw",
 ) -> Tuple[str, Path]:
-    """Resolve and verify a tile's image or overlay path strictly within `training_root`."""
+    """Resolve and containment-check a tile's raw or overlay image path within training_root.
+
+    Algorithm stage: Training Data Browser (Image Loading & Layer Cache).
+    Inputs: rec (_TileRecord-like) holding raw/pass1/pass2 paths; training_root (Path)
+        resolved root directory; variant (str) image variant name.
+    Outputs: Tuple (normalized_variant, resolved_path); raises InvalidVariantError,
+        OverlayNotFoundError, or TrainingItemNotFoundError on missing or escaped paths.
+    """
     var = normalize_image_variant(variant)
     if var == "raw":
         img_path = rec.raw_image_path
@@ -150,7 +188,14 @@ def build_fullres_layer_images(
     previews: Dict[str, str],
     ocr_tokens: Sequence[Dict[str, Any]],
 ) -> Dict[str, Tuple[bytes, str, int, int]]:
-    """Lazily build all 9 native-resolution PNG layer images using `render_fullres_layer`."""
+    """Render all supported native-resolution diagnostic layer PNGs for a converted tile.
+
+    Algorithm stage: Training Data Browser (Image Loading & Layer Cache).
+    Inputs: raw_bytes (bytes), filename (str), content_type (str), schematic (dict), meta (dict),
+        vector_svg (str), previews (dict[str, str]), and ocr_tokens (Sequence[dict]).
+    Outputs: Dict mapping each layer name in SUPPORTED_FULLRES_LAYERS to
+        (png_bytes, 'image/png', width, height).
+    """
     from ..fullres_previews import render_fullres_layer
 
     layer_images: Dict[str, Tuple[bytes, str, int, int]] = {}
@@ -186,7 +231,14 @@ def _compute_tile_layers_entry(
     resolved: Path,
     t0: float,
 ) -> Tuple[Dict[str, Any], float]:
-    """Run the lazy 5-stage conversion pipeline and assemble the cached layer entry."""
+    """Run the lazy 5-stage conversion pipeline on a training tile and build its cache entry.
+
+    Algorithm stage: Training Data Browser (Image Loading & Layer Cache).
+    Inputs: rec (_TileRecord-like) tile metadata; resolved (Path) verified raw image path;
+        t0 (float) perf_counter start timestamp for elapsed compute timing.
+    Outputs: Tuple (cache_entry, compute_ms) containing the storefront-compatible payload dict
+        and rendered native-resolution layer_images map.
+    """
     raw_bytes = resolved.read_bytes()
     orig_mime = _detect_mime(resolved, raw_bytes)
 
@@ -285,7 +337,13 @@ def _encode_jpeg_thumbnail(
     max_dim: int,
     item_id: str,
 ) -> Tuple[bytes, int, int]:
-    """Decode an image and encode a proportionally resized JPEG thumbnail (`cv2.INTER_AREA`)."""
+    """Decode raw image bytes and encode a proportionally resized quality-85 JPEG thumbnail.
+
+    Algorithm stage: Training Data Browser (Image Loading & Layer Cache).
+    Inputs: raw_bytes (bytes) source image bytes; max_dim (int) maximum output pixel dimension;
+        item_id (str) tile identifier for error messages.
+    Outputs: Tuple (jpeg_bytes, width, height); raises RuntimeError if decoding or encoding fails.
+    """
     cv2 = _get_cv2()
     np = _get_np()
     arr = cv2.imdecode(np.frombuffer(raw_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
@@ -310,7 +368,10 @@ def _encode_jpeg_thumbnail(
 
 
 class TileImageCache:
-    """Thread-safe bounded LRU caches for tile thumbnails and full-res 5-stage CV layers."""
+    """Thread-safe bounded LRU caches for tile thumbnails and full-res 5-stage CV layers.
+
+    Algorithm stage: Training Data Browser (Image Loading & Layer Cache).
+    """
 
     def __init__(
         self,
@@ -319,6 +380,13 @@ class TileImageCache:
         max_layer_cache: int = 16,
         weights_dir: Optional[Path] = None,
     ) -> None:
+        """Initialize empty bounded thumbnail and layer LRU caches with synchronization locks.
+
+        Algorithm stage: Training Data Browser (Image Loading & Layer Cache).
+        Inputs: max_thumb_cache (int, min 16), max_layer_cache (int, min 1), and optional
+            weights_dir (Path) for ONNX weight signature tracking.
+        Outputs: None (initializes in-memory OrderedDict caches and threading locks).
+        """
         self.max_thumb_cache = max(16, int(max_thumb_cache))
         self.max_layer_cache = max(1, int(max_layer_cache))
         self.weights_dir = Path(weights_dir) if weights_dir is not None else _DEFAULT_WEIGHTS_DIR
@@ -332,7 +400,12 @@ class TileImageCache:
         self.layer_item_locks: Dict[str, threading.Lock] = {}
 
     def clear(self) -> None:
-        """Clear both thumbnail and layer caches along with per-item locks."""
+        """Evict all cached thumbnails, computed layer entries, and per-item locks.
+
+        Algorithm stage: Training Data Browser (Image Loading & Layer Cache).
+        Inputs: None.
+        Outputs: None (clears thumb_cache, layer_cache, and layer_item_locks under lock).
+        """
         with self.thumb_lock:
             self.thumb_cache.clear()
         with self.layer_cache_lock:
@@ -341,6 +414,12 @@ class TileImageCache:
             self.layer_item_locks.clear()
 
     def get_item_layer_lock(self, item_id: str) -> threading.Lock:
+        """Return or create the per-item lock serializing concurrent CV runs for a tile.
+
+        Algorithm stage: Training Data Browser (Image Loading & Layer Cache).
+        Inputs: item_id (str) canonical `<dataset>:<tile_id>` identifier.
+        Outputs: threading.Lock instance dedicated to item_id.
+        """
         with self.layer_item_locks_guard:
             lock = self.layer_item_locks.get(item_id)
             if lock is None:
@@ -353,6 +432,13 @@ class TileImageCache:
         cache_key: Tuple[str, int, str],
         t0: float,
     ) -> Optional[Tuple[Dict[str, Any], float]]:
+        """Look up a layer cache entry under lock, promoting it to MRU on hit.
+
+        Algorithm stage: Training Data Browser (Image Loading & Layer Cache).
+        Inputs: cache_key (tuple[str, int, str]) of (item_id, mtime_ns, model_sig);
+            t0 (float) perf_counter start timestamp.
+        Outputs: Tuple (cached_entry, elapsed_ms) on hit, or None on cache miss.
+        """
         with self.layer_cache_lock:
             cached_entry = self.layer_cache.get(cache_key)
             if cached_entry is not None:
@@ -368,7 +454,14 @@ class TileImageCache:
         *,
         refresh: bool = False,
     ) -> Tuple[Any, Dict[str, Any], bool, float]:
-        """Thread-safe bounded LRU lookup/compute with per-item lock to deduplicate concurrent CV runs."""
+        """Fetch or lazily compute a tile's 5-stage conversion layer cache entry under per-item lock.
+
+        Algorithm stage: Training Data Browser (Image Loading & Layer Cache).
+        Inputs: item_id (str); resolve_fn returning (record, resolved_image_path);
+            refresh (bool) forcing recomputation when True.
+        Outputs: Tuple (record, cache_entry, was_cached, elapsed_ms); updates bounded LRU cache
+            keyed by (item_id, image_mtime_ns, model_sig).
+        """
         t0 = time.perf_counter()
         rec, resolved = resolve_fn(item_id)
         try:
@@ -417,7 +510,13 @@ class TileImageCache:
         layer_name: str,
         resolve_fn: Callable[[str], Tuple[Any, Path]],
     ) -> Tuple[bytes, str, int, int]:
-        """Return `(png_bytes, 'image/png', width, height)` for one of the 9 native conversion layers."""
+        """Return native-resolution PNG bytes for a named conversion visualization layer.
+
+        Algorithm stage: Training Data Browser (Image Loading & Layer Cache).
+        Inputs: item_id (str); layer_name (str) in SUPPORTED_FULLRES_LAYERS; resolve_fn
+            resolving item_id to (record, image_path).
+        Outputs: Tuple (png_bytes, 'image/png', width, height); raises InvalidLayerError if unsupported.
+        """
         layer_clean = (layer_name or "").strip().lower()
         if layer_clean not in SUPPORTED_FULLRES_LAYERS:
             raise InvalidLayerError(
@@ -439,11 +538,13 @@ class TileImageCache:
         variant: str = "raw",
         thumb: int = 0,
     ) -> Tuple[bytes, str, int, int]:
-        """
-        Return `(image_bytes, media_type, width, height)` for a tile image or overlay.
-        - `thumb == 0`: exact original PNG/JPG bytes with zero re-encoding.
-        - `thumb > 0`: proportionally resized JPEG (quality=85, `cv2.INTER_AREA`,
-          max dimension clamped to `64..1200`), cached in a bounded LRU cache.
+        """Return pass-through raw image bytes or a cached resized JPEG thumbnail for a tile.
+
+        Algorithm stage: Training Data Browser (Image Loading & Layer Cache).
+        Inputs: item_id (str), rec (_TileRecord-like), resolved (Path) verified image path,
+            variant (str) image variant name, and thumb (int) max dimension (0 = original bytes).
+        Outputs: Tuple (image_bytes, media_type, width, height); populates bounded LRU thumb_cache
+            when thumb > 0 (clamped to 64..1200).
         """
         thumb_i = int(thumb or 0)
         if thumb_i <= 0:

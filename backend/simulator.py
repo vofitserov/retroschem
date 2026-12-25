@@ -2,6 +2,8 @@
 SPICE-Grade Modified Nodal Analysis (MNA) Analog Circuit Simulator
 tailored for vintage discrete solid-state electronics.
 
+Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+
 Supports:
 - Linear passives: Resistors (R), Capacitors (C / PolCap), Inductors (L),
   Mutually Coupled Transformers (T / K).
@@ -52,7 +54,12 @@ MAX_EXP_ARG = 38.0
 
 
 def _safe_exp(x: float) -> Tuple[float, float]:
-    """Compute (exp(x), d/dx exp(x)) with linear continuation above MAX_EXP_ARG to avoid overflow."""
+    """Evaluate `exp(x)` and its derivative with C1 linear continuation beyond `MAX_EXP_ARG`.
+
+    Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+    Inputs: `x` (float) normalized junction voltage argument `V / (N * Vt)`.
+    Outputs: Tuple `(value, derivative)` clamped safely against floating-point overflow.
+    """
     if x > MAX_EXP_ARG:
         e = math.exp(MAX_EXP_ARG)
         return e * (1.0 + (x - MAX_EXP_ARG)), e
@@ -63,7 +70,12 @@ def _safe_exp(x: float) -> Tuple[float, float]:
 
 
 def _pnjlim(vnew: float, vold: float, vt: float, vcrit: float) -> float:
-    """SPICE-standard PN junction voltage step limiting for rock-solid Newton convergence."""
+    """Apply SPICE-standard logarithmic PN-junction voltage step limiting for Newton iteration.
+
+    Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+    Inputs: `vnew` (float) proposed voltage; `vold` (float) prior voltage; `vt` (float) thermal voltage; `vcrit` (float) critical voltage.
+    Outputs: Damped junction voltage `float` preventing exponential overshoot.
+    """
     if vnew > vcrit and abs(vnew - vold) > 2.0 * vt:
         if vold > 0.0:
             arg = 1.0 + (vnew - vold) / vt
@@ -78,6 +90,11 @@ def _pnjlim(vnew: float, vold: float, vt: float, vcrit: float) -> float:
 
 @dataclass
 class _CompiledDevice:
+    """Compiled MNA representation of a schematic component with resolved node and branch indices.
+
+    Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+    """
+
     comp: ComponentModel
     nodes: List[int]  # Node indices: -1 means Ground ("0")
     branch_idx: int = -1       # Primary branch current variable index in MNA vector
@@ -87,6 +104,11 @@ class _CompiledDevice:
 
 
 class _StampContext:
+    """Mutable per-iteration MNA assembly context shared across device stampers.
+
+    Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+    """
+
     __slots__ = (
         "A",
         "rhs",
@@ -113,6 +135,12 @@ class _StampContext:
         prev_cap_i: Optional[Dict[str, float]],
         use_trap: bool,
     ) -> None:
+        """Bind MNA system matrix, RHS vector, operating vector, and transient state for stamping.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `A` `(N, N)` float64 matrix; `rhs`, `x` `(N,)` vectors; `gmin`, `source_scale`; transient `tran_dt`, `tran_t`, `prev_x`, `prev_cap_i`, `use_trap`.
+        Outputs: Initializes slot attributes on the stamp context instance.
+        """
         self.A = A
         self.rhs = rhs
         self.x = x
@@ -126,6 +154,11 @@ class _StampContext:
 
 
 class _CompileContext:
+    """Transient compilation state tracking unconnected pins and shared magnetic coupling groups.
+
+    Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+    """
+
     __slots__ = ("unconnected_keys", "magnetic_groups")
 
     def __init__(
@@ -133,6 +166,12 @@ class _CompileContext:
         unconnected_keys: Set[Tuple[str, str]],
         magnetic_groups: Dict[str, Tuple[List[ComponentModel], List[Tuple[int, float]]]],
     ) -> None:
+        """Initialize the circuit compilation context with floating-pin keys and magnetic-group map.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `unconnected_keys` set of `(comp_id, pin_name)` pairs; `magnetic_groups` accumulator dict.
+        Outputs: Initializes slot attributes used during `_MNACircuit` device compilation.
+        """
         self.unconnected_keys = unconnected_keys
         self.magnetic_groups = magnetic_groups
 
@@ -148,7 +187,21 @@ _TRANSISTOR_DEFAULTS: Dict[str, Tuple[str, float]] = {
 
 
 class _MNACircuit:
+    """Compiled Modified Nodal Analysis circuit solver supporting DC `.op`, `.ac`, and `.tran` analyses.
+
+    Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+    """
+
     def __init__(self, schematic: SchematicModel, topo: ExtractedTopology) -> None:
+        """Compile schematic components and extracted net topology into MNA nodes, devices, and branches.
+
+        Maps every non-ground net to a matrix index, dispatches each component through `_COMPILE_HANDLERS`,
+        and collects coupled multi-winding magnetic groups.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `schematic` (`SchematicModel`); `topo` (`ExtractedTopology`) from `extract_topology`.
+        Outputs: Populates `node_names`, `node_to_idx`, `devices`, `coupled_groups`, and matrix `size`.
+        """
         self.schematic = schematic
         self.topo = topo
 
@@ -187,6 +240,12 @@ class _MNACircuit:
         self.size = self.n_nodes + self.n_branches
 
     def _alloc_branch(self) -> int:
+        """Allocate the next auxiliary MNA branch-current variable index.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: None.
+        Outputs: Integer matrix row/column index (`n_nodes + previous n_branches`); increments `self.n_branches`.
+        """
         b = self.n_nodes + self.n_branches
         self.n_branches += 1
         return b
@@ -194,6 +253,12 @@ class _MNACircuit:
     def _compile_res(
         self, comp: ComponentModel, _sym: Any, _pmap: Dict[str, str], nodes: List[int], _ctx: _CompileContext
     ) -> None:
+        """Compile a fixed resistor into a `_CompiledDevice` with clamped positive resistance.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `comp` (`ComponentModel`); `_sym`; `_pmap`; `nodes` pin-to-node indices; `_ctx`.
+        Outputs: Appends compiled resistor (default 10 kOhm, min 1 mOhm) to `self.devices`.
+        """
         r = parse_spice_value(comp.value)
         r = max(1e-3, r if r and r > 0 else 10_000.0)
         self.devices.append(_CompiledDevice(comp, nodes, val_num=r, params={}))
@@ -201,6 +266,12 @@ class _MNACircuit:
     def _compile_varres(
         self, comp: ComponentModel, _sym: Any, pmap: Dict[str, str], nodes: List[int], ctx: _CompileContext
     ) -> None:
+        """Compile a potentiometer/variable resistor and determine whether its wiper pin splits the track.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `comp` (`ComponentModel`); `_sym`; `pmap` pin-to-net map; `nodes`; `ctx` (`_CompileContext`).
+        Outputs: Appends compiled variable resistor with clamped `wiper` fraction and `use_wiper` flag to `self.devices`.
+        """
         r = parse_spice_value(comp.value)
         r = max(1e-3, r if r and r > 0 else 10_000.0)
         try:
@@ -221,6 +292,12 @@ class _MNACircuit:
     def _compile_cap(
         self, comp: ComponentModel, _sym: Any, _pmap: Dict[str, str], nodes: List[int], _ctx: _CompileContext
     ) -> None:
+        """Compile a capacitor, electrolytic cap, varicap, or crystal static holder capacitance.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `comp` (`ComponentModel`); `_sym`; `_pmap`; `nodes` pin-to-node indices; `_ctx`.
+        Outputs: Appends compiled capacitive `_CompiledDevice` (5 pF for crystals, 50 pF varcap, 100 nF default) to `self.devices`.
+        """
         if comp.type == "crystal":
             # Small-signal static holder capacitance (5pF) so AC/DC/tran simulate cleanly
             self.devices.append(_CompiledDevice(comp, nodes, val_num=5e-12, params={}))
@@ -239,6 +316,15 @@ class _MNACircuit:
         mag_gid: Optional[str],
         ctx: _CompileContext,
     ) -> bool:
+        """Split a tapped inductor with connected tap pins into mutually coupled winding segments.
+
+        Resolves ordered connected taps, partitions total inductance using `split_multi_tapped_inductance`,
+        allocates a branch variable per segment, and registers self- or magnetic-group mutual coupling.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `comp`; `pmap`; `nodes`; `lval` (float, H); optional `mag_gid` (str); `ctx` (`_CompileContext`).
+        Outputs: `True` if at least one active tap was compiled into coupled segments, else `False`.
+        """
         ordered_taps = get_tapped_ind_ordered_tap_pins(comp)
         raw_fracs = get_tapped_ind_tap_fractions(comp)
         n_ord = len(ordered_taps)
@@ -307,6 +393,12 @@ class _MNACircuit:
     def _compile_inductor(
         self, comp: ComponentModel, _sym: Any, pmap: Dict[str, str], nodes: List[int], ctx: _CompileContext
     ) -> None:
+        """Compile a 2-terminal or tapped inductor and register optional magnetic-group coupling.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `comp` (`ComponentModel`); `_sym`; `pmap`; `nodes`; `ctx` (`_CompileContext`).
+        Outputs: Allocates branch current(s) and appends inductor `_CompiledDevice`(s) to `self.devices`.
+        """
         lval = parse_spice_value(comp.value)
         lval = max(1e-12, lval if lval and lval > 0 else 1e-2)
         mag_gid = get_magnetic_group_id(comp)
@@ -322,6 +414,12 @@ class _MNACircuit:
     def _compile_transformer(
         self, comp: ComponentModel, _sym: Any, _pmap: Dict[str, str], nodes: List[int], _ctx: _CompileContext
     ) -> None:
+        """Compile a 2-winding mutually coupled transformer with primary and secondary branches.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `comp` (`ComponentModel`); `_sym`; `_pmap`; `nodes` `[p1, p2, s1, s2]`; `_ctx`.
+        Outputs: Allocates two branch indices and appends compiled transformer with `lp`, `ls`, `m` to `self.devices`.
+        """
         lp, ls, k = parse_transformer_value(comp.value)
         b1 = self._alloc_branch()
         b2 = self._alloc_branch()
@@ -340,6 +438,12 @@ class _MNACircuit:
     def _compile_source(
         self, comp: ComponentModel, _sym: Any, _pmap: Dict[str, str], nodes: List[int], _ctx: _CompileContext
     ) -> None:
+        """Compile an independent voltage or current source from its SPICE waveform specification.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `comp` (`ComponentModel`); `_sym`; `_pmap`; `nodes` `[pos, neg]`; `_ctx`.
+        Outputs: Allocates a branch variable for voltage sources and appends `_CompiledDevice` to `self.devices`.
+        """
         spec = parse_source_spec(comp.value, comp.params)
         b = self._alloc_branch() if comp.type == "voltage" else -1
         self.devices.append(_CompiledDevice(comp, nodes, branch_idx=b, val_num=spec["dc"], params=spec))
@@ -347,6 +451,12 @@ class _MNACircuit:
     def _compile_diode(
         self, comp: ComponentModel, _sym: Any, _pmap: Dict[str, str], nodes: List[int], _ctx: _CompileContext
     ) -> None:
+        """Compile a junction or Zener diode by resolving its vintage SPICE model parameters.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `comp` (`ComponentModel`); `_sym`; `_pmap`; `nodes` `[anode, cathode]`; `_ctx`.
+        Outputs: Appends diode `_CompiledDevice` with resolved Shockley/Zener params to `self.devices`.
+        """
         default_m = "1N4733A" if comp.type == "zener" else "1N4148"
         mname = (comp.model or comp.value or default_m).strip()
         resolved = resolve_vintage_model(mname)
@@ -360,6 +470,12 @@ class _MNACircuit:
     def _compile_transistor(
         self, comp: ComponentModel, _sym: Any, _pmap: Dict[str, str], nodes: List[int], _ctx: _CompileContext
     ) -> None:
+        """Compile a BJT, JFET, or MOSFET by resolving its vintage model and polarity sign.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `comp` (`ComponentModel`); `_sym`; `_pmap`; `nodes` `[C/D, B/G, E/S]`; `_ctx`.
+        Outputs: Appends transistor `_CompiledDevice` with model params and `pol` (+1/-1) to `self.devices`.
+        """
         default_m, pol = _TRANSISTOR_DEFAULTS[comp.type]
         mname = (comp.model or comp.value or default_m).strip()
         resolved = resolve_vintage_model(mname)
@@ -373,6 +489,12 @@ class _MNACircuit:
     def _compile_opamp(
         self, comp: ComponentModel, _sym: Any, _pmap: Dict[str, str], nodes: List[int], _ctx: _CompileContext
     ) -> None:
+        """Compile a 3-pin or 5-pin operational amplifier with resolved vintage macromodel parameters.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `comp` (`ComponentModel`); `_sym`; `_pmap`; `nodes`; `_ctx`.
+        Outputs: Appends op-amp `_CompiledDevice` (defaulting to `uA741` params) to `self.devices`.
+        """
         mname = (comp.model or comp.value or "uA741").strip()
         resolved = resolve_vintage_model(mname)
         info = resolved[1] if resolved else None
@@ -383,6 +505,12 @@ class _MNACircuit:
     def _compile_ic(
         self, comp: ComponentModel, _sym: Any, _pmap: Dict[str, str], nodes: List[int], _ctx: _CompileContext
     ) -> None:
+        """Compile a generic multi-pin IC into a passive input/output impedance behavioral model.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `comp` (`ComponentModel`); `_sym`; `_pmap`; `nodes`; `_ctx`.
+        Outputs: Appends IC `_CompiledDevice` with default `Rin=100k` and `Rout=10k` to `self.devices`.
+        """
         mname = (comp.part_number or comp.model or comp.value or "IC").strip()
         resolved = resolve_vintage_model(mname)
         info = resolved[1] if resolved else None
@@ -394,6 +522,12 @@ class _MNACircuit:
     def _compile_antenna(
         self, comp: ComponentModel, sym: Any, _pmap: Dict[str, str], nodes: List[int], _ctx: _CompileContext
     ) -> None:
+        """Compile an antenna port as a Thevenin RF signal source with 50/75/300 Ohm impedance.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `comp` (`ComponentModel`); `sym` symbol definition; `_pmap`; `nodes` `[port]`; `_ctx`.
+        Outputs: Appends antenna `_CompiledDevice` with AC magnitude and `rs` impedance to `self.devices`.
+        """
         raw_val = (comp.value or sym.default_value).strip()
         spec = parse_source_spec(
             raw_val if any(k in raw_val.lower() for k in ("sin", "pulse", "ac")) else sym.default_value,
@@ -433,10 +567,22 @@ class _MNACircuit:
 
     @staticmethod
     def _v(x: np.ndarray, idx: int) -> float:
+        """Read a node voltage from MNA solution vector `x`, returning `0.0` for ground (`idx < 0`).
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `x` `(N,)` float64 MNA vector; `idx` (int) node index or `-1` for ground.
+        Outputs: Node potential in volts (`float`).
+        """
         return 0.0 if idx < 0 else float(x[idx])
 
     @staticmethod
     def _stamp_g(A: np.ndarray, n1: int, n2: int, g: Any) -> None:
+        """Stamp a two-terminal conductance or complex admittance `g` between nodes `n1` and `n2`.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `A` `(N, N)` real or complex MNA matrix; `n1`, `n2` (int) node indices (`-1` = ground); `g` conductance/admittance.
+        Outputs: Mutates `A` in place by adding the 2x2 nodal admittance stamp.
+        """
         if n1 >= 0:
             A[n1, n1] += g
         if n2 >= 0:
@@ -447,14 +593,24 @@ class _MNACircuit:
 
     @staticmethod
     def _stamp_i(rhs: np.ndarray, n1: int, n2: int, curr_n1_to_n2: Any) -> None:
-        """Stamp independent current leaving n1 and entering n2."""
+        """Stamp an independent current source flowing from node `n1` to node `n2` into `rhs`.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `rhs` `(N,)` real or complex RHS vector; `n1`, `n2` (int) node indices; `curr_n1_to_n2` current value.
+        Outputs: Mutates `rhs` in place (subtracts at `n1`, adds at `n2` for non-ground nodes).
+        """
         if n1 >= 0:
             rhs[n1] -= curr_n1_to_n2
         if n2 >= 0:
             rhs[n2] += curr_n1_to_n2
 
     def _eval_diode(self, dev: _CompiledDevice, vd: float, gmin: float) -> Tuple[float, float]:
-        """Return C1-continuous (Id, g_d = dId/dVd) for a silicon/germanium or Zener diode."""
+        """Evaluate C1-continuous Shockley forward and reverse Zener diode current and conductance.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev` (`_CompiledDevice`); `vd` (float) anode-to-cathode voltage; `gmin` (float) shunt conductance.
+        Outputs: Tuple `(Id, g_d)` giving diode current (A) and small-signal derivative `dId/dVd` (S).
+        """
         p = dev.params
         Is = p.get("Is", 2.52e-9)
         n = p.get("N", 1.75)
@@ -498,9 +654,13 @@ class _MNACircuit:
     def _eval_bjt(
         self, dev: _CompiledDevice, vbe: float, vbc: float, gmin: float
     ) -> Tuple[float, float, float, float, float, float]:
-        """
-        Return (Ic, Ib, dIc/dvbe, dIc/dvbc, dIb/dvbe, dIb/dvbc) in NPN-normalized polarity.
-        (Caller multiplies currents by pol = +1/-1 and Jacobian columns by pol.)
+        """Evaluate Ebers-Moll BJT collector/base currents and Jacobian partials with Early effect.
+
+        Computes currents in NPN-normalized polarity; callers apply `pol = +1/-1` for NPN/PNP.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev` (`_CompiledDevice`); `vbe`, `vbc` (float) polarity-normalized junction voltages; `gmin` (float).
+        Outputs: Tuple `(Ic, Ib, dIc/dvbe, dIc/dvbc, dIb/dvbe, dIb/dvbc)`.
         """
         p = dev.params
         Is = p.get("Is", 1.4e-14)
@@ -534,7 +694,12 @@ class _MNACircuit:
     def _eval_jfet(
         self, dev: _CompiledDevice, vgs: float, vds: float, gmin: float
     ) -> Tuple[float, float, float, float, float]:
-        """Return (Id, Ig, gm=dId/dvgs, gds=dId/dvds, g_gs) in N-JFET-normalized polarity."""
+        """Evaluate Shichman-Hodges JFET channel/gate currents and derivatives symmetrically for `vds`.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev` (`_CompiledDevice`); `vgs`, `vds` (float) N-JFET-normalized voltages; `gmin` (float).
+        Outputs: Tuple `(Id, Ig, gm, gds, ggs)` giving drain/gate currents (A) and conductances (S).
+        """
         p = dev.params
         vto = p.get("Vto", -1.8)  # Negative for depletion JFET
         beta = p.get("Beta", 1e-3)
@@ -578,7 +743,12 @@ class _MNACircuit:
     def _eval_mosfet(
         self, dev: _CompiledDevice, vgs: float, vds: float, gmin: float
     ) -> Tuple[float, float, float]:
-        """Return (Id, gm=dId/dvgs, gds=dId/dvds) in N-MOSFET-normalized polarity."""
+        """Evaluate Level-1 Shichman-Hodges MOSFET drain current, `gm`, and `gds` with lambda modulation.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev` (`_CompiledDevice`); `vgs`, `vds` (float) N-MOSFET-normalized voltages; `gmin` (float).
+        Outputs: Tuple `(Id, gm, gds)` giving drain current (A) and channel partial conductances (S).
+        """
         p = dev.params
         vth = abs(p.get("Vto", 2.0))
         kp = p.get("Kp", 0.1)
@@ -608,7 +778,14 @@ class _MNACircuit:
     def _eval_opamp(
         self, dev: _CompiledDevice, x: np.ndarray
     ) -> Tuple[float, float, float]:
-        """Return (v_target, dVtarget/dVd, g_out) with smooth tanh rail saturation."""
+        """Evaluate op-amp open-loop transfer voltage, small-signal gain slope, and output conductance.
+
+        Uses smooth `tanh` rail saturation derived from live supply pins (`opamp2`) or fixed model rails.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev` (`_CompiledDevice`); `x` `(N,)` float64 current MNA solution vector.
+        Outputs: Tuple `(v_target, dVtarget/dVd, g_out)` in volts, V/V, and siemens.
+        """
         p = dev.params
         aol = p.get("Aol", 200_000.0)
         rout = max(1.0, p.get("Rout", 75.0))
@@ -638,6 +815,12 @@ class _MNACircuit:
         return v_target, dv_dvd, 1.0 / rout
 
     def _stamp_mna_res(self, dev: _CompiledDevice, ctx: _StampContext) -> None:
+        """Stamp a fixed resistor or 3-terminal wiper-split variable resistor into `ctx.A`.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev` (`_CompiledDevice`); `ctx` (`_StampContext`).
+        Outputs: Mutates `ctx.A` in place with resistor conductance stamps.
+        """
         nodes = dev.nodes
         if dev.comp.type == "varres" and dev.params.get("use_wiper") and len(nodes) >= 3:
             w_pos = dev.params["wiper"]
@@ -649,6 +832,12 @@ class _MNACircuit:
             self._stamp_g(ctx.A, nodes[0], nodes[1], 1.0 / dev.val_num)
 
     def _stamp_mna_cap(self, dev: _CompiledDevice, ctx: _StampContext) -> None:
+        """Stamp a capacitor as `gmin` in DC or as a Backward-Euler/Trapezoidal companion model in transient.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev` (`_CompiledDevice`); `ctx` (`_StampContext`).
+        Outputs: Mutates `ctx.A` and (during transient) `ctx.rhs` in place.
+        """
         nodes = dev.nodes
         if ctx.tran_dt is not None and ctx.prev_x is not None:
             c = dev.val_num
@@ -667,6 +856,12 @@ class _MNACircuit:
             self._stamp_g(ctx.A, nodes[0], nodes[1], ctx.gmin)
 
     def _stamp_mna_inductor(self, dev: _CompiledDevice, ctx: _StampContext) -> None:
+        """Stamp an inductor branch equation with series resistance and Backward-Euler transient companion.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev` (`_CompiledDevice`); `ctx` (`_StampContext`).
+        Outputs: Mutates `ctx.A` and `ctx.rhs` in place (delegates legacy `is_tapped` devices to transformer stamper).
+        """
         if dev.params.get("is_tapped"):
             self._stamp_mna_transformer(dev, ctx)
             return
@@ -687,6 +882,12 @@ class _MNACircuit:
             ctx.A[b, b] -= rser
 
     def _stamp_mna_transformer(self, dev: _CompiledDevice, ctx: _StampContext) -> None:
+        """Stamp a 2-winding mutually coupled transformer with primary/secondary branch currents.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev` (`_CompiledDevice`); `ctx` (`_StampContext`).
+        Outputs: Mutates `ctx.A` and `ctx.rhs` in place with winding resistances and transient `L/dt`, `M/dt` coupling.
+        """
         p1, p2, s1, s2 = dev.nodes[0], dev.nodes[1], dev.nodes[2], dev.nodes[3]
         b1, b2 = dev.branch_idx, dev.branch_idx2
         rp, rs = dev.params["rp"], dev.params["rs"]
@@ -712,6 +913,12 @@ class _MNACircuit:
             ctx.A[b2, b2] -= rs
 
     def _stamp_mna_source(self, dev: _CompiledDevice, ctx: _StampContext) -> None:
+        """Stamp an independent DC or time-varying voltage/current source scaled by `ctx.source_scale`.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev` (`_CompiledDevice`); `ctx` (`_StampContext`).
+        Outputs: Mutates `ctx.A` (voltage branch incidence) and `ctx.rhs` in place.
+        """
         nodes = dev.nodes
         val = eval_source_at_time(dev.params, ctx.tran_t) if ctx.tran_dt is not None else dev.params["dc"]
         if dev.comp.type == "voltage":
@@ -728,6 +935,12 @@ class _MNACircuit:
             self._stamp_i(ctx.rhs, nodes[0], nodes[1], val * ctx.source_scale)
 
     def _stamp_mna_diode(self, dev: _CompiledDevice, ctx: _StampContext) -> None:
+        """Stamp the Norton-linearized companion model of a diode or Zener at the current iterate `ctx.x`.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev` (`_CompiledDevice`); `ctx` (`_StampContext`).
+        Outputs: Mutates `ctx.A` with tangent conductance `gd` and `ctx.rhs` with equivalent current `ieq`.
+        """
         na, nk = dev.nodes[0], dev.nodes[1]
         vd = self._v(ctx.x, na) - self._v(ctx.x, nk)
         id_val, gd = self._eval_diode(dev, vd, ctx.gmin)
@@ -736,6 +949,12 @@ class _MNACircuit:
         self._stamp_i(ctx.rhs, na, nk, ieq)
 
     def _stamp_mna_bjt(self, dev: _CompiledDevice, ctx: _StampContext) -> None:
+        """Stamp the linearized Ebers-Moll BJT Jacobian and equivalent terminal currents into MNA matrices.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev` (`_CompiledDevice`); `ctx` (`_StampContext`).
+        Outputs: Mutates `ctx.A` and `ctx.rhs` at collector, base, and emitter node entries.
+        """
         nc, nb, ne = dev.nodes[0], dev.nodes[1], dev.nodes[2]
         pol = dev.params["pol"]
         vbe = pol * (self._v(ctx.x, nb) - self._v(ctx.x, ne))
@@ -773,6 +992,12 @@ class _MNACircuit:
     def _stamp_fet_channel(
         self, ctx: _StampContext, nd: int, ng: int, ns: int, gm: float, gds: float, id_eq: float
     ) -> None:
+        """Stamp linearized FET drain-source channel transconductance `gm`, `gds`, and `id_eq`.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `ctx` (`_StampContext`); `nd`, `ng`, `ns` (int) node indices; `gm`, `gds` (float); `id_eq` (float).
+        Outputs: Mutates `ctx.A` and `ctx.rhs` at drain and source rows.
+        """
         self._stamp_g(ctx.A, nd, ns, gds)
         if nd >= 0:
             if ng >= 0:
@@ -787,6 +1012,12 @@ class _MNACircuit:
             ctx.rhs[ns] += id_eq
 
     def _stamp_mna_jfet(self, dev: _CompiledDevice, ctx: _StampContext) -> None:
+        """Stamp linearized JFET gate-source diode and drain-source channel equations into MNA matrices.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev` (`_CompiledDevice`); `ctx` (`_StampContext`).
+        Outputs: Mutates `ctx.A` and `ctx.rhs` with gate junction and channel linearized stamps.
+        """
         nd, ng, ns = dev.nodes[0], dev.nodes[1], dev.nodes[2]
         pol = dev.params["pol"]
         vgs = pol * (self._v(ctx.x, ng) - self._v(ctx.x, ns))
@@ -801,6 +1032,12 @@ class _MNACircuit:
         self._stamp_fet_channel(ctx, nd, ng, ns, gm, gds, id_eq)
 
     def _stamp_mna_mosfet(self, dev: _CompiledDevice, ctx: _StampContext) -> None:
+        """Stamp linearized MOSFET drain-source channel equations at the current Newton iterate.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev` (`_CompiledDevice`); `ctx` (`_StampContext`).
+        Outputs: Mutates `ctx.A` and `ctx.rhs` via `_stamp_fet_channel`.
+        """
         nd, ng, ns = dev.nodes[0], dev.nodes[1], dev.nodes[2]
         pol = dev.params["pol"]
         vgs = pol * (self._v(ctx.x, ng) - self._v(ctx.x, ns))
@@ -810,6 +1047,12 @@ class _MNACircuit:
         self._stamp_fet_channel(ctx, nd, ng, ns, gm, gds, id_eq)
 
     def _stamp_mna_opamp(self, dev: _CompiledDevice, ctx: _StampContext) -> None:
+        """Stamp linearized op-amp input resistance, ground bias conditioning, and output VCVS stage.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev` (`_CompiledDevice`); `ctx` (`_StampContext`).
+        Outputs: Mutates `ctx.A` and `ctx.rhs` at differential input and output nodes.
+        """
         nodes = dev.nodes
         vp, vn = nodes[0], nodes[1]
         vout = nodes[4] if (dev.comp.type == "opamp2" and len(nodes) >= 5) else nodes[2]
@@ -832,6 +1075,12 @@ class _MNACircuit:
             ctx.rhs[vout] += gout * v_eq
 
     def _stamp_mna_ic(self, dev: _CompiledDevice, ctx: _StampContext) -> None:
+        """Stamp a generic IC's passive input (`Rin`) and output (`Rout`) shunt conductances to ground.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev` (`_CompiledDevice`); `ctx` (`_StampContext`).
+        Outputs: Mutates `ctx.A` in place for every non-ground IC pin.
+        """
         rin = max(1e3, float(dev.params.get("Rin", 100e3)))
         rout = max(100.0, float(dev.params.get("Rout", 10e3)))
         g_in, g_out = 1.0 / rin, 1.0 / rout
@@ -840,6 +1089,12 @@ class _MNACircuit:
                 self._stamp_g(ctx.A, n, -1, g_in if p_idx < 2 else g_out)
 
     def _stamp_mna_antenna(self, dev: _CompiledDevice, ctx: _StampContext) -> None:
+        """Stamp an antenna port as a Norton-equivalent source with series impedance `rs` to ground.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev` (`_CompiledDevice`); `ctx` (`_StampContext`).
+        Outputs: Mutates `ctx.A` with `1/rs` shunt conductance and `ctx.rhs` with scaled source current.
+        """
         n0 = dev.nodes[0]
         rs = max(1.0, float(dev.params.get("rs", 50.0)))
         self._stamp_g(ctx.A, n0, -1, 1.0 / rs)
@@ -847,6 +1102,12 @@ class _MNACircuit:
         self._stamp_i(ctx.rhs, -1, n0, (val * ctx.source_scale) / rs)
 
     def _stamp_mna_coupled_groups(self, ctx: _StampContext) -> None:
+        """Stamp off-diagonal transient mutual inductance (`M/dt`) terms across all N-winding coupled groups.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `ctx` (`_StampContext`) with active `tran_dt` and `prev_x`.
+        Outputs: Mutates `ctx.A` and `ctx.rhs` in place; no-op during DC assembly.
+        """
         if ctx.tran_dt is None or ctx.prev_x is None:
             return
         for branches, k_val in self.coupled_groups:
@@ -898,7 +1159,15 @@ class _MNACircuit:
         prev_cap_i: Optional[Dict[str, float]] = None,
         use_trap: bool = False,
     ) -> Tuple[np.ndarray, np.ndarray]:
-        """Assemble linearized MNA matrix A and RHS vector b at operating point x."""
+        """Assemble the linearized MNA matrix `A` and RHS vector `rhs` around iterate `x`.
+
+        Adds `gmin` shunt conductance on every node, dispatches all compiled devices through
+        `_MNA_STAMPERS`, and adds coupled magnetic-group transient mutual inductances.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `x` `(N,)` iterate; `gmin`, `source_scale`; optional transient parameters `tran_dt`, `tran_t`, `prev_x`, `prev_cap_i`, `use_trap`.
+        Outputs: Tuple `(A, rhs)` with shapes `(size, size)` and `(size,)` in `float64`.
+        """
         A = np.zeros((self.size, self.size), dtype=np.float64)
         rhs = np.zeros(self.size, dtype=np.float64)
 
@@ -928,6 +1197,15 @@ class _MNACircuit:
         prev_cap_i: Optional[Dict[str, float]] = None,
         use_trap: bool = False,
     ) -> Tuple[np.ndarray, bool, int]:
+        """Solve the nonlinear MNA equations via damped Newton-Raphson iteration.
+
+        Applies diagonal regularization if singular and damps node voltage steps exceeding 0.6 V
+        when nonlinear semiconductors are present until `max_dv < 1e-6` and `max_di < 1e-8`.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `x_init` `(N,)` initial guess; `gmin`, `source_scale`, `max_iter`; optional transient step state.
+        Outputs: Tuple `(solution_vector, converged_bool, iterations_used)`.
+        """
         x = x_init.copy()
         for it in range(1, max_iter + 1):
             A, rhs = self._assemble_nonlinear_mna(
@@ -974,7 +1252,12 @@ class _MNACircuit:
         return x, False, max_iter
 
     def solve_dc(self) -> Tuple[np.ndarray, bool, int]:
-        """Solve DC operating point with direct Newton + Source/Gmin stepping fallback."""
+        """Solve the DC operating point using direct Newton-Raphson with source/Gmin-stepping fallback.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: None (operates on compiled `self.devices` and `self.size`).
+        Outputs: Tuple `(dc_x, converged_bool, total_iterations)` with node voltages and branch currents.
+        """
         if self.size == 0:
             return np.zeros(0), True, 0
 
@@ -1003,7 +1286,15 @@ class _MNACircuit:
         return x_fin, ok_fin, total_iters + it_fin
 
     def _select_ac_sources(self, input_source_ref: Optional[str]) -> Tuple[Set[str], Optional[str]]:
-        """Pick AC stimulus source (explicit ref > AC mag > SINE/PULSE > VIN/VSIG > first V/antenna)."""
+        """Select the active AC small-signal excitation source(s) by priority heuristic.
+
+        Prefers explicit `input_source_ref`, then sources with positive `ac_mag`, then SINE/PULSE
+        sources, then standard input refdes (`VIN`/`VSIG`/`V2`/`VAC`), and finally the first source.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `input_source_ref` optional refdes string requested by caller.
+        Outputs: Tuple `(active_component_id_set, display_source_name_or_none)`.
+        """
         ac_devs: List[_CompiledDevice] = []
         for dev in self.devices:
             if dev.comp.type in ("voltage", "current", "antenna"):
@@ -1031,7 +1322,15 @@ class _MNACircuit:
         return {d.comp.id for d in ac_devs}, source_used
 
     def _build_ac_dc_base(self, dc_x: np.ndarray) -> np.ndarray:
-        """Build base real Jacobian from DC operating point, stripping freq-dependent terms."""
+        """Build the frequency-independent real small-signal Jacobian matrix linearized at `dc_x`.
+
+        Removes DC op-amp transconductance (re-stamped with a dominant GBW pole per frequency) and
+        resets inductor/transformer branch diagonals to pure winding resistances.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dc_x` `(N,)` float64 DC operating-point solution vector.
+        Outputs: `(size, size)` float64 base Jacobian matrix reused across all AC sweep frequencies.
+        """
         A_dc_base, _ = self._assemble_nonlinear_mna(dc_x, gmin=GMIN_DEFAULT, source_scale=1.0)
         for dev in self.devices:
             ct = dev.comp.type
@@ -1055,11 +1354,23 @@ class _MNACircuit:
     def _stamp_ac_cap(
         self, dev: _CompiledDevice, Ac: np.ndarray, _rhsc: np.ndarray, jw: complex, _dc_x: np.ndarray, _ac_ids: Set[str]
     ) -> None:
+        """Stamp capacitive complex admittance `j*w*C` into the AC MNA matrix.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev`; `Ac` complex matrix; `_rhsc`; `jw` (`1j * 2*pi*f`); `_dc_x`; `_ac_ids`.
+        Outputs: Mutates `Ac` in place with the capacitor admittance stamp.
+        """
         self._stamp_g(Ac, dev.nodes[0], dev.nodes[1], jw * dev.val_num)
 
     def _stamp_ac_inductor(
         self, dev: _CompiledDevice, Ac: np.ndarray, rhsc: np.ndarray, jw: complex, dc_x: np.ndarray, ac_ids: Set[str]
     ) -> None:
+        """Stamp inductive complex reactance `-j*w*L` onto the inductor branch diagonal in `Ac`.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev`; `Ac` complex matrix; `rhsc`; `jw` (`1j * 2*pi*f`); `dc_x`; `ac_ids`.
+        Outputs: Mutates `Ac` in place (or delegates legacy `is_tapped` inductors to `_stamp_ac_transformer`).
+        """
         if dev.params.get("is_tapped"):
             self._stamp_ac_transformer(dev, Ac, rhsc, jw, dc_x, ac_ids)
             return
@@ -1068,6 +1379,12 @@ class _MNACircuit:
     def _stamp_ac_transformer(
         self, dev: _CompiledDevice, Ac: np.ndarray, _rhsc: np.ndarray, jw: complex, _dc_x: np.ndarray, _ac_ids: Set[str]
     ) -> None:
+        """Stamp primary, secondary, and mutual complex reactances `-j*w*Lp/Ls/M` into `Ac`.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev`; `Ac` complex matrix; `_rhsc`; `jw` (`1j * 2*pi*f`); `_dc_x`; `_ac_ids`.
+        Outputs: Mutates `Ac` at transformer branch indices `(b1, b2)`.
+        """
         b1, b2 = dev.branch_idx, dev.branch_idx2
         Ac[b1, b1] -= jw * dev.params["lp"]
         Ac[b2, b2] -= jw * dev.params["ls"]
@@ -1077,11 +1394,23 @@ class _MNACircuit:
     def _stamp_ac_diode(
         self, dev: _CompiledDevice, Ac: np.ndarray, _rhsc: np.ndarray, jw: complex, _dc_x: np.ndarray, _ac_ids: Set[str]
     ) -> None:
+        """Stamp diode junction capacitance `j*w*Cjo` into the AC small-signal matrix.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev`; `Ac` complex matrix; `_rhsc`; `jw`; `_dc_x`; `_ac_ids`.
+        Outputs: Mutates `Ac` in place across anode and cathode nodes.
+        """
         self._stamp_g(Ac, dev.nodes[0], dev.nodes[1], jw * dev.params.get("Cjo", 4e-12))
 
     def _stamp_ac_bjt(
         self, dev: _CompiledDevice, Ac: np.ndarray, _rhsc: np.ndarray, jw: complex, _dc_x: np.ndarray, _ac_ids: Set[str]
     ) -> None:
+        """Stamp BJT parasitic base-emitter (`Cje`) and base-collector (`Cjc`) capacitances into `Ac`.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev`; `Ac` complex matrix; `_rhsc`; `jw`; `_dc_x`; `_ac_ids`.
+        Outputs: Mutates `Ac` in place with `j*w*Cje` and `j*w*Cjc` admittances.
+        """
         nc, nb, ne = dev.nodes[0], dev.nodes[1], dev.nodes[2]
         self._stamp_g(Ac, nb, ne, jw * dev.params.get("Cje", 10e-12))
         self._stamp_g(Ac, nb, nc, jw * dev.params.get("Cjc", 5e-12))
@@ -1089,6 +1418,12 @@ class _MNACircuit:
     def _stamp_ac_fet(
         self, dev: _CompiledDevice, Ac: np.ndarray, _rhsc: np.ndarray, jw: complex, _dc_x: np.ndarray, _ac_ids: Set[str]
     ) -> None:
+        """Stamp FET parasitic gate-source (`Cgs`) and gate-drain (`Cgd`) capacitances into `Ac`.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev`; `Ac` complex matrix; `_rhsc`; `jw`; `_dc_x`; `_ac_ids`.
+        Outputs: Mutates `Ac` in place with `j*w*Cgs` and `j*w*Cgd` admittances.
+        """
         nd, ng, ns = dev.nodes[0], dev.nodes[1], dev.nodes[2]
         self._stamp_g(Ac, ng, ns, jw * dev.params.get("Cgs", 4e-12))
         self._stamp_g(Ac, ng, nd, jw * dev.params.get("Cgd", 2e-12))
@@ -1096,6 +1431,12 @@ class _MNACircuit:
     def _stamp_ac_opamp(
         self, dev: _CompiledDevice, Ac: np.ndarray, _rhsc: np.ndarray, jw: complex, dc_x: np.ndarray, _ac_ids: Set[str]
     ) -> None:
+        """Stamp single-pole roll-off op-amp transconductance `gm(jw)` at the DC operating point.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev`; `Ac` complex matrix; `_rhsc`; `jw`; `dc_x` DC operating vector; `_ac_ids`.
+        Outputs: Mutates `Ac` in place at the op-amp output row with dominant GBW pole response.
+        """
         nodes = dev.nodes
         vp, vn = nodes[0], nodes[1]
         vout = nodes[4] if (dev.comp.type == "opamp2" and len(nodes) >= 5) else nodes[2]
@@ -1113,6 +1454,12 @@ class _MNACircuit:
     def _stamp_ac_source(
         self, dev: _CompiledDevice, _Ac: np.ndarray, rhsc: np.ndarray, _jw: complex, _dc_x: np.ndarray, ac_ids: Set[str]
     ) -> None:
+        """Stamp complex AC phasor excitation into `rhsc` for selected voltage, current, or antenna sources.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev`; `_Ac`; `rhsc` complex RHS vector; `_jw`; `_dc_x`; `ac_ids` active source ID set.
+        Outputs: Mutates `rhsc` in place when `dev.comp.id` is in `ac_ids`.
+        """
         if dev.comp.id not in ac_ids:
             return
         ct = dev.comp.type
@@ -1132,6 +1479,12 @@ class _MNACircuit:
             self._stamp_i(rhsc, -1, dev.nodes[0], (mag / rs) * phasor)
 
     def _stamp_ac_coupled_groups(self, Ac: np.ndarray, jw: complex) -> None:
+        """Stamp pairwise complex mutual inductance `-j*w*M_ij` across every coupled magnetic group.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `Ac` `(size, size)` complex MNA matrix; `jw` (`1j * 2*pi*f`).
+        Outputs: Mutates `Ac` in place at all coupled winding branch pairs.
+        """
         for branches, k_val in self.coupled_groups:
             n_b = len(branches)
             for i in range(n_b):
@@ -1145,6 +1498,12 @@ class _MNACircuit:
     def _compute_ac_metrics(
         self, freq_list: List[float], mag_db: Dict[str, List[float]]
     ) -> Dict[str, Dict[str, Any]]:
+        """Extract peak gain (dB), peak frequency, and lower/upper -3 dB corner frequencies per node.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `freq_list` (list of float Hz); `mag_db` dict mapping node name to dB magnitude curve.
+        Outputs: Dict mapping each node name to `{peak_db, peak_freq_hz, f_low_3db_hz, f_high_3db_hz}`.
+        """
         metrics: Dict[str, Dict[str, Any]] = {}
         for name in self.node_names:
             mags = mag_db[name]
@@ -1194,7 +1553,12 @@ class _MNACircuit:
         pts_per_dec: int,
         input_source_ref: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Linearize circuit at DC operating point and compute complex AC frequency response."""
+        """Run logarithmically spaced AC small-signal Bode sweep linearized around `dc_x`.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dc_x` `(N,)` DC operating point; `f_start`, `f_stop` (Hz); `pts_per_dec` (int); optional `input_source_ref`.
+        Outputs: Dict with `source`, `frequencies_hz`, `magnitude_db`, `phase_deg`, and per-node `-3 dB` `metrics`.
+        """
         f_start = max(0.1, float(f_start))
         f_stop = max(f_start * 10.0, float(f_stop))
         decades = math.log10(f_stop / f_start)
@@ -1245,7 +1609,15 @@ class _MNACircuit:
         stop_ms: float,
         n_steps: int,
     ) -> Dict[str, Any]:
-        """Run implicit time-domain transient simulation starting from DC operating point."""
+        """Run implicit Backward-Euler/Trapezoidal time-domain transient simulation from `dc_x`.
+
+        Uses Backward Euler on the first two steps and on retry fallback, switching to Trapezoidal
+        integration thereafter, and computes per-node waveform statistics (`v_dc`, `v_min`, `v_max`, `v_pp`, `v_rms_ac`).
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dc_x` `(N,)` initial DC operating vector; `stop_ms` (float) duration in ms; `n_steps` (int, clamped 40..1000).
+        Outputs: Dict containing `times_ms`, `waveforms`, `stats`, and `converged_ratio`.
+        """
         stop_s = max(1e-6, min(10.0, float(stop_ms) * 1e-3))
         steps = max(40, min(1000, int(n_steps)))
         dt = stop_s / steps
@@ -1331,6 +1703,12 @@ class _MNACircuit:
         }
 
     def _summarize_res(self, dev: _CompiledDevice, dc_x: np.ndarray, disp_ref: str) -> Dict[str, Any]:
+        """Compute DC voltage drop, current, power dissipation, and overload status for a resistor.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev` (`_CompiledDevice`); `dc_x` `(N,)` DC vector; `disp_ref` (str) display refdes.
+        Outputs: Device telemetry dict with `refdes`, `type`, `value`, `v_drop`, `current_ma`, `power_mw`, `status`.
+        """
         nodes = dev.nodes
         v = self._v(dc_x, nodes[0]) - self._v(dc_x, nodes[1])
         curr = v / dev.val_num
@@ -1345,6 +1723,12 @@ class _MNACircuit:
         }
 
     def _summarize_varres(self, dev: _CompiledDevice, dc_x: np.ndarray, disp_ref: str) -> Dict[str, Any]:
+        """Compute DC drop, current, combined track power, and wiper status for a variable resistor.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev` (`_CompiledDevice`); `dc_x` `(N,)` DC vector; `disp_ref` (str) display refdes.
+        Outputs: Device telemetry dict including wiper percentage or `>250mW` overload warning.
+        """
         nodes = dev.nodes
         w_pos = dev.params.get("wiper", 0.5)
         v12 = self._v(dc_x, nodes[0]) - self._v(dc_x, nodes[1])
@@ -1370,6 +1754,12 @@ class _MNACircuit:
         }
 
     def _summarize_cap(self, dev: _CompiledDevice, dc_x: np.ndarray, disp_ref: str) -> Dict[str, Any]:
+        """Compute DC bias voltage and electrolytic reverse-polarity status for a capacitive element.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev` (`_CompiledDevice`); `dc_x` `(N,)` DC vector; `disp_ref` (str) display refdes.
+        Outputs: Device telemetry dict flagging `REVERSE BIAS!` when a `polcap` has `v < -0.5 V`.
+        """
         ct = dev.comp.type
         v = self._v(dc_x, dev.nodes[0]) - self._v(dc_x, dev.nodes[1])
         cap_labels = {
@@ -1389,6 +1779,12 @@ class _MNACircuit:
         }
 
     def _summarize_branch_device(self, dev: _CompiledDevice, dc_x: np.ndarray, disp_ref: str) -> Dict[str, Any]:
+        """Compute DC voltage, branch current, and power for an inductor or independent voltage source.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev` (`_CompiledDevice`); `dc_x` `(N,)` DC vector; `disp_ref` (str) display refdes.
+        Outputs: Device telemetry dict with branch current in mA and `Supplying`/`Active` status.
+        """
         ct = dev.comp.type
         v = self._v(dc_x, dev.nodes[0]) - self._v(dc_x, dev.nodes[1])
         curr = float(dc_x[dev.branch_idx])
@@ -1403,6 +1799,12 @@ class _MNACircuit:
         }
 
     def _summarize_diode(self, dev: _CompiledDevice, dc_x: np.ndarray, disp_ref: str) -> Dict[str, Any]:
+        """Compute DC forward/reverse drop, current, power, and conduction state for a diode or Zener.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev` (`_CompiledDevice`); `dc_x` `(N,)` DC vector; `disp_ref` (str) display refdes.
+        Outputs: Device telemetry dict classifying `Forward Conducting`, `Zener Regulating`, or `Reverse Blocked`.
+        """
         ct = dev.comp.type
         vd = self._v(dc_x, dev.nodes[0]) - self._v(dc_x, dev.nodes[1])
         id_val, _ = self._eval_diode(dev, vd, GMIN_DEFAULT)
@@ -1423,6 +1825,12 @@ class _MNACircuit:
         }
 
     def _summarize_bjt(self, dev: _CompiledDevice, dc_x: np.ndarray, disp_ref: str) -> Dict[str, Any]:
+        """Compute DC collector current, `Vbe`/`Vce`, power, and operating region for an NPN/PNP BJT.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev` (`_CompiledDevice`); `dc_x` `(N,)` DC vector; `disp_ref` (str) display refdes.
+        Outputs: Device telemetry dict classifying `Cutoff`, `Saturation`, `Forward Active`, or `Reverse Active`.
+        """
         nodes = dev.nodes
         pol = dev.params["pol"]
         vbe = pol * (self._v(dc_x, nodes[1]) - self._v(dc_x, nodes[2]))
@@ -1448,6 +1856,12 @@ class _MNACircuit:
         }
 
     def _summarize_fet(self, dev: _CompiledDevice, dc_x: np.ndarray, disp_ref: str) -> Dict[str, Any]:
+        """Compute DC drain current, `Vgs`/`Vds`, power, and channel region for a JFET or MOSFET.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev` (`_CompiledDevice`); `dc_x` `(N,)` DC vector; `disp_ref` (str) display refdes.
+        Outputs: Device telemetry dict classifying `Cutoff`, `Saturation`, or `Triode / Linear`.
+        """
         ct = dev.comp.type
         nodes = dev.nodes
         pol = dev.params["pol"]
@@ -1471,6 +1885,12 @@ class _MNACircuit:
         }
 
     def _summarize_opamp(self, dev: _CompiledDevice, dc_x: np.ndarray, disp_ref: str) -> Dict[str, Any]:
+        """Compute DC output voltage, differential input offset, and saturation status for an op-amp.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev` (`_CompiledDevice`); `dc_x` `(N,)` DC vector; `disp_ref` (str) display refdes.
+        Outputs: Device telemetry dict reporting `Linear` or `Rail Saturated` operating state.
+        """
         nodes = dev.nodes
         vout_idx = nodes[4] if (dev.comp.type == "opamp2" and len(nodes) >= 5) else nodes[2]
         vo = self._v(dc_x, vout_idx)
@@ -1488,6 +1908,12 @@ class _MNACircuit:
         }
 
     def _summarize_ic(self, dev: _CompiledDevice, dc_x: np.ndarray, disp_ref: str) -> Dict[str, Any]:
+        """Build a DC summary row reporting the output-pin voltage of a generic behavioral IC.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev` (`_CompiledDevice`); `dc_x` `(N,)` DC vector; `disp_ref` (str) display refdes.
+        Outputs: Device telemetry dict with passive behavioral model status.
+        """
         v_out = self._v(dc_x, dev.nodes[2]) if len(dev.nodes) > 2 else 0.0
         return {
             "refdes": disp_ref,
@@ -1500,6 +1926,12 @@ class _MNACircuit:
         }
 
     def _summarize_antenna(self, dev: _CompiledDevice, dc_x: np.ndarray, disp_ref: str) -> Dict[str, Any]:
+        """Compute DC terminal voltage, current, power, and impedance badge for an antenna port.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev` (`_CompiledDevice`); `dc_x` `(N,)` DC vector; `disp_ref` (str) display refdes.
+        Outputs: Device telemetry dict reporting port impedance (50/75/300 Ohm) and DC bias stats.
+        """
         v_rf = self._v(dc_x, dev.nodes[0])
         rs = max(1.0, float(dev.params.get("rs", 50.0)))
         curr = (dev.params.get("dc", 0.0) - v_rf) / rs
@@ -1537,7 +1969,12 @@ class _MNACircuit:
     }
 
     def summarize_dc_devices(self, dc_x: np.ndarray) -> List[Dict[str, Any]]:
-        """Compute readable DC currents, voltages, power dissipation, and operating regions."""
+        """Dispatch all compiled devices to produce human-readable DC telemetry rows.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dc_x` `(N,)` float64 DC operating-point vector.
+        Outputs: List of per-device DC summary dicts (voltage drop, mA, mW, operating region).
+        """
         rows: List[Dict[str, Any]] = []
         for dev in self.devices:
             summarizer = self._DC_SUMMARIZERS.get(dev.comp.type)
@@ -1548,7 +1985,15 @@ class _MNACircuit:
 
 
 def run_simulation(req: SimulationRequest) -> Dict[str, Any]:
-    """Run ERC validation + DC Operating Point + AC Bode + Transient simulation."""
+    """Execute pre-ERC check, DC operating point, post-DC ERC, and optional AC/transient analyses.
+
+    Blocks simulation when topology ERC reports `EMPTY_SCHEMATIC`, `NO_GROUND`, or
+    `VOLTAGE_SOURCE_LOOP`; otherwise compiles `_MNACircuit` and runs the requested analyses.
+
+    Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+    Inputs: `req` (`SimulationRequest`) carrying `schematic`, `analysis` mode, and AC/transient bounds.
+    Outputs: JSON-serializable result dict with `success`, `error`, `erc`, `op`, `ac`, `tran`, and `available_nets`.
+    """
     topo = extract_topology(req.schematic)
     pre_erc = run_erc(req.schematic, topo)
 

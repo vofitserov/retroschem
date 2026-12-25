@@ -1,5 +1,7 @@
 """Scale-relative, tunable thresholds (`ScaleContext` + `ScaleParams`).
 
+Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+
 Two pieces:
 
 * `ScaleContext` - the measured drawing scale of the image being processed
@@ -56,7 +58,10 @@ T = TypeVar("T")
 
 @dataclass(frozen=True)
 class ParamSpec:
-    """Static description of one tunable parameter."""
+    """Static metadata specification for one named tunable scale parameter.
+
+    Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+    """
 
     name: str
     default: Any
@@ -67,13 +72,29 @@ class ParamSpec:
 
     @property
     def power(self) -> int:
+        """Return the geometric scaling exponent associated with this parameter's `kind`.
+
+        Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+        Inputs: None (reads `self.kind`).
+        Outputs: Integer exponent `2` for `"area"`, `1` for `"px"`, or `0` for dimensionless kinds.
+        """
         return 2 if self.kind == "area" else (1 if self.kind == "px" else 0)
 
 
 class ScaleParams:
-    """Registry of named parameters + group definitions loaded from JSON."""
+    """Registry of named tunable parameters, group bases, and optional tuned overlay loaded from JSON.
+
+    Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+    """
 
     def __init__(self, specs: Dict[str, ParamSpec], groups: Dict[str, Dict[str, Any]], tuned: Optional[Dict[str, Any]] = None):
+        """Construct a validated `ScaleParams` registry from specs, groups, and tuned overrides.
+
+        Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+        Inputs: `specs` mapping parameter names to `ParamSpec`, `groups` metadata map,
+            and optional `tuned` override dictionary.
+        Outputs: None (stores attributes; raises `ValueError` on unknown tuned param keys).
+        """
         self.specs = specs
         self.groups = groups
         self.tuned: Dict[str, Any] = dict(tuned or {})
@@ -83,6 +104,13 @@ class ScaleParams:
 
     @classmethod
     def load(cls, path: Path = PARAMS_PATH, tuned_path: Optional[Path] = TUNED_PATH) -> "ScaleParams":
+        """Load and validate a `ScaleParams` registry from JSON definition and overlay files.
+
+        Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+        Inputs: `path` to base `scale_params.json` and optional `tuned_path` overlay file.
+        Outputs: Validated `ScaleParams` instance; raises `ValueError` on duplicate names,
+            unknown groups/bases, or missing `alpha_<group>` entries.
+        """
         data = json.loads(Path(path).read_text())
         groups: Dict[str, Dict[str, Any]] = {k: dict(v) for k, v in (data.get("groups") or {}).items()}
         specs: Dict[str, ParamSpec] = {}
@@ -109,23 +137,42 @@ class ScaleParams:
         return cls(specs, groups, load_tuned_overlay(tuned_path) if tuned_path is not None else None)
 
     def defaults(self) -> Dict[str, Any]:
+        """Return a fresh dictionary of raw JSON default values for all registered parameters.
+
+        Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+        Inputs: None.
+        Outputs: Dictionary mapping every parameter name in `self.specs` to its `default`.
+        """
         return {n: s.default for n, s in self.specs.items()}
 
     def base_values(self) -> Dict[str, Any]:
-        """JSON defaults with the tuned overlay applied (when enabled)."""
+        """Return JSON default parameter values overlaid with any enabled tuned values.
+
+        Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+        Inputs: None.
+        Outputs: Dictionary of `defaults()` updated in-place with `self.tuned`.
+        """
         vals = self.defaults()
         vals.update(self.tuned)
         return vals
 
     def basis(self, group: str) -> Optional[str]:
+        """Look up the physical scaling basis configured for a parameter group.
+
+        Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+        Inputs: `group` name key in `self.groups`.
+        Outputs: Basis string (`"stroke"`, `"symbol"`, `"text"`) or `None` if unscaled.
+        """
         return self.groups[group].get("basis")
 
 
 def load_tuned_overlay(path: Path = TUNED_PATH, *, force: Optional[bool] = None) -> Dict[str, Any]:
-    """Tuned parameter overlay from `scale_params_tuned.json`.
+    """Load tuned parameter overrides from JSON when enabled by file flag, env var, or `force`.
 
-    Applied only when the file says `"enabled": true` or env `RETROSCHEM_SCALE_TUNED=1`
-    (`force` overrides both). Disabled by default so shipped behaviour == JSON defaults.
+    Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+    Inputs: `path` to `scale_params_tuned.json` and optional `force` boolean overriding
+        the file `"enabled"` flag and `RETROSCHEM_SCALE_TUNED` environment variable.
+    Outputs: Dictionary of tuned parameter overrides, or `{}` when absent or disabled.
     """
     p = Path(path)
     if not p.is_file():
@@ -146,7 +193,12 @@ _EFFECTIVE: Dict[str, Any] = {}
 
 
 def registry() -> ScaleParams:
-    """The process-wide parameter registry (loaded lazily, once)."""
+    """Return the lazily initialized process-wide `ScaleParams` singleton.
+
+    Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+    Inputs: None.
+    Outputs: Singleton `ScaleParams` instance (populating `_EFFECTIVE` on first load).
+    """
     global _REGISTRY
     if _REGISTRY is None:
         with _LOCK:
@@ -159,6 +211,12 @@ def registry() -> ScaleParams:
 
 
 def _recompute_effective() -> None:
+    """Rebuild the cached `_EFFECTIVE` parameter table from base values and override layers.
+
+    Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+    Inputs: None (reads `registry().base_values()` and `_OVERRIDES` under `_LOCK`).
+    Outputs: None (mutates `_EFFECTIVE` in place).
+    """
     reg = registry()
     eff = reg.base_values()
     for layer in _OVERRIDES:
@@ -168,14 +226,24 @@ def _recompute_effective() -> None:
 
 
 def param(name: str) -> Any:
-    """Current value of a named parameter (override > JSON default)."""
+    """Fetch the active effective value for a registered scale parameter.
+
+    Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+    Inputs: `name` string matching a parameter defined in `scale_params.json`.
+    Outputs: Current effective parameter value (override > tuned overlay > JSON default).
+    """
     if _REGISTRY is None:
         registry()
     return _EFFECTIVE[name]
 
 
 def current_params() -> Dict[str, Any]:
-    """Snapshot of every effective parameter value."""
+    """Return a thread-safe snapshot of all currently effective scale parameter values.
+
+    Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+    Inputs: None.
+    Outputs: Shallow copy dictionary mapping every parameter name to its effective value.
+    """
     registry()
     with _LOCK:
         return dict(_EFFECTIVE)
@@ -183,9 +251,12 @@ def current_params() -> Dict[str, Any]:
 
 @contextmanager
 def override_params(values: Mapping[str, Any]) -> Iterator[Dict[str, Any]]:
-    """Temporarily override named parameters process-wide (visible to all threads).
+    """Temporarily override named scale parameters process-wide across all threads.
 
-    Unknown names raise `KeyError` so tuner typos cannot silently do nothing.
+    Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+    Inputs: `values` mapping of known parameter names to temporary override values.
+    Outputs: Context manager yielding `current_params()` and cleanly restoring prior
+        effective values on exit; raises `KeyError` for unknown parameter names.
     """
     reg = registry()
     layer = dict(values or {})
@@ -214,10 +285,12 @@ def override_params(values: Mapping[str, Any]) -> Iterator[Dict[str, Any]]:
 
 @dataclass(frozen=True)
 class ScaleContext:
-    """Measured drawing scale of the current image / sheet.
+    """Immutable measured drawing scale context for the active schematic image or sheet.
 
-    Unknown quantities (`None`) give a ratio of 1.0, i.e. legacy behaviour even when
-    an alpha is non-zero. Reference values default to the `ref_*` params.
+    Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+
+    Unknown quantities (`None`) yield a scale ratio of `1.0`, preserving legacy pixel
+    literals even when a group's `alpha` exponent is non-zero.
     """
 
     stroke_w: Optional[float] = None
@@ -228,6 +301,13 @@ class ScaleContext:
     ref_text_h: Optional[float] = None
 
     def _pair(self, basis: str) -> "tuple[Optional[float], float]":
+        """Resolve the `(measured, reference)` value pair for a scaling basis.
+
+        Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+        Inputs: `basis` string (`"stroke"`, `"symbol"`, or `"text"`).
+        Outputs: Tuple `(measured_or_None, reference_float)` defaulting references to
+            `param("ref_*")`; raises `KeyError` for unknown bases.
+        """
         if basis == "stroke":
             return self.stroke_w, float(self.ref_stroke_w or param("ref_stroke_w"))
         if basis == "symbol":
@@ -237,6 +317,13 @@ class ScaleContext:
         raise KeyError(basis)
 
     def ratio(self, basis: str) -> float:
+        """Compute the measured-to-reference scale ratio for the requested basis.
+
+        Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+        Inputs: `basis` string (`"stroke"`, `"symbol"`, or `"text"`).
+        Outputs: Positive float `measured / reference`, or `1.0` when either quantity is
+            `None` or non-positive.
+        """
         val, ref = self._pair(basis)
         if val is None or not (val > 0.0) or not (ref > 0.0):
             return 1.0
@@ -248,14 +335,24 @@ _SCALE_VAR: "contextvars.ContextVar[Optional[ScaleContext]]" = contextvars.Conte
 
 
 def current_scale() -> ScaleContext:
-    """The active `ScaleContext` (an all-unknown context when none is active)."""
+    """Return the active `ScaleContext` from the contextvar or an empty fallback context.
+
+    Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+    Inputs: None.
+    Outputs: Active `ScaleContext` bound in `_SCALE_VAR`, or `_DEFAULT_CTX` when unset.
+    """
     ctx = _SCALE_VAR.get()
     return ctx if ctx is not None else _DEFAULT_CTX
 
 
 @contextmanager
 def use_scale(ctx: Optional[ScaleContext] = None) -> Iterator[ScaleContext]:
-    """Activate `ctx` (or a fresh all-unknown context) for the enclosed block."""
+    """Activate a `ScaleContext` for the duration of a `with` block.
+
+    Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+    Inputs: Optional `ctx` (`ScaleContext`; creates an empty `ScaleContext()` when `None`).
+    Outputs: Context manager yielding the bound `ScaleContext` and resetting `_SCALE_VAR` on exit.
+    """
     token = _SCALE_VAR.set(ctx if ctx is not None else ScaleContext())
     try:
         yield _SCALE_VAR.get()  # type: ignore[misc]
@@ -265,7 +362,12 @@ def use_scale(ctx: Optional[ScaleContext] = None) -> Iterator[ScaleContext]:
 
 @contextmanager
 def ensure_scale() -> Iterator[ScaleContext]:
-    """Reuse the active scope (e.g. the per-image scope opened by `cv_pipeline`), or open a fresh one."""
+    """Reuse an already-active `ScaleContext` scope or open a fresh `use_scale()` scope.
+
+    Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+    Inputs: None.
+    Outputs: Context manager yielding the active or newly created `ScaleContext`.
+    """
     if _SCALE_VAR.get() is not None:
         yield current_scale()
         return
@@ -274,10 +376,12 @@ def ensure_scale() -> Iterator[ScaleContext]:
 
 
 def update_scale(**fields: Optional[float]) -> ScaleContext:
-    """Refine the active context with newly measured quantities (`None` values are ignored).
+    """Update non-`None` measurements on the active `ScaleContext` in place.
 
-    No-op outside a `use_scale` block so direct calls to pipeline stages (tests) never
-    leak state into later calls.
+    Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+    Inputs: Keyword scale measurements (`stroke_w`, `symbol_px`, `text_h`, or `ref_*` floats/`None`).
+    Outputs: Updated `ScaleContext` bound in `_SCALE_VAR`, or the unchanged current context
+        when called outside a `use_scale()` block or with no non-`None` values.
     """
     ctx = _SCALE_VAR.get()
     clean = {k: float(v) for k, v in fields.items() if v is not None}
@@ -289,10 +393,21 @@ def update_scale(**fields: Optional[float]) -> ScaleContext:
 
 
 def propagate(fn: Callable[..., T]) -> Callable[..., T]:
-    """Wrap `fn` so each call runs in a copy of the caller's contextvars (for thread pools)."""
+    """Wrap a callable so worker threads execute it with the caller's `contextvars` context.
+
+    Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+    Inputs: Target callable `fn` to dispatch in a thread pool or async executor.
+    Outputs: Wrapper callable running `fn` inside a fresh copy of the captured context.
+    """
     captured = contextvars.copy_context()
 
     def _run(*args: Any, **kwargs: Any) -> T:
+        """Invoke the wrapped callable inside a per-call copy of the captured `Context`.
+
+        Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+        Inputs: Positional `*args` and keyword `**kwargs` forwarded verbatim to `fn`.
+        Outputs: Return value produced by `fn(*args, **kwargs)`.
+        """
         return captured.copy().run(fn, *args, **kwargs)
 
     return _run
@@ -304,6 +419,12 @@ def propagate(fn: Callable[..., T]) -> Callable[..., T]:
 
 
 def alpha(group: str) -> float:
+    """Return the active scaling exponent `alpha_<group>` for a parameter group.
+
+    Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+    Inputs: `group` name string defined in `scale_params.json`.
+    Outputs: Float exponent from `param(f"alpha_{group}")`, or `0.0` if the group has no basis.
+    """
     reg = registry()
     if reg.basis(group) is None:
         return 0.0
@@ -311,7 +432,13 @@ def alpha(group: str) -> float:
 
 
 def scaled(literal: Number, group: str, power: int = 1) -> Number:
-    """`literal * (s/s_ref) ** (alpha_group * power)`; returns `literal` unchanged at alpha 0."""
+    """Scale a numeric threshold by `(s / s_ref) ** (alpha_group * power)`.
+
+    Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+    Inputs: Numeric `literal`, parameter `group` name, and geometric exponent `power` (default `1`).
+    Outputs: Scaled numeric value, or `literal` returned unchanged when `power == 0`,
+        `alpha(group) == 0.0`, or the active scale ratio equals `1.0`.
+    """
     if power == 0:
         return literal
     a = alpha(group)
@@ -324,7 +451,13 @@ def scaled(literal: Number, group: str, power: int = 1) -> Number:
 
 
 def px(name_or_literal: Union[str, Number], group: Optional[str] = None, power: Optional[int] = None) -> Number:
-    """Scaled value of a named parameter (its own group/kind) or of a literal in `group`."""
+    """Evaluate a scale-adjusted length (or custom-power) threshold by param name or literal.
+
+    Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+    Inputs: Parameter name string or numeric literal `name_or_literal`, optional `group`
+        (required for literals), and optional `power` override.
+    Outputs: Scaled numeric threshold; raises `ValueError` if a literal omits `group`.
+    """
     if isinstance(name_or_literal, str):
         spec = registry().specs[name_or_literal]
         return scaled(param(name_or_literal), group or spec.group, spec.power if power is None else power)
@@ -334,7 +467,12 @@ def px(name_or_literal: Union[str, Number], group: Optional[str] = None, power: 
 
 
 def area(name_or_literal: Union[str, Number], group: Optional[str] = None) -> Number:
-    """Area threshold: scales with power 2."""
+    """Evaluate a quadratically scaled (`power=2`) area threshold by param name or literal.
+
+    Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+    Inputs: Parameter name string or numeric literal `name_or_literal`, plus optional `group`.
+    Outputs: Scaled numeric area threshold computed via `px(..., power=2)`.
+    """
     return px(name_or_literal, group, power=2)
 
 
@@ -347,18 +485,34 @@ _SYMBOL_TYPES = ("res", "varres", "ind", "npn", "pnp", "voltage")
 
 
 def median_symbol_span(elements: Any) -> Optional[float]:
-    """Median `max(w, h)` of discrete 2/3-terminal symbols (same set as the Layer-4 grid scale)."""
+    """Compute the median bounding-box span of discrete 2/3-terminal schematic symbols.
+
+    Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+    Inputs: Iterable `elements` whose items expose `comp_type` and `(x, y, w, h)` `bbox`.
+    Outputs: Float median `max(w, h)` over `_SYMBOL_TYPES` elements, or `None` if empty.
+    """
     spans = [max(el.bbox[2], el.bbox[3]) for el in (elements or ()) if getattr(el, "comp_type", None) in _SYMBOL_TYPES]
     return float(np.median(spans)) if spans else None
 
 
 def median_text_height(tokens: Any) -> Optional[float]:
-    """Median bbox height of horizontal OCR tokens."""
+    """Compute the median bounding-box height of horizontal OCR text tokens.
+
+    Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+    Inputs: Iterable `tokens` whose items expose `direction` and `(x, y, w, h)` `bbox`.
+    Outputs: Float median height of horizontal tokens with `h > 0`, or `None` if none match.
+    """
     hs = [float(t.bbox[3]) for t in (tokens or ()) if getattr(t, "direction", "H") == "H" and t.bbox and t.bbox[3] > 0]
     return float(np.median(hs)) if hs else None
 
 
 def _area_perimeter(binary: np.ndarray) -> "tuple[float, float]":
+    """Measure foreground pixel count and total closed-contour perimeter of a binary mask.
+
+    Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+    Inputs: 2D `binary` foreground mask array.
+    Outputs: Tuple `(foreground_area_px, total_contour_perimeter)` as floats.
+    """
     import cv2
 
     b = np.where(binary > 0, 255, 0).astype(np.uint8)
@@ -368,12 +522,12 @@ def _area_perimeter(binary: np.ndarray) -> "tuple[float, float]":
 
 
 def context_stroke_width(binary: Optional[np.ndarray]) -> Optional[float]:
-    """Scale-equivariant ink-thickness measure for the context: `2 * ink_area / ink_perimeter`.
+    """Compute the continuous scale-equivariant stroke-thickness proxy `2 * area / perimeter`.
 
-    For long thin strokes this approaches the stroke width; text/blobs inflate it, so it is NOT
-    a drop-in stroke width - it is only ever used as a ratio against `ref_stroke_w`, which is
-    measured with this same estimator. Unlike the DT-median estimators (quantised to a handful of
-    distance-transform values), it varies continuously and scales linearly with resolution.
+    Algorithm stage: Shared Common Infrastructure (scale-relative parameter registry and context).
+    Inputs: Optional 2D `binary` foreground ink mask (`np.ndarray`).
+    Outputs: Positive float stroke-thickness ratio used solely against `ref_stroke_w` in
+        `ScaleContext`, or `None` when `binary` is empty or has zero contour perimeter.
     """
     if binary is None or binary.size == 0 or not np.any(binary):
         return None

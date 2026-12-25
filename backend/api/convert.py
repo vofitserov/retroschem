@@ -1,5 +1,7 @@
 """Stateless image-to-schematic conversion leaf module.
 
+Algorithm stage: Web API Layer / Storefront & Workbench (stateless image conversion).
+
 Kept strictly independent of `backend.api.state` and `backend.training_browser` so
 `backend.training_browser.images` can invoke `convert_image()` lazily without
 creating any circular dependency across `backend/`. Heavy CV/ML/OCR modules
@@ -20,7 +22,13 @@ from .schemas import ConversionBundle
 
 
 def _resolve_recognize_fn() -> Callable[..., Any]:
-    """Resolve `recognize` via `backend.main` when patched, else lazily from `recognition.pipeline`."""
+    """Resolve the active schematic recognition callable with lazy pipeline import.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (stateless image conversion).
+    Inputs: None.
+    Outputs: Callable `recognize` function from `backend.main` if loaded and defined there,
+        otherwise lazily imported from `backend.recognition.pipeline`.
+    """
     main_mod = sys.modules.get("backend.main")
     if main_mod is not None and "recognize" in vars(main_mod):
         return main_mod.recognize
@@ -37,7 +45,16 @@ def convert_image(
     include_exports: bool = True,
     recognize_fn: Optional[Callable[..., Any]] = None,
 ) -> ConversionBundle:
-    """Single canonical image-to-schematic conversion pipeline used by all API & training routes."""
+    """Run the canonical image-to-schematic recognition, ERC, and export pipeline.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (stateless image conversion).
+    Inputs: Raw `image_bytes`, source `filename`, optional `options` (`CVOptions`),
+        `include_exports` flag controlling `.asc`/`.asy`/`.cir` generation, and optional
+        `recognize_fn` override callable.
+    Outputs: Frozen `ConversionBundle` containing the recognition result, `SchematicModel`,
+        extracted topology, ERC report, metadata, OCR tokens, previews, vector artifacts,
+        and optional LTspice/SPICE export strings.
+    """
     fn = recognize_fn or _resolve_recognize_fn()
     rec = fn(image_bytes, filename=filename, options=options)
     sch: SchematicModel = rec.schematic

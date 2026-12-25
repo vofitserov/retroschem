@@ -19,6 +19,8 @@ Design invariants:
   resolved path satisfies `resolved.is_relative_to(training_root)`.
 - Bounded LRU memory caches for fast JPEG thumbnails and live 5-stage full-res
   conversion layers, with exact pass-through original bytes when `thumb=0`.
+
+Algorithm stage: Training Data Browser (Package Facade).
 """
 
 from __future__ import annotations

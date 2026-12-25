@@ -1,4 +1,7 @@
-"""Pydantic data models for schematics, CV results, ERC reports, and simulation outputs."""
+"""Pydantic data models for schematics, CV results, ERC reports, and simulation outputs.
+
+Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Pydantic Domain Models).
+"""
 
 from __future__ import annotations
 
@@ -7,6 +10,11 @@ from pydantic import BaseModel, Field
 
 
 class ComponentModel(BaseModel):
+    """Placed electronic schematic component on the 16-unit LTspice grid with optional CV metadata.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Pydantic Domain Models).
+    """
+
     id: str
     refdes: str
     type: str  # Key in SYMBOL_LIBRARY (res, varres, cap, varcap, polcap, ind, ind_tapped, transformer, crystal, antenna, ext_port, diode, zener, npn, pnp, njf, pjf, nmos, pmos, opamp, opamp2, ic, voltage, current)
@@ -25,6 +33,11 @@ class ComponentModel(BaseModel):
 
 
 class WireModel(BaseModel):
+    """Orthogonal conductive wire segment connecting two schematic grid coordinates.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Pydantic Domain Models).
+    """
+
     id: str
     x1: int
     y1: int
@@ -33,11 +46,21 @@ class WireModel(BaseModel):
 
 
 class JunctionModel(BaseModel):
+    """Explicit electrical solder dot joining intersecting schematic wire segments.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Pydantic Domain Models).
+    """
+
     x: int
     y: int
 
 
 class NetLabelModel(BaseModel):
+    """Named electrical net flag (such as '0' for GND, 'VCC', 'IN', or 'OUT') placed on a node.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Pydantic Domain Models).
+    """
+
     id: str
     name: str  # "0" for GND, or "VCC", "IN", "OUT", etc.
     x: int
@@ -45,6 +68,11 @@ class NetLabelModel(BaseModel):
 
 
 class TextNoteModel(BaseModel):
+    """Free-form schematic annotation or SPICE directive text positioned on the sheet.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Pydantic Domain Models).
+    """
+
     id: str
     text: str
     x: int
@@ -53,6 +81,11 @@ class TextNoteModel(BaseModel):
 
 
 class SchematicModel(BaseModel):
+    """Complete circuit schematic graph containing components, wires, junctions, labels, and notes.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Pydantic Domain Models).
+    """
+
     title: str = "Untitled Vintage Circuit"
     sheet_width: int = 880
     sheet_height: int = 680
@@ -65,6 +98,11 @@ class SchematicModel(BaseModel):
 
 
 class CVOptions(BaseModel):
+    """Configurable computer-vision, OCR, ROI crop, and scaling options for schematic recognition.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Pydantic Domain Models).
+    """
+
     threshold_offset: int = 12       # Adaptive threshold C constant (higher = cleaner/thinner)
     denoise_strength: int = 1        # 0..3 median/morph despeckle
     min_wire_length: int = 22        # Minimum pixel run for orthogonal wire extraction
@@ -86,6 +124,11 @@ class CVOptions(BaseModel):
 
 
 class ERCIssue(BaseModel):
+    """Single Electrical Rules Check diagnostic item with severity, location, and fix hint.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Pydantic Domain Models).
+    """
+
     id: str
     severity: Literal["error", "warning", "info"]
     code: str
@@ -99,12 +142,22 @@ class ERCIssue(BaseModel):
 
 
 class NetInfo(BaseModel):
+    """Resolved electrical connectivity net listing attached component pins and grid coordinates.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Pydantic Domain Models).
+    """
+
     name: str
     pins: List[str]
     points: List[List[int]]
 
 
 class ERCReport(BaseModel):
+    """Aggregated Electrical Rules Check validation summary, issue list, and extracted net graph.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Pydantic Domain Models).
+    """
+
     valid: bool
     error_count: int
     warning_count: int
@@ -116,6 +169,11 @@ class ERCReport(BaseModel):
 
 
 class SimulationRequest(BaseModel):
+    """Request payload specifying a schematic and DC/AC/transient MNA SPICE analysis parameters.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Pydantic Domain Models).
+    """
+
     schematic: SchematicModel
     analysis: Literal["op", "ac", "tran", "all"] = "all"
     ac_start_hz: float = 10.0

@@ -1,4 +1,7 @@
-"""Domain-grouped FastAPI routers for the RetroSchem HTTP API."""
+"""Domain-grouped FastAPI routers for the RetroSchem HTTP API.
+
+Algorithm stage: Web API Layer / Storefront & Workbench (router package exports).
+"""
 
 from .storefront import router as storefront_router
 from .training import router as training_router

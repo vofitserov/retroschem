@@ -1,11 +1,6 @@
-"""
-FastAPI Backend for RetroSchem — Vintage Electronics GIF to LTspice (.asc)
-Converter, ERC Validator, and Analog Circuit Simulator.
+"""FastAPI app assembler for RetroSchem mounting domain routers with lazy ML/CV/SPICE loading.
 
-Mounts domain routers from `backend.api.routers` and delegates backend
-functionality to the thin `backend.api.service` facade while keeping heavy
-ML/CV/SPICE imports strictly lazy at startup.
-"""
+Algorithm stage: Web API Layer / Storefront & Workbench (FastAPI App & Entrypoint)."""
 
 from __future__ import annotations
 
@@ -36,7 +31,11 @@ from .training_browser import TrainingDataCatalog
 
 
 def __getattr__(name: str) -> Any:
-    """Lazy exports for heavy recognition/simulation symbols."""
+    """Lazily resolve heavy recognition and simulation symbols on module attribute access.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (FastAPI App & Entrypoint).
+    Inputs: name (str) — requested module attribute name ('recognize' or 'run_simulation').
+    Outputs: Imported callable for the requested symbol; raises AttributeError otherwise."""
     if name == "recognize":
         from .recognition.pipeline import recognize as _recognize
 
@@ -67,6 +66,11 @@ app.add_middleware(
 
 @app.get("/api/health")
 def health() -> Dict[str, Any]:
+    """Return service health metadata and active payment mode for readiness checks.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (FastAPI App & Entrypoint).
+    Inputs: None.
+    Outputs: JSON dict containing 'status', 'engine', and 'payment_mode'."""
     return {
         "status": "ok",
         "engine": "Local Offline YOLOv11n-Pose ONNX + Deterministic Graph Tracer + ONNX OCR + MNA SPICE",
@@ -76,7 +80,11 @@ def health() -> Dict[str, Any]:
 
 @app.get("/api/library")
 def get_library() -> Dict[str, Any]:
-    """Return all supported vintage symbols (with exact LTspice pin coords) and device models."""
+    """Return all supported vintage symbols with LTspice pin coordinates and device models.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (FastAPI App & Entrypoint).
+    Inputs: None.
+    Outputs: JSON dict returned by get_symbol_library() listing symbols and SPICE models."""
     return get_symbol_library()
 
 
@@ -86,9 +94,14 @@ app.include_router(training_router)
 
 
 class _RevalidatingStaticFiles(StaticFiles):
-    """Force ETag revalidation (`Cache-Control: no-cache`) so updated ES modules/CSS never serve stale."""
+    """StaticFiles forcing ETag revalidation (`Cache-Control: no-cache`). Algorithm stage: Web API Layer / Storefront & Workbench (FastAPI App & Entrypoint)."""
 
     async def get_response(self, path: str, scope):  # type: ignore[override]
+        """Serve a static frontend file with ETag revalidation headers enforced.
+
+        Algorithm stage: Web API Layer / Storefront & Workbench (FastAPI App & Entrypoint).
+        Inputs: path (str) relative asset path; scope (ASGI scope mapping) for the request.
+        Outputs: Starlette Response with 'Cache-Control: no-cache' set if absent."""
         resp = await super().get_response(path, scope)
         resp.headers.setdefault("Cache-Control", "no-cache")
         return resp

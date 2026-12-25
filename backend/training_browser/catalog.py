@@ -11,6 +11,8 @@ Design invariants:
 - Lazily loads `training/catalog.json` on the first request under a thread-safe
   double-checked lock (~50ms cold for 5,300+ tiles), hydrating full per-tile
   boxes/keypoints/OCR tokens on demand.
+
+Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
 """
 
 from __future__ import annotations
@@ -76,7 +78,12 @@ _SAFE_TILE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
 def _get_vision_schema() -> Tuple[Tuple[str, ...], Dict[int, str], Dict[str, Tuple[str, ...]]]:
-    """Lazily import canonical YOLO-pose schema on first catalog access."""
+    """Lazily import canonical YOLO-pose class names, ID map, and pin names on first catalog load.
+
+    Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+    Inputs: None.
+    Outputs: Tuple (CLASS_NAMES, ID_TO_CLASS, CLASS_PIN_NAMES) from backend.vision_model.schema.
+    """
     from ..vision_model.schema import CLASS_NAMES, CLASS_PIN_NAMES, ID_TO_CLASS
 
     return CLASS_NAMES, ID_TO_CLASS, CLASS_PIN_NAMES
@@ -88,6 +95,11 @@ def _get_vision_schema() -> Tuple[Tuple[str, ...], Dict[int, str], Dict[str, Tup
 
 @dataclass
 class _TileRecord:
+    """In-memory catalog entry representing one real or synthetic training tile and its annotations.
+
+    Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+    """
+
     item_id: str
     tile_id: str
     dataset: str
@@ -136,6 +148,12 @@ class _TileRecord:
     summary_dict: Dict[str, Any] = field(default_factory=dict)
 
     def build_summary_dict(self) -> Dict[str, Any]:
+        """Serialize compact tile metadata, counts, and image URLs for paginated list responses.
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: None (uses fields on self).
+        Outputs: Summary dict with item/dataset/brand/split fields, label counts, URLs, and flags.
+        """
         enc_id = quote(self.item_id, safe=":")
         yolo_count = self.yolo_label_count
         gemini_count = self.gemini_object_count
@@ -187,6 +205,12 @@ class _TileRecord:
         }
 
     def build_detail_dict(self) -> Dict[str, Any]:
+        """Serialize full hydrated tile detail including boxes, ports, OCR tokens, and overlay URLs.
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: None (uses self.summary_dict and hydrated annotation lists).
+        Outputs: Detail dict merging summary metadata with full editable annotations and overlay URLs.
+        """
         enc_id = quote(self.item_id, safe=":")
         overlay_urls: Dict[str, str] = {
             "raw": f"/api/training-data/items/{enc_id}/image?variant=raw",
@@ -213,7 +237,10 @@ class _TileRecord:
 
 
 class TrainingDataCatalog:
-    """Thread-safe, lazily-initialized unified catalog of real & synthetic training datasets."""
+    """Thread-safe, lazily-initialized unified catalog of real & synthetic training datasets.
+
+    Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+    """
 
     def __init__(
         self,
@@ -223,6 +250,13 @@ class TrainingDataCatalog:
         max_layer_cache: int = 16,
         weights_dir: Optional[Path] = None,
     ) -> None:
+        """Initialize an unloaded catalog facade and bounded image/layer caches with zero disk I/O.
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: training_root (Optional[Path]) root training dir; max_thumb_cache (int);
+            max_layer_cache (int); weights_dir (Optional[Path]) ONNX weights dir for cache signatures.
+        Outputs: None (sets up locks, empty index structures, and TileImageCache).
+        """
         # Pure in-memory init — zero filesystem I/O until first request!
         self._training_root_raw = Path(training_root) if training_root is not None else _DEFAULT_TRAINING_ROOT
         self._training_root: Optional[Path] = None
@@ -257,10 +291,21 @@ class TrainingDataCatalog:
 
     @property
     def is_loaded(self) -> bool:
+        """Return whether the catalog index has been lazily loaded into memory.
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: None.
+        Outputs: Boolean True once catalog loading has completed, else False.
+        """
         return self._loaded
 
     def reset(self) -> None:
-        """Clear cached catalog, thumbnail cache, and layer cache (primarily for tests)."""
+        """Clear in-memory catalog records, summary caches, and image/layer LRU caches.
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: None.
+        Outputs: None (resets catalog to unloaded state under lock and clears TileImageCache).
+        """
         with self._load_lock:
             self._loaded = False
             self._items = []
@@ -276,7 +321,12 @@ class TrainingDataCatalog:
     # ------------------------------------------------------------------
 
     def _safe_join_rel_fast(self, rel_path: Optional[str]) -> Optional[Path]:
-        """Fast pure-string path join inside `self._training_root` (no syscalls during catalog load)."""
+        """Join a catalog-relative path under training_root with pure-string traversal rejection.
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: rel_path (Optional[str]) relative path string from catalog.json.
+        Outputs: Joined Path under self._training_root, or None if empty, absolute, or containing '..' / null bytes.
+        """
         if not rel_path or self._training_root is None:
             return None
         norm = str(rel_path).strip().replace("\\", "/")
@@ -287,7 +337,12 @@ class TrainingDataCatalog:
         return self._training_root / norm
 
     def _validate_item_id(self, item_id: str) -> Tuple[str, str]:
-        """Strictly validate `<dataset>:<tile_id>` and reject any traversal or invalid syntax."""
+        """Validate `<dataset>:<tile_id>` syntax, reject path traversal, and verify dataset membership.
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: item_id (str) requested composite training item identifier.
+        Outputs: Tuple (dataset, tile_id); raises InvalidItemIdError or TrainingItemNotFoundError.
+        """
         if not item_id or "\x00" in item_id:
             raise InvalidItemIdError("Invalid item_id")
         if ".." in item_id or "/" in item_id or "\\" in item_id:
@@ -317,6 +372,13 @@ class TrainingDataCatalog:
         ground_truth_path: Optional[Path],
         has_ports: bool,
     ) -> List[str]:
+        """Determine which annotation layers ('yolo', 'gemini', 'ports') a tile allows editing.
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: dataset (str), editable (bool), optional label/annotation/ground_truth paths,
+            and has_ports (bool).
+        Outputs: Ordered list of editable layer names (empty when editable is False).
+        """
         if not editable:
             return []
         layers: List[str] = []
@@ -330,6 +392,12 @@ class TrainingDataCatalog:
         return layers
 
     def _ensure_loaded(self) -> None:
+        """Lazily load the catalog once using a thread-safe double-checked lock.
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: None.
+        Outputs: None (populates self._items and lookup tables on first invocation).
+        """
         if self._loaded:
             return
         with self._load_lock:
@@ -339,6 +407,12 @@ class TrainingDataCatalog:
             self._loaded = True
 
     def _record_from_catalog_entry(self, entry: Dict[str, Any]) -> Optional[_TileRecord]:
+        """Convert a single catalog.json or live-scan item dict into an unhydrated _TileRecord.
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: entry (dict) raw catalog item entry with dataset, tile_id, relative paths, and counts.
+        Outputs: Initialized _TileRecord with prebuilt summary_dict and search_blob, or None if invalid.
+        """
         assert self._training_root is not None
         ds = str(entry.get("dataset") or "").strip()
         tile_id = str(entry.get("tile_id") or "").strip()
@@ -465,6 +539,12 @@ class TrainingDataCatalog:
         return rec
 
     def _populate_from_payload_unlocked(self, payload: Dict[str, Any], source: str) -> None:
+        """Replace in-memory tile lists and lookup maps from a catalog payload dict (caller holds lock).
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: payload (dict) catalog JSON/live-scan payload; source (str) 'catalog_json' or 'live_scan'.
+        Outputs: None (repopulates self._items, self._items_by_id, metadata, and clears summary caches).
+        """
         items: List[_TileRecord] = []
         for entry in payload.get("items") or ():
             if not isinstance(entry, dict):
@@ -479,6 +559,12 @@ class TrainingDataCatalog:
         self._summary_caches = {}
 
     def _load_unlocked(self) -> None:
+        """Load the training catalog from catalog.json or fall back to live directory scanning.
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: None (caller holds self._load_lock).
+        Outputs: None (resolves training_root, loads vision schema, and populates in-memory items).
+        """
         self._training_root = self._training_root_raw.resolve()
         self._class_names, self._id_to_class, self._class_pin_names = _get_vision_schema()
 
@@ -508,7 +594,12 @@ class TrainingDataCatalog:
         self._populate_from_payload_unlocked(payload, source)
 
     def refresh_catalog(self) -> Dict[str, Any]:
-        """Rebuild `catalog.json` on disk from current `training/` contents and reload in memory."""
+        """Rebuild `training/catalog.json` from disk, reload the in-memory index, and return the summary.
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: None.
+        Outputs: Rebuilt 'all'-origin summary dict after atomically refreshing catalog.json and memory.
+        """
         with self._load_lock:
             self._training_root = self._training_root_raw.resolve()
             self._class_names, self._id_to_class, self._class_pin_names = _get_vision_schema()
@@ -537,7 +628,13 @@ class TrainingDataCatalog:
         Optional[Dict[str, int]],
         str,
     ]:
-        """Read and parse YOLO/Gemini/OCR/Port annotation files for `rec` strictly within training_root."""
+        """Read and parse YOLO, Gemini, OCR, and external-port files for a tile within training_root.
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: rec (_TileRecord) whose paths and dimensions are inspected under self._load_lock.
+        Outputs: 8-tuple (raw_yolo_txt, yolo_labels, gemini_objects, external_ports, ocr_tokens,
+            audit_summary, audit_stats, notes); lazily populates rec.width/height if unset.
+        """
         assert self._training_root is not None
 
         if rec.width <= 0 or rec.height <= 0:
@@ -624,7 +721,12 @@ class TrainingDataCatalog:
         )
 
     def _ensure_hydrated_unlocked(self, rec: _TileRecord, *, force: bool = False) -> None:
-        """Load full per-tile YOLO/Gemini/OCR/Port details from disk on demand."""
+        """Hydrate full per-tile annotations from disk and recompute counts, backup flag, and search blob.
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: rec (_TileRecord) target tile; force (bool) re-reading disk even if already hydrated.
+        Outputs: None (mutates rec in place with parsed labels, class_counts, summary_dict, and details_loaded=True).
+        """
         if rec.details_loaded and not force:
             return
         (
@@ -723,6 +825,12 @@ class TrainingDataCatalog:
 
     @staticmethod
     def _normalize_origin(origin: Optional[str]) -> str:
+        """Normalize an origin filter query string to 'real', 'synthetic', or 'all'.
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: origin (Optional[str]) user-supplied origin filter.
+        Outputs: Canonical origin string in {'real', 'synthetic', 'all'}.
+        """
         raw = str(origin or "all").strip().lower()
         if raw in ("real", "synthetic", "all"):
             return raw
@@ -734,6 +842,12 @@ class TrainingDataCatalog:
         *,
         origin: str = "all",
     ) -> Dict[str, Any]:
+        """Aggregate facet counts for datasets, brands, models, splits, kinds, and YOLO classes.
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: all_items (Sequence[_TileRecord]) full catalog items; origin (str) scope filter.
+        Outputs: Summary payload dict with origin totals, label totals, and ordered facet lists.
+        """
         norm_origin = self._normalize_origin(origin)
         real_total = sum(1 for r in all_items if r.origin == "real")
         synth_total = sum(1 for r in all_items if r.origin == "synthetic")
@@ -879,6 +993,12 @@ class TrainingDataCatalog:
         }
 
     def _get_or_build_summary_unlocked(self, origin: Optional[str] = None) -> Dict[str, Any]:
+        """Return a cached origin-scoped summary or build and cache it (caller holds lock).
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: origin (Optional[str]) origin scope ('real', 'synthetic', or 'all').
+        Outputs: Cached or newly built summary dict for the normalized origin.
+        """
         norm = self._normalize_origin(origin)
         cached = self._summary_caches.get(norm)
         if cached is None:
@@ -891,6 +1011,12 @@ class TrainingDataCatalog:
     # ------------------------------------------------------------------
 
     def get_summary(self, *, origin: Optional[str] = None) -> Dict[str, Any]:
+        """Return the cached training catalog summary for the requested origin scope.
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: origin (Optional[str]) filter ('real', 'synthetic', 'all', or None).
+        Outputs: Summary dict with tile/label totals and dataset/brand/model/split/kind/class facets.
+        """
         self._ensure_loaded()
         norm = self._normalize_origin(origin)
         cached = self._summary_caches.get(norm)
@@ -913,6 +1039,13 @@ class TrainingDataCatalog:
         page: int = 1,
         page_size: int = 24,
     ) -> Dict[str, Any]:
+        """Filter training tiles by facet and free-text tokens and return a paginated summary page.
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: Optional origin, dataset, brand, model, split, kind, cls (name or numeric ID),
+            whitespace-tokenized q search string, page (1-indexed), and page_size (clamped 1..100).
+        Outputs: Pagination dict containing total, page, page_size, pages, and summary items list.
+        """
         self._ensure_loaded()
 
         origin_f = self._normalize_origin(origin) if origin and origin.strip() else "all"
@@ -970,6 +1103,12 @@ class TrainingDataCatalog:
         }
 
     def get_item(self, item_id: str) -> Dict[str, Any]:
+        """Validate item_id, hydrate its annotations on demand, and return the full detail payload.
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: item_id (str) composite `<dataset>:<tile_id>` identifier.
+        Outputs: Hydrated detail dict; raises InvalidItemIdError or TrainingItemNotFoundError.
+        """
         self._validate_item_id(item_id)
         self._ensure_loaded()
         rec = self._items_by_id.get(item_id)
@@ -981,7 +1120,12 @@ class TrainingDataCatalog:
         return rec.build_detail_dict()
 
     def get_item_detail(self, item_id: str) -> Dict[str, Any]:
-        """Alias for `get_item(item_id)` returning complete editable tile metadata."""
+        """Return full editable tile metadata by delegating to `get_item(item_id)`.
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: item_id (str) composite `<dataset>:<tile_id>` identifier.
+        Outputs: Hydrated detail dict matching `get_item`.
+        """
         return self.get_item(item_id)
 
     # ------------------------------------------------------------------
@@ -989,16 +1133,24 @@ class TrainingDataCatalog:
     # ------------------------------------------------------------------
 
     def _reindex_record_unlocked(self, rec: _TileRecord) -> _TileRecord:
-        """Re-read ONLY `rec`'s label/annotation files from disk and invalidate summary caches."""
+        """Force-rehydrate a single tile from disk and invalidate cached summaries (caller holds lock).
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: rec (_TileRecord) modified tile record.
+        Outputs: Updated _TileRecord with refreshed counts, backup flag, and summary_dict.
+        """
         self._ensure_hydrated_unlocked(rec, force=True)
         self._summary_caches = {}
         return rec
 
     def save_item_labels(self, item_id: str, payload: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        Validate, back up once (`.bak`), and atomically persist edited labels for `item_id`.
-        Supports updating `yolo_boxes`, `gemini_objects`, and/or `external_ports`.
-        Re-indexes ONLY the modified tile and refreshes summary totals under lock.
+        """Validate, back up once, atomically save edited labels for a tile, and re-index it.
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: item_id (str) editable tile ID; payload (dict) containing one or more of
+            'yolo_boxes'/'yolo_labels', 'gemini_objects', or 'external_ports'.
+        Outputs: Re-indexed tile detail dict; raises InvalidItemIdError, TrainingItemNotFoundError,
+            or InvalidLabelDataError (including for read-only datasets).
         """
         self._validate_item_id(item_id)
         has_yolo, has_gemini, has_ports = validate_save_payload(payload)
@@ -1032,7 +1184,13 @@ class TrainingDataCatalog:
             return updated.build_detail_dict()
 
     def revert_item_labels(self, item_id: str) -> Dict[str, Any]:
-        """Restore `.bak` backup file(s) for `item_id`, remove `.bak`, re-index item, and return detail."""
+        """Restore `.bak` backups for a tile, delete the backup files, and return re-indexed detail.
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: item_id (str) composite `<dataset>:<tile_id>` identifier.
+        Outputs: Re-indexed tile detail dict; raises InvalidItemIdError, TrainingItemNotFoundError,
+            or BackupNotFoundError if no backup exists.
+        """
         self._validate_item_id(item_id)
         self._ensure_loaded()
         assert self._training_root is not None
@@ -1056,7 +1214,13 @@ class TrainingDataCatalog:
         *,
         variant: str = "raw",
     ) -> Tuple[_TileRecord, Path]:
-        """Validate `item_id` & `variant` and return `(record, resolved_path)` inside `training_root`."""
+        """Validate item_id and variant, look up the tile record, and resolve its safe image path.
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: item_id (str) composite tile identifier; variant (str) in {'raw', 'pass1', 'pass2'}.
+        Outputs: Tuple (record, resolved_path) inside training_root; raises InvalidItemIdError,
+            InvalidVariantError, OverlayNotFoundError, or TrainingItemNotFoundError.
+        """
         self._validate_item_id(item_id)
         var = normalize_image_variant(variant)
 
@@ -1075,9 +1239,12 @@ class TrainingDataCatalog:
         *,
         refresh: bool = False,
     ) -> Dict[str, Any]:
-        """
-        Lazily run (or retrieve from bounded LRU cache) the 5-Stage Layered Conversion
-        pipeline on a training tile, returning the exact Storefront Conversion Viewer payload shape.
+        """Run or fetch cached 5-stage conversion results for a training tile with ground-truth counts.
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: item_id (str) tile identifier; refresh (bool) forcing cache bypass when True.
+        Outputs: Storefront-compatible conversion viewer payload augmented with ground_truth_summary,
+            cached flag, and elapsed_ms timing.
         """
         rec, entry, was_cached, elapsed_ms = self._image_cache.get_or_compute_layer_entry(
             item_id,
@@ -1101,9 +1268,12 @@ class TrainingDataCatalog:
         item_id: str,
         layer_name: str,
     ) -> Tuple[bytes, str, int, int]:
-        """
-        Return `(png_bytes, "image/png", width, height)` for one of the 9 native-resolution
-        conversion layers of `item_id`, lazily populating the bounded LRU layer cache if cold.
+        """Return native-resolution PNG bytes for a named 5-stage conversion layer of a tile.
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: item_id (str) tile identifier; layer_name (str) supported conversion layer name.
+        Outputs: Tuple (png_bytes, 'image/png', width, height); raises InvalidItemIdError,
+            TrainingItemNotFoundError, or InvalidLayerError.
         """
         self._validate_item_id(item_id)
         return self._image_cache.get_item_layer_image(
@@ -1119,11 +1289,12 @@ class TrainingDataCatalog:
         variant: str = "raw",
         thumb: int = 0,
     ) -> Tuple[bytes, str, int, int]:
-        """
-        Return `(image_bytes, media_type, width, height)` for a tile image or overlay.
-        - `thumb == 0`: exact original PNG/JPG bytes with zero re-encoding.
-        - `thumb > 0`: proportionally resized JPEG (quality=85, `cv2.INTER_AREA`,
-          max dimension clamped to `64..1200`), cached in a bounded 256-entry LRU cache.
+        """Return pass-through raw/overlay image bytes or a cached JPEG thumbnail for a tile.
+
+        Algorithm stage: Training Data Browser (Lazy Catalog & Query Engine).
+        Inputs: item_id (str); variant (str) in {'raw', 'pass1', 'pass2'}; thumb (int) max
+            dimension in pixels (0 returns original bytes, >0 resizes clamped to 64..1200).
+        Outputs: Tuple (image_bytes, media_type, width, height).
         """
         var = (variant or "raw").strip().lower()
         rec, resolved = self._resolve_item_and_path(item_id, variant=var)

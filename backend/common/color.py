@@ -1,5 +1,7 @@
 """Generic HSV/chroma non-neutral-ink detection for color-annotated schematics.
 
+Algorithm stage: Shared Common Infrastructure (HSV chromatic ink filtering).
+
 Separates ANY colored annotation, shading, or highlighter ink (red, pink, blue,
 green, orange, yellow, cyan, magenta) from neutral black/gray schematic ink and
 white/slightly-aged paper using hue-agnostic HSV chroma, saturation, and value
@@ -49,15 +51,13 @@ def non_neutral_ink_mask(
     *,
     gray: Optional[np.ndarray] = None,
 ) -> np.ndarray:
-    """Boolean mask of non-neutral (colored) pixels across ANY hue.
+    """Compute a hue-agnostic boolean mask of colored (non-neutral) pixels.
 
-    Accepts any BGR array of shape `(..., 3)` (full 2D images, patches, or
-    `(N, 3)` foreground pixel lists) and returns a boolean mask of shape
-    `bgr.shape[:-1]`.
-
-    Neutral black ink, gray anti-aliased strokes, white paper, and mild
-    warm/sepia scan tinting are excluded; red, pink, blue, green, orange,
-    cyan, yellow, and purple highlights or annotations are detected.
+    Algorithm stage: Shared Common Infrastructure (HSV chromatic ink filtering).
+    Inputs: `bgr` array of shape `(..., 3)`, `sensitivity` level (`"loose"`, `"default"`,
+        or `"strict"`), and optional matching-shape `gray` luminance array (enforcing `gray > 62`).
+    Outputs: Boolean `np.ndarray` of shape `bgr.shape[:-1]` marking chromatic pixels; raises
+        `KeyError` for unknown sensitivity names.
     """
     if sensitivity not in SENSITIVITY_LEVELS:
         raise KeyError(
@@ -99,11 +99,13 @@ def chromatic_mask(
     *,
     gray: Optional[np.ndarray] = None,
 ) -> np.ndarray:
-    """Boolean mask of chromatic (non-neutral) pixels.
+    """Compute a chromatic pixel mask from a sensitivity level or legacy preset name.
 
-    Accepts either a generic sensitivity level (`"strict"`, `"default"`, `"loose"`)
-    or any legacy preset name (`"highlight_loose"`, `"ic_red_pink"`, `"dot_chromatic"`,
-    `"red_ink_text"`, `"red_ink_dc_voltage"`, `"pale_highlighter"`).
+    Algorithm stage: Shared Common Infrastructure (HSV chromatic ink filtering).
+    Inputs: `bgr` array of shape `(..., 3)`, `preset` name in `SENSITIVITY_LEVELS` or
+        `PRESET_TO_SENSITIVITY`, and optional matching-shape `gray` luminance array.
+    Outputs: Boolean `np.ndarray` of shape `bgr.shape[:-1]` from `non_neutral_ink_mask`;
+        raises `KeyError` if `preset` is unrecognized.
     """
     if preset in SENSITIVITY_LEVELS:
         sens = preset
@@ -115,7 +117,13 @@ def chromatic_mask(
 
 
 def dark_ink_mask(bgr: np.ndarray) -> np.ndarray:
-    """Genuinely dark (near-black) ink: R, G and B all `< color_dark_ink_max`."""
+    """Identify genuinely dark near-black ink pixels across all BGR channels.
+
+    Algorithm stage: Shared Common Infrastructure (HSV chromatic ink filtering).
+    Inputs: `bgr` image or pixel array of shape `(..., 3)`.
+    Outputs: Boolean `np.ndarray` of shape `bgr.shape[:-1]` where R, G, and B are all
+        strictly less than `param("color_dark_ink_max")`.
+    """
     t = param("color_dark_ink_max")
     return (
         (bgr[..., 2].astype(np.int16) < t)
@@ -130,11 +138,13 @@ def extract_clean_black_ink(
     *,
     sensitivity: str = "loose",
 ) -> np.ndarray:
-    """Return a clean `{0, 1}` uint8 neutral-ink mask.
+    """Strip colored highlight/annotation pixels from a binary mask while preserving dark ink.
 
-    When a color `bgr` image matching `binary.shape[:2]` is supplied, strips
-    non-neutral highlight/annotation ink of ANY hue while re-admitting genuinely
-    dark black strokes (`dark_ink_mask`) inside highlighted regions.
+    Algorithm stage: Shared Common Infrastructure (HSV chromatic ink filtering).
+    Inputs: 2D `binary` foreground array, optional matching 3-channel `bgr` image, and
+        chromatic `sensitivity` level (default `"loose"`).
+    Outputs: Clean `{0, 1}` `np.uint8` mask with non-neutral colored ink zeroed out and
+        genuinely dark strokes (`dark_ink_mask`) restored.
     """
     mask = (binary > 0).astype(np.uint8)
     if bgr is None or bgr.ndim != 3 or bgr.shape[:2] != binary.shape[:2]:

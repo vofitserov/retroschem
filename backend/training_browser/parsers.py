@@ -12,6 +12,8 @@ Parses all five on-disk ground-truth schemas into uniform browser payloads:
 Design invariant:
 - Pure Python stdlib plus ``backend.common.dataset_registry`` and ``.editor._clamp01``
   ONLY — zero heavy ML/CV imports and zero filesystem I/O.
+
+Algorithm stage: Training Data Browser (Annotation Parsers).
 """
 
 from __future__ import annotations
@@ -29,12 +31,14 @@ def parse_yolo_pose_txt(
     id_to_class: Dict[int, str],
     class_pin_names: Dict[str, Tuple[str, ...]],
 ) -> List[Dict[str, Any]]:
-    """
-    Parse YOLO-pose `.txt` lines:
-      cls cx cy bw bh k0x k0y k0v k1x k1y k1v k2x k2y k2v k3x k3y k3v
-    into normalized `[0..1]` (`x, y, w, h`, `cx, cy`, `keypoints`) and pixel
-    coordinates (`px_bbox: [x0, y0, bw, bh]`, `px_keypoints`).
-    Only keypoints with `vis > 0` are retained.
+    """Parse YOLO-pose `.txt` label lines into normalized and pixel box/keypoint dicts.
+
+    Algorithm stage: Training Data Browser (Annotation Parsers).
+    Inputs: raw_txt (str) whitespace-delimited YOLO-pose lines; width, height (int) tile
+        dimensions in pixels; id_to_class (dict[int, str]) class ID map; class_pin_names
+        (dict[str, tuple[str, ...]]) ordered pin names per class.
+    Outputs: List of label dicts containing class_id, cls, normalized [0..1] bbox/center,
+        px_bbox, and visible (vis > 0) normalized and pixel keypoints.
     """
     labels: List[Dict[str, Any]] = []
     if not raw_txt:
@@ -121,12 +125,14 @@ def parse_gemini_annotation(
     width: int,
     height: int,
 ) -> Tuple[List[Dict[str, Any]], str, Optional[Dict[str, int]]]:
-    """
-    Uniformly parse Gemini JSON annotations across all RetroSchem schemas:
-      - `multi_brand_tiles`: `objects` with `ymin, xmin, ymax, xmax` in `[0..1000]`
-      - `gemini_ic_tiles`: `objects` with `x0, y0, x1, y1` in `[0..1]`
-      - `tiles_1000_gt`: `components` with `bbox_norm: [x0, y0, x1, y1]` in `[0..1]` and `pins` (`x_norm`, `y_norm`)
-    Returns `(gemini_objects, audit_summary, audit_stats)`.
+    """Parse Gemini JSON annotation schemas into uniform component boxes and audit metadata.
+
+    Algorithm stage: Training Data Browser (Annotation Parsers).
+    Inputs: data (dict) parsed JSON from multi_brand_tiles (0..1000 xmin/ymin/xmax/ymax),
+        gemini_ic_tiles (0..1 x0/y0/x1/y1), or tiles_1000_gt (components/bbox_norm);
+        width, height (int) tile dimensions in pixels.
+    Outputs: Tuple (gemini_objects, audit_summary, audit_stats) with normalized/pixel bboxes,
+        refdes/value/part_number/pins, audit text, and optional pass-2 diff counts.
     """
     wf = float(max(0, width))
     hf = float(max(0, height))
@@ -255,10 +261,13 @@ def parse_ocr_tokens_from_annotation(
     width: int,
     height: int,
 ) -> List[Dict[str, Any]]:
-    """
-    Parse OCR text annotations uniformly from:
-      - `tiles_1000_gt/labels/*.json`: `texts` with `bbox_norm: [x0, y0, x1, y1]`
-      - `gemini_ocr_dataset/tiles/*.json`: `boxes` with `bbox: [x, y, w, h]` (px) or `bbox_xyxy`
+    """Extract normalized and pixel OCR text tokens from JSON tile annotations.
+
+    Algorithm stage: Training Data Browser (Annotation Parsers).
+    Inputs: data (dict) JSON payload holding 'texts' (bbox_norm) or 'boxes' (pixel bbox or
+        bbox_xyxy); width, height (int) tile dimensions in pixels.
+    Outputs: List of OCR token dicts with text, category, orientation, subscript flag,
+        owner_component_id, norm_bbox, and px_bbox.
     """
     wf = float(width) if width > 0 else 1.0
     hf = float(height) if height > 0 else 1.0
@@ -335,7 +344,14 @@ def parse_yolo_text_txt(
     width: int,
     height: int,
 ) -> List[Dict[str, Any]]:
-    """Parse 5-class YOLO-Text `.txt` (`cls cx cy bw bh`) into uniform `ocr_tokens`."""
+    """Parse 5-class YOLO-Text `.txt` label lines into uniform OCR token records.
+
+    Algorithm stage: Training Data Browser (Annotation Parsers).
+    Inputs: raw_txt (str) whitespace-delimited `cls cx cy bw bh` lines; width, height (int)
+        tile dimensions in pixels.
+    Outputs: List of OCR token dicts with class-derived category, H/V orientation,
+        has_subscript flag, norm_bbox, and px_bbox.
+    """
     out: List[Dict[str, Any]] = []
     if not raw_txt:
         return out
@@ -381,7 +397,13 @@ def parse_external_ports(
     width: int,
     height: int,
 ) -> List[Dict[str, Any]]:
-    """Parse external port ground truth into uniform pixel + normalized port dicts."""
+    """Parse raw external terminal port entries into uniform pixel and normalized dicts.
+
+    Algorithm stage: Training Data Browser (Annotation Parsers).
+    Inputs: ports_raw (Sequence) raw port dicts containing pixel (x, y) and optional label,
+        pin_number, edge_side, kind, and radius; width, height (int) tile dimensions in px.
+    Outputs: List of indexed port dicts with rounded pixel and [0..1] normalized coordinates.
+    """
     wf = float(width) if width > 0 else 1.0
     hf = float(height) if height > 0 else 1.0
     out: List[Dict[str, Any]] = []
