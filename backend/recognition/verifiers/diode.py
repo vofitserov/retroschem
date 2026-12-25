@@ -5,15 +5,13 @@ Provides calibrated axial pixel silhouette analysis for vintage analog schematic
 1. Exact anode -> cathode polarity verification (`U`, `D`, `L`, `R`) using
    symmetric transverse width profiles `W_sym(s) = 2 * min(L_ext, R_ext)` that
    are invariant to one-sided Zener wings and touching text.
-2. Opposing-wing Zener cathode bar detection without false positives on thick
-   plain-diode cathode bars.
-3. Canonical LTspice `diode` <-> `zener` 180-degree rotation synchronization
+2. Canonical LTspice `diode` <-> `zener` 180-degree rotation synchronization
    (LTspice `diode` R0 points DOWN; `zener` R0 points UP).
-4. Generic non-neutral color-highlight stripping via `backend.common.color`.
-5. 45-degree diagonal diamond bridge rectifier diode detection (e.g. Toshiba
+3. Generic non-neutral color-highlight stripping via `backend.common.color`.
+4. 45-degree diagonal diamond bridge rectifier diode detection (e.g. Toshiba
    D901 M4C-41) by rotating the clean black-ink mask +45° and applying the same
    calibrated axial diode verifier.
-6. Non-destructive pixel diode/polcap verdict annotation for downstream OCR guards.
+5. Non-destructive pixel diode/polcap verdict annotation for downstream OCR guards.
 """
 
 from __future__ import annotations
@@ -120,7 +118,7 @@ def extract_clean_black_ink(
 
 @dataclass
 class DiodeAnalysis:
-    verdict: str  # "diode", "zener", "polcap", "non_diode", "ambiguous"
+    verdict: str  # "diode", "polcap", "non_diode", "ambiguous"
     axis: str  # "V" or "H"
     cathode_dir: Optional[str]  # "U", "D", "L", "R", or None
     score: float = -1.0
@@ -134,8 +132,6 @@ class DiodeAnalysis:
     tri_fill: float = 0.0
     has_zero_gap: bool = False
     is_hollow_triangle: bool = False
-    has_zener_wings: bool = False
-    zener_wing_score: float = 0.0
     lead_score: float = 0.0
     wire_center_global: Optional[float] = None
     body_length: int = 0
@@ -393,67 +389,8 @@ def _fit_triangle_ramp_one_direction(
     return best_cand
 
 
-def _detect_zener_cathode_wings(
-    sym: np.ndarray,
-    c_wire: float,
-    w_max: float,
-    t0: int,
-    t1: int,
-    k_bar_mid: int,
-    k_pinch_abs: int,
-    out_step: int,
-) -> Tuple[bool, float]:
-    """Detect opposing bent Zener cathode bar wings beyond the cathode bar thickness."""
-    wh = sym.shape[0]
-    wing_pad = max(5, int(round(0.36 * w_max)))
-    lt0 = max(t0, int(round(c_wire - 0.78 * w_max)))
-    lt1 = max(lt0 + 1, int(round(c_wire - 0.42 * w_max)))
-    rt0 = min(t1 - 1, int(round(c_wire + 0.42 * w_max)))
-    rt1 = min(t1, int(round(c_wire + 0.78 * w_max)))
-
-    mid_lt0 = max(t0, int(round(c_wire - 0.34 * w_max)))
-    mid_lt1 = max(mid_lt0 + 1, int(round(c_wire - 0.20 * w_max)))
-    mid_rt0 = min(t1 - 1, int(round(c_wire + 0.20 * w_max)))
-    mid_rt1 = min(t1, int(round(c_wire + 0.34 * w_max)))
-
-    def _run_extent(tc0: int, tc1: int, step_dir: int, limit: int) -> int:
-        ext = 0
-        for ds in range(1, limit + 1):
-            s_cur = k_bar_mid + step_dir * ds
-            if not (0 <= s_cur < wh):
-                break
-            if np.any(sym[s_cur, tc0:tc1] > 0):
-                ext = ds
-            else:
-                break
-        return ext
-
-    in_limit = max(2, min(wing_pad, abs(k_bar_mid - k_pinch_abs) + 2))
-    out_l = _run_extent(lt0, lt1, out_step, wing_pad)
-    out_r = _run_extent(rt0, rt1, out_step, wing_pad)
-    in_l = _run_extent(lt0, lt1, -out_step, in_limit)
-    in_r = _run_extent(rt0, rt1, -out_step, in_limit)
-    base_out = max(
-        _run_extent(mid_lt0, mid_lt1, out_step, wing_pad),
-        _run_extent(mid_rt0, mid_rt1, out_step, wing_pad),
-    )
-
-    net_out_l = max(0, out_l - base_out)
-    net_out_r = max(0, out_r - base_out)
-    min_wing_px = max(3.0, 0.10 * w_max)
-    if net_out_l >= min_wing_px and net_out_r <= max(1.0, 0.35 * net_out_l):
-        if in_r >= max(2.0, 0.07 * w_max) and (in_r - in_l) >= 1 or net_out_l >= max(4.5, 0.16 * w_max):
-            score = float(net_out_l) / max(1.0, min_wing_px)
-            return score >= 1.0, score
-    elif net_out_r >= min_wing_px and net_out_l <= max(1.0, 0.35 * net_out_r):
-        if in_l >= max(2.0, 0.07 * w_max) and (in_l - in_r) >= 1 or net_out_r >= max(4.5, 0.16 * w_max):
-            score = float(net_out_r) / max(1.0, min_wing_px)
-            return score >= 1.0, score
-    return False, 0.0
-
-
-def _classify_axis_verdict(best: Dict[str, Any], asym: float, has_zener_wings: bool) -> str:
-    """Classify the best axial ramp fit into ``diode``, ``zener``, ``polcap``, ``non_diode``, or ``ambiguous``."""
+def _classify_axis_verdict(best: Dict[str, Any], asym: float) -> str:
+    """Classify the best axial ramp fit into ``diode``, ``polcap``, ``non_diode``, or ``ambiguous``."""
     is_solid_diode = (
         (not best["has_zero_gap"])
         and best["pinch_sym"] <= 0.54
@@ -463,17 +400,6 @@ def _classify_axis_verdict(best: Dict[str, Any], asym: float, has_zener_wings: b
         and best["mae"] <= 0.068
         and best["sc"] >= 2.78
         and asym >= 0.45
-    )
-    is_winged_zener = (
-        has_zener_wings
-        and (not best["has_zero_gap"])
-        and best["pinch_sym"] <= 0.46
-        and best["pinch_tot"] <= 0.78
-        and best["tri_fill"] >= 0.93
-        and best["corr"] >= 0.95
-        and best["mae"] <= 0.05
-        and best["sc"] >= 3.00
-        and asym >= 0.50
     )
     is_ultracrisp_solid_diode = (
         (not best["has_zero_gap"])
@@ -486,8 +412,8 @@ def _classify_axis_verdict(best: Dict[str, Any], asym: float, has_zener_wings: b
     )
     is_hollow_diode = bool(best["is_hollow"]) and best["sc"] >= 2.75 and asym >= 0.55
 
-    if is_solid_diode or is_winged_zener or is_ultracrisp_solid_diode or is_hollow_diode:
-        return "zener" if has_zener_wings else "diode"
+    if is_solid_diode or is_ultracrisp_solid_diode or is_hollow_diode:
+        return "diode"
     if (
         (best["has_zero_gap"] and best["mid_excess"] >= 0.25 and best["mae"] >= 0.18)
         or (best["pinch_tot"] >= 0.60 and best["sc"] <= 2.68)
@@ -501,23 +427,15 @@ def _classify_axis_verdict(best: Dict[str, Any], asym: float, has_zener_wings: b
 def _select_best_ramp_direction(
     res_pos: Optional[Dict[str, Any]],
     res_neg: Optional[Dict[str, Any]],
-    u_sym: np.ndarray,
-    s0_b: int,
-    s1_b: int,
     axis_name: str,
-) -> Tuple[Dict[str, Any], str, float, int, int, int]:
-    """Select the higher-scoring axial ramp direction and locate its cathode bar and pinch."""
+) -> Tuple[Dict[str, Any], str, float]:
+    """Select the higher-scoring axial ramp direction."""
     sc_pos = float(res_pos["sc"]) if res_pos is not None else -9.0
     sc_neg = float(res_neg["sc"]) if res_neg is not None else -9.0
     if sc_pos >= sc_neg and res_pos is not None:
-        cdir = "D" if axis_name == "V" else "R"
-        k_bar_rel = res_pos["k_pinch"] + 1 + int(np.argmax(u_sym[res_pos["k_pinch"] + 1 :]))
-        return res_pos, cdir, sc_pos - sc_neg, s0_b + k_bar_rel, s0_b + res_pos["k_pinch"], +1
+        return res_pos, ("D" if axis_name == "V" else "R"), sc_pos - sc_neg
     assert res_neg is not None
-    cdir = "U" if axis_name == "V" else "L"
-    u_rev = u_sym[::-1]
-    k_bar_rel = res_neg["k_pinch"] + 1 + int(np.argmax(u_rev[res_neg["k_pinch"] + 1 :]))
-    return res_neg, cdir, sc_neg - sc_pos, s1_b - k_bar_rel, s1_b - res_neg["k_pinch"], -1
+    return res_neg, ("U" if axis_name == "V" else "L"), sc_neg - sc_pos
 
 
 def _score_single_axis(
@@ -562,13 +480,8 @@ def _score_single_axis(
             w_max=w_max,
         )
 
-    best, cdir, asym, k_bar_mid, k_pinch_abs, out_step = _select_best_ramp_direction(
-        res_pos, res_neg, u_sym, s0_b, s1_b, axis_name
-    )
-    has_zener_wings, zener_wing_score = _detect_zener_cathode_wings(
-        sym, c_wire, w_max, t0, t1, k_bar_mid, k_pinch_abs, out_step
-    )
-    verdict = _classify_axis_verdict(best, asym, has_zener_wings)
+    best, cdir, asym = _select_best_ramp_direction(res_pos, res_neg, axis_name)
+    verdict = _classify_axis_verdict(best, asym)
 
     return DiodeAnalysis(
         verdict=verdict,
@@ -585,8 +498,6 @@ def _score_single_axis(
         tri_fill=float(best["tri_fill"]),
         has_zero_gap=bool(best["has_zero_gap"]),
         is_hollow_triangle=bool(best["is_hollow"]),
-        has_zener_wings=bool(has_zener_wings),
-        zener_wing_score=float(zener_wing_score),
         lead_score=float(lead_score),
         wire_center_global=float(origin_transverse_global + c_wire),
         body_length=L,
@@ -647,7 +558,7 @@ def classify_diode_or_polcap(
     for res, lsc in ((res_v, v_sc), (res_h, h_sc)):
         if res is None:
             continue
-        verdict_bonus = 1.5 if res.verdict in ("diode", "zener") else 0.0
+        verdict_bonus = 1.5 if res.verdict == "diode" else 0.0
         rank_sc = verdict_bonus + max(-2.0, res.score) + 0.85 * lsc
         cands.append((rank_sc, res))
 
@@ -863,7 +774,7 @@ def detect_diagonal_bridge_diodes(
         cand_box = (cand_rx0, cand_ry0, cand_rx1 - cand_rx0, cand_ry1 - cand_ry0)
 
         analysis = classify_diode_or_polcap(rot_bin, cand_box)
-        if analysis.verdict not in ("diode", "zener") or not (
+        if analysis.verdict != "diode" or not (
             analysis.score >= 3.35
             and analysis.corr >= 0.965
             and analysis.mae <= 0.045
@@ -921,7 +832,7 @@ def reconcile_diodes_and_polcaps_pixel(
         pol.pixel_diode_score = round(analysis.score, 2)
         if (
             el.comp_type in ("diode", "zener")
-            and analysis.verdict in ("diode", "zener")
+            and analysis.verdict == "diode"
             and analysis.cathode_dir is not None
         ):
             pol.pixel_verified_diode = True

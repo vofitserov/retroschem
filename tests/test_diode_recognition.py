@@ -151,7 +151,6 @@ def test_classify_synthetic_solid_diode_all_orientations(direction: str):
     res = classify_diode_or_polcap(canvas, bbox)
     assert res.verdict == "diode"
     assert res.cathode_dir == direction
-    assert not res.has_zener_wings
     assert res.corr >= 0.96
 
 
@@ -168,8 +167,7 @@ def test_classify_synthetic_hollow_diode_all_orientations(direction: str):
 def test_classify_synthetic_zener_diode_all_orientations(direction: str):
     canvas, bbox = _draw_synthetic_diode(direction, hollow=False, zener=True)
     res = classify_diode_or_polcap(canvas, bbox)
-    assert res.verdict == "zener"
-    assert res.has_zener_wings
+    assert res.verdict == "diode"
     assert res.cathode_dir == direction
 
 
