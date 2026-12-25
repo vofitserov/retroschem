@@ -310,7 +310,7 @@ export class SchematicEditor {
 
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const c of this.schematic.components) {
-      const bb = getWorldBBox(c, this.symbolLib);
+      const bb = getWorldBBox(c, this.symbolLib, this.schematic.image_transform);
       x0 = Math.min(x0, bb.x0); y0 = Math.min(y0, bb.y0);
       x1 = Math.max(x1, bb.x1); y1 = Math.max(y1, bb.y1);
     }
@@ -361,7 +361,7 @@ export class SchematicEditor {
     // 2. Components
     for (let i = this.schematic.components.length - 1; i >= 0; i--) {
       const c = this.schematic.components[i];
-      const bb = getWorldBBox(c, this.symbolLib);
+      const bb = getWorldBBox(c, this.symbolLib, this.schematic.image_transform);
       if (wx >= bb.x0 - 8 && wx <= bb.x1 + 8 && wy >= bb.y0 - 8 && wy <= bb.y1 + 8) {
         return { kind: "comp", id: c.id, item: c };
       }
@@ -889,6 +889,7 @@ export class SchematicEditor {
         lowConf: (comp.confidence ?? 1.0) < 0.72,
         connectedPinSet: connectedPins,
         netLabelPinSet,
+        imageTransform: this.schematic.image_transform,
       });
     }
 

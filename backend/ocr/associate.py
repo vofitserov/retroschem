@@ -31,6 +31,7 @@ from .associate_cost import (
     _compatibility_weight,
     _cross_family_compatibility_weight,
     _detect_ic_pin_tokens,
+    _detect_symbol_body_cc_artifacts,
     _header_label_reach,
     _is_same_number_as_res_refdes,
     _load_cross_family_tables,
@@ -1581,10 +1582,16 @@ def annotate_elements_with_ocr(
     )
     _link_stacked_multi_refdes(tokens)
 
-    ic_pin_tok_ids = _detect_ic_pin_tokens(elements, tokens)
+    symbol_cc_artifact_ids = _detect_symbol_body_cc_artifacts(elements, tokens)
+    active_tokens = (
+        [t for t in tokens if id(t) not in symbol_cc_artifact_ids]
+        if symbol_cc_artifact_ids
+        else tokens
+    )
+    ic_pin_tok_ids = _detect_ic_pin_tokens(elements, active_tokens)
     ctx = _AnnotateCtx(
         elements=elements,
-        tokens=tokens,
+        tokens=active_tokens,
         search_radius=search_radius,
         med_span=med_span,
         is_large_sheet_cluster=_is_large_sheet_cluster,
@@ -1604,7 +1611,7 @@ def annotate_elements_with_ocr(
 
     # Pass 3: part numbers
     unassigned_refs = [
-        t for t in tokens
+        t for t in active_tokens
         if t.role == "refdes" and t.assigned_element_id is None
     ]
     _pass3_assign_part_numbers(ctx, unassigned_refs)
@@ -1620,7 +1627,7 @@ def annotate_elements_with_ocr(
     _summarize_ocr_confidence(elements, ctx.assigned_scores)
     _pass5b_enforce_unique_refdes(ctx)
 
-    return elements, tokens, _collect_net_flags(tokens)
+    return elements, tokens, _collect_net_flags(active_tokens)
 
 
 __all__ = [
@@ -1642,6 +1649,7 @@ __all__ = [
     "_compatibility_weight",
     "_cross_family_compatibility_weight",
     "_detect_ic_pin_tokens",
+    "_detect_symbol_body_cc_artifacts",
     "_header_label_reach",
     "_is_same_number_as_res_refdes",
     "_link_stacked_multi_refdes",

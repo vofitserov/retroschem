@@ -126,6 +126,54 @@ def _detect_ic_pin_tokens(
     return ic_pin_tok_ids
 
 
+_NON_CONTAINER_SYMBOL_TYPES = frozenset(
+    {"cap", "polcap", "varcap", "res", "varres", "ind", "diode", "zener", "gnd", "crystal", "npn", "pnp", "njf", "pjf", "nmos", "pmos", "ext_port"}
+)
+
+
+def _detect_symbol_body_cc_artifacts(
+    elements: Sequence[Element],
+    tokens: Sequence[AnnotatedTextToken],
+) -> Set[int]:
+    """Identify `cc_residual` OCR hallucinations read directly off detected component symbol ink.
+
+    Stage: Stage 7 (Semantic Labeling — Token-to-Component Compatibility, Symbol-Ink Guard).
+    Inputs: `elements` (`Element` sequence in image/tile pixel coords) and `tokens` (`AnnotatedTextToken` sequence).
+    Outputs: Set of `id(tok)` for `source == 'cc_residual'` tokens overlapping `>= 45%` of either
+        their own area or a non-container symbol's bounding box (e.g. capacitor plates `||` misread as `1P`
+        or resistor zigzags misread as `AAA` during pre-detection residual CC scanning).
+    """
+    artifact_ids: Set[int] = set()
+    sym_boxes = [
+        (el.bbox[0], el.bbox[1], el.bbox[2], el.bbox[3], max(1, el.bbox[2] * el.bbox[3]))
+        for el in elements
+        if el.comp_type in _NON_CONTAINER_SYMBOL_TYPES and el.bbox[2] > 0 and el.bbox[3] > 0
+    ]
+    if not sym_boxes:
+        return artifact_ids
+
+    for tok in tokens:
+        if _get_token_extra(tok).get("source") != "cc_residual":
+            continue
+        tx, ty, tw, th = tok.bbox
+        if tw <= 0 or th <= 0:
+            continue
+        t_area = max(1, tw * th)
+        tx2, ty2 = tx + tw, ty + th
+        for bx, by, bw, bh, e_area in sym_boxes:
+            ix = min(tx2, bx + bw) - max(tx, bx)
+            if ix <= 0:
+                continue
+            iy = min(ty2, by + bh) - max(ty, by)
+            if iy <= 0:
+                continue
+            inter = ix * iy
+            if (inter / e_area) >= 0.45 or (inter / t_area) >= 0.45:
+                artifact_ids.add(id(tok))
+                break
+    return artifact_ids
+
+
 def _same_family_compatibility_weight(
     tok: AnnotatedTextToken, ctype: str, hint: str, e_fam: Optional[str]
 ) -> float:
@@ -730,6 +778,7 @@ __all__ = [
     "_compatibility_weight",
     "_cross_family_compatibility_weight",
     "_detect_ic_pin_tokens",
+    "_detect_symbol_body_cc_artifacts",
     "_header_label_reach",
     "_is_same_number_as_res_refdes",
     "_load_cross_family_tables",

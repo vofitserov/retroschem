@@ -308,6 +308,21 @@ def test_scale_relative_resistor_series_dual_bjt_and_stereo_mirror():
     assert q_b.part_number == "2SA798"
 
 
+def test_symbol_body_cc_residual_artifact_does_not_steal_capacitor_value():
+    """A `cc_residual` token read directly off a capacitor's parallel plates (`1P`) must not beat the real `0.018` (`18n`) value."""
+    cap = Element(id="c107", comp_type="cap", bbox=(669, 234, 38, 40), cx=688.0, cy=254.0)
+    tok_ref = AnnotatedTextToken("C107", "C107", 684.0, 215.5, (657, 197, 54, 37), 1.0, "refdes", "cap")
+    tok_ref.extra = {"source": "yolo_text"}
+    tok_real_val = AnnotatedTextToken("18n", "0.018", 692.5, 290.5, (657, 274, 71, 33), 1.0, "value", "cap", parsed_value=1.8e-8)
+    tok_real_val.extra = {"implied_uf": True, "source": "yolo_text"}
+    tok_cc_plate = AnnotatedTextToken("1p", "1P", 699.5, 253.5, (671, 234, 57, 39), 0.93, "value", "cap", parsed_value=1e-12)
+    tok_cc_plate.extra = {"source": "cc_residual"}
+    ann, _, _ = annotate_elements_with_ocr([cap], [tok_ref, tok_real_val, tok_cc_plate])
+    assert ann[0].refdes == "C107"
+    assert ann[0].value == "18n"
+    assert tok_cc_plate.assigned_element_id is None
+
+
 def test_margin_bjt_part_number_scales_across_dpi():
     """Margin-callout BJT fallback binds rail-aligned BJT part numbers proportionally at 1x and 2x DPI."""
     for sc in (1.0, 2.0):

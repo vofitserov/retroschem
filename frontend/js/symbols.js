@@ -46,6 +46,52 @@ export function transformPoint(dx, dy, rotation = "R0") {
   }
 }
 
+function inverseTransformPoint(dx, dy, rotation = "R0") {
+  const r = (rotation || "R0").toUpperCase();
+  if (r === "R90") return [dy, -dx];
+  if (r === "R270") return [-dy, dx];
+  return transformPoint(dx, dy, r);
+}
+
+const TRANSISTOR_CIRCLE_DEFAULTS = {
+  npn:  { cx: 48, cy: 48, r: 28, maxR: 54 },
+  pnp:  { cx: 48, cy: 48, r: 28, maxR: 54 },
+  njf:  { cx: 38, cy: 48, r: 26, maxR: 48 },
+  pjf:  { cx: 38, cy: 48, r: 26, maxR: 48 },
+  nmos: { cx: 38, cy: 48, r: 26, maxR: 48 },
+  pmos: { cx: 38, cy: 48, r: 26, maxR: 48 },
+};
+
+function getTransistorCircle(comp, imageTransform) {
+  const def = TRANSISTOR_CIRCLE_DEFAULTS[comp?.type];
+  if (!def) return null;
+  const sb = comp?.source_bbox;
+  const sc = imageTransform?.scale;
+  if (!Array.isArray(sb) || sb.length !== 4 || !(sc > 0)) {
+    return { cx: def.cx, cy: def.cy, r: def.r };
+  }
+  const [bx, by, bw, bh] = sb;
+  if (!(bw > 0 && bh > 0) || Math.max(bw, bh) / Math.min(bw, bh) > 1.6) {
+    return { cx: def.cx, cy: def.cy, r: def.r };
+  }
+  const r = Math.max(def.r, Math.min(def.maxR, 0.46 * Math.min(bw, bh) * sc));
+  const ox = imageTransform.offset_x || 0;
+  const oy = imageTransform.offset_y || 0;
+  const [lcx, lcy] = inverseTransformPoint(
+    (bx + 0.5 * bw) * sc + ox - comp.x,
+    (by + 0.5 * bh) * sc + oy - comp.y,
+    comp.rotation
+  );
+  if (Math.hypot(lcx - def.cx, lcy - def.cy) > 36) {
+    return { cx: def.cx, cy: def.cy, r };
+  }
+  return {
+    cx: Math.max(def.cx - 16, Math.min(def.cx + 8, lcx)),
+    cy: Math.max(def.cy - 8, Math.min(def.cy + 8, lcy)),
+    r,
+  };
+}
+
 export function rotateNext(rot = "R0") {
   const r = (rot || "R0").toUpperCase();
   const isMir = r.startsWith("M");
@@ -272,10 +318,20 @@ function getDynamicIcDims(comp) {
   };
 }
 
-export function getWorldBBox(comp, symbolLib) {
+export function getWorldBBox(comp, symbolLib, imageTransform = null) {
+  const trCircle = imageTransform ? getTransistorCircle(comp, imageTransform) : null;
+  const expandForTr = (box) =>
+    trCircle
+      ? [
+          Math.min(box[0], trCircle.cx - trCircle.r),
+          Math.min(box[1], trCircle.cy - trCircle.r),
+          Math.max(box[2], trCircle.cx + trCircle.r),
+          Math.max(box[3], trCircle.cy + trCircle.r),
+        ]
+      : box;
   const customBox = getCustomBBoxLocal(comp);
   if (customBox) {
-    const [bx0, by0, bx1, by1] = customBox;
+    const [bx0, by0, bx1, by1] = expandForTr(customBox);
     const corners = [
       transformPoint(bx0, by0, comp.rotation),
       transformPoint(bx1, by0, comp.rotation),
@@ -294,9 +350,9 @@ export function getWorldBBox(comp, symbolLib) {
   const sym = symbolLib?.[comp.type] || FALLBACK_SYMBOLS[comp.type];
   if (!sym) return { x0: comp.x - 16, y0: comp.y - 16, x1: comp.x + 16, y1: comp.y + 16 };
   const dynIc = getDynamicIcDims(comp);
-  const [bx0, by0, bx1, by1] = dynIc
-    ? [dynIc.x0 - 10, dynIc.y0 - 10, dynIc.x1 + 10, dynIc.y1 + 10]
-    : sym.bbox;
+  const [bx0, by0, bx1, by1] = expandForTr(
+    dynIc ? [dynIc.x0 - 10, dynIc.y0 - 10, dynIc.x1 + 10, dynIc.y1 + 10] : sym.bbox
+  );
   const corners = [
     transformPoint(bx0, by0, comp.rotation),
     transformPoint(bx1, by0, comp.rotation),
@@ -490,85 +546,136 @@ function drawDiode({ ctx, comp, line, poly, bodyFill }) {
   }
 }
 
-function drawBjt({ ctx, comp, line, poly, circle, strokeColor }) {
+function drawArrowHead(poly, x0, y0, x1, y1, tipT, len, halfW) {
+  const dx = x1 - x0;
+  const dy = y1 - y0;
+  const dist = Math.hypot(dx, dy) || 1;
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const tx = x0 + dx * tipT;
+  const ty = y0 + dy * tipT;
+  const bx = tx - ux * len;
+  const by = ty - uy * len;
+  poly(
+    [
+      [tx, ty],
+      [bx - uy * halfW, by + ux * halfW],
+      [bx + uy * halfW, by - ux * halfW],
+    ],
+    true,
+    true
+  );
+}
+
+function drawBjt({ ctx, comp, line, poly, circle, strokeColor, imageTransform }) {
   const ct = comp.type;
-  circle(48, 48, 28);
-  line(0, 48, 36, 48);
+  const { cx, cy, r } = getTransistorCircle(comp, imageTransform);
+  circle(cx, cy, r);
+  const barX = Math.max(10, cx - 0.43 * r);
+  const barHalf = 0.71 * r;
+  line(0, 48, barX, 48);
   ctx.save();
-  ctx.lineWidth = 3.2;
-  line(36, 28, 36, 68);
+  ctx.lineWidth = Math.max(3.2, Math.min(4.6, r * 0.11));
+  line(barX, cy - barHalf, barX, cy + barHalf);
   ctx.restore();
   const cpMap = buildCustomPinMap(comp);
   const topPt = cpMap.get(ct === "npn" ? "C" : "E") || [64, 0];
   const botPt = cpMap.get(ct === "npn" ? "E" : "C") || [64, 96];
-  line(36, 38, 64, 18);
+  const legOff = 0.36 * r;
+  const dxCe = Math.abs(64 - cx);
+  const dyRim = Math.sqrt(Math.max(0, r * r - dxCe * dxCe));
+  const kneeOff = Math.min(44, Math.max(30, 0.88 * dyRim));
+  const topKneeY = Math.max(4, cy - kneeOff);
+  const botKneeY = Math.min(92, cy + kneeOff);
+  const topLegY0 = cy - legOff;
+  const botLegY0 = cy + legOff;
+  line(barX, topLegY0, 64, topKneeY);
   if (topPt[0] > 64) {
-    line(64, 18, 64, topPt[1]);
+    line(64, topKneeY, 64, topPt[1]);
     line(64, topPt[1], topPt[0], topPt[1]);
   } else {
-    line(64, 18, 64, 0);
+    line(64, topKneeY, 64, 0);
   }
-  line(36, 58, 64, 78);
+  line(barX, botLegY0, 64, botKneeY);
   if (botPt[0] > 64) {
-    line(64, 78, 64, botPt[1]);
+    line(64, botKneeY, 64, botPt[1]);
     line(64, botPt[1], botPt[0], botPt[1]);
   } else {
-    line(64, 78, 64, 96);
+    line(64, botKneeY, 64, 96);
   }
   ctx.fillStyle = strokeColor;
+  const aLen = Math.max(9.5, Math.min(15, 0.34 * r));
+  const aHalf = Math.max(4.5, Math.min(7.2, 0.16 * r));
   if (ct === "npn") {
-    poly([[58, 74], [48, 72], [53, 65]], true, true);
+    drawArrowHead(poly, barX, botLegY0, 64, botKneeY, 0.80, aLen, aHalf);
   } else {
-    poly([[42, 34], [52, 31], [47, 24]], true, true);
+    drawArrowHead(poly, 64, topKneeY, barX, topLegY0, 0.78, aLen, aHalf);
   }
 }
 
-function drawJfet({ ctx, comp, line, poly, circle, strokeColor }) {
+function drawJfet({ ctx, comp, line, poly, circle, strokeColor, imageTransform }) {
   const ct = comp.type;
-  circle(38, 48, 26);
+  const { cx, cy, r } = getTransistorCircle(comp, imageTransform);
+  circle(cx, cy, r);
+  const barX = Math.max(10, cx - 0.31 * r);
+  const barHalf = Math.min(40, Math.max(24, 0.88 * r));
+  const topY = Math.max(8, Math.min(32, cy - 0.62 * r));
+  const botY = Math.min(88, Math.max(64, cy + 0.62 * r));
   ctx.save();
-  ctx.lineWidth = 3;
-  line(30, 24, 30, 72);
+  ctx.lineWidth = Math.max(3.0, Math.min(4.4, r * 0.11));
+  line(barX, cy - barHalf, barX, cy + barHalf);
   ctx.restore();
   const cpMap = buildCustomPinMap(comp);
   const topPt = cpMap.get(ct === "njf" ? "D" : "S") || [48, 0];
   const botPt = cpMap.get(ct === "njf" ? "S" : "D") || [48, 96];
-  line(30, 32, 48, 32);
+  line(barX, topY, 48, topY);
   if (topPt[0] > 48) {
-    line(48, 32, 48, topPt[1]);
+    line(48, topY, 48, topPt[1]);
     line(48, topPt[1], topPt[0], topPt[1]);
   } else {
-    line(48, 32, 48, 0);
+    line(48, topY, 48, 0);
   }
-  line(30, 64, 48, 64);
+  line(barX, botY, 48, botY);
   if (botPt[0] > 48) {
-    line(48, 64, 48, botPt[1]);
+    line(48, botY, 48, botPt[1]);
     line(48, botPt[1], botPt[0], botPt[1]);
   } else {
-    line(48, 64, 48, 96);
+    line(48, botY, 48, 96);
   }
-  line(0, 64, 30, 64);
+  line(0, 64, barX, 64);
   ctx.fillStyle = strokeColor;
+  const aLen = Math.max(9, Math.min(13, 0.34 * r));
+  const aHalf = Math.max(5, Math.min(7, 0.19 * r));
   if (ct === "njf") {
-    poly([[29, 64], [20, 59], [20, 69]], true, true);
+    drawArrowHead(poly, barX - aLen - 1, 64, barX - 1, 64, 1.0, aLen, aHalf);
   } else {
-    poly([[15, 64], [24, 59], [24, 69]], true, true);
+    drawArrowHead(poly, barX - 1, 64, Math.max(2, barX - aLen - 1), 64, 1.0, aLen, aHalf);
   }
 }
 
-function drawMosfet({ line, circle }) {
-  circle(38, 48, 26);
-  line(0, 80, 24, 80);
-  line(24, 28, 24, 80);
-  line(31, 24, 31, 40);
-  line(31, 44, 31, 60);
-  line(31, 64, 31, 80);
-  line(31, 32, 48, 32);
-  line(48, 32, 48, 0);
-  line(31, 72, 48, 72);
-  line(48, 72, 48, 96);
-  line(31, 52, 48, 52);
-  line(48, 52, 48, 72);
+function drawMosfet({ comp, line, circle, imageTransform }) {
+  const { cx, cy, r } = getTransistorCircle(comp, imageTransform);
+  circle(cx, cy, r);
+  const gateX = Math.max(10, cx - 0.54 * r);
+  const chX = Math.min(40, gateX + Math.max(7, Math.round(0.24 * r)));
+  const topY = Math.max(12, Math.min(24, cy - 0.72 * r));
+  const botY = 80;
+  const span = botY - topY;
+  const seg = span * 0.28;
+  const midY = (topY + botY) / 2;
+  line(0, 80, gateX, 80);
+  line(gateX, topY + 4, gateX, 80);
+  line(chX, topY, chX, topY + seg);
+  line(chX, midY - seg * 0.5, chX, midY + seg * 0.5);
+  line(chX, botY - seg, chX, botY);
+  const dY = topY + seg * 0.5;
+  const sY = botY - seg * 0.5;
+  line(chX, dY, 48, dY);
+  line(48, dY, 48, 0);
+  line(chX, sY, 48, sY);
+  line(48, sY, 48, 96);
+  line(chX, midY, 48, midY);
+  line(48, midY, 48, sY);
 }
 
 function drawOpamp(g) {
@@ -797,6 +904,7 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
     lowConf = false,
     connectedPinSet = null,
     netLabelPinSet = null,
+    imageTransform = null,
   } = opts;
 
   const p = (dx, dy) => {
@@ -834,7 +942,7 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
     ctx.stroke();
   };
 
-  const bb = getWorldBBox(comp, symbolLib);
+  const bb = getWorldBBox(comp, symbolLib, imageTransform);
   drawSelectionHalo(ctx, bb, { selected, hovered, lowConf });
 
   const strokeColor = selected
@@ -874,6 +982,7 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
           hasCustomPins,
           customBBox,
           dynIc,
+          imageTransform,
         })
       )
     : false;
