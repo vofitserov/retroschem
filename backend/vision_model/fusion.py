@@ -1181,7 +1181,6 @@ def _verify_diode_pixel(vctx: VerifierContext) -> None:
         vctx.elements,
         gray=vctx.gray,
         bgr=vctx.bgr,
-        ocr_tokens=None,
     )
 
 

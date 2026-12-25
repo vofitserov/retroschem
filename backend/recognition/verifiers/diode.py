@@ -116,20 +116,8 @@ class DiodeAnalysis:
     axis: str  # "V" or "H"
     cathode_dir: Optional[str]  # "U", "D", "L", "R", or None
     score: float = -1.0
-    asymmetry: float = 0.0
-    mae: float = 1.0
     corr: float = 0.0
-    pinch_sym: float = 1.0
-    pinch_tot: float = 1.0
-    bar_frac: float = 0.0
-    mid_excess: float = 0.0
-    tri_fill: float = 0.0
-    has_zero_gap: bool = False
     is_hollow_triangle: bool = False
-    lead_score: float = 0.0
-    wire_center_global: Optional[float] = None
-    body_length: int = 0
-    w_max: float = 0.0
 
 
 def _strip_wire_peaks(strip: np.ndarray, axis: int) -> List[Tuple[float, float, int]]:
@@ -436,12 +424,10 @@ def _score_single_axis(
     work: np.ndarray,
     c_wire: float,
     w_wire: float,
-    lead_score: float,
     s_lo_box: int,
     s_hi_box: int,
     t_span_box: int,
     axis_name: str,
-    origin_transverse_global: int,
 ) -> Optional[DiodeAnalysis]:
     """Evaluate diode/zener/polcap geometry along one canonical vertical work axis."""
     wh, ww = work.shape
@@ -458,21 +444,12 @@ def _score_single_axis(
     )
     if prof is None:
         return None
-    s0_b, s1_b, w_max, u_sym, u_tot, f_arr, ce_arr = prof
-    L = s1_b - s0_b + 1
+    _, _, _, u_sym, u_tot, f_arr, ce_arr = prof
 
     res_pos = _fit_triangle_ramp_one_direction(u_sym, u_tot, f_arr, ce_arr)
     res_neg = _fit_triangle_ramp_one_direction(u_sym[::-1], u_tot[::-1], f_arr[::-1], ce_arr[::-1])
     if res_pos is None and res_neg is None:
-        return DiodeAnalysis(
-            verdict="non_diode",
-            axis=axis_name,
-            cathode_dir=None,
-            lead_score=lead_score,
-            wire_center_global=origin_transverse_global + c_wire,
-            body_length=L,
-            w_max=w_max,
-        )
+        return DiodeAnalysis(verdict="non_diode", axis=axis_name, cathode_dir=None)
 
     best, cdir, asym = _select_best_ramp_direction(res_pos, res_neg, axis_name)
     verdict = _classify_axis_verdict(best, asym)
@@ -482,20 +459,8 @@ def _score_single_axis(
         axis=axis_name,
         cathode_dir=cdir,
         score=float(best["sc"]),
-        asymmetry=float(asym),
-        mae=float(best["mae"]),
         corr=float(best["corr"]),
-        pinch_sym=float(best["pinch_sym"]),
-        pinch_tot=float(best["pinch_tot"]),
-        bar_frac=float(best["bar_frac"]),
-        mid_excess=float(best["mid_excess"]),
-        tri_fill=float(best["tri_fill"]),
-        has_zero_gap=bool(best["has_zero_gap"]),
         is_hollow_triangle=bool(best["is_hollow"]),
-        lead_score=float(lead_score),
-        wire_center_global=float(origin_transverse_global + c_wire),
-        body_length=L,
-        w_max=w_max,
     )
 
 
@@ -508,9 +473,9 @@ def classify_diode_or_polcap(
 ) -> DiodeAnalysis:
     """
     Analyze the local pixel geometry of a candidate `(diode, zener, polcap)` bbox.
-    Returns a `DiodeAnalysis` with verdict, verified axis, exact cathode direction,
-    and Zener wing metrics.
+    Returns a `DiodeAnalysis` with verdict, verified axis, and exact cathode direction.
     """
+    _ = gray
     H, W = binary.shape[:2]
     bx, by, bw, bh = [int(round(v)) for v in bbox]
     if bw < 6 or bh < 6:
@@ -545,8 +510,8 @@ def classify_diode_or_polcap(
     eval_v = v_sc >= 0.15 or h_sc < 0.25
     eval_h = h_sc >= 0.15 or v_sc < 0.25
 
-    res_v = _score_single_axis(roi, v_c, v_w, v_sc, lby, lby1, bw, "V", x0) if eval_v else None
-    res_h = _score_single_axis(roi.T.copy(), h_c, h_w, h_sc, lbx, lbx1, bh, "H", y0) if eval_h else None
+    res_v = _score_single_axis(roi, v_c, v_w, lby, lby1, bw, "V") if eval_v else None
+    res_h = _score_single_axis(roi.T.copy(), h_c, h_w, lbx, lbx1, bh, "H") if eval_h else None
 
     cands: List[Tuple[float, DiodeAnalysis]] = []
     for res, lsc in ((res_v, v_sc), (res_h, h_sc)):
@@ -558,7 +523,7 @@ def classify_diode_or_polcap(
 
     if not cands:
         pref_axis = "V" if v_sc >= h_sc else "H"
-        return DiodeAnalysis(verdict="non_diode", axis=pref_axis, cathode_dir=None, lead_score=max(v_sc, h_sc))
+        return DiodeAnalysis(verdict="non_diode", axis=pref_axis, cathode_dir=None)
 
     cands.sort(key=lambda item: item[0], reverse=True)
     return cands[0][1]
@@ -580,34 +545,26 @@ def reconcile_diodes_and_polcaps_pixel(
     *,
     gray: Optional[np.ndarray] = None,
     bgr: Optional[np.ndarray] = None,
-    ocr_tokens: Any = None,
 ) -> None:
     """
-    Annotate pixel-level diode/polcap verdicts (`pixel_diode_verdict`,
-    `pixel_diode_score`, and `pixel_verified_diode`) onto `polcap`, `diode`,
-    and `zener` elements so downstream OCR reconciliation preserves confirmed
-    diodes/polcaps without overriding NN class/polarity predictions.
-
-    Note: `ocr_tokens=None` is retained solely for backward-compatibility with
-    `backend/vision_model/fusion.py` callers.
+    Annotate pixel-level diode/polcap guards (`pixel_diode_verdict="polcap"` and
+    `pixel_verified_diode=True`) onto `polcap`, `diode`, and `zener` elements so
+    downstream OCR reconciliation preserves confirmed diodes/polcaps without
+    overriding NN class/polarity predictions.
     """
-    _ = ocr_tokens
     if not elements:
         return
 
     for el in elements:
         if el.comp_type not in ("polcap", "diode", "zener"):
             continue
-        if el.polarity is not None and el.polarity.diagonal_bridge_diode:
-            continue
 
         analysis = classify_diode_or_polcap(binary, el.bbox, gray=gray, bgr=bgr)
-        pol = el.ensure_polarity()
-        pol.pixel_diode_verdict = analysis.verdict
-        pol.pixel_diode_score = round(analysis.score, 2)
-        if (
+        if analysis.verdict == "polcap":
+            el.ensure_polarity().pixel_diode_verdict = "polcap"
+        elif (
             el.comp_type in ("diode", "zener")
             and analysis.verdict == "diode"
             and analysis.cathode_dir is not None
         ):
-            pol.pixel_verified_diode = True
+            el.ensure_polarity().pixel_verified_diode = True
