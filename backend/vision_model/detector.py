@@ -1257,50 +1257,6 @@ class VisionDetector:
         )
         return vision_res
 
-    def _run_uniform_tiled_raw(
-        self,
-        session: Any,
-        meta: Dict[str, Any],
-        rgb: np.ndarray,
-        t_size: int,
-        t_overlap: float,
-        min_any_conf: float,
-    ) -> Tuple[List[np.ndarray], List[np.ndarray], List[np.ndarray], List[np.ndarray]]:
-        """Run uniform overlapping tile windows and down-weight detections clipped at cut edges."""
-        img_h, img_w = rgb.shape[:2]
-        all_boxes: List[np.ndarray] = []
-        all_scores: List[np.ndarray] = []
-        all_cids: List[np.ndarray] = []
-        all_kpts: List[np.ndarray] = []
-        edge_margin = 6.0
-
-        for x0, y0, x1, y1 in _compute_tile_windows(img_w, img_h, t_size, t_overlap):
-            crop = rgb[y0:y1, x0:x1]
-            boxes, scores, cids, kpts = self._run_raw_crop(
-                session, meta, crop, float(x0), float(y0), min_any_conf
-            )
-            if len(scores) == 0:
-                continue
-            keep_tile = np.ones(len(scores), dtype=bool)
-            for idx in range(len(scores)):
-                bx1, by1, bx2, by2 = boxes[idx]
-                bcx = 0.5 * (bx1 + bx2)
-                bcy = 0.5 * (by1 + by2)
-                clipped_left = x0 > 0 and bx1 <= x0 + edge_margin and bcx < x0 + 0.12 * (x1 - x0)
-                clipped_right = x1 < img_w and bx2 >= x1 - edge_margin and bcx > x1 - 0.12 * (x1 - x0)
-                clipped_top = y0 > 0 and by1 <= y0 + edge_margin and bcy < y0 + 0.12 * (y1 - y0)
-                clipped_bot = y1 < img_h and by2 >= y1 - edge_margin and bcy > y1 - 0.12 * (y1 - y0)
-                if clipped_left or clipped_right or clipped_top or clipped_bot:
-                    scores[idx] *= 0.65
-                    if scores[idx] < min_any_conf:
-                        keep_tile[idx] = False
-            if np.any(keep_tile):
-                all_boxes.append(boxes[keep_tile])
-                all_scores.append(scores[keep_tile])
-                all_cids.append(cids[keep_tile])
-                all_kpts.append(kpts[keep_tile])
-        return all_boxes, all_scores, all_cids, all_kpts
-
     def _try_auto_scale_tiled(
         self,
         image: np.ndarray,
@@ -1398,6 +1354,45 @@ class VisionDetector:
         if auto_res is not None:
             return auto_res
 
+        t_size = self.tile_size if tile_size is None else int(tile_size)
+        use_tiling = force_tiling if force_tiling is not None else (max(img_h_in, img_w_in) > t_trigger)
+        if (
+            not use_tiling and force_tiling is None and auto_scale_tiling and tile_size is None
+            and min(img_h_in, img_w_in) <= 360 and max(img_h_in, img_w_in) >= int(1.8 * min(img_h_in, img_w_in))
+            and max(img_h_in, img_w_in) <= 800
+        ):
+            use_tiling = True
+            t_size = max(320, min(400, min(img_h_in, img_w_in) + 60))
+
+        if use_tiling:
+            from backend.vision_model.tiler import (
+                build_medium_tile_plan,
+                detect_large_schematic_tiled,
+            )
+
+            uniform_plan = build_medium_tile_plan(
+                img_w_in,
+                img_h_in,
+                estimated_symbol_px=max(16.0, float(t_size) / 18.0),
+                tile_size_override=t_size,
+                overlap=t_overlap,
+                min_tile_px=64,
+                max_tile_px=max(1360, t_size),
+            )
+            vision_res, _ = detect_large_schematic_tiled(
+                image,
+                self,
+                plan=uniform_plan,
+                conf_threshold=conf_threshold,
+                junction_conf_threshold=junction_conf_threshold,
+                crossing_conf_threshold=crossing_conf_threshold,
+                cap_plus_conf_threshold=cap_plus_conf_threshold,
+                ic_pin_conf_threshold=ic_pin_conf_threshold,
+                iou_threshold=iou_threshold,
+                jc_iou_threshold=jc_iou_threshold,
+            )
+            return vision_res
+
         t0 = time.perf_counter()
         rgb = _to_rgb(image)
         img_h, img_w = rgb.shape[:2]
@@ -1411,38 +1406,20 @@ class VisionDetector:
             jc_iou_threshold=jc_iou_threshold,
             ic_pin_iou_threshold=ic_pin_iou_threshold,
         )
-        t_size = self.tile_size if tile_size is None else int(tile_size)
-        use_tiling = force_tiling if force_tiling is not None else (max(img_h, img_w) > t_trigger)
-        if (
-            not use_tiling and force_tiling is None and auto_scale_tiling and tile_size is None
-            and min(img_h, img_w) <= 360 and max(img_h, img_w) >= int(1.8 * min(img_h, img_w))
-            and max(img_h, img_w) <= 800
-        ):
-            use_tiling = True
-            t_size = max(320, min(400, min(img_h, img_w) + 60))
-
-        if use_tiling:
-            all_boxes, all_scores, all_cids, all_kpts = self._run_uniform_tiled_raw(
-                session, meta, rgb, t_size, t_overlap, thr.min_any_conf
-            )
-        else:
-            b, s, c, k = self._run_raw_crop(session, meta, rgb, 0.0, 0.0, thr.min_any_conf)
-            all_boxes, all_scores, all_cids, all_kpts = ([b], [s], [c], [k]) if len(s) > 0 else ([], [], [], [])
-
+        boxes, scores, cids, kpts = self._run_raw_crop(session, meta, rgb, 0.0, 0.0, thr.min_any_conf)
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
-        if not all_boxes:
+        if len(scores) == 0:
             return VisionResult(
                 detections=[], junctions=[], crossings=[], cap_plus_marks=[],
                 model_name=meta["model_name"], inference_ms=elapsed_ms,
-                image_width=img_w, image_height=img_h, tiled=use_tiling,
+                image_width=img_w, image_height=img_h, tiled=False,
             )
 
         return self._postprocess_raw(
-            np.concatenate(all_boxes, axis=0), np.concatenate(all_scores, axis=0),
-            np.concatenate(all_cids, axis=0), np.concatenate(all_kpts, axis=0),
+            boxes, scores, cids, kpts,
             img_w=img_w, img_h=img_h, comp_thr=thr.comp_thr, junc_thr=thr.junc_thr,
             cross_thr=thr.cross_thr, comp_iou=thr.comp_iou, jc_iou=thr.jc_iou,
-            model_name=meta["model_name"], elapsed_ms=elapsed_ms, tiled=use_tiling,
+            model_name=meta["model_name"], elapsed_ms=elapsed_ms, tiled=False,
             cap_plus_thr=thr.cp_thr, ic_pin_thr=thr.ip_thr, ic_pin_iou=thr.ip_iou,
         )
 
