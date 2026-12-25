@@ -354,6 +354,15 @@ def should_erase_box(
 # ---------------------------------------------------------------------------
 
 
+def _compute_local_red_ink_mask(sub_bgr: Optional[np.ndarray]) -> Optional[np.ndarray]:
+    """Return boolean mask of saturated red-ink pixels (never black circuit wires!)."""
+    if sub_bgr is None or sub_bgr.ndim != 3 or sub_bgr.shape[2] < 3 or sub_bgr.size == 0:
+        return None
+    if np.array_equal(sub_bgr[:, :, 0], sub_bgr[:, :, 2]):
+        return None
+    return chromatic_mask(sub_bgr, "red_ink_text")
+
+
 def _is_protected_plus_cross_cc(
     cc_patch: np.ndarray,
     cx: int,
@@ -523,6 +532,7 @@ class _BoxEraseCtx:
     pby0: int
     pbx1: int
     pby1: int
+    tol_x: int
     bw: int
     bh: int
     char_h: float
@@ -579,6 +589,8 @@ def _erase_box_binary_ccs(
     ctx: _BoxEraseCtx,
     unprot: np.ndarray,
     sub_out: np.ndarray,
+    local_protect: np.ndarray,
+    local_red_mask: Optional[np.ndarray],
     ext_h_dil: np.ndarray,
     ext_v_dil: np.ndarray,
     frame_dil: np.ndarray,
@@ -600,6 +612,8 @@ def _erase_box_binary_ccs(
 
     box_mask_local = np.zeros((wh, ww), dtype=np.bool_)
     box_mask_local[pby0:pby1, pbx0:pbx1] = True
+    core_mask_local = np.zeros((wh, ww), dtype=np.bool_)
+    core_mask_local[ctx.lby0 : ctx.lby1, ctx.lbx0 : ctx.lbx1] = True
 
     _, cc_lbl, cc_stats, _ = cv2.connectedComponentsWithStats(unprot, connectivity=8)
     roi_lbl = cc_lbl[pby0:pby1, pbx0:pbx1]
@@ -637,6 +651,16 @@ def _erase_box_binary_ccs(
         ):
             continue
 
+        if box.is_red_ink and local_red_mask is not None:
+            in_red = in_pad_mask & local_red_mask[pby0:pby1, pbx0:pbx1]
+            in_red_px = int(np.count_nonzero(in_red))
+            if in_red_px >= 6 and (float(in_red_px) / float(in_pad_area)) >= 0.45:
+                safe_red = in_red & (local_protect[pby0:pby1, pbx0:pbx1] == 0)
+                if np.any(safe_red):
+                    erased_bin_px += int(np.count_nonzero(sub_out[pby0:pby1, pbx0:pbx1][safe_red] > 0))
+                    sub_out[pby0:pby1, pbx0:pbx1][safe_red] = 0
+                continue
+
         touches_edge = (cx <= 0 and ctx.wx0 > 0) or (cy <= 0 and ctx.wy0 > 0) or (cx1 >= ww and ctx.wx1 < ctx.w) or (cy1 >= wh and ctx.wy1 < ctx.h)
         if not _passes_cc_structural_guards(
             box, is_single_char=ctx.is_single_char, single_ch=single_ch, is_tiny_overview=ctx.is_tiny_overview,
@@ -659,8 +683,9 @@ def _erase_box_binary_ccs(
             and (box.has_domain_token or box.is_red_ink or (box.det_conf >= 0.36 and box.score >= 0.58))
             and 0.08 <= frac_pad < 0.72 and in_pad_area >= max(16, int(round(ctx.stroke_w * ctx.stroke_w * 2.5)))
         ):
+            active_bmask = core_mask_local if (box.is_red_ink and ctx.tol_x > 2) else box_mask_local
             erased_bin_px += _try_sever_narrow_neck_cc(
-                cc_patch, sub_out, box_mask_local, cx, cy, cx1, cy1,
+                cc_patch, sub_out, active_bmask, cx, cy, cx1, cy1,
                 char_h=ctx.char_h, stroke_w=ctx.stroke_w, is_vert=ctx.is_vert, k3=k3,
             )
 
@@ -668,11 +693,13 @@ def _erase_box_binary_ccs(
 
 
 def _erase_box_faint_gray_and_color(
+    box: TextRemovalBox,
     sub_bin: np.ndarray,
     sub_out: np.ndarray,
     sub_gray: np.ndarray,
     sub_bgr: Optional[np.ndarray],
     local_protect: np.ndarray,
+    local_red_mask: Optional[np.ndarray],
     sub_g_erase: np.ndarray,
     pbx0: int,
     pby0: int,
@@ -686,7 +713,7 @@ def _erase_box_faint_gray_and_color(
     paper_local = max(210.0, min(255.0, paper_local))
 
     vis_ink = sub_gray < min(232.0, paper_local - 16.0)
-    if sub_bgr is not None:
+    if sub_bgr is not None and not np.array_equal(sub_bgr[:, :, 0], sub_bgr[:, :, 2]):
         colored_ink = non_neutral_ink_mask(sub_bgr, "loose") & (
             sub_bgr.min(axis=2) < int(round(paper_local - 16.0))
         )
@@ -713,6 +740,11 @@ def _erase_box_faint_gray_and_color(
         if in_g_area / float(g_area) >= 0.72:
             sub_g_erase[pby0:pby1, pbx0:pbx1][in_g] = 255
             erased_gray_px += in_g_area
+        elif box.is_red_ink and local_red_mask is not None:
+            in_g_red = in_g & local_red_mask[pby0:pby1, pbx0:pbx1]
+            if np.any(in_g_red):
+                sub_g_erase[pby0:pby1, pbx0:pbx1][in_g_red] = 255
+                erased_gray_px += int(np.count_nonzero(in_g_red))
     return erased_gray_px
 
 
@@ -723,8 +755,7 @@ def _erase_single_box(
     binary: np.ndarray,
     no_text_bin: np.ndarray,
     gray: Optional[np.ndarray],
-    color_bgr: Optional[np.ndarray],
-    tile_red_mask: Optional[np.ndarray],
+    bgr: Optional[np.ndarray],
     gray_erase_mask: np.ndarray,
     yolo_symbols: np.ndarray,
     frame_walls: np.ndarray,
@@ -755,15 +786,18 @@ def _erase_single_box(
     wx1, wy1 = min(w, bx1 + pad_w), min(h, by1 + pad_w)
 
     sub_bin, sub_out = binary[wy0:wy1, wx0:wx1], no_text_bin[wy0:wy1, wx0:wx1]
-    sub_bgr = color_bgr[wy0:wy1, wx0:wx1] if color_bgr is not None else None
+    sub_bgr = (
+        bgr[wy0:wy1, wx0:wx1]
+        if (bgr is not None and isinstance(bgr, np.ndarray) and bgr.ndim == 3 and bgr.shape[:2] == (h, w))
+        else None
+    )
     lbx0, lby0, lbx1, lby1 = bx0 - wx0, by0 - wy0, bx1 - wx0, by1 - wy0
     wh, ww = sub_bin.shape[:2]
 
-    local_red_mask = tile_red_mask[wy0:wy1, wx0:wx1] if tile_red_mask is not None else None
-    has_local_red = local_red_mask is not None and bool(np.any(local_red_mask))
+    local_red_mask = _compute_local_red_ink_mask(sub_bgr)
     wire_src_bin = (
         np.where((sub_bin > 0) & (~local_red_mask), np.uint8(255), np.uint8(0))
-        if has_local_red
+        if (local_red_mask is not None and np.any(local_red_mask))
         else sub_bin
     )
     ext_h, ext_v, ext_d = _build_local_external_wire_masks(
@@ -780,12 +814,14 @@ def _erase_single_box(
     touches_frame = bool(np.any(local_frame[lby0:lby1, lbx0:lbx1] > 0))
     if touches_frame or is_single_char or is_tiny_overview:
         tol_x = tol_y = 0
+    elif box.is_red_ink and local_red_mask is not None:
+        tol_x, tol_y = max(8, min(22, int(round(0.32 * char_h)))), max(4, min(10, int(round(0.15 * char_h))))
     else:
         tol_x = tol_y = 2 if char_h >= 22.0 else 1
 
     pbx0, pby0 = max(0, lbx0 - tol_x), max(0, lby0 - tol_y)
     pbx1, pby1 = min(ww, lbx1 + tol_x), min(wh, lby1 + tol_y)
-    if (not box.is_red_ink) and has_local_red:
+    if (not box.is_red_ink) and local_red_mask is not None and np.any(local_red_mask):
         unprot = np.where((sub_out > 0) & (local_protect == 0) & (~local_red_mask), np.uint8(255), np.uint8(0))
         if not np.any(unprot[pby0:pby1, pbx0:pbx1]):
             unprot = cv2.bitwise_and(sub_out, cv2.bitwise_not(local_protect))
@@ -800,15 +836,17 @@ def _erase_single_box(
     ctx = _BoxEraseCtx(
         box=box, wx0=wx0, wy0=wy0, wx1=wx1, wy1=wy1, w=w, h=h,
         lbx0=lbx0, lby0=lby0, lbx1=lbx1, lby1=lby1, pbx0=pbx0, pby0=pby0, pbx1=pbx1, pby1=pby1,
-        bw=bw, bh=bh, char_h=char_h, stroke_w=stroke_w, is_vert=is_vert,
+        tol_x=tol_x, bw=bw, bh=bh, char_h=char_h, stroke_w=stroke_w, is_vert=is_vert,
         is_single_char=is_single_char, touches_frame=touches_frame,
         enable_narrow_neck_cut=enable_narrow_neck_cut, is_tiny_overview=is_tiny_overview, is_pass2=is_pass2,
     )
-    erased_bin_px = _erase_box_binary_ccs(ctx, unprot, sub_out, ext_h_dil, ext_v_dil, frame_dil, k3)
+    erased_bin_px = _erase_box_binary_ccs(
+        ctx, unprot, sub_out, local_protect, local_red_mask, ext_h_dil, ext_v_dil, frame_dil, k3
+    )
     erased_gray_px = 0
     if enable_gray_red_whitening and gray is not None and gray.shape[:2] == (h, w):
         erased_gray_px = _erase_box_faint_gray_and_color(
-            sub_bin, sub_out, gray[wy0:wy1, wx0:wx1], sub_bgr, local_protect,
+            box, sub_bin, sub_out, gray[wy0:wy1, wx0:wx1], sub_bgr, local_protect, local_red_mask,
             gray_erase_mask[wy0:wy1, wx0:wx1], pbx0, pby0, pbx1, pby1, k3,
         )
     return erased_bin_px, erased_gray_px
@@ -915,16 +953,6 @@ def remove_text_from_schematic(
     no_text_bin = bin_u8.copy()
     gray_erase_mask = np.zeros((h, w), dtype=np.uint8)
     yolo_symbols, frame_walls, symbol_boxes = _build_coarse_yolo_symbol_protection(gray, bin_u8, sw)
-    is_color_bgr = (
-        bgr is not None
-        and isinstance(bgr, np.ndarray)
-        and bgr.ndim == 3
-        and bgr.shape[:2] == (h, w)
-        and bgr.shape[2] >= 3
-        and not np.array_equal(bgr[:, :, 0], bgr[:, :, 2])
-    )
-    color_bgr = bgr if is_color_bgr else None
-    tile_red_mask = chromatic_mask(bgr, "red_ink_text") if is_color_bgr else None
     erased_boxes: List[Tuple[int, int, int, int]] = []
 
     for box, is_single in eligible_pairs:
@@ -937,8 +965,7 @@ def remove_text_from_schematic(
         ):
             continue
         eb, eg = _erase_single_box(
-            box, is_single_char=is_single, binary=bin_u8, no_text_bin=no_text_bin, gray=gray,
-            color_bgr=color_bgr, tile_red_mask=tile_red_mask,
+            box, is_single_char=is_single, binary=bin_u8, no_text_bin=no_text_bin, gray=gray, bgr=bgr,
             gray_erase_mask=gray_erase_mask, yolo_symbols=yolo_symbols, frame_walls=frame_walls,
             extra_protect=extra_protect_mask, stroke_w=sw, min_wire_length=min_wire_length,
             enable_narrow_neck_cut=bool(eff_cfg.text_remover_enable_narrow_neck_cut),

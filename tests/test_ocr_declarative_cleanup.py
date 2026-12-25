@@ -75,7 +75,6 @@ def test_retired_dead_ocr_helpers_and_parts_shim():
     assert not hasattr(subscript_refdes, "decode_full_refdes_ctc")
     assert not hasattr(text_remover_masks, "_score_plus_cross_patch")
     assert not hasattr(text_remover, "_score_plus_cross_patch")
-    assert not hasattr(text_remover, "_compute_local_red_ink_mask")
     assert not hasattr(large_sheet, "reconcile_polcap_diode_spatial")
     assert hasattr(s3_components, "reconcile_polcap_diode_spatial")
 
