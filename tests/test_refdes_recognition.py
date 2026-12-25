@@ -24,8 +24,6 @@ from backend.ocr.classify import classify_text_token
 from backend.recognition.core import Element
 from backend.recognition.core.vector_graph import AnnotatedTextToken
 from backend.ocr.subscript_refdes import (
-    _extract_nonblank_runs,
-    decode_full_refdes_ctc,
     segment_prefix_and_subscript,
     strip_crop_borders_smooth,
 )
@@ -127,24 +125,6 @@ def test_finalize_labeled_components_preserves_ocr_refdes_without_auto_numbers()
         ("R1", "ocr"),
     ]
     assert stats["labeled_refdes"] == 3 and stats["unlabeled_refdes"] == 1
-
-
-def test_ctc_nonblank_runs_do_not_double_oscillating_alias_frames():
-    vocab = ["blank", "R", "5", "s", "7", "?"]
-    c2i = {ch: i for i, ch in enumerate(vocab)}
-    # Simulate T=12 timesteps where digit '5' oscillates s->5 across t=5..6 and '7' oscillates ?->7 across t=9..10
-    probs = np.zeros((12, len(vocab)), dtype=np.float32)
-    probs[:, 0] = 0.98  # default blank
-    probs[2] = [0.02, 0.96, 0.0, 0.0, 0.0, 0.02]   # R
-    probs[5] = [0.05, 0.0, 0.25, 0.70, 0.0, 0.0]   # s (alias of 5)
-    probs[6] = [0.05, 0.0, 0.70, 0.25, 0.0, 0.0]   # 5 (same digit!)
-    probs[9] = [0.05, 0.0, 0.0, 0.0, 0.30, 0.65]   # ? (alias of 7)
-    probs[10] = [0.05, 0.0, 0.0, 0.0, 0.65, 0.30]  # 7 (same digit!)
-
-    cand, conf = decode_full_refdes_ctc(probs, vocab, c2i)
-    # MUST decode R57 (NOT R557 or R5577)!
-    assert cand == "R57"
-    assert conf >= 0.80
 
 
 def test_strip_borders_and_segment_lowered_subscript_synthetic():

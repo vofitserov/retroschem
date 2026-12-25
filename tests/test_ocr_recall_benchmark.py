@@ -235,9 +235,11 @@ def test_ocr_recall_config_and_tuned_json_loads_cleanly():
     assert active.det_text_score < LEGACY_BASELINE_CONFIG.det_text_score
     assert active.enable_cc_residual_pass is True
 
-    # Layer 3/4 `no_text_bin` safety guards stay strictly protected
-    assert active.erase_single_char_in_no_text_bin is False
-    assert active.erase_cc_residual_in_no_text_bin is False
+    # Canonical text-remover safe single-char & CC-residual flags (no shadowed duplicates)
+    assert active.text_remover_erase_safe_single_char is True
+    assert active.text_remover_erase_safe_cc_residual is True
+    assert not hasattr(active, "erase_single_char_in_no_text_bin")
+    assert not hasattr(active, "erase_cc_residual_in_no_text_bin")
     # Native YOLOv11n-Text detector config fields
     assert 0.15 <= active.yolo_text_conf_thresh <= 0.40
 

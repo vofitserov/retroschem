@@ -61,8 +61,6 @@ class OCRRecallConfig:
     cc_enable_vertical: bool = True
 
     # --- 4. Safety Guards for Layer 3/4 `no_text_bin` Masking ---
-    erase_single_char_in_no_text_bin: bool = False
-    erase_cc_residual_in_no_text_bin: bool = False
     erase_prose_in_no_text_bin: bool = True
 
     # --- 5. Native YOLOv11n-Text + electronics_ocr Engine Controls ---

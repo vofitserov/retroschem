@@ -54,6 +54,30 @@ _TWO_TERMINAL_TYPES: Set[str] = {"res", "cap", "polcap", "ind", "diode", "zener"
 # 1. Clean Image Preparation (Red-Highlight, Long-Wire & Symbol Body Erasure)
 # ---------------------------------------------------------------------------
 
+def mask_component_bodies(
+    img: np.ndarray,
+    component_bboxes: Optional[Sequence[BBox]],
+    *,
+    inplace: bool = False,
+) -> np.ndarray:
+    """White-out detected component body interiors (inset 2px) so symbol teeth stay off flanking labels."""
+    out = img if inplace else img.copy()
+    if not component_bboxes:
+        return out
+    h, w = out.shape[:2]
+    fill: Any = (255, 255, 255) if out.ndim == 3 else 255
+    for bx, by, bw, bh in component_bboxes:
+        if bw < 10 or bh < 10:
+            continue
+        ix0 = max(0, int(bx) + 2)
+        iy0 = max(0, int(by) + 2)
+        ix1 = min(w, int(bx + bw) - 2)
+        iy1 = min(h, int(by + bh) - 2)
+        if ix1 > ix0 and iy1 > iy0:
+            out[iy0:iy1, ix0:ix1] = fill
+    return out
+
+
 def clean_image_for_vertical_ocr(
     ocr_rgb: np.ndarray,
     binary: Optional[np.ndarray] = None,
@@ -89,18 +113,7 @@ def clean_image_for_vertical_ocr(
     out[wire_mask > 0] = (255, 255, 255)
 
     # Mask known component interiors (inset slightly so nearby flanking text stays untouched)
-    if component_bboxes:
-        for bx, by, bw, bh in component_bboxes:
-            if bw < 10 or bh < 10:
-                continue
-            ix0 = max(0, int(bx) + 2)
-            iy0 = max(0, int(by) + 2)
-            ix1 = min(w, int(bx + bw) - 2)
-            iy1 = min(h, int(by + bh) - 2)
-            if ix1 > ix0 and iy1 > iy0:
-                out[iy0:iy1, ix0:ix1] = (255, 255, 255)
-
-    return out
+    return mask_component_bodies(out, component_bboxes, inplace=True)
 
 
 # ---------------------------------------------------------------------------
@@ -359,6 +372,109 @@ def _filter_rescued_vertical_tokens(
     return new_tokens
 
 
+def _collect_vertical_rescue_crops(
+    ocr_rgb: np.ndarray,
+    binary: np.ndarray,
+    elements: Sequence[Element],
+    existing_tokens: Sequence[AnnotatedTextToken],
+    *,
+    bgr: Optional[np.ndarray] = None,
+    clean_img: Optional[np.ndarray] = None,
+) -> Tuple[List[BBox], List[np.ndarray]]:
+    """Return `(cand_boxes_global, cand_crops_90)` for vertical 2-terminal elements needing rescue."""
+    if not elements or ocr_rgb is None or ocr_rgb.size == 0:
+        return [], []
+    target_els = [el for el in elements if _needs_vertical_rescue(el, existing_tokens)]
+    if not target_els:
+        return [], []
+    all_comp_bboxes = [el.bbox for el in elements if el.comp_type != "gnd"]
+    eff_clean = (
+        clean_img
+        if clean_img is not None
+        else clean_image_for_vertical_ocr(
+            ocr_rgb, binary, bgr=bgr, component_bboxes=all_comp_bboxes, min_wire_len=48
+        )
+    )
+    return _collect_flanking_vertical_columns(target_els, all_comp_bboxes, existing_tokens, eff_clean)
+
+
+def prepare_component_anchored_vertical_candidates(
+    ocr_rgb: np.ndarray,
+    binary: np.ndarray,
+    elements: Sequence[Element],
+    existing_tokens: Sequence[AnnotatedTextToken],
+    *,
+    bgr: Optional[np.ndarray] = None,
+    clean_img: Optional[np.ndarray] = None,
+) -> Tuple[List[BBox], List[np.ndarray], List[np.ndarray]]:
+    """Collect candidate vertical flanking-strip boxes, tight `0°` crops, and pre-stripped `0°+180°` CRNN inputs."""
+    cand_boxes_global, cand_crops_90 = _collect_vertical_rescue_crops(
+        ocr_rgb, binary, elements, existing_tokens, bgr=bgr, clean_img=clean_img
+    )
+    if not cand_crops_90:
+        return [], [], []
+    loaded = _electronics_ocr._get_or_create_session()
+    if loaded is None:
+        return [], [], []
+    _, meta = loaded
+    target_h, min_w, max_w = int(meta["input_height"]), int(meta["min_width"]), int(meta["max_width"])
+
+    tight_0_imgs = [clean_vertical_text_crop(crop, return_tight_unpadded=True)[1] for crop in cand_crops_90]
+    dual_raw = tight_0_imgs + [
+        c if (c is None or not isinstance(c, np.ndarray) or c.size == 0) else cv2.rotate(c, cv2.ROTATE_180)
+        for c in tight_0_imgs
+    ]
+    empty_crop = np.empty((0, 0), dtype=np.uint8)
+    prepped_dual = [
+        im if (im := _electronics_ocr._to_tight_grayscale_crop(
+            c, target_h=target_h, min_w=min_w, max_w=max_w, strip_borders=True
+        )) is not None else empty_crop
+        for c in dual_raw
+    ]
+    return cand_boxes_global, tight_0_imgs, prepped_dual
+
+
+def decode_component_anchored_vertical_candidates(
+    cand_boxes_global: Sequence[BBox],
+    tight_0_imgs: Sequence[np.ndarray],
+    dual_probs: Sequence[Optional[np.ndarray]],
+    vocab: Sequence[str],
+    blank_idx: int = 0,
+    *,
+    classify_fn: Optional[Callable[[str], Dict[str, Any]]] = None,
+    extract_box_fn: Optional[Callable[[str, int, int, int, int, float], List[AnnotatedTextToken]]] = None,
+) -> List[AnnotatedTextToken]:
+    """Decode pre-batched `0° + 180°` CTC probabilities into vertical `AnnotatedTextToken`s."""
+    if not cand_boxes_global or not tight_0_imgs:
+        return []
+    eff_classify = classify_fn or classify_text_token
+    eff_extract = extract_box_fn or _extract_tokens_from_raw_box
+    dual_texts = [
+        _electronics_ocr._greedy_ctc_decode_probs(p, vocab, blank_idx=blank_idx) if p is not None else ("", 0.0)
+        for p in dual_probs
+    ]
+    pass1 = recognize_dual_orientation_batch(
+        tight_0_imgs,
+        lambda _imgs, **_kw: dual_texts,
+        bonus_fn=lambda t: electronics_domain_bonus(t, classify_fn=eff_classify),
+        prefer_0deg_prior=0.06,
+        flip_margin=0.02,
+        protect_strong_0deg=True,
+        return_bonuses=True,
+    )
+    rec_results = [
+        (
+            recover_missing_decimal_dot(
+                txt, cv2.rotate(tight_0_imgs[i], cv2.ROTATE_180) if vdir == "V_DOWN" else tight_0_imgs[i]
+            ),
+            sc,
+            vdir,
+        )
+        for i, (txt, sc, vdir, _bonus) in enumerate(pass1)
+    ]
+    return _filter_rescued_vertical_tokens(cand_boxes_global, rec_results, eff_extract)
+
+
 def extract_component_anchored_vertical_tokens(
     ocr_rgb: np.ndarray,
     binary: np.ndarray,
@@ -366,51 +482,30 @@ def extract_component_anchored_vertical_tokens(
     existing_tokens: Sequence[AnnotatedTextToken],
     *,
     bgr: Optional[np.ndarray] = None,
+    clean_img: Optional[np.ndarray] = None,
     classify_fn: Optional[Callable[[str], Dict[str, Any]]] = None,
     extract_box_fn: Optional[Callable[[str, int, int, int, int, float], List[AnnotatedTextToken]]] = None,
 ) -> List[AnnotatedTextToken]:
     """
     Targeted local vertical OCR rescue anchored directly to detected vertical
-    2-terminal components (`res`, `cap`, `polcap`, `ind`, `diode`, `zener`):
-      - Runs ONLY on vertical components that lack a nearby compatible RefDes OR
-        compatible Value/PartNumber in `existing_tokens`.
-      - Masks component bodies & long orthogonal wires, extracts left/right
-        flanking text columns, rotates `90° CW`, and runs ONE single batched
-        `recognize_vertical_crops_dual_orientation` pass.
+    2-terminal components (`res`, `cap`, `polcap`, `ind`, `diode`, `zener`).
     """
-    if not elements or ocr_rgb is None or ocr_rgb.size == 0:
-        return []
     try:
         if not _electronics_ocr.is_electronics_ocr_available():
             return []
     except Exception:
         return []
-
-    classify_fn = classify_fn or classify_text_token
-    extract_box_fn = extract_box_fn or _extract_tokens_from_raw_box
-
-    target_els = [el for el in elements if _needs_vertical_rescue(el, existing_tokens)]
-    if not target_els:
-        return []
-
-    all_comp_bboxes = [el.bbox for el in elements if el.comp_type != "gnd"]
-    clean_img = clean_image_for_vertical_ocr(
-        ocr_rgb,
-        binary,
-        bgr=bgr,
-        component_bboxes=all_comp_bboxes,
-        min_wire_len=48,
-    )
-    cand_boxes_global, cand_crops_90 = _collect_flanking_vertical_columns(
-        target_els, all_comp_bboxes, existing_tokens, clean_img
+    cand_boxes_global, cand_crops_90 = _collect_vertical_rescue_crops(
+        ocr_rgb, binary, elements, existing_tokens, bgr=bgr, clean_img=clean_img
     )
     if not cand_crops_90:
         return []
-
     rec_results = recognize_vertical_crops_dual_orientation(
         cand_crops_90,
-        classify_fn,
+        classify_fn or classify_text_token,
         prefer_0deg_prior=0.06,
         return_orientations=True,
     )
-    return _filter_rescued_vertical_tokens(cand_boxes_global, rec_results, extract_box_fn)
+    return _filter_rescued_vertical_tokens(
+        cand_boxes_global, rec_results, extract_box_fn or _extract_tokens_from_raw_box
+    )
