@@ -90,39 +90,29 @@ def _is_on_border_track(
 # ---------------------------------------------------------------------------
 
 
-def _scan_roi_column_runs(
+def _build_multi_track_col_runs(
     roi: np.ndarray,
-) -> Tuple[List[List[Tuple[int, int]]], List[int], List[Tuple[float, int]], int, int]:
-    """Extract per-column vertical ink spans from a single connected-component ROI."""
+    first: np.ndarray,
+    last: np.ndarray,
+    non_empty: np.ndarray,
+    is_single: np.ndarray,
+) -> List[List[Tuple[int, int]]]:
+    """Build per-column vertical ink spans for a multi-track connected-component ROI."""
     bh, bw = roi.shape[:2]
-    col_runs: List[List[Tuple[int, int]]] = []
-    single_hs: List[int] = []
-    single_mids: List[Tuple[float, int]] = []
-    multi_cols = 0
-    empty_cols = 0
-
-    for dx in range(bw):
-        col = roi[:, dx]
-        if not np.any(col):
-            col_runs.append([])
-            empty_cols += 1
-            continue
-        padded = np.empty(bh + 2, dtype=np.bool_)
-        padded[0] = False
-        padded[-1] = False
-        padded[1:-1] = col
-        diffs = np.diff(padded.astype(np.int8))
-        starts = np.nonzero(diffs == 1)[0]
-        ends = np.nonzero(diffs == -1)[0] - 1
-        runs = [(int(s), int(e)) for s, e in zip(starts, ends)]
-        col_runs.append(runs)
-        if len(runs) == 1:
-            rh = runs[0][1] - runs[0][0] + 1
-            single_hs.append(rh)
-            single_mids.append((0.5 * (runs[0][0] + runs[0][1]), rh))
-        elif len(runs) > 1:
-            multi_cols += 1
-    return col_runs, single_hs, single_mids, multi_cols, empty_cols
+    col_runs: List[List[Tuple[int, int]]] = [[] for _ in range(bw)]
+    for dx in np.flatnonzero(is_single).tolist():
+        col_runs[dx] = [(int(first[dx]), int(last[dx]))]
+    multi_dxs = np.flatnonzero(non_empty & (~is_single))
+    if multi_dxs.size:
+        padded = np.zeros((bh + 2, multi_dxs.size), dtype=np.int8)
+        padded[1:-1, :] = roi[:, multi_dxs]
+        diffs = np.diff(padded, axis=0)
+        for j, dx in enumerate(multi_dxs.tolist()):
+            dj = diffs[:, j]
+            starts = np.nonzero(dj == 1)[0]
+            ends = np.nonzero(dj == -1)[0] - 1
+            col_runs[dx] = [(int(s), int(e)) for s, e in zip(starts.tolist(), ends.tolist())]
+    return col_runs
 
 
 def _should_drop_axis_run(
@@ -230,20 +220,30 @@ def _extract_runs_from_axis_mask(
             continue
 
         roi = labels[y : y + bh, x : x + bw] == i
-        col_runs, single_hs, single_mids, multi_cols, empty_cols = _scan_roi_column_runs(roi)
+        col_sums = roi.sum(axis=0, dtype=np.int32)
+        non_empty = col_sums > 0
+        empty_cols = int(bw - np.count_nonzero(non_empty))
+        first = roi.argmax(axis=0)
+        last = (bh - 1) - roi[::-1].argmax(axis=0)
+        is_single = non_empty & ((last - first + 1) == col_sums)
+        n_single = int(np.count_nonzero(is_single))
+        multi_cols = bw - empty_cols - n_single
 
         # Fast path: clean single-track wire (including thick buses with multiple dots)
-        if single_hs and empty_cols == 0 and (multi_cols <= max(4, int(0.14 * bw))):
+        if n_single > 0 and empty_cols == 0 and (multi_cols <= max(4, int(0.14 * bw))):
+            single_hs = col_sums[is_single]
             med_h = float(np.median(single_hs))
             if med_h <= max_bus_t:
-                good_mids = [m for m, rh in single_mids if rh <= max(med_h * 1.65, med_h + 3.0)]
-                yc = float(y) + (float(np.median(good_mids)) if good_mids else 0.5 * (bh - 1))
+                single_mids = 0.5 * (first[is_single] + last[is_single])
+                good_mids = single_mids[single_hs <= max(med_h * 1.65, med_h + 3.0)]
+                yc = float(y) + (float(np.median(good_mids)) if good_mids.size else 0.5 * (bh - 1))
                 a, b = float(x), float(x + bw - 1)
                 if not _should_drop_axis_run(med_h, yc, bw, work_h, stroke_w, hairline_len_cap=hairline_fast_cap):
                     if not _is_on_border_track(orient, yc, a, b, border_tracks):
                         next_id = _append_trace_segment(segs, next_id, orient, a, b, yc, med_h)
             continue
 
+        col_runs = _build_multi_track_col_runs(roi, first, last, non_empty, is_single)
         for ch in _chain_multi_track_runs(col_runs, max_bus_t):
             span = ch[1] - ch[0] + 1
             if span < min_run or not ch[3]:
