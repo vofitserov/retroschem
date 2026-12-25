@@ -24,6 +24,8 @@ from backend.common.scale import ensure_scale
 from backend.models import CVOptions, ComponentModel, JunctionModel, NetLabelModel, SchematicModel, TextNoteModel, WireModel
 from backend.recognition.core import Element, PipelineConfig, RecognitionResult, SheetState, StageContext
 from backend.recognition.report import (
+    RecognitionMetaInputs,
+    TilingStatsInputs,
     build_compact_vector_svg,
     build_detected_modules,
     build_diagnostic_previews,
@@ -54,6 +56,12 @@ def _resolve_detector(
     *,
     get_detector_fn: Optional[Callable[[], Any]] = None,
 ) -> Optional[Any]:
+    """Load the YOLO symbol detector if enabled by config, degrading cleanly on load error.
+
+    Algorithm stage: Stage 0 (Sheet Planning & Detector Setup).
+    Inputs: Frozen ``PipelineConfig``, active ``StageContext``, and optional ``get_detector_fn`` injection hook.
+    Outputs: Available detector instance or ``None`` when disabled/unavailable (records degradation on failure).
+    """
     if not cfg.use_vision_model:
         return None
     try:
@@ -103,6 +111,12 @@ class _FinishPrep:
     rescale_r_eff: float = 1.0
 
     def release_rasters(self) -> None:
+        """Drop references to full-sheet raster buffers once Stage 5 wire tracing completes.
+
+        Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Memory Cleanup).
+        Inputs: ``self`` (:class:`_FinishPrep`) holding optional ``release_rasters_fn`` and mask arrays.
+        Outputs: Invokes ``release_rasters_fn`` and clears raster fields on ``self`` in place.
+        """
         if self.release_rasters_fn is not None:
             self.release_rasters_fn()
             self.wire_no_text_bin = None
@@ -128,6 +142,12 @@ class _SheetStagesOutput:
 
 
 def _rescale_component_annotations(components: Sequence[ComponentModel], r_eff: float) -> None:
+    """Rescale per-component IC-pin and coil-tap annotations from work pixels back to native sheet pixels.
+
+    Algorithm stage: Stage 6 (Schematic Grid Projection & Orthogonal A* Routing).
+    Inputs: Routed ``components`` sequence and effective sheet resize factor ``r_eff`` (``work_px / orig_px``).
+    Outputs: Mutates ``comp.annotations['ic_pins']`` and ``comp.annotations['coil_taps']`` in place when ``r_eff != 1.0``.
+    """
     if r_eff == 1.0:
         return
     inv_r = 1.0 / r_eff
@@ -148,6 +168,12 @@ def _run_magnetic_grouping(
     comp_elements: List[Element],
     components: List[ComponentModel],
 ) -> Optional[np.ndarray]:
+    """Detect coupled magnetic windings and synchronize tapped-coil pins when at least two inductors exist.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Magnetic Grouping).
+    Inputs: ``StageContext``, ``SheetState``, ``_FinishPrep`` masks (``work_px``), ``comp_elements``, and ``components``.
+    Outputs: Combined core-bar mask ``(H, W)`` uint8 or ``None``; updates coil annotations/pins in place and degrades safely on error.
+    """
     if sum(1 for el in comp_elements if el.comp_type in ("ind", "ind_tapped")) < 2:
         return None
     try:
@@ -177,7 +203,12 @@ def _run_sheet_wire_and_layout(
     ext_port_start_idx: int,
     px_to_sch: Callable[[float, float], Tuple[int, int]],
 ) -> _SheetStagesOutput:
-    """Unified sheet-global execution of Stage 5 (`s5_wires`) and Stage 6 (`s6_layout`)."""
+    """Execute unified sheet-global Stage 5 wire tracing and Stage 6 schematic grid routing.
+
+    Algorithm stage: Stage 5 (Wire Tracing) & Stage 6 (Schematic Grid Layout & A* Routing).
+    Inputs: ``StageContext``, ``SheetState``, ``_FinishPrep`` masks (``work_px``), initialized components/elements, port offset, and ``px_to_sch`` mapper.
+    Outputs: :class:`_SheetStagesOutput` holding routed components, wires, junctions, net labels, trace result, and stage runtimes; releases rasters afterward.
+    """
     assert prep.wire_no_text_bin is not None and prep.core_ink_bin is not None and state.vector_graph is not None
 
     round_pts = not state.is_tiled
@@ -250,7 +281,12 @@ def _run_sheet_wire_and_layout(
 
 
 def _resolve_sheet_grid(ctx: StageContext, state: SheetState) -> _SheetGrid:
-    """Resolve sheet grid transform and canvas dimensions directly from `SheetState`."""
+    """Resolve sheet canvas dimensions and the ``work_px``-to-``schematic_grid`` coordinate transform.
+
+    Algorithm stage: Stage 6 (Schematic Grid Projection Setup).
+    Inputs: ``StageContext`` (grid step/offset/scale config) and ``SheetState`` (single- or multi-tile perception bundle).
+    Outputs: :class:`_SheetGrid` carrying scales, canvas size, updated ``img_meta``, and ``px_to_sch`` callable.
+    """
     cfg = ctx.config
     offset = float(cfg.grid_offset)
     grid_step = int(cfg.grid_step)
@@ -274,6 +310,12 @@ def _resolve_sheet_grid(ctx: StageContext, state: SheetState) -> _SheetGrid:
         sch_grid_scale, sch_resize_scale = resize_scale * grid_scale, 1.0
 
     def px_to_sch(px: float, py: float) -> Tuple[int, int]:
+        """Project a ``work_px`` point onto the snapped ``schematic_grid`` (16u) canvas.
+
+        Algorithm stage: Stage 6 (Schematic Grid Projection).
+        Inputs: Pixel coordinates ``px``, ``py`` in work-image space.
+        Outputs: Snapped integer tuple ``(sch_x, sch_y)`` in schematic grid units.
+        """
         return (
             snap_to_grid(px * grid_scale + offset, grid_step),
             snap_to_grid(py * grid_scale + offset, grid_step),
@@ -293,7 +335,12 @@ def _resolve_sheet_grid(ctx: StageContext, state: SheetState) -> _SheetGrid:
 
 
 def _prepare_single_tile_finish_inputs(state: SheetState) -> _FinishPrep:
-    """Prepare single-tile rail flags, red-ink-stripped binary, and core ink mask."""
+    """Prepare single-tile rail flags, chromatic-ink-stripped wire binary, and core ink mask.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Single-Tile Input Prep).
+    Inputs: ``SheetState`` carrying ``_single_tile_bundle`` (background and text layers in ``work_px``).
+    Outputs: :class:`_FinishPrep` bundle; populates ``state.net_flags`` in place.
+    """
     bundle = getattr(state, "_single_tile_bundle")
     bg_layer, text_layer = bundle["bg_layer"], bundle["text_layer"]
 
@@ -328,7 +375,12 @@ def _prepare_multi_tile_finish_inputs(
     *,
     t_assemble_start: float,
 ) -> _FinishPrep:
-    """Stitch sheet-global neural outlines (`s4_outlines`) and populate multi-tile `state` masks."""
+    """Stitch sheet-global 6-channel neural outlines and prepare multi-tile Stage 5 masks.
+
+    Algorithm stage: Stage 4 (Neural Non-Wire Outline Detection — Sheet-Global Stitching).
+    Inputs: ``StageContext``, stitched ``SheetState``, ``_SheetGrid``, ``comp_elements`` (``work_px``), and assembly start timestamp.
+    Outputs: :class:`_FinishPrep` bundle with stitched ``probs_u8``, body/dotted masks, and raster-release callback; updates ``state.dotted_tracks``/``dotted_counts``.
+    """
     assert state.no_text_bin is not None and state.dotted_mask is not None
     assert state.work_bgr is not None and state.work_gray is not None and state.vector_graph is not None
 
@@ -385,7 +437,12 @@ def _run_sheet_labeling(
     grid: _SheetGrid,
     sheet_out: _SheetStagesOutput,
 ) -> Dict[str, Any]:
-    """Run sheet-global Stage 7 (`s7_values`) labeling and populate finalized fields on `state`."""
+    """Run sheet-global Stage 7 semantic RefDes, value, and part-number labeling.
+
+    Algorithm stage: Stage 7 (Semantic RefDes, Value & Part-Number Labeling).
+    Inputs: ``StageContext``, ``SheetState``, ``_SheetGrid``, and Stage 5–6 :class:`_SheetStagesOutput`.
+    Outputs: Auxiliary dict for Stage 8 reporting (``line_layer``/``labeling_stats`` or ``sheet_tokens``/``t_post0``); writes ``state.components``, ``state.labels``, and ``state.notes``.
+    """
     cfg = ctx.config
     if not state.is_tiled:
         bundle = getattr(state, "_single_tile_bundle")
@@ -450,7 +507,12 @@ def _finalize_single_tile_report(
     *,
     cropped: bool,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, str], Dict[str, Any], str, Dict[str, Any]]:
-    """Build single-tile previews, vector summary/SVG, catalog, and `meta` kwargs."""
+    """Build single-tile diagnostic previews, vector summary/SVG, layers catalog, and ``meta`` field overrides.
+
+    Algorithm stage: Stage 8 (Reporting, Previews & Metadata Assembly — Single-Tile).
+    Inputs: Finalized ``SheetState``, ``_SheetGrid``, ``bgr`` scan (``work_px``), Stage 7 ``label_aux``, and ``cropped`` flag.
+    Outputs: 5-tuple ``(ocr_tokens, previews, vector_summary, vector_svg, meta_kwargs)``.
+    """
     bundle = getattr(state, "_single_tile_bundle")
     bg_layer, text_layer, comp_layer = bundle["bg_layer"], bundle["text_layer"], bundle["comp_layer"]
     line_layer = label_aux["line_layer"]
@@ -514,6 +576,12 @@ def _finalize_single_tile_report(
 
 
 def _summarize_tile_result(tr: Any) -> Dict[str, Any]:
+    """Project a per-tile perception result onto the lightweight dict expected by tiled catalog builders.
+
+    Algorithm stage: Stage 8 (Reporting — Multi-Tile Telemetry Projection).
+    Inputs: Per-tile ``TilePerceptionResult`` object ``tr``.
+    Outputs: Dict of outline counts/tracks, plus marks, stroke width, and text-masking counters.
+    """
     return {
         "dotted_counts": tr.dotted_counts,
         "dotted_tracks": tr.dotted_tracks,
@@ -537,7 +605,12 @@ def _finalize_multi_tile_report(
     *,
     detector: Optional[Any],
 ) -> Tuple[List[Dict[str, Any]], Dict[str, str], Dict[str, Any], str, Dict[str, Any], int]:
-    """Build multi-tile topology, modules, previews, compact SVG, catalog, and `meta` kwargs."""
+    """Build multi-tile netlist topology, module clusters, previews, compact SVG, catalog, and ``meta`` overrides.
+
+    Algorithm stage: Stage 8 (Reporting, Previews & Metadata Assembly — Multi-Tile).
+    Inputs: Finalized ``SheetState``, ``_SheetGrid``, native ``bgr`` scan, ``SchematicModel``, ``_FinishPrep``, ``label_aux``, and active ``detector``.
+    Outputs: 6-tuple ``(tokens_out, previews, vector_summary, vector_svg, meta_kwargs, stitched_net_count)``; syncs IC pin net names in place.
+    """
     from backend.netlist import extract_topology
 
     plan: TilePlan = getattr(state, "_multi_tile_bundle")["plan"]
@@ -628,37 +701,45 @@ def _build_multi_tile_tiling_stats(
     t0_total: float,
     t_tiles: float,
 ) -> Dict[str, Any]:
+    """Assemble ``meta['tiling_stats']`` for a multi-tile run via :class:`TilingStatsInputs`.
+
+    Algorithm stage: Stage 8 (Reporting — Multi-Tile Telemetry).
+    Inputs: ``SheetState``, ``_SheetGrid``, Stage 5–6 ``sheet_out``, ``_FinishPrep``, ``label_aux``, net/worker counts, and wall-clock timestamps.
+    Outputs: Serialized ``tiling_stats`` dictionary with live metrics and zero-seam invariants.
+    """
     bundle = getattr(state, "_multi_tile_bundle")
     plan: TilePlan = bundle["plan"]
     return build_tiling_stats(
-        native_width=grid.canvas_w,
-        native_height=grid.canvas_h,
-        tile_size=plan.tile_size,
-        overlap=plan.overlap,
-        estimated_symbol_px=plan.estimated_symbol_px,
-        rows=plan.rows,
-        cols=plan.cols,
-        total_tiles=plan.total_tiles,
-        active_tiles=plan.active_tiles,
-        skipped_tiles=plan.skipped_tiles,
-        skipped_ncb_tiles=plan.skipped_ncb_tiles,
-        ic_tiles=len(plan.ic_cores_px),
-        traced_tiles=len(plan.tiles),
-        non_circuit_blocks_count=len(state.non_circuit_blocks),
-        stitched_nets=stitched_nets,
-        resize_scale=grid.resize_scale,
-        grid_scale=grid.grid_scale,
-        dense_tile_frac=plan.dense_tile_frac,
-        workers=n_workers,
-        sheet_ocr_mode="unified",
-        t_plan=plan.plan_time_s,
-        t_tiles=t_tiles,
-        t_assemble=prep.t_assemble_s,
-        t_global_trace=sheet_out.t_trace_s,
-        t_global_route=sheet_out.t_route_s,
-        t_post=time.perf_counter() - label_aux["t_post0"],
-        runtime_total=time.perf_counter() - t0_total,
-        tile_stats=bundle["tile_stats"],
+        TilingStatsInputs(
+            native_width=grid.canvas_w,
+            native_height=grid.canvas_h,
+            tile_size=plan.tile_size,
+            overlap=plan.overlap,
+            estimated_symbol_px=plan.estimated_symbol_px,
+            rows=plan.rows,
+            cols=plan.cols,
+            total_tiles=plan.total_tiles,
+            active_tiles=plan.active_tiles,
+            skipped_tiles=plan.skipped_tiles,
+            skipped_ncb_tiles=plan.skipped_ncb_tiles,
+            ic_tiles=len(plan.ic_cores_px),
+            traced_tiles=len(plan.tiles),
+            non_circuit_blocks_count=len(state.non_circuit_blocks),
+            stitched_nets=stitched_nets,
+            resize_scale=grid.resize_scale,
+            grid_scale=grid.grid_scale,
+            dense_tile_frac=plan.dense_tile_frac,
+            workers=n_workers,
+            sheet_ocr_mode="unified",
+            t_plan=plan.plan_time_s,
+            t_tiles=t_tiles,
+            t_assemble=prep.t_assemble_s,
+            t_global_trace=sheet_out.t_trace_s,
+            t_global_route=sheet_out.t_route_s,
+            t_post=time.perf_counter() - label_aux["t_post0"],
+            runtime_total=time.perf_counter() - t0_total,
+            tile_stats=bundle["tile_stats"],
+        )
     )
 
 
@@ -675,7 +756,12 @@ def _finish_sheet(
     t_tiles: float = 0.0,
     t_assemble_start: float = 0.0,
 ) -> RecognitionResult:
-    """Unified sheet finalization (`s4_outlines` -> `s5_wires` -> `s6_layout` -> `s7_values` -> `report`)."""
+    """Finalize a perceived/stitched sheet through Stages 4–8 into a complete ``RecognitionResult``.
+
+    Algorithm stage: Stage 4–Stage 8 (Outlines -> Wire Tracing -> Grid Layout -> Semantic Labeling -> Reporting).
+    Inputs: ``StageContext``, ``SheetState``, decoded ``bgr`` image, ``filename``, and optional tiling/timing metadata.
+    Outputs: Complete ``RecognitionResult`` containing ``schematic``, ``meta``, ``ocr_tokens``, ``previews``, ``vector_summary``, and ``vector_svg``.
+    """
     grid = _resolve_sheet_grid(ctx, state)
 
     components_init, comp_elements_init, ext_port_start_idx = s6_layout.build_line_layer_components(
@@ -743,15 +829,17 @@ def _finish_sheet(
         )
 
     meta = build_recognition_meta(
-        img_meta=grid.img_meta,
-        work_width=grid.canvas_w,
-        work_height=grid.canvas_h,
-        components_detected=len(state.components),
-        ocr_tokens_detected=len(ocr_tokens),
-        config=ctx.config,
-        degraded=ctx.degraded,
-        stage_timings_s=ctx.timings_s,
-        **meta_kwargs,
+        RecognitionMetaInputs(
+            img_meta=grid.img_meta,
+            work_width=grid.canvas_w,
+            work_height=grid.canvas_h,
+            components_detected=len(state.components),
+            ocr_tokens_detected=len(ocr_tokens),
+            config=ctx.config,
+            degraded=ctx.degraded,
+            stage_timings_s=ctx.timings_s,
+            **meta_kwargs,
+        )
     )
     return RecognitionResult(
         schematic=schematic, meta=meta, ocr_tokens=ocr_tokens,
@@ -772,7 +860,12 @@ def recognize_sheet_bgr(
     max_workers: Optional[int] = None,
     get_detector_fn: Optional[Callable[[], Any]] = None,
 ) -> RecognitionResult:
-    """Run the unified recognition pipeline on an already-decoded BGR sheet image."""
+    """Run the unified single-tile or multi-tile recognition pipeline on an already-decoded BGR sheet image.
+
+    Algorithm stage: Stage 0–Stage 8 (End-to-End Orchestrator on Decoded BGR).
+    Inputs: ``bgr`` uint8 image (``orig_px``), ``img_meta``, ``filename``, optional ``CVOptions``/``PipelineConfig``/``StageContext``, and tiling/worker overrides.
+    Outputs: Complete ``RecognitionResult`` with routed ``SchematicModel``, ``meta``, ``ocr_tokens``, diagnostic ``previews``, and SVG/summary.
+    """
     with ensure_scale():
         t0 = time.perf_counter()
         cfg = config if config is not None else PipelineConfig.from_options(options)
@@ -815,7 +908,12 @@ def recognize(
     config: Optional[PipelineConfig] = None,
     max_workers: Optional[int] = None,
 ) -> RecognitionResult:
-    """Primary typed recognition entrypoint: raw schematic bytes -> `RecognitionResult`."""
+    """Run end-to-end schematic recognition from raw encoded image bytes to a typed ``RecognitionResult``.
+
+    Algorithm stage: Stage 0–Stage 8 (Primary Public Pipeline Entrypoint).
+    Inputs: Raw ``image_bytes``, source ``filename``, optional ``CVOptions``/``PipelineConfig``, and ``max_workers`` cap.
+    Outputs: Complete ``RecognitionResult`` after Stage 1 scan conditioning and Stages 0–8 sheet recognition.
+    """
     with ensure_scale():
         cfg = config if config is not None else PipelineConfig.from_options(options)
         ctx = StageContext(config=cfg)

@@ -1,12 +1,14 @@
-"""Pure read-only recognition reporting package.
+"""Stage 8 — Pure read-only recognition reporting package.
 
 Consolidates preview rendering, UI layers catalog construction, unified recognition
-metadata assembly, and `SchematicModel` / module assembly with zero algorithm logic.
+metadata assembly (via typed ``RecognitionMetaInputs`` and ``TilingStatsInputs``),
+and ``SchematicModel`` / module assembly with zero algorithm logic.
 """
 
 from . import modules, overlay_draw, vectorizer
 from .catalog import (
     PIPELINE_ORDER,
+    TiledStageSummaryInputs,
     build_background_items,
     build_layered_decomposition_meta,
     build_layers_catalog,
@@ -18,6 +20,8 @@ from .catalog import (
 from .meta import (
     OMITTED_DEAD_TILING_PLACEHOLDERS,
     PRESERVED_ZERO_TILING_FIELDS,
+    RecognitionMetaInputs,
+    TilingStatsInputs,
     build_quality_warning,
     build_recognition_meta,
     build_tiling_stats,
@@ -58,6 +62,7 @@ __all__ = [
     "populate_diagnostic_vector_graph",
     # catalog
     "PIPELINE_ORDER",
+    "TiledStageSummaryInputs",
     "net_sort_key",
     "classify_token_category",
     "build_background_items",
@@ -68,6 +73,8 @@ __all__ = [
     # meta
     "OMITTED_DEAD_TILING_PLACEHOLDERS",
     "PRESERVED_ZERO_TILING_FIELDS",
+    "RecognitionMetaInputs",
+    "TilingStatsInputs",
     "build_quality_warning",
     "build_tiling_stats",
     "build_vector_summary",

@@ -1,5 +1,5 @@
-"""Stage-3 neural ``WireCostField`` builder fusing 5- or 6-channel ``wire_field.onnx``
-predictions with Stage-1 sub-pixel analytical wire costs.
+"""Stage 5 — Hybrid neural + analytical ``WireCostField`` builder fusing 5- or 6-channel ``wire_field.onnx``
+predictions with sub-pixel analytical wire costs.
 
 Layer 2 of ``backend.recognition.wires``: imports top-level from sibling
 ``schema``, ``profiles``, ``analytical_cost`` and from pure ONNX inference
@@ -34,12 +34,42 @@ from .schema import (
 
 
 # ---------------------------------------------------------------------------
-# Internal Pipeline Data Containers & Shared Low-Level Helpers
+# Public Configuration & Internal Pipeline Data Containers
 # ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class NeuralWireCostOptions:
+    """Optional masks, cached predictions, and fusion hyperparameters for :func:`build_neural_wire_cost_field`.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Neural Cost Field).
+    Inputs: Optional element/body/core/dotted masks (``work_px``), precomputed ``probs_u8``, ``predictor``, lattice ``stride``, OCR/YOLO priors, and tiling/cost thresholds.
+    Outputs: Frozen options bundle consumed by :func:`build_neural_wire_cost_field` and its internal stages.
+    """
+
+    el_masks: Optional[Sequence[Any]] = None
+    predictor: Optional[WireFieldPredictor] = None
+    probs_u8: Optional[np.ndarray] = None
+    stride: Optional[int] = None
+    comp_body_mask: Optional[np.ndarray] = None
+    ocr_tokens: Optional[Sequence[Any]] = None
+    yolo_junctions: Optional[Sequence[Any]] = None
+    yolo_crossings: Optional[Sequence[Any]] = None
+    core_bar_mask: Optional[np.ndarray] = None
+    dotted_mask: Optional[np.ndarray] = None
+    solid_bin: Optional[np.ndarray] = None
+    tile_size: int = 640
+    overlap: int = 96
+    batch_size: int = 1
+    nll_scale: float = 2.0
+    bg_prob_thr: float = 0.06
+    diag_prob_thr: float = 0.35
 
 
 @dataclass
 class _BodyMaskBundle:
+    """Resolved lattice geometry and component-body masks in pixel and lattice frames."""
+
     h: int
     w: int
     lat_stride: int
@@ -53,6 +83,8 @@ class _BodyMaskBundle:
 
 @dataclass
 class _NeuralProbBundle:
+    """Lattice-aligned 5- or 6-channel neural wire/junction/crossing/outline probability views."""
+
     probs_f32: np.ndarray
     probs_lat: np.ndarray
     p_h: np.ndarray
@@ -67,6 +99,8 @@ class _NeuralProbBundle:
 
 @dataclass
 class _CostFieldDraft:
+    """Mutable working arrays accumulated before materializing the final ``WireCostField``."""
+
     cost_h: np.ndarray
     cost_v: np.ndarray
     cost_d: np.ndarray
@@ -97,7 +131,12 @@ def _build_comp_body_mask_fallback(
     elements: Optional[Sequence[Any]],
     el_masks: Optional[Sequence[Any]],
 ) -> np.ndarray:
-    """Construct ``(H, W)`` uint8 ``{0, 255}`` component interior mask from ``el_masks`` or ``elements``."""
+    """Construct a ``(H, W)`` uint8 component interior mask from per-element masks or fallback profile bboxes.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Neural Cost Body Mask).
+    Inputs: Canvas ``h``, ``w`` (``work_px``), optional ``elements`` sequence, and optional ``el_masks`` bitmasks/crops.
+    Outputs: ``(H, W)`` uint8 mask with ``255`` inside component bodies and ``0`` outside.
+    """
     mask = np.zeros((h, w), dtype=np.uint8)
     if el_masks:
         for m in el_masks:
@@ -136,7 +175,12 @@ def _extract_blob_priors(
     w: int,
     min_radius_px: int,
 ) -> List[Tuple[float, float, int, int]]:
-    """Extract connected-component ``(cx_px, cy_px, rx_px, ry_px)`` centroids & radii from a lattice map."""
+    """Extract connected-component centroids and pixel radii from a thresholded lattice probability map.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Neural Crossing Prior Extraction).
+    Inputs: Lattice probability map ``prob_map`` (``wire_lattice``), threshold ``thr``, lattice ``stride``, image ``h``/``w`` (``work_px``), and ``min_radius_px``.
+    Outputs: List of ``(cx_px, cy_px, rx_px, ry_px)`` tuples in ``work_px`` coordinates.
+    """
     bin_m = (prob_map > thr).astype(np.uint8)
     if not np.any(bin_m):
         return []
@@ -157,7 +201,12 @@ def _extract_blob_priors(
 
 
 def _prob_to_cost(p: np.ndarray, thr: float, nll_scale: float, inf_cost: float) -> np.ndarray:
-    """Convert ``[0, 1]`` wire probabilities into Dijkstra traversal costs via ``-log(P)``."""
+    """Convert ``[0, 1]`` lattice wire probabilities into Dijkstra traversal costs via ``1 + nll_scale * -log(P)``.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Neural NLL Cost Mapping).
+    Inputs: Lattice probability array ``p`` (``wire_lattice``), activation threshold ``thr``, ``nll_scale``, and ``inf_cost`` ceiling.
+    Outputs: ``float32`` cost array of identical shape with inactive cells set to ``inf_cost``.
+    """
     c = np.full(p.shape, inf_cost, dtype=np.float32)
     active = p >= thr
     if np.any(active):
@@ -172,7 +221,12 @@ def _slice_prob_channels(
     lw: int,
     neural_outlines_active: bool,
 ) -> _NeuralProbBundle:
-    """Resize ``(C, H, W)`` float32 probabilities to ``(lh, lw)`` and unpack channel views."""
+    """Resize ``(C, H, W)`` float32 wire-field probabilities onto ``(lh, lw)`` and unpack per-channel views.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Probability Lattice Alignment).
+    Inputs: Float32 probabilities ``probs_f32`` (5 or 6 channels), target lattice ``lh``/``lw`` (``wire_lattice``), and ``neural_outlines_active`` flag.
+    Outputs: :class:`_NeuralProbBundle` with clipped H/V/D/junction/crossing/optional-outline maps and ``p_wire_max``.
+    """
     probs_lat = _resize_probs(probs_f32, lh, lw)
     p_h = np.clip(probs_lat[0], 0.0, 1.0)
     p_v = np.clip(probs_lat[1], 0.0, 1.0)
@@ -215,7 +269,12 @@ def _prune_outline_priors(
     List[Tuple[float, float, str]],
     List[Tuple[float, float, int, str]],
 ]:
-    """Prune analytical crossing/junction priors anchored inside cleared outline cells."""
+    """Prune analytical crossing and junction priors anchored inside cleared non-wire outline cells.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — 6-Ch Outline Prior Pruning).
+    Inputs: Boolean clear masks ``clear_cross``/``clear_junc`` and probabilities ``p_cross``/``p_junc`` (``wire_lattice``), prior lists (``work_px``), and ``lat_stride``.
+    Outputs: Filtered 3-tuple ``(crossing_zones, crossing_priors, junction_priors)``.
+    """
     lh, lw = p_cross.shape
     if crossing_priors and np.any(clear_cross):
         new_cz: List[Tuple[int, int, int, int]] = []
@@ -251,7 +310,12 @@ def _compute_directional_blocking(
     stroke_w: float,
     bg_prob_thr: float,
 ) -> None:
-    """Pipeline stage 3: apply non-destructive 6-channel directional soft blocking from ``p_outline``."""
+    """Apply non-destructive 6-channel directional soft blocking from ``p_outline`` while preserving perpendicular wires.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Directional Outline Soft Blocking).
+    Inputs: Mutable :class:`_CostFieldDraft`, :class:`_NeuralProbBundle` (``wire_lattice``), canvas ``h``/``w`` (``work_px``), ``stroke_w``, and ``bg_prob_thr``.
+    Outputs: Mutates ``draft`` directional costs, seams, ``ink_support``/``ink_px``, junction/crossing maps, and pruned prior lists in place.
+    """
     if probs.p_outline is None:
         return
 
@@ -339,7 +403,12 @@ def _build_body_and_pin_masks(
     stride: Optional[int],
     comp_body_mask: Optional[np.ndarray],
 ) -> _BodyMaskBundle:
-    """Pipeline stage 1: resolve lattice dimensions and build component interior masks."""
+    """Resolve lattice dimensions and build pixel- and lattice-resolution component interior masks.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Body Mask & Lattice Setup).
+    Inputs: ``bgr`` image (``work_px``), optional ``elements``/``el_masks``/``comp_body_mask``, ``stroke_w``, and optional ``stride``.
+    Outputs: :class:`_BodyMaskBundle` holding ``(h, w)``, ``(lh, lw)``, ``lat_stride``, non-ground elements, and body masks.
+    """
     h, w = bgr.shape[:2]
     lat_stride = int(stride) if (stride is not None and int(stride) >= 2) else compute_lattice_stride(stroke_w)
     lh = (h + lat_stride - 1) // lat_stride
@@ -371,21 +440,23 @@ def _prepare_probabilities_and_outlines(
     bgr: np.ndarray,
     body: _BodyMaskBundle,
     *,
-    predictor: Optional[WireFieldPredictor],
-    probs_u8: Optional[np.ndarray],
-    tile_size: int,
-    overlap: int,
-    batch_size: int,
+    options: NeuralWireCostOptions,
 ) -> _NeuralProbBundle:
-    """Pipeline stage 2: run or normalize 5/6-channel wire-field probabilities onto the lattice."""
+    """Run ONNX ``wire_field`` inference when uncached and align 5/6-channel probabilities to the lattice.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Neural Probability Inference/Normalization).
+    Inputs: ``bgr`` image (``work_px``), :class:`_BodyMaskBundle`, and :class:`NeuralWireCostOptions` (cached ``probs_u8``, ``predictor``, tiling params).
+    Outputs: :class:`_NeuralProbBundle` resized to ``(body.lh, body.lw)`` with active 6-channel outline state resolved.
+    """
+    probs_u8 = options.probs_u8
     if probs_u8 is None:
-        pred = predictor if predictor is not None else _wfi.get_wire_field_predictor()
+        pred = options.predictor if options.predictor is not None else _wfi.get_wire_field_predictor()
         probs_u8 = pred.predict_full_image(
             bgr,
             body.cb_u8,
-            tile_size=tile_size,
-            overlap=overlap,
-            batch_size=batch_size,
+            tile_size=options.tile_size,
+            overlap=options.overlap,
+            batch_size=options.batch_size,
             out_stride=body.lat_stride,
         )
 
@@ -410,7 +481,12 @@ def _fuse_hybrid_crossings_and_junctions(
     p_cross: np.ndarray,
     free_lat: np.ndarray,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """Fuse neural dot-junction and bare-crossing maps into analytical priors (hybrid path)."""
+    """Fuse neural dot-junction and bare-crossing probabilities into analytical lattice priors.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Topology Prior Fusion).
+    Inputs: :class:`_NeuralProbBundle`, mutable analytical ``p_junc``/``p_cross``, and ``free_lat`` mask (``wire_lattice``).
+    Outputs: Tuple ``(nn_strong_cross, is_cross_lat)`` boolean lattice masks; updates ``p_junc`` and ``p_cross`` in place.
+    """
     lh, lw = p_junc.shape
     outline_pure_pre = (
         (free_lat & (probs.p_outline >= 0.65) & (probs.p_wire_max < 0.30))
@@ -446,23 +522,26 @@ def _fuse_hybrid_crossings_and_junctions(
 
 
 def _fuse_hybrid_directional_costs(
+    draft: _CostFieldDraft,
     probs: _NeuralProbBundle,
     *,
-    cost_h: np.ndarray,
-    cost_v: np.ndarray,
-    cost_d: np.ndarray,
-    seam_h: Optional[np.ndarray],
-    seam_v: Optional[np.ndarray],
-    ink_support: np.ndarray,
     base_ink_support: np.ndarray,
-    free_lat: np.ndarray,
-    text_mask_lat: np.ndarray,
     is_cross_lat: np.ndarray,
-    nll_scale: float,
-    diag_prob_thr: float,
-    inf_cost: float,
+    options: NeuralWireCostOptions,
 ) -> None:
-    """Bridge fades/text boxes, open confirmed neural seams, and suppress false OCR bridges."""
+    """Blend neural H/V/D probabilities into analytical lattice costs, open confirmed seams, and suppress false text bridges.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Directional Cost Fusion).
+    Inputs: Mutable :class:`_CostFieldDraft`, :class:`_NeuralProbBundle`, analytical ``base_ink_support``, ``is_cross_lat`` (``wire_lattice``), and :class:`NeuralWireCostOptions`.
+    Outputs: Mutates ``draft.cost_h``, ``draft.cost_v``, ``draft.cost_d``, ``draft.seam_h``, ``draft.seam_v``, and ``draft.ink_support`` in place.
+    """
+    cost_h, cost_v, cost_d = draft.cost_h, draft.cost_v, draft.cost_d
+    seam_h, seam_v = draft.seam_h, draft.seam_v
+    ink_support = draft.ink_support
+    free_lat, text_mask_lat = draft.free_lat, draft.text_mask_lat
+    nll_scale, diag_prob_thr = options.nll_scale, options.diag_prob_thr
+    inf_cost = _INF_COST
+
     lh, lw = cost_h.shape
     nn_cost_h = _prob_to_cost(probs.p_h, 0.35, nll_scale, inf_cost)
     nn_cost_v = _prob_to_cost(probs.p_v, 0.35, nll_scale, inf_cost)
@@ -526,7 +605,12 @@ def _merge_hybrid_ink_and_crossings(
     List[Tuple[float, float, str]],
     List[Tuple[float, float, int, str]],
 ]:
-    """Blend confident neural wire probabilities into ``ink_px`` and append neural crossing priors."""
+    """Blend high-confidence neural wire support into pixel ``ink_px`` and append deduplicated neural crossing priors.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Ink & Crossing Prior Merge).
+    Inputs: Analytical ``cf_base``, :class:`_BodyMaskBundle`, :class:`_NeuralProbBundle`, ``free_lat``/``nn_strong_cross`` masks, ``lat_stride``, and ``stroke_w``.
+    Outputs: 4-tuple ``(ink_px, crossing_zones, crossing_priors, junction_priors)`` in ``work_px`` coordinates.
+    """
     ink_px = cf_base.ink_px.copy() if cf_base.ink_px is not None else np.zeros((body.h, body.w), dtype=np.float32)
     nn_hi_lat = np.where(
         free_lat & (probs.p_wire_max >= 0.50), np.clip(probs.p_wire_max / 0.65, 0.0, 1.0), 0.0
@@ -565,16 +649,14 @@ def _build_hybrid_cost_draft(
     probs: _NeuralProbBundle,
     *,
     stroke_w: float,
-    ocr_tokens: Optional[Sequence[Any]],
-    yolo_junctions: Optional[Sequence[Any]],
-    yolo_crossings: Optional[Sequence[Any]],
-    core_bar_mask: Optional[np.ndarray],
-    dotted_mask: Optional[np.ndarray],
-    solid_bin: Optional[np.ndarray],
-    nll_scale: float,
-    diag_prob_thr: float,
+    options: NeuralWireCostOptions,
 ) -> Tuple[_CostFieldDraft, _NeuralProbBundle]:
-    """Hybrid neural + sub-pixel analytical cost-field draft."""
+    """Build the analytical base cost field and fuse neural directional, junction, crossing, and ink signals.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Hybrid Draft Assembly).
+    Inputs: ``bgr``, optional ``gray``, ``no_text_bin`` (``work_px``), :class:`_BodyMaskBundle`, :class:`_NeuralProbBundle`, ``stroke_w``, and :class:`NeuralWireCostOptions`.
+    Outputs: Tuple ``(draft, aligned_probs)`` ready for directional outline soft blocking.
+    """
     cf_base = build_analytical_wire_cost_field(
         no_text_bin,
         stroke_w=stroke_w,
@@ -582,75 +664,63 @@ def _build_hybrid_cost_draft(
         comp_body_mask=body.cb_u8,
         gray=gray,
         bgr=bgr,
-        ocr_tokens=ocr_tokens,
-        yolo_junctions=yolo_junctions,
-        yolo_crossings=yolo_crossings,
-        core_bar_mask=core_bar_mask,
-        dotted_mask=(None if probs.neural_outlines_active else dotted_mask),
-        solid_bin=solid_bin,
+        ocr_tokens=options.ocr_tokens,
+        yolo_junctions=options.yolo_junctions,
+        yolo_crossings=options.yolo_crossings,
+        core_bar_mask=options.core_bar_mask,
+        dotted_mask=(None if probs.neural_outlines_active else options.dotted_mask),
+        solid_bin=options.solid_bin,
     )
     lat_stride = cf_base.stride
     lh, lw = cf_base.shape
     if probs.probs_lat.shape[1:] != (lh, lw):
         probs = _slice_prob_channels(probs.probs_f32, lh, lw, probs.neural_outlines_active)
 
-    cost_h = cf_base.cost_h.copy()
-    cost_v = cf_base.cost_v.copy()
-    cost_d = cf_base.cost_d.copy()
-    p_junc = cf_base.p_junc.copy()
-    p_cross = cf_base.p_cross.copy()
-    ink_support = cf_base.ink_support.copy()
     blocked_lat = cf_base.blocked_lat if cf_base.blocked_lat is not None else np.zeros((lh, lw), dtype=np.bool_)
-    text_mask_lat = cf_base.text_mask_lat
     cb_lat = cf_base.comp_body_lat
-    seam_h = cf_base.seam_h_cost.copy() if cf_base.seam_h_cost is not None else None
-    seam_v = cf_base.seam_v_cost.copy() if cf_base.seam_v_cost is not None else None
     free_lat = (~cb_lat) & (~blocked_lat)
-
-    nn_strong_cross, is_cross_lat = _fuse_hybrid_crossings_and_junctions(probs, p_junc, p_cross, free_lat)
-    _fuse_hybrid_directional_costs(
-        probs,
-        cost_h=cost_h,
-        cost_v=cost_v,
-        cost_d=cost_d,
-        seam_h=seam_h,
-        seam_v=seam_v,
-        ink_support=ink_support,
-        base_ink_support=cf_base.ink_support,
-        free_lat=free_lat,
-        text_mask_lat=text_mask_lat,
-        is_cross_lat=is_cross_lat,
-        nll_scale=nll_scale,
-        diag_prob_thr=diag_prob_thr,
-        inf_cost=_INF_COST,
-    )
-    ink_px, crossing_zones, crossing_priors, junction_priors = _merge_hybrid_ink_and_crossings(
-        cf_base, body, probs, free_lat, nn_strong_cross, lat_stride, stroke_w
-    )
-
     draft = _CostFieldDraft(
-        cost_h=cost_h,
-        cost_v=cost_v,
-        cost_d=cost_d,
-        p_junc=p_junc,
-        p_cross=p_cross,
-        ink_support=ink_support,
-        text_mask_lat=text_mask_lat,
+        cost_h=cf_base.cost_h.copy(),
+        cost_v=cf_base.cost_v.copy(),
+        cost_d=cf_base.cost_d.copy(),
+        p_junc=cf_base.p_junc.copy(),
+        p_cross=cf_base.p_cross.copy(),
+        ink_support=cf_base.ink_support.copy(),
+        text_mask_lat=cf_base.text_mask_lat,
         comp_body_lat=cb_lat,
         free_lat=free_lat,
         blocked_lat=blocked_lat,
         lat_stride=lat_stride,
-        seam_h=seam_h,
-        seam_v=seam_v,
+        seam_h=cf_base.seam_h_cost.copy() if cf_base.seam_h_cost is not None else None,
+        seam_v=cf_base.seam_v_cost.copy() if cf_base.seam_v_cost is not None else None,
         diag_zone_lat=cf_base.diag_zone_lat,
-        crossing_zones=crossing_zones,
-        junction_priors=junction_priors,
-        crossing_priors=crossing_priors,
+        crossing_zones=[],
+        junction_priors=[],
+        crossing_priors=[],
         solid_bin=cf_base.solid_bin,
-        ink_px=ink_px,
+        ink_px=None,
         raw_dark_px=cf_base.raw_dark_px,
         text_box_px=cf_base.text_box_px,
         blocked_px=cf_base.blocked_px,
+    )
+
+    nn_strong_cross, is_cross_lat = _fuse_hybrid_crossings_and_junctions(
+        probs, draft.p_junc, draft.p_cross, free_lat
+    )
+    _fuse_hybrid_directional_costs(
+        draft,
+        probs,
+        base_ink_support=cf_base.ink_support,
+        is_cross_lat=is_cross_lat,
+        options=options,
+    )
+    (
+        draft.ink_px,
+        draft.crossing_zones,
+        draft.crossing_priors,
+        draft.junction_priors,
+    ) = _merge_hybrid_ink_and_crossings(
+        cf_base, body, probs, free_lat, nn_strong_cross, lat_stride, stroke_w
     )
     return draft, probs
 
@@ -662,7 +732,12 @@ def _assemble_cost_field(
     h: int,
     w: int,
 ) -> WireCostField:
-    """Pipeline stage 4: materialize the final ``WireCostField`` dataclass."""
+    """Materialize the final ``WireCostField`` dataclass from fused draft arrays and neural outline channel.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Cost Field Materialization).
+    Inputs: Finalized :class:`_CostFieldDraft`, :class:`_NeuralProbBundle`, and work-image height ``h`` / width ``w``.
+    Outputs: Completed ``WireCostField`` consumed by the 2-layer Dijkstra/Kruskal tracer.
+    """
     return WireCostField(
         cost_h=draft.cost_h,
         cost_v=draft.cost_v,
@@ -695,34 +770,23 @@ def build_neural_wire_cost_field(
     gray: Optional[np.ndarray] = None,
     no_text_bin: Optional[np.ndarray] = None,
     elements: Optional[Sequence[Any]] = None,
-    el_masks: Optional[Sequence[Any]] = None,
-    *,
-    predictor: Optional[WireFieldPredictor] = None,
-    probs_u8: Optional[np.ndarray] = None,
     stroke_w: float = 2.0,
-    stride: Optional[int] = None,
-    comp_body_mask: Optional[np.ndarray] = None,
-    ocr_tokens: Optional[Sequence[Any]] = None,
-    yolo_junctions: Optional[Sequence[Any]] = None,
-    yolo_crossings: Optional[Sequence[Any]] = None,
-    core_bar_mask: Optional[np.ndarray] = None,
-    dotted_mask: Optional[np.ndarray] = None,
-    solid_bin: Optional[np.ndarray] = None,
-    tile_size: int = 640,
-    overlap: int = 96,
-    batch_size: int = 1,
-    nll_scale: float = 2.0,
-    bg_prob_thr: float = 0.06,
-    diag_prob_thr: float = 0.35,
+    options: Optional[NeuralWireCostOptions] = None,
 ) -> WireCostField:
-    """Build hybrid neural + analytical ``WireCostField`` (5-ch legacy OR 6-ch neural outlines)."""
+    """Build a hybrid neural + analytical ``WireCostField`` supporting both 5-ch legacy and 6-ch neural-outline models.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Neural Cost Field Entrypoint).
+    Inputs: Core rasters ``bgr``, optional ``gray``, ``no_text_bin`` (``work_px``), ``elements``, ``stroke_w``, and optional :class:`NeuralWireCostOptions`.
+    Outputs: Lattice-aligned ``WireCostField`` fusing ONNX wire/outline probabilities with analytical sub-pixel costs.
+    """
+    opts = options if options is not None else NeuralWireCostOptions()
     body = _build_body_and_pin_masks(
         bgr,
         elements,
-        el_masks,
+        opts.el_masks,
         stroke_w=stroke_w,
-        stride=stride,
-        comp_body_mask=comp_body_mask,
+        stride=opts.stride,
+        comp_body_mask=opts.comp_body_mask,
     )
     if no_text_bin is None or no_text_bin.shape[:2] != (body.h, body.w):
         raise ValueError(
@@ -730,15 +794,7 @@ def build_neural_wire_cost_field(
             f"got {None if no_text_bin is None else no_text_bin.shape}"
         )
 
-    probs = _prepare_probabilities_and_outlines(
-        bgr,
-        body,
-        predictor=predictor,
-        probs_u8=probs_u8,
-        tile_size=tile_size,
-        overlap=overlap,
-        batch_size=batch_size,
-    )
+    probs = _prepare_probabilities_and_outlines(bgr, body, options=opts)
     draft, probs = _build_hybrid_cost_draft(
         bgr,
         gray,
@@ -746,32 +802,36 @@ def build_neural_wire_cost_field(
         body,
         probs,
         stroke_w=stroke_w,
-        ocr_tokens=ocr_tokens,
-        yolo_junctions=yolo_junctions,
-        yolo_crossings=yolo_crossings,
-        core_bar_mask=core_bar_mask,
-        dotted_mask=dotted_mask,
-        solid_bin=solid_bin,
-        nll_scale=nll_scale,
-        diag_prob_thr=diag_prob_thr,
+        options=opts,
     )
     _compute_directional_blocking(
-        draft, probs, h=body.h, w=body.w, stroke_w=stroke_w, bg_prob_thr=bg_prob_thr
+        draft, probs, h=body.h, w=body.w, stroke_w=stroke_w, bg_prob_thr=opts.bg_prob_thr
     )
     return _assemble_cost_field(draft, probs, h=body.h, w=body.w)
 
 
 def is_wire_field_available() -> bool:
-    """Return True iff the pure-ONNX wire-field predictor is available."""
+    """Return ``True`` iff the pure-ONNX ``wire_field`` predictor model is available for inference.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Capability Probe).
+    Inputs: None.
+    Outputs: Boolean availability flag delegated to ``wire_field_infer``.
+    """
     return _wfi.is_wire_field_available()
 
 
 def is_neural_outlines_enabled() -> bool:
-    """Return True iff 6-channel neural outline runtime mode is active."""
+    """Return ``True`` iff 6-channel neural non-wire outline runtime mode is currently active.
+
+    Algorithm stage: Stage 4 / Stage 5 (Neural Non-Wire Outlines & Wire Tracing — Capability Probe).
+    Inputs: None.
+    Outputs: Boolean flag indicating whether channel-5 outline soft blocking is enabled.
+    """
     return _wfi.is_neural_outlines_enabled()
 
 
 __all__ = [
+    "NeuralWireCostOptions",
     "build_neural_wire_cost_field",
     "is_neural_outlines_enabled",
     "is_wire_field_available",

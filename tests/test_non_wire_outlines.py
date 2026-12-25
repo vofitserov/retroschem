@@ -564,7 +564,10 @@ def test_6ch_directional_soft_blocking_blocks_divider_preserves_crossing_wire(mo
     """
     from backend.recognition.core.vector_graph import VectorGraph
     from backend.recognition.wires.tracer import trace_pin_connectivity
-    from backend.recognition.wires.neural_cost import build_neural_wire_cost_field
+    from backend.recognition.wires.neural_cost import (
+        NeuralWireCostOptions,
+        build_neural_wire_cost_field,
+    )
 
     monkeypatch.setenv("RETROSCHEM_NEURAL_OUTLINES", "auto")
     h, w = 320, 420
@@ -627,7 +630,12 @@ def test_6ch_directional_soft_blocking_blocks_divider_preserves_crossing_wire(mo
 
     probs_u8 = np.rint(probs * 255.0).astype(np.uint8)
     cf = build_neural_wire_cost_field(
-        bgr, gray, no_text_bin, elements, None, probs_u8=probs_u8, stroke_w=2.0, stride=2
+        bgr,
+        gray,
+        no_text_bin,
+        elements,
+        stroke_w=2.0,
+        options=NeuralWireCostOptions(probs_u8=probs_u8, stride=2),
     )
 
     assert cf.p_outline is not None
@@ -670,7 +678,10 @@ def test_6ch_prevents_heuristic_dotted_mask_false_positive_q13(monkeypatch):
     """
     from backend.recognition.core.vector_graph import VectorGraph
     from backend.recognition.wires.tracer import trace_pin_connectivity
-    from backend.recognition.wires.neural_cost import build_neural_wire_cost_field
+    from backend.recognition.wires.neural_cost import (
+        NeuralWireCostOptions,
+        build_neural_wire_cost_field,
+    )
 
     h, w = 280, 240
     gray = np.full((h, w), 255, dtype=np.uint8)
@@ -702,8 +713,14 @@ def test_6ch_prevents_heuristic_dotted_mask_false_positive_q13(monkeypatch):
     # 1. With 6-ch neural outlines active (default auto): bogus heuristic dotted_mask ignored!
     monkeypatch.setenv("RETROSCHEM_NEURAL_OUTLINES", "auto")
     cf_on = build_neural_wire_cost_field(
-        bgr, gray, no_text_bin, elements, None,
-        probs_u8=probs_u8, stroke_w=2.0, stride=2, dotted_mask=bad_heuristic_dotted,
+        bgr,
+        gray,
+        no_text_bin,
+        elements,
+        stroke_w=2.0,
+        options=NeuralWireCostOptions(
+            probs_u8=probs_u8, stride=2, dotted_mask=bad_heuristic_dotted
+        ),
     )
     assert cf_on.p_outline is not None
     assert cf_on.cost_v[65, 60] < 5.0
@@ -716,8 +733,14 @@ def test_6ch_prevents_heuristic_dotted_mask_false_positive_q13(monkeypatch):
     # 2. With RETROSCHEM_NEURAL_OUTLINES=off: reverts cleanly to honoring heuristic dotted_mask
     monkeypatch.setenv("RETROSCHEM_NEURAL_OUTLINES", "off")
     cf_off = build_neural_wire_cost_field(
-        bgr, gray, no_text_bin, elements, None,
-        probs_u8=probs_u8, stroke_w=2.0, stride=2, dotted_mask=bad_heuristic_dotted,
+        bgr,
+        gray,
+        no_text_bin,
+        elements,
+        stroke_w=2.0,
+        options=NeuralWireCostOptions(
+            probs_u8=probs_u8, stride=2, dotted_mask=bad_heuristic_dotted
+        ),
     )
     assert cf_off.p_outline is None
     assert bool(cf_off.blocked_lat[65, 60]) is True
@@ -835,7 +858,10 @@ def test_6ch_horizontal_outline_blocks_horiz_preserves_vertical_crossing(monkeyp
     """
     from backend.recognition.core.vector_graph import VectorGraph
     from backend.recognition.wires.tracer import trace_pin_connectivity
-    from backend.recognition.wires.neural_cost import build_neural_wire_cost_field
+    from backend.recognition.wires.neural_cost import (
+        NeuralWireCostOptions,
+        build_neural_wire_cost_field,
+    )
 
     monkeypatch.setenv("RETROSCHEM_NEURAL_OUTLINES", "auto")
     h, w = 320, 400
@@ -889,8 +915,14 @@ def test_6ch_horizontal_outline_blocks_horiz_preserves_vertical_crossing(monkeyp
     probs[5, 79:82, 99:102] = 0.92   # Crossing overlap
 
     cf = build_neural_wire_cost_field(
-        bgr, gray, no_text_bin, elements, None,
-        probs_u8=np.rint(probs * 255.0).astype(np.uint8), stroke_w=2.0, stride=2,
+        bgr,
+        gray,
+        no_text_bin,
+        elements,
+        stroke_w=2.0,
+        options=NeuralWireCostOptions(
+            probs_u8=np.rint(probs * 255.0).astype(np.uint8), stride=2
+        ),
     )
     assert cf.cost_h[80, 100] >= 120.0
     assert cf.cost_v[80, 100] < 5.0
