@@ -1,7 +1,8 @@
 """
 Zero-PyTorch ONNX Runtime inference, session caching, and tiled 6-channel
-streaming for Stage 3 ``wire_field.onnx``.
+streaming for Stage 4/5 ``wire_field.onnx``.
 
+Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference).
 Strictly pure ONNX inference layer: depends ONLY on Python stdlib + numpy + cv2 +
 ``backend.vision_model.onnx_runtime`` (zero ``backend.recognition`` imports, zero
 PyTorch, zero deferred imports).
@@ -61,9 +62,12 @@ _DEFAULT_PREDICTOR: Optional["WireFieldPredictor"] = None
 # ---------------------------------------------------------------------------
 
 def resolve_wire_field_weights_path(weights_path: Optional[str | Path] = None) -> Path:
-    """Resolve ``wire_field.onnx`` weights path (explicit arg > env var > default path).
+    """Resolve the ``wire_field.onnx`` path with precedence: explicit arg > env var > default.
 
-    Setting ``RETROSCHEM_WIRE_FIELD_WEIGHTS=""`` or ``"off"`` / ``"none"`` disables loading.
+    Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference — Configuration).
+    Inputs: Optional explicit ``weights_path``; consults ``RETROSCHEM_WIRE_FIELD_WEIGHTS``
+        (``""``/``"off"``/``"none"``/``"0"``/``"false"`` maps to a sentinel non-existent path).
+    Outputs: Resolved ``Path`` to candidate ONNX weights file.
     """
     if weights_path is not None:
         return Path(weights_path)
@@ -76,14 +80,24 @@ def resolve_wire_field_weights_path(weights_path: Optional[str | Path] = None) -
 
 
 def is_wire_field_available(weights_path: Optional[str | Path] = None) -> bool:
-    """Return True iff ONNX Runtime is installed and resolved ``wire_field.onnx`` exists on disk."""
+    """Check whether ONNX Runtime is importable and ``wire_field.onnx`` exists on disk.
+
+    Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference — Configuration).
+    Inputs: Optional ``weights_path`` forwarded to ``resolve_wire_field_weights_path``.
+    Outputs: ``True`` iff ORT is available and the resolved weights file exists.
+    """
     if not _is_onnxruntime_available():
         return False
     return resolve_wire_field_weights_path(weights_path).is_file()
 
 
 def get_neural_outlines_mode() -> str:
-    """Return normalized ``RETROSCHEM_NEURAL_OUTLINES`` mode (``auto`` | ``on`` | ``off``)."""
+    """Read and normalize the ``RETROSCHEM_NEURAL_OUTLINES`` environment flag.
+
+    Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference — Configuration).
+    Inputs: None (reads ``os.environ["RETROSCHEM_NEURAL_OUTLINES"]``, default ``"auto"``).
+    Outputs: Normalized mode string: ``"auto"``, ``"on"``, or ``"off"``.
+    """
     raw = os.environ.get(NEURAL_OUTLINES_ENV, "auto").strip().lower()
     if raw in ("off", "0", "false", "none"):
         return "off"
@@ -93,7 +107,13 @@ def get_neural_outlines_mode() -> str:
 
 
 def is_neural_outlines_enabled(predictor: Optional["WireFieldPredictor"] = None) -> bool:
-    """Return True iff 6-channel neural outline runtime mode is active."""
+    """Check whether 6-channel neural outline inference (channel 5) is active at runtime.
+
+    Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference — Configuration).
+    Inputs: Optional ``predictor`` (defaults to singleton via ``get_wire_field_predictor()``);
+        checks ``RETROSCHEM_WIRE_FIELD`` and ``RETROSCHEM_NEURAL_OUTLINES`` env flags.
+    Outputs: ``True`` iff not disabled by env and predictor is available with ``out_channels >= 6``.
+    """
     wf_mode = os.environ.get("RETROSCHEM_WIRE_FIELD", "auto").strip().lower()
     if wf_mode in ("off", "0", "false", "none"):
         return False
@@ -104,7 +124,13 @@ def is_neural_outlines_enabled(predictor: Optional["WireFieldPredictor"] = None)
 
 
 def _build_wire_field_meta(session: Any, resolved: Path) -> Dict[str, Any]:
-    """Inspect a wire-field ONNX session and return normalized runtime metadata."""
+    """Inspect a wire-field ONNX session and extract normalized runtime metadata.
+
+    Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference — Session Management).
+    Inputs: ``session`` ``onnxruntime.InferenceSession`` and ``resolved`` weights ``Path``.
+    Outputs: Metadata dict with tensor names, ``input_dtype``, ``supports_dynamic_batch``,
+        ``out_channels`` (5 or 6 when statically known), ``model_name``, and ``weights_path``.
+    """
     inp = session.get_inputs()[0]
     out = session.get_outputs()[0]
     out_shape = out.shape
@@ -123,7 +149,12 @@ def _build_wire_field_meta(session: Any, resolved: Path) -> Dict[str, Any]:
 
 
 def _get_or_create_session(weights_path: Path) -> Optional[Tuple[Any, Dict[str, Any]]]:
-    """Thread-safely load and cache a wire-field ``onnxruntime.InferenceSession``."""
+    """Thread-safely load and cache a wire-field ``onnxruntime.InferenceSession``.
+
+    Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference — Session Management).
+    Inputs: ``weights_path`` path to ``wire_field.onnx``.
+    Outputs: ``(session, meta)`` tuple cached under ``_WIRE_FIELD_CACHE_NS``, or ``None``.
+    """
     return _get_shared_session(
         weights_path,
         namespace=_WIRE_FIELD_CACHE_NS,
@@ -132,7 +163,12 @@ def _get_or_create_session(weights_path: Path) -> Optional[Tuple[Any, Dict[str, 
 
 
 def reset_wire_field_cache() -> None:
-    """Clear cached ``wire_field.onnx`` ONNX Runtime sessions and lazy singleton predictor."""
+    """Evict cached wire-field ONNX sessions and reset the lazy singleton predictor.
+
+    Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference — Session Management).
+    Inputs: None (acquires ``_SESSION_LOCK``).
+    Outputs: ``None``; clears ``_WIRE_FIELD_CACHE_NS`` cache and resets ``_DEFAULT_PREDICTOR``.
+    """
     global _DEFAULT_PREDICTOR
     with _SESSION_LOCK:
         _clear_shared_session_cache(_WIRE_FIELD_CACHE_NS)
@@ -147,7 +183,13 @@ clear_wire_field_cache = reset_wire_field_cache
 # ---------------------------------------------------------------------------
 
 def _normalize_body_mask_f32(comp_body_mask: Optional[np.ndarray], h: int, w: int) -> np.ndarray:
-    """Normalize optional ``comp_body_mask`` to ``(H, W)`` float32 in ``[0.0, 1.0]``."""
+    """Normalize an optional component-body mask to ``(h, w)`` ``float32`` in ``[0.0, 1.0]``.
+
+    Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference — Input Preprocessing).
+    Inputs: Optional 2D/3D ``comp_body_mask`` (bool, ``0..1``, or ``0..255``) and target
+        image dimensions ``(h, w)`` in ``work_px``/``tile_px``.
+    Outputs: ``(h, w)`` ``float32`` mask scaled and clipped to ``[0.0, 1.0]`` (zeros if ``None``).
+    """
     if comp_body_mask is None:
         return np.zeros((h, w), dtype=np.float32)
     m = comp_body_mask
@@ -164,13 +206,23 @@ def _normalize_body_mask_f32(comp_body_mask: Optional[np.ndarray], h: int, w: in
 
 
 def _sigmoid_f32(logits: np.ndarray) -> np.ndarray:
-    """Numerically stable sigmoid on float32 logits."""
+    """Apply numerically stable sigmoid to float32 logits clipped to ``[-40.0, 40.0]``.
+
+    Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference — Output Decoding).
+    Inputs: ``logits`` ndarray of arbitrary shape in raw ONNX output space.
+    Outputs: ``float32`` probability array of identical shape in ``(0, 1)``.
+    """
     x = np.clip(logits.astype(np.float32, copy=False), -40.0, 40.0)
     return (1.0 / (1.0 + np.exp(-x))).astype(np.float32, copy=False)
 
 
 def _tile_origins(total: int, tile_size: int, overlap: int) -> List[int]:
-    """Compute sorted unique tile start coordinates covering ``[0, total)``."""
+    """Compute sorted unique 1D tile start coordinates covering ``[0, total)``.
+
+    Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference — Tiled Streaming).
+    Inputs: Axis span ``total`` in input px, ``tile_size`` in px, and ``overlap`` in px.
+    Outputs: Ascending list of integer tile origins ending at ``max(0, total - tile_size)``.
+    """
     if total <= tile_size:
         return [0]
     step = max(32, int(tile_size) - int(overlap))
@@ -192,7 +244,13 @@ def _feather_1d(
     *,
     eps: float = 1e-3,
 ) -> np.ndarray:
-    """Border-aware 1D raised-cosine (Hann) feather weight in ``[eps, 1.0]``."""
+    """Build a border-aware 1D raised-cosine (Hann) feather weight vector in ``[eps, 1.0]``.
+
+    Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference — Tiled Streaming).
+    Inputs: Output tile axis ``length``, interior ramp widths ``(ramp_start, ramp_end)``
+        in output lattice cells (0 on outer sheet edges), and minimum floor ``eps``.
+    Outputs: 1D ``float32`` feather weight vector of shape ``(length,)``.
+    """
     w = np.ones(length, dtype=np.float32)
     rs = min(max(0, int(ramp_start)), length // 2)
     re = min(max(0, int(ramp_end)), length - rs)
@@ -207,7 +265,13 @@ def _feather_1d(
 
 
 def _resize_probs(probs: np.ndarray, out_h: int, out_w: int) -> np.ndarray:
-    """Resize ``(C, H, W)`` float32 probabilities cleanly to ``(C, out_h, out_w)``."""
+    """Resize a ``(C, H, W)`` float32 probability tensor channel-wise to ``(C, out_h, out_w)``.
+
+    Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference — Tiled Streaming).
+    Inputs: ``probs`` ``(C, H, W)`` ``float32`` array and target lattice dims ``(out_h, out_w)``
+        (uses ``INTER_AREA`` when downsampling and ``INTER_LINEAR`` when upsampling).
+    Outputs: ``(C, out_h, out_w)`` ``float32`` probability array.
+    """
     if probs.shape[1] == out_h and probs.shape[2] == out_w:
         return probs
     interp = cv2.INTER_AREA if (out_h < probs.shape[1] or out_w < probs.shape[2]) else cv2.INTER_LINEAR
@@ -221,7 +285,13 @@ _resize_probs_5ch = _resize_probs
 
 
 def rot90_wire_field_probs(probs: np.ndarray, k: int = 1) -> np.ndarray:
-    """Rotate ``(C, H, W)`` wire-field probabilities by ``k * 90°`` CCW (swapping H/V on odd k)."""
+    """Rotate ``(C, H, W)`` wire-field maps by ``k * 90°`` CCW, swapping H/V channels on odd ``k``.
+
+    Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference — Orientation Utility).
+    Inputs: ``probs`` ``(C, H, W)`` wire-field tensor (ch0=``wire_H``, ch1=``wire_V``) and
+        quarter-turn count ``k``.
+    Outputs: Contiguous rotated ``(C, H', W')`` array with channels 0 and 1 swapped when ``k % 2 == 1``.
+    """
     k_mod = int(k) % 4
     if k_mod == 0:
         return np.ascontiguousarray(probs)
@@ -237,7 +307,13 @@ def rot90_wire_field_probs(probs: np.ndarray, k: int = 1) -> np.ndarray:
 
 
 def _px_span_to_out(p0: int, p1: int, total_px: int, total_out: int) -> Tuple[int, int]:
-    """Map an input pixel span ``[p0, p1)`` onto clamped output lattice rows/cols ``[o0, o1)``."""
+    """Map an input pixel span ``[p0, p1)`` onto clamped output lattice indices ``[o0, o1)``.
+
+    Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference — Tiled Streaming).
+    Inputs: Input span ``(p0, p1)`` in ``work_px``, full input extent ``total_px``, and
+        strided output lattice extent ``total_out``.
+    Outputs: Non-empty clamped ``(o0, o1)`` index pair in ``[0, total_out]``.
+    """
     o0 = int(round(p0 * (float(total_out) / float(total_px))))
     o1 = int(round(p1 * (float(total_out) / float(total_px))))
     o0 = max(0, min(total_out - 1, o0))
@@ -255,7 +331,13 @@ def _resize_rolling_strip(
     n_ch: Optional[int],
     out_w: int,
 ) -> Tuple[int, int, Optional[np.ndarray], np.ndarray]:
-    """Grow/shift the rolling row-strip accumulator to cover ``[min(strip_y0, ry0) .. ry1)``."""
+    """Grow or shift the rolling row-strip accumulator to cover output rows through ``ry1``.
+
+    Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference — Tiled Streaming).
+    Inputs: Current strip state ``(strip_y0, strip_h, strip_acc, strip_wgt)``, target row
+        span ``(ry0, ry1)`` in output lattice coords, optional channel count ``n_ch``, and ``out_w``.
+    Outputs: Updated ``(new_y0, new_h, next_acc, next_wgt)`` preserving overlapping rows.
+    """
     new_y0 = ry0 if strip_h == 0 else min(strip_y0, ry0)
     new_h = max(1, ry1 - new_y0)
     if strip_h == 0:
@@ -290,7 +372,14 @@ def _flush_rolling_strip(
     n_ch: int,
     out_w: int,
 ) -> Tuple[int, int, np.ndarray, np.ndarray]:
-    """Quantize finalized rows ``[strip_y0 .. flush_end)`` into ``out_u8`` and compact the strip."""
+    """Normalize and quantize finalized rolling-strip rows into ``out_u8`` and compact the strip.
+
+    Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference — Tiled Streaming).
+    Inputs: Mutable ``out_u8`` ``(C, out_h, out_w)`` target array, current strip state
+        ``(strip_y0, strip_h, strip_acc, strip_wgt)``, exclusive ``flush_end`` row, ``n_ch``, and ``out_w``.
+    Outputs: Compacted ``(next_y0, rem_h, next_acc, next_wgt)``; writes ``uint8`` rows
+        ``[strip_y0, flush_end)`` into ``out_u8`` in place.
+    """
     n_flush = flush_end - strip_y0
     denom = np.maximum(strip_wgt[:n_flush, :], 1e-6)[None, :, :]
     blended = np.clip(strip_acc[:, :n_flush, :] / denom, 0.0, 1.0)
@@ -330,6 +419,14 @@ class WireFieldPredictor:
         supports_dynamic_batch: Optional[bool] = None,
         out_channels: Optional[int] = None,
     ) -> None:
+        """Initialize predictor with a lazy ONNX weights path or an injected inference session.
+
+        Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference — Predictor Setup).
+        Inputs: Optional ``weights_path`` or pre-built ``session`` plus optional tensor
+            metadata overrides (``input_name``, ``output_name``, ``input_dtype``,
+            ``supports_dynamic_batch``, ``out_channels``).
+        Outputs: ``None``; initializes lazy session configuration without running inference.
+        """
         self._explicit_weights = Path(weights_path) if weights_path is not None else None
         self._injected_session = session
         self._injected_meta: Optional[Dict[str, Any]] = None
@@ -353,6 +450,13 @@ class WireFieldPredictor:
         supports_dynamic_batch: Optional[bool],
         out_channels: Optional[int],
     ) -> Dict[str, Any]:
+        """Derive normalized session metadata for a caller-injected or mock ONNX session.
+
+        Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference — Predictor Setup).
+        Inputs: Injected ``session`` object and optional explicit overrides for tensor names,
+            ``input_dtype``, ``supports_dynamic_batch``, and ``out_channels``.
+        Outputs: Metadata dict matching ``_build_wire_field_meta`` schema.
+        """
         in_name = input_name
         out_name = output_name
         in_dtype = input_dtype or np.float32
@@ -391,10 +495,21 @@ class WireFieldPredictor:
 
     @property
     def weights_path(self) -> Path:
+        """Resolve the active ``wire_field.onnx`` path for this predictor instance.
+
+        Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference — Configuration).
+        Inputs: ``self._explicit_weights`` (falls back to env var / default path).
+        Outputs: Resolved ``Path`` to the ONNX weights file.
+        """
         return resolve_wire_field_weights_path(self._explicit_weights)
 
     def is_available(self) -> bool:
-        """Return True if an ONNX session is injected or weights file + onnxruntime exist."""
+        """Check whether an injected session or on-disk ONNX weights + ORT are available.
+
+        Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference — Availability).
+        Inputs: ``self`` (injected session or ``self.weights_path``).
+        Outputs: ``True`` if inference can be executed, else ``False``.
+        """
         if self._injected_session is not None:
             return True
         if not _is_onnxruntime_available():
@@ -402,6 +517,12 @@ class WireFieldPredictor:
         return self.weights_path.is_file()
 
     def _get_session_and_meta(self) -> Tuple[Any, Dict[str, Any]]:
+        """Retrieve the injected or cached ``(session, meta)`` pair, raising if unavailable.
+
+        Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference — Session Management).
+        Inputs: ``self`` (injected session or ``self.weights_path``).
+        Outputs: ``(session, meta)`` tuple (raises ``FileNotFoundError`` when missing).
+        """
         if self._injected_session is not None and self._injected_meta is not None:
             return self._injected_session, self._injected_meta
         res = _get_or_create_session(self.weights_path)
@@ -414,7 +535,12 @@ class WireFieldPredictor:
 
     @property
     def out_channels(self) -> int:
-        """Number of ONNX output channels (5 legacy, 6 with non_wire_outline, 0 if unavailable)."""
+        """Inspect or probe the ONNX output channel count (5 legacy, 6 with outline, 0 unavailable).
+
+        Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference — Availability).
+        Inputs: ``self`` (runs one ``32x32`` zero probe if output shape is dynamic).
+        Outputs: Integer channel count (caches discovered count in ``meta["out_channels"]``).
+        """
         if not self.is_available():
             return 0
         session, meta = self._get_session_and_meta()
@@ -429,7 +555,12 @@ class WireFieldPredictor:
 
     @property
     def has_outline_channel(self) -> bool:
-        """Return True iff the loaded ONNX model outputs channel 5 (non_wire_outline)."""
+        """Check whether the loaded wire-field model outputs channel 5 (``non_wire_outline``).
+
+        Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference — Availability).
+        Inputs: ``self.out_channels``.
+        Outputs: ``True`` iff ``self.out_channels >= 6``.
+        """
         return self.out_channels >= 6
 
     def _prepare_tile_tensor(
@@ -438,7 +569,14 @@ class WireFieldPredictor:
         body_f32: np.ndarray,
         input_dtype: Any,
     ) -> Tuple[np.ndarray, int, int]:
-        """Pad ``(H, W)`` RGB + ``comp_body_mask`` to multiples of 32 and build ``(1, 4, Hp, Wp)``."""
+        """Pad RGB and component-body mask to multiples of 32 and pack a ``(1, 4, Hp, Wp)`` tensor.
+
+    Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference — Input Preprocessing).
+    Inputs: ``rgb_u8`` ``(H, W, 3)`` ``uint8`` RGB crop in ``tile_px``, ``body_f32``
+        ``(H, W)`` ``float32`` body mask in ``[0, 1]``, and target ``input_dtype``.
+    Outputs: ``(tensor, hp, wp)`` with 4-channel normalized NCHW tensor (RGB/255 + body mask)
+        and padded dimensions ``(hp, wp)``.
+    """
         h, w = rgb_u8.shape[:2]
         pad_h = (32 - (h % 32)) % 32
         pad_w = (32 - (w % 32)) % 32
@@ -463,7 +601,13 @@ class WireFieldPredictor:
         meta: Dict[str, Any],
         tensors: Sequence[np.ndarray],
     ) -> List[np.ndarray]:
-        """Run one or more ``(1, 4, Hp, Wp)`` tile tensors through the ONNX session."""
+        """Execute one or more ``(1, 4, Hp, Wp)`` tile tensors and return sigmoid probabilities.
+
+    Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference — Batched Inference).
+    Inputs: ``session``, ``meta``, and ``tensors`` sequence of 4-channel NCHW tile arrays
+        (concatenates into one batch when dynamic batching is supported and shapes match).
+    Outputs: List of ``(C, Hp//2, Wp//2)`` ``float32`` sigmoid probability tensors.
+    """
         if not tensors:
             return []
         in_name = meta["input_name"]
@@ -484,7 +628,14 @@ class WireFieldPredictor:
         bgr: np.ndarray,
         comp_body_mask: Optional[np.ndarray] = None,
     ) -> np.ndarray:
-        """Predict C-channel wire-field probabilities ``(C, H//2, W//2)`` float32 (C in (5, 6))."""
+        """Predict half-resolution C-channel wire-field probabilities for a single tile crop.
+
+    Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference — Single-Tile Inference).
+    Inputs: ``bgr`` ``(H, W[, C])`` OpenCV crop in ``tile_px``/``work_px`` and optional
+        ``comp_body_mask`` ``(H, W)`` mask.
+    Outputs: Contiguous ``(C, max(1, H//2), max(1, W//2))`` ``float32`` probabilities in
+        ``(0, 1)`` where ``C`` is 5 or 6 (caches ``meta["out_channels"]`` if unknown).
+    """
         session, meta = self._get_session_and_meta()
         rgb_u8 = _to_rgb_u8(bgr)
         h, w = rgb_u8.shape[:2]
@@ -511,7 +662,15 @@ class WireFieldPredictor:
         batch_size: int = 1,
         out_stride: int = 2,
     ) -> np.ndarray:
-        """Run tiled 2D Hann-feathered inference streaming into ONE global uint8 array."""
+        """Run Hann-feathered tiled inference streaming row-strips into one global ``uint8`` map.
+
+    Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference — Full-Sheet Streaming).
+    Inputs: ``bgr`` ``(H, W[, C])`` schematic image in ``work_px``, optional
+        ``comp_body_mask``, ``tile_size`` (rounded up to multiple of 32), ``overlap`` px,
+        ``batch_size``, and ``out_stride`` (>= 2) downsampling factor.
+    Outputs: Global ``(C, H//out_stride, W//out_stride)`` ``uint8`` probability map scaled
+        to ``[0, 255]`` where ``C`` is 5 or 6.
+    """
         tile_sz = max(64, int(math.ceil(int(tile_size) / 32.0) * 32))
         ov = max(0, min(int(overlap), tile_sz // 2))
         stride = max(2, int(out_stride))
@@ -616,7 +775,12 @@ class WireFieldPredictor:
 
 
 def get_wire_field_predictor(weights_path: Optional[str | Path] = None) -> WireFieldPredictor:
-    """Return process-wide lazy singleton ``WireFieldPredictor`` (or a dedicated instance for custom path)."""
+    """Return the process-wide lazy ``WireFieldPredictor`` singleton or a custom-path instance.
+
+    Stage: Stage 4/5 (Pure ONNX 6-Channel Wire Field Inference — Public Entry Point).
+    Inputs: Optional ``weights_path`` override (``None`` returns thread-safe singleton).
+    Outputs: Configured ``WireFieldPredictor`` instance.
+    """
     global _DEFAULT_PREDICTOR
     if weights_path is not None:
         return WireFieldPredictor(weights_path=weights_path)

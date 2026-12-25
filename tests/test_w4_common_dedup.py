@@ -45,7 +45,7 @@ from backend.ocr.text_remover import (
 from backend.ocr.ocr_recall_config import OCRRecallConfig
 from backend.recognition.wires.repair import find_2d_stipple_dot_ids
 from backend.vision_model.detector import _compute_tile_windows
-from backend.vision_model.fusion import _bbox_metrics
+from backend.recognition.stages.fusion import _bbox_metrics
 from backend.vision_model.scale_norm import _PROBE_CLASSES, probe_symbol_span
 from backend.vision_model.schema import VisionDetection, VisionResult
 from backend.vision_model.tiler import (

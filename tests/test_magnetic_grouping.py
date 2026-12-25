@@ -42,10 +42,8 @@ from backend.vintage_library import (
     transform_point,
     transform_side,
 )
-from backend.vision_model.fusion import (
-    compute_ind_tap_geometry,
-    fuse_vision_and_vector_geometry,
-)
+from backend.recognition.coils.tap_probe import compute_ind_tap_geometry
+from backend.recognition.stages.fusion import fuse_vision_and_vector_geometry
 from backend.vision_model.schema import (
     CLASS_TO_ID,
     VisionDetection,

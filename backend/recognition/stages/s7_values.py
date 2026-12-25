@@ -26,6 +26,7 @@ from backend.ocr import classify as _ocr_classify
 from backend.ocr import large_sheet as _ocr_large_sheet
 from backend.recognition.core import Element, StageContext
 from backend.recognition.ic import bind_traced_nets_to_ic_pins
+from backend.recognition.stages.fusion import TYPE_FAMILY
 from backend.recognition.stages.s2_ocr import TextLayer
 from backend.recognition.stages.s3_components import (
     ComponentsLayer,
@@ -35,6 +36,8 @@ from backend.recognition.stages.s3_components import (
 from backend.recognition.stages.s4_outlines import BackgroundLayer
 from backend.recognition.stages.s6_layout import LineLayer, merge_element_annotations
 from backend.recognition.core.vector_graph import AnnotatedTextToken
+from backend.recognition.verifiers.diode import sync_diode_zener_rotation
+from backend.recognition.verifiers.polarity_tta import part_number_overrides_polarity
 from backend.recognition.verifiers.transistor_pins import TRANSISTOR_TYPES, rotation_preserving_roles
 from backend.vintage_library import (
     GRID_SIZE,
@@ -46,10 +49,10 @@ from backend.vintage_library import (
     normalize_vintage_value,
     snap_to_grid,
 )
-from backend.vision_model.fusion import _reconcile_borderline_classes_with_ocr
 
 _log = logging.getLogger(__name__)
 
+_DIODE_TYPES: Set[str] = {"diode", "zener"}
 _MODEL_FROM_PART_TYPES = frozenset(
     {"npn", "pnp", "njf", "pjf", "nmos", "pmos", "diode", "zener", "opamp", "opamp2", "ic"}
 )
@@ -58,11 +61,124 @@ _ROLE_ALIAS_MAP = {"B": "B", "G": "B", "C": "C", "D": "C", "E": "E", "S": "E"}
 
 
 def _snap(v: float) -> int:
+    """Snap a scalar schematic coordinate to the nearest `GRID_SIZE` multiple.
+
+    Stage: Stage 7 (Semantic Labeling — Schematic Coordinate Projection).
+    Inputs: Unsnapped float coordinate `v` in `schematic_grid` units.
+    Outputs: Nearest integer multiple of `GRID_SIZE` (16u).
+    """
     return int(round(v / GRID_SIZE) * GRID_SIZE)
 
 
+def _family_of(comp_type: str) -> str:
+    """Map a fine component class name to its canonical cross-class reconciliation family.
+
+    Stage: Stage 7 (Semantic Labeling — Borderline OCR Class Reconciliation).
+    Inputs: Component class string `comp_type`.
+    Outputs: Family string from `TYPE_FAMILY`, or `comp_type` if unmapped.
+    """
+    return TYPE_FAMILY.get(comp_type, comp_type)
+
+
+def _set_type_refined_from(el: Element, old_type: str) -> None:
+    """Record the original component type on `el.labels.type_refined_from` if unset.
+
+    Stage: Stage 7 (Semantic Labeling — Borderline OCR Class Reconciliation).
+    Inputs: `el` (`Element`) and its prior `old_type` string.
+    Outputs: None (mutates `el.labels.type_refined_from` in place).
+    """
+    lbl = el.ensure_labels()
+    if lbl.type_refined_from is None:
+        lbl.type_refined_from = old_type
+
+
+def _reconcile_borderline_classes_with_ocr(elements: List[Element]) -> None:
+    """Reconcile borderline visual classes using attached OCR part numbers, values, and RefDes hints.
+
+    Stage: Stage 7 (Semantic Labeling — Post-OCR Borderline Class Reconciliation).
+    Inputs: Mutable `elements` list already annotated with OCR `part_number`, `refdes`, and `labels`.
+    Outputs: None (mutates `el.comp_type`, cathode-preserving diode/zener `rotation`, and
+        `el.labels.type_refined_from` in place while protecting `+`-marked polcaps and BJT TTA votes).
+    """
+    for el in elements:
+        if el.comp_type in ("gnd", "varres", "varcap", "crystal"):
+            continue
+
+        vis_conf = float(el.vision_conf if el.vision_conf is not None else el.confidence)
+        alt_cls = el.vision_alt_class
+
+        # 1. Explicit vintage part number reconciliation (unambiguous semiconductor/IC identity)
+        if el.part_number:
+            pn_info = _ocr_classify.classify_text_token(el.part_number)
+            pn_hint = pn_info.get("comp_hint")
+            if pn_hint and pn_hint != el.comp_type:
+                same_fam = _family_of(pn_hint) == _family_of(el.comp_type)
+                blocked = {pn_hint, el.comp_type} == {"npn", "pnp"} and not part_number_overrides_polarity(
+                    el.polarity, el.comp_type, pn_hint
+                )
+                if not blocked and (same_fam or (alt_cls == pn_hint) or vis_conf < 0.62):
+                    _set_type_refined_from(el, el.comp_type)
+                    if el.comp_type in _DIODE_TYPES and pn_hint in _DIODE_TYPES:
+                        sync_diode_zener_rotation(el, pn_hint)
+                    else:
+                        el.comp_type = pn_hint
+
+        # 2. Capacitor <-> Electrolytic (polcap) reconciliation from OCR ratings/values
+        lbl = el.labels
+        pol = el.polarity
+        has_elec_rating = bool(lbl and (lbl.voltage_rating or lbl.recovered_micro_unit))
+        parsed_v = lbl.parsed_value if lbl is not None else None
+        has_plus = bool(pol and pol.plus_mark) or bool((el.vector_evidence or {}).get("has_plus_mark"))
+
+        if el.comp_type == "cap":
+            if has_elec_rating:
+                _set_type_refined_from(el, "cap")
+                el.comp_type = "polcap"
+            elif (
+                isinstance(parsed_v, (int, float))
+                and parsed_v >= 1e-6
+                and (alt_cls == "polcap" or vis_conf < 0.72)
+            ):
+                _set_type_refined_from(el, "cap")
+                el.comp_type = "polcap"
+        elif el.comp_type == "polcap":
+            # Non-polarized small values (pF / nF <= 220n) WITHOUT a Pioneer voltage rating (like 0.1/35)
+            # and WITHOUT an explicit '+' mark are standard caps when visual class was borderline!
+            # NEVER demote a polcap that carries a verified pixel '+' mark (`el.polarity.plus_mark`).
+            if (
+                not has_elec_rating
+                and not has_plus
+                and isinstance(parsed_v, (int, float))
+                and 0.0 < parsed_v <= 2.2e-7
+                and (alt_cls == "cap" or vis_conf < 0.78)
+            ):
+                _set_type_refined_from(el, "polcap")
+                el.comp_type = "cap"
+
+        # 3. Borderline cross-class tie-breaker via runner-up vision_alt_class + RefDes hint
+        #    (Never flip an IC/op-amp to a discrete transistor just because vintage Japanese ICs use Q* RefDes,
+        #     and never demote a pixel-verified `polcap` with `+` mark or `varres`/`varcap`!)
+        if alt_cls and vis_conf < 0.62 and el.refdes:
+            if el.comp_type == "polcap" and has_plus:
+                continue
+            if not (el.comp_type in ("ic", "opamp", "opamp2") and el.refdes.upper().startswith("Q")):
+                ref_info = _ocr_classify.classify_text_token(el.refdes)
+                ref_hint = ref_info.get("comp_hint")
+                if ref_hint and _family_of(ref_hint) == _family_of(alt_cls) and _family_of(ref_hint) != _family_of(el.comp_type):
+                    _set_type_refined_from(el, el.comp_type)
+                    if el.comp_type in _DIODE_TYPES and alt_cls in _DIODE_TYPES:
+                        sync_diode_zener_rotation(el, alt_cls)
+                    else:
+                        el.comp_type = alt_cls
+
+
 def _point_touches_any_wire(pt: Tuple[int, int], wires: Sequence[WireModel]) -> bool:
-    """Return True if schematic point `pt` lies on any orthogonal wire in `wires`."""
+    """Return whether a schematic grid point lies on any orthogonal wire segment.
+
+    Stage: Stage 7 (Semantic Labeling — Pin-Preserving Type/Rotation Sync).
+    Inputs: Point `pt` `(x, y)` and `wires` sequence in `schematic_grid` (16u) coordinates.
+    Outputs: `True` if `pt` lies within 2 grid units of any segment in `wires`, else `False`.
+    """
     px, py = pt
     for w in wires:
         if w.y1 == w.y2 and abs(py - w.y1) <= 2 and min(w.x1, w.x2) - 2 <= px <= max(w.x1, w.x2) + 2:
@@ -75,7 +191,12 @@ def _point_touches_any_wire(pt: Tuple[int, int], wires: Sequence[WireModel]) -> 
 def _append_wire_bridges(
     wires: List[WireModel], segs: Sequence[Tuple[Tuple[int, int], Tuple[int, int]]]
 ) -> None:
-    """Append orthogonal/L-elbow bridge wires with collision-free IDs."""
+    """Append orthogonal or L-elbow bridge wire segments with collision-free wire IDs.
+
+    Stage: Stage 7 (Semantic Labeling — Pin-Preserving Type/Rotation Sync).
+    Inputs: Mutable `wires` list (`WireModel`) and endpoint pairs `segs` in `schematic_grid` coords.
+    Outputs: None (appends newly created `WireModel` bridge legs to `wires` in place).
+    """
     if not segs:
         return
     next_wid = len(wires) + 1
@@ -102,7 +223,13 @@ def _trim_collinear_wire_tip(
     wires: Sequence[WireModel],
     remove_wire_ids: Set[str],
 ) -> None:
-    """If `op` is a dead-end wire tip on a single collinear wire through `np_pt`, trim back to `np_pt`."""
+    """Trim a dead-end collinear wire tip from old pin `op` back to shifted pin `np_pt`.
+
+    Stage: Stage 7 (Semantic Labeling — Pin-Preserving Type/Rotation Sync).
+    Inputs: Old pin `op`, new pin `np_pt`, `wires` sequence in `schematic_grid` coords, and
+        mutable `remove_wire_ids` set for zero-length wires.
+    Outputs: None (mutates the single touched wire endpoint and/or adds its ID to `remove_wire_ids`).
+    """
     at_op = [w for w in wires if _point_touches_any_wire(op, (w,))]
     if len(at_op) != 1:
         return
@@ -137,7 +264,13 @@ def _update_inline_transistor_preserving_pins(
     new_rotation: str,
     wires: Optional[List[WireModel]],
 ) -> None:
-    """Update an inline-BJT/JFET component's type/rotation/custom_pins while keeping wired pins attached."""
+    """Update an inline-BJT/JFET component's type, rotation, and custom pins without breaking wires.
+
+    Stage: Stage 7 (Semantic Labeling — Pin-Preserving Type/Rotation Sync).
+    Inputs: Mutable `comp` (`ComponentModel`), target `new_type` and `new_rotation`, and
+        optional mutable `wires` list in `schematic_grid` coordinates.
+    Outputs: None (mutates `comp` geometry/type and appends bridge wires if needed).
+    """
     ann = comp.annotations or {}
     old_pins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins)
     new_cpins, new_cbbox = build_inline_transistor_custom_pins(
@@ -172,7 +305,13 @@ def _compute_pin_shift_and_bridges(
     align_new: Sequence[Dict[str, Any]],
     wires: Optional[List[WireModel]],
 ) -> Tuple[int, int, List[Tuple[Tuple[int, int], Tuple[int, int]]]]:
-    """Compute grid shift `(dx, dy)` and any bridge wire segments needed to preserve pin connectivity."""
+    """Compute schematic grid shift `(dx, dy)` and bridge segments keeping wired pins connected.
+
+    Stage: Stage 7 (Semantic Labeling — Pin-Preserving Type/Rotation Sync).
+    Inputs: `comp` (`ComponentModel`), target `new_type`, world-pin lists `align_old` and
+        `align_new`, and optional mutable `wires` list in `schematic_grid` coordinates.
+    Outputs: Tuple `(dx, dy, bridge_segs)` plus optional in-place trimming of obsolete stub wires.
+    """
     dx = snap_to_grid(
         0.5 * (min(p["x"] for p in align_old) + max(p["x"] for p in align_old))
         - 0.5 * (min(p["x"] for p in align_new) + max(p["x"] for p in align_new))
@@ -248,9 +387,12 @@ def update_component_type_preserving_pins(
     new_rotation: str,
     wires: Optional[List[WireModel]] = None,
 ) -> None:
-    """
-    Update `comp.type` / `comp.rotation` from post-wire OCR refinement while shifting
-    `(comp.x, comp.y)` so every wired world pin stays strictly pinned to routed wires.
+    """Update a component's type and rotation while shifting `(x, y)` to keep routed pins attached.
+
+    Stage: Stage 7 (Semantic Labeling — Pin-Preserving Type/Rotation Sync).
+    Inputs: Mutable `comp` (`ComponentModel`), target `new_type` and `new_rotation`, and
+        optional mutable `wires` list in `schematic_grid` coordinates.
+    Outputs: None (mutates `comp` and appends/trims bridge segments in `wires` when required).
     """
     if comp.type == new_type and comp.rotation == new_rotation:
         return
@@ -290,6 +432,12 @@ def _empty_labeling_stats(
     prior_types_refined: int = 0,
     rescued_vertical_count: int = 0,
 ) -> Dict[str, Any]:
+    """Construct a zeroed Stage-7 labeling telemetry dictionary for skipped or empty OCR passes.
+
+    Stage: Stage 7 (Semantic Labeling — Telemetry).
+    Inputs: Counts `unlabeled_refdes`, `tokens_total`, `prior_types_refined`, and `rescued_vertical_count`.
+    Outputs: Standardized labeling statistics dict.
+    """
     return {
         "refdes_assigned": 0,
         "labeled_refdes": 0,
@@ -305,7 +453,12 @@ def _empty_labeling_stats(
 
 
 def _apply_ext_port_labels(ext_port_pairs: Sequence[Tuple[ComponentModel, Element]]) -> None:
-    """Normalize `ext_port` RefDes/value/annotations from its native `Element`."""
+    """Copy OCR-backed RefDes, pin/port value, and annotations onto `ext_port` components.
+
+    Stage: Stage 7 (Semantic Labeling — External Port Finalization).
+    Inputs: Sequence of `(ComponentModel, Element)` pairs for `ext_port` components.
+    Outputs: None (mutates each `ComponentModel`'s `refdes`, `value`, and `annotations` in place).
+    """
     for comp, el in ext_port_pairs:
         ann_ep = merge_element_annotations(el)
         ref_ep = (el.refdes or "").strip()
@@ -324,7 +477,13 @@ def _sync_component_types_and_rotations(
     wires: Optional[List[WireModel]],
     prior_types_refined: int,
 ) -> Tuple[List[Tuple[ComponentModel, Element, Any]], int]:
-    """Sync OCR-refined types/rotations onto `ComponentModel` while preserving routed pin coords."""
+    """Sync OCR-refined types and role-preserving rotations onto `ComponentModel`s without breaking wires.
+
+    Stage: Stage 7 (Semantic Labeling — Component Finalization).
+    Inputs: Sequence of `(ComponentModel, Element)` pairs, optional mutable `wires` list, and
+        `prior_types_refined` count from Stage 3.
+    Outputs: Tuple `(valid_pairs_with_symbol_def, total_types_refined)`.
+    """
     types_refined = int(prior_types_refined)
     valid_pairs: List[Tuple[ComponentModel, Element, Any]] = []
     for comp, el in element_pairs:
@@ -356,7 +515,13 @@ def _apply_resolved_component_label(
     *,
     preserve_existing_annotations: bool,
 ) -> Tuple[int, int, int]:
-    """Write resolved RefDes, normalized value, SPICE model, part_number, and annotations onto `comp`."""
+    """Write resolved RefDes, normalized value, SPICE model, part number, and annotations onto `comp`.
+
+    Stage: Stage 7 (Semantic Labeling — Component Finalization).
+    Inputs: Mutable `comp` (`ComponentModel`), source `el` (`Element`), `resolved` tuple
+        `(refdes, refdes_source, dup_orig)`, and `preserve_existing_annotations` flag.
+    Outputs: Increment tuple `(refdes_inc, val_inc, pn_inc)` for labeling statistics.
+    """
     refdes, refdes_source, dup_orig = resolved
     refdes_inc = 0
     val_inc = 0
@@ -429,13 +594,13 @@ def _finalize_labeled_components(
     rescued_vertical_count: int = 0,
     emit_notes: bool = True,
 ) -> Tuple[List[TextNoteModel], Dict[str, Any]]:
-    """
-    Single shared component-labeling finalizer for both 1-tile and multi-tile sheets:
-      1. Pin-preserving type/rotation sync (`update_component_type_preserving_pins`)
-      2. External port RefDes/value normalization
-      3. Direct OCR RefDes preservation (zero invented auto-numbers)
-      4. SPICE model, vintage value normalization & `refdes_source`/`value_source` tags
-      5. Unmatched `TextNoteModel` emission & summary statistics
+    """Finalize types, RefDes, normalized values, SPICE models, and unmatched notes for all components.
+
+    Stage: Stage 7 (Semantic Labeling — Unified Finalizer).
+    Inputs: `components`, `(ComponentModel, Element)` pairs for circuit and `ext_port` items,
+        annotated `tokens`, optional mutable `wires`, coordinate mapper `px_to_sch`, and flags
+        (`preserve_existing_annotations`, `prior_types_refined`, `rescued_vertical_count`, `emit_notes`).
+    Outputs: Tuple `(unmatched_notes, labeling_stats)`; mutates `components` and `wires` in place.
     """
     valid_pairs, types_refined = _sync_component_types_and_rotations(
         element_pairs, wires, prior_types_refined
@@ -482,6 +647,12 @@ def _finalize_labeled_components(
 
 
 def _refresh_text_layer_token_counts(text_layer: TextLayer) -> None:
+    """Recompute category and orientation counts on `text_layer` after Stage-7 association.
+
+    Stage: Stage 7 (Semantic Labeling — Token Accounting).
+    Inputs: `text_layer` (`TextLayer`) holding final Stage-7 `tokens`.
+    Outputs: None (mutates `text_layer.counts_by_category`, `counts_by_direction`, and token categories).
+    """
     cat_c: Counter[str] = Counter()
     dir_c: Counter[str] = Counter()
     for t in text_layer.tokens:
@@ -494,7 +665,12 @@ def _refresh_text_layer_token_counts(text_layer: TextLayer) -> None:
 
 
 def _copy_element_fields(dst: Element, src: Element) -> None:
-    """Copy annotated fields from `src` back onto `dst` when a solver returns cloned Elements."""
+    """Copy annotated OCR and geometry fields from a cloned `Element` back onto the original.
+
+    Stage: Stage 7 (Semantic Labeling — Element Synchronization).
+    Inputs: Destination `dst` (`Element`) and annotated source `src` (`Element`).
+    Outputs: None (mutates `dst` fields in place).
+    """
     dst.comp_type = src.comp_type
     dst.rotation = src.rotation
     dst.refdes = src.refdes
@@ -519,13 +695,13 @@ def _prepare_native_sheet_elements(
     components: Sequence[ComponentModel],
     comp_elements: Sequence[Element],
 ) -> Tuple[List[Tuple[ComponentModel, Element, Element]], List[Element]]:
-    """Build native-pixel shallow views of real `comp_elements` aligned with `sheet_tokens`.
+    """Create native-pixel shallow `Element` views aligned with stitched `sheet_tokens`.
 
-    Multi-tile `comp_elements` live in working-pixel coordinates (`native * R_eff`), whereas
-    stitched `sheet_tokens` and `comp.source_bbox` live in native sheet pixels. Shallow-copying
-    each `Element` and aligning `(bbox, cx, cy)` with `comp.source_bbox` keeps native typed
-    fields (`polarity`, `vision_conf`, `vision_alt_class`, `ic`, `coil`, `vector_evidence`)
-    intact with zero synthetic reconstruction from `ComponentModel`.
+    Stage: Stage 7 (Semantic Labeling — Multi-Tile Coordinate Alignment).
+    Inputs: `components` (`ComponentModel` with native `source_bbox`) and `comp_elements`
+        (`Element`s in `work_px`).
+    Outputs: Tuple `(triples_of_comp_orig_view, native_elements_list)` preserving native
+        polarity/IC/coil/vision metadata without synthetic reconstruction.
     """
     pairs: List[Tuple[ComponentModel, Element, Element]] = []
     elements_mt: List[Element] = []
@@ -568,6 +744,13 @@ def _label_single_tile_components(
     rescued_vertical_count: int,
     ctx: Optional[StageContext],
 ) -> Tuple[List[AnnotatedTextToken], List[TextNoteModel], Dict[str, Any]]:
+    """Run global proximity OCR association and finalization for a single-tile schematic.
+
+    Stage: Stage 7 (Semantic Labeling — Single-Tile Path).
+    Inputs: `components`, `wires`, `tokens` (`work_px`), `px_to_sch` mapper, `comp_elements`,
+        `enable_ocr`, `search_radius`, prior counters, and optional `ctx` (`StageContext`).
+    Outputs: Tuple `(annotated_tokens, unmatched_notes, labeling_stats)`.
+    """
     circuit_elements = [el for el in comp_elements if el.comp_type != "ext_port"]
     tokens_out = list(tokens)
     if enable_ocr and circuit_elements:
@@ -621,6 +804,13 @@ def _label_multi_tile_components(
     rescued_vertical_count: int,
     ctx: Optional[StageContext],
 ) -> Tuple[List[AnnotatedTextToken], List[TextNoteModel], Dict[str, Any]]:
+    """Run sheet-wide spatial reconciliation, large-sheet OCR association, and finalization.
+
+    Stage: Stage 7 (Semantic Labeling — Multi-Tile Path).
+    Inputs: `components`, `wires`, native-px `tokens`, `px_to_sch` mapper, `comp_elements`,
+        `enable_ocr`, prior counters, and optional `ctx` (`StageContext`).
+    Outputs: Tuple `(annotated_sheet_tokens, unmatched_notes, labeling_stats)`.
+    """
     if not enable_ocr or not tokens:
         return tokens, [], _empty_labeling_stats(
             unlabeled_refdes=sum(1 for c in components if c.type != "ext_port"),
@@ -693,11 +883,13 @@ def label_sheet_components(
     rescued_vertical_count: int = 0,
     ctx: Optional[StageContext] = None,
 ) -> Tuple[List[AnnotatedTextToken], List[TextNoteModel], Dict[str, Any]]:
-    """
-    Unified Stage-7 global OCR labeling pass shared by BOTH single-tile and multi-tile
-    sheets. Executes ONE global association pass (`annotate_elements_with_ocr` for
-    single-tile, `annotate_large_sheet_elements` + borderline reconciliation for
-    multi-tile) directly on native `comp_elements`, followed by `_finalize_labeled_components`.
+    """Dispatch unified Stage-7 global OCR labeling for single-tile or multi-tile sheets.
+
+    Stage: Stage 7 (Semantic Labeling — Unified Entry Point).
+    Inputs: `components`, `wires`, `tokens` (`work_px` for 1-tile or `orig_px` for multi-tile),
+        `px_to_sch`, native `comp_elements`, `is_tiled`, `enable_ocr`, `search_radius`,
+        prior counters, and optional `ctx`.
+    Outputs: Tuple `(annotated_tokens, unmatched_notes, labeling_stats)`.
     """
     if not is_tiled:
         return _label_single_tile_components(
@@ -739,7 +931,14 @@ def label_circuit_from_layers(
     _pre_annotated_counts: Optional[Tuple[int, int]] = None,
     ctx: Optional[StageContext] = None,
 ) -> Tuple[List[ComponentModel], List[NetLabelModel], List[TextNoteModel], Dict[str, Any]]:
-    """Stage 7 (1-tile): Unified global proximity OCR circuit labeling preserving routed pin coordinates."""
+    """Label a single-tile schematic from pipeline layers while preserving routed pin coordinates.
+
+    Stage: Stage 7 (Semantic Labeling — Single-Tile Orchestrator).
+    Inputs: `bg_layer`, `text_layer`, `comp_layer`, `line_layer`, OCR/sheet options
+        (`enable_ocr`, `is_dense_sheet`, `search_radius`, `core_bbox_px`, `skip_global_assign`),
+        optional `_pre_annotated_counts`, and optional `ctx`.
+    Outputs: 4-tuple `(components, labels, unmatched_notes, labeling_stats)` with IC pin nets bound.
+    """
     comp_elements = line_layer.comp_elements
     circuit_elements = [el for el in comp_elements if el.comp_type != "ext_port"]
     components = line_layer.components
@@ -800,11 +999,23 @@ def associate_sheet_ocr(
     offset: float = _DEFAULT_GRID_OFFSET,
     ctx: Optional[StageContext] = None,
 ) -> Tuple[List[Any], List[TextNoteModel]]:
-    """Stage 7 (multi-tile): Unified global sheet OCR association delegating to `label_sheet_components`."""
+    """Run global sheet OCR association for a stitched multi-tile schematic.
+
+    Stage: Stage 7 (Semantic Labeling — Multi-Tile Orchestrator).
+    Inputs: `components`, `wire_models`, native-px `sheet_tokens`, composite grid scale `RS`,
+        `mode` (`"full"` or `"off"`), `comp_elements`, schematic `offset`, and optional `ctx`.
+    Outputs: Tuple `(annotated_sheet_tokens, unmatched_notes)`.
+    """
     if not sheet_tokens or mode == "off":
         return sheet_tokens, []
 
     def _px_to_sch(px: float, py: float) -> Tuple[int, int]:
+        """Project a native-sheet pixel coordinate `(px, py)` onto the snapped schematic grid.
+
+        Stage: Stage 7 (Semantic Labeling — Schematic Coordinate Projection).
+        Inputs: Native sheet pixel coordinates `(px, py)`.
+        Outputs: Snapped `(x, y)` tuple in `schematic_grid` (16u) units.
+        """
         return _snap(px * RS + offset), _snap(py * RS + offset)
 
     tokens_out, notes, _ = label_sheet_components(
@@ -823,6 +1034,7 @@ def associate_sheet_ocr(
 __all__ = [
     "_append_wire_bridges",
     "_point_touches_any_wire",
+    "_reconcile_borderline_classes_with_ocr",
     "_trim_collinear_wire_tip",
     "_update_component_type_preserving_pins",
     "associate_sheet_ocr",

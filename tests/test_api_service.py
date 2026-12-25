@@ -251,6 +251,45 @@ def test_backend_import_graph_has_zero_circular_sccs():
     assert sccs == [], f"Circular import SCCs detected in backend/: {sccs}"
 
 
+def test_vision_model_has_zero_upward_imports():
+    """`backend/vision_model/` must remain a pure ONNX leaf with zero imports from `backend.recognition` or `backend.ocr`."""
+    vm_dir = REPO_ROOT / "backend" / "vision_model"
+    py_files = sorted(p for p in vm_dir.rglob("*.py") if "__pycache__" not in p.parts)
+    assert py_files, f"Expected Python modules under {vm_dir}"
+
+    forbidden_prefixes = ("backend.recognition", "backend.ocr")
+    violations: List[str] = []
+    for path in py_files:
+        rel = path.relative_to(REPO_ROOT)
+        src = path.read_text(encoding="utf-8")
+        tree = ast.parse(src, filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name in forbidden_prefixes or alias.name.startswith(("backend.recognition.", "backend.ocr.")):
+                        violations.append(f"{rel}:{node.lineno} import {alias.name}")
+            elif isinstance(node, ast.ImportFrom):
+                mod = node.module or ""
+                if node.level > 0:
+                    if node.level >= 2 and (mod in ("recognition", "ocr") or mod.startswith(("recognition.", "ocr."))):
+                        violations.append(f"{rel}:{node.lineno} from {'.' * node.level}{mod}")
+                    elif node.level >= 2 and not mod:
+                        for alias in node.names:
+                            if alias.name in ("recognition", "ocr"):
+                                violations.append(f"{rel}:{node.lineno} from {'.' * node.level} import {alias.name}")
+                elif mod in forbidden_prefixes or mod.startswith(("backend.recognition.", "backend.ocr.")):
+                    violations.append(f"{rel}:{node.lineno} from {mod}")
+                elif mod == "backend":
+                    for alias in node.names:
+                        if alias.name in ("recognition", "ocr"):
+                            violations.append(f"{rel}:{node.lineno} from backend import {alias.name}")
+        if path.name == "__init__.py":
+            assert "backend.recognition" not in src and "backend.ocr" not in src, (
+                f"{rel} must not lazily reference backend.recognition or backend.ocr"
+            )
+    assert violations == [], f"Upward imports detected in backend/vision_model/: {violations}"
+
+
 def test_convert_leaf_module_isolation_reexports_and_main_patch_compat(monkeypatch: pytest.MonkeyPatch):
     """`backend.api.convert` stays a pure leaf with zero state/training_browser imports and intact re-exports."""
     import backend.api as api_pkg

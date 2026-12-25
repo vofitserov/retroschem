@@ -1,6 +1,7 @@
 """Keep-Core cross-tile detection stitching, weighted box/keypoint fusion, and
 non-circuit legend/title-block detection.
 
+Stage: Stage 0/3 (Adaptive Tiling — Keep-Core Tile Stitcher).
 Dependencies: Python stdlib + numpy + ``backend.common.geometry`` +
 ``backend.vision_model.{schema, tile_geometry, tile_planner}``.
 Never imports ``detector.py`` or ``tiler.py``.
@@ -49,7 +50,12 @@ CRYSTAL_SUPPRESSED_TYPES: FrozenSet[str] = frozenset(
 def _compute_iou_and_contain_matrices(
     boxes_xyxy: np.ndarray,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Compute pairwise `(iou_mat, contain_mat, areas)` for (N, 4) xyxy boxes."""
+    """Compute vectorized pairwise IoU, containment, and area arrays for xyxy boxes.
+
+    Stage: Stage 3 (Pure ONNX Symbol Detector & Tile Stitcher — Conflict Geometry).
+    Inputs: ``boxes_xyxy`` float ndarray of shape ``(N, 4)`` in image/sheet px.
+    Outputs: ``(iou_mat, contain_mat, areas)`` with shapes ``(N, N)``, ``(N, N)``, and ``(N,)``.
+    """
     n = len(boxes_xyxy)
     if n == 0:
         empty = np.zeros((0, 0), dtype=np.float32)
@@ -79,21 +85,15 @@ def compute_crystal_cross_class_suppressed(
     contain_mat: Optional[np.ndarray] = None,
     areas: Optional[np.ndarray] = None,
 ) -> List[bool]:
-    """
-    Shared cross-class crystal conflict resolution used by `VisionDetector._postprocess_raw`,
-    `tile_stitcher._stitch_component_candidates`, and raw-list fusion callers.
+    """Resolve cross-class conflicts between ``crystal`` and overlapping ``ic``/``cap``/``polcap``/``opamp``/``ind``.
 
-    Returns a boolean suppression mask aligned with `(comp_types, scores, boxes_xyxy)`:
-      1. Confident `ic` (>= 0.35) suppresses overlapping lower-conf `crystal`
-         (`contain >= 0.45` or `iou >= 0.25`).
-      2. Higher-conf `cap`/`polcap` suppresses same-size lower-conf `crystal`
-         (`area_cap > 0.55 * area_xtal` and (`iou >= 0.45` or `contain >= 0.68`)).
-      3. Surviving confident `crystal` (>= 0.28) that strictly encloses a much smaller
-         sub-box in `CRYSTAL_SUPPRESSED_TYPES` (`area_sub <= 0.55 * area_xtal`,
-         `contain >= 0.65`, `score_xtal >= score_sub - 0.35`) suppresses that sub-box.
-      4. Surviving confident `crystal` (>= 0.28) suppresses overlapping lower- or
-         equal-conf detections in `CRYSTAL_SUPPRESSED_TYPES`
-         (`iou >= 0.22` or `contain >= 0.55`).
+    Stage: Stage 3 (Pure ONNX Symbol Detector & Tile Stitcher — Crystal Conflict Resolution).
+    Inputs: Parallel ``comp_types`` names, ``scores`` confidences, ``boxes_xyxy`` ``(N, 4)``
+        ndarray in image/sheet px, and optional precomputed ``(iou_mat, contain_mat, areas)``.
+    Outputs: Length-``N`` boolean suppression mask enforcing: (1) confident ``ic`` suppresses
+        overlapping lower-conf ``crystal``; (2) higher-conf same-size ``cap``/``polcap``
+        suppresses ``crystal``; (3) surviving ``crystal`` (>= 0.28) suppresses strictly
+        enclosed smaller sub-boxes and overlapping lower/equal-conf ``CRYSTAL_SUPPRESSED_TYPES``.
     """
     n = len(comp_types)
     suppressed = [False] * n
@@ -158,7 +158,12 @@ def compute_crystal_cross_class_suppressed(
 def suppress_crystal_cross_class_conflicts(
     detections: Sequence[VisionDetection],
 ) -> List[VisionDetection]:
-    """Filter `VisionDetection` list using the shared crystal cross-class conflict rules."""
+    """Filter a ``VisionDetection`` sequence using shared crystal cross-class conflict rules.
+
+    Stage: Stage 3 (Pure ONNX Symbol Detector & Tile Stitcher — Crystal Conflict Resolution).
+    Inputs: ``detections`` sequence of ``VisionDetection`` in global sheet/image px.
+    Outputs: Filtered list of surviving ``VisionDetection`` objects in original order.
+    """
     if len(detections) <= 1 or not any(d.comp_type == "crystal" for d in detections):
         return list(detections)
     boxes_xyxy = np.array(
@@ -188,6 +193,8 @@ def suppress_crystal_cross_class_conflicts(
 
 @dataclass
 class _TileDetectionCandidate:
+    """Global-coordinate component or IC-pin candidate tagged with tile origin and fusion weight."""
+
     det: VisionDetection
     tile_id: str
     centeredness: float
@@ -196,6 +203,8 @@ class _TileDetectionCandidate:
 
 @dataclass
 class _TilePointCandidate:
+    """Global-coordinate auxiliary point candidate (junction, crossing, or cap_plus) from one tile."""
+
     kind: str  # "junction", "crossing", or "cap_plus"
     x: float
     y: float
@@ -207,6 +216,8 @@ class _TilePointCandidate:
 
 @dataclass
 class _PointCluster:
+    """Weighted coordinate accumulator for deduplicating cross-tile auxiliary points."""
+
     kind: str
     x_sum: float
     y_sum: float
@@ -222,6 +233,12 @@ class _PointCluster:
 
 
 def _det_xyxy(det: VisionDetection) -> Tuple[float, float, float, float]:
+    """Convert a ``VisionDetection`` ``(x, y, w, h)`` bbox to float ``(x1, y1, x2, y2)``.
+
+    Stage: Stage 0/3 (Adaptive Tiling — Keep-Core Tile Stitcher).
+    Inputs: ``det`` ``VisionDetection`` in global sheet px.
+    Outputs: Float ``(x1, y1, x2, y2)`` tuple in global sheet px.
+    """
     bx, by, bw, bh = det.bbox
     return (float(bx), float(by), float(bx + bw), float(by + bh))
 
@@ -232,6 +249,13 @@ def _grid_insert(
     idx: int,
     cell: float,
 ) -> None:
+    """Insert detection index ``idx`` into all spatial hash cells overlapped by ``box``.
+
+    Stage: Stage 0/3 (Adaptive Tiling — Keep-Core Tile Stitcher).
+    Inputs: Mutable ``grid`` spatial hash, xyxy ``box`` in sheet px, integer ``idx``,
+        and hash cell size ``cell`` in px.
+    Outputs: ``None``; mutates ``grid`` in place.
+    """
     for gy in range(int(box[1] // cell), int(box[3] // cell) + 1):
         for gx in range(int(box[0] // cell), int(box[2] // cell) + 1):
             grid[(gx, gy)].append(idx)
@@ -243,6 +267,13 @@ def _grid_neighbors(
     cell: float,
     pad: int = 0,
 ) -> set[int]:
+    """Query all candidate indices stored in spatial hash cells overlapping ``box`` (+/- ``pad``).
+
+    Stage: Stage 0/3 (Adaptive Tiling — Keep-Core Tile Stitcher).
+    Inputs: ``grid`` spatial hash, xyxy ``box`` in sheet px, ``cell`` size in px, and
+        optional cell neighborhood padding ``pad``.
+    Outputs: Set of integer candidate indices sharing at least one queried grid cell.
+    """
     return {
         idx
         for gy in range(int(box[1] // cell) - pad, int(box[3] // cell) + pad + 1)
@@ -256,8 +287,14 @@ def _align_keypoints_to_anchor(
     anchor_kpts: Sequence[VisionKeypoint],
     cand_kpts: Sequence[VisionKeypoint],
 ) -> Dict[str, VisionKeypoint]:
-    """Align a candidate detection's keypoints to the anchor's pin names (handling swapped
-    p0/p1 on symmetric res/cap while keeping directed ``ind`` windings in exact named order)."""
+    """Align a candidate's keypoints to the anchor's pin names before cross-tile fusion.
+
+    Stage: Stage 0/3 (Adaptive Tiling — Keep-Core Tile Stitcher).
+    Inputs: ``comp_type`` class name, ``anchor_kpts`` and ``cand_kpts`` in global sheet px
+        (resolves swapped ``p0``/``p1`` on symmetric ``res``/``cap`` while preserving exact
+        named order for directed classes such as ``ind``).
+    Outputs: Dict mapping anchor keypoint name to the aligned candidate ``VisionKeypoint``.
+    """
     if comp_type in _SYMMETRIC_TWO_PIN_CLASSES and len(anchor_kpts) == 2 and len(cand_kpts) == 2:
         a0, a1 = anchor_kpts[0], anchor_kpts[1]
         c0, c1 = cand_kpts[0], cand_kpts[1]
@@ -274,8 +311,14 @@ def _fuse_detection_cluster(
     *,
     coarse_only: bool = False,
 ) -> VisionDetection:
-    """Merge overlapping same-class detections from adjacent tiles using
-    confidence * centeredness weighted box (& optional keypoint) fusion."""
+    """Merge a cluster of same-class cross-tile candidates via weighted box and keypoint fusion.
+
+    Stage: Stage 0/3 (Adaptive Tiling — Keep-Core Tile Stitcher).
+    Inputs: ``cluster`` non-empty sequence of ``_TileDetectionCandidate`` (anchor first),
+        sheet bounds ``(img_w, img_h)``, and ``coarse_only`` flag (skips keypoint fusion).
+    Outputs: Fused global ``VisionDetection`` with confidence*centeredness-weighted bbox,
+        aligned keypoints, re-inferred rotation, max confidence, and strongest ``alt_class``.
+    """
     anchor = cluster[0]
     if len(cluster) == 1:
         return anchor.det
@@ -377,7 +420,14 @@ def _fuse_same_class_candidates(
     cell: float = 128.0,
     coarse_only: bool = False,
 ) -> List[Tuple[float, VisionDetection]]:
-    """Pass 1: O(N) spatial-grid same-class cross-tile weighted box/keypoint fusion."""
+    """Cluster and fuse overlapping same-class candidates across tiles using a spatial hash.
+
+    Stage: Stage 0/3 (Adaptive Tiling — Keep-Core Tile Stitcher).
+    Inputs: ``candidates`` list (sorted in place by descending weight), sheet size
+        ``(img_w, img_h)``, ``same_class_iou`` match threshold, ``cell`` hash stride in px,
+        and ``coarse_only`` flag.
+    Outputs: List of ``(anchor_weight, fused_VisionDetection)`` tuples in global sheet px.
+    """
     candidates.sort(key=lambda c: c.weight, reverse=True)
     grid: Dict[Tuple[int, int], List[int]] = defaultdict(list)
     boxes_xyxy = [_det_xyxy(c.det) for c in candidates]
@@ -421,7 +471,14 @@ def _dedup_cross_class_detections(
     cross_class_iou: float,
     cell: float = 128.0,
 ) -> Tuple[List[VisionDetection], List[Tuple[float, float, float, float]], Dict[Tuple[int, int], List[int]]]:
-    """Pass 2: High-overlap cross-class deduplication keeping ext_port independent and recording runner-up alt_class."""
+    """Suppress high-overlap cross-class duplicates while keeping ``ext_port`` independent.
+
+    Stage: Stage 0/3 (Adaptive Tiling — Keep-Core Tile Stitcher).
+    Inputs: ``fused_with_weight`` list of ``(weight, VisionDetection)`` (sorted in place),
+        ``cross_class_iou`` suppression threshold, and spatial hash ``cell`` in px.
+    Outputs: ``(final_dets, final_boxes, final_grid)`` surviving detections, xyxy boxes,
+        and populated spatial hash; records strongest suppressed runner-up on ``alt_class``/``alt_conf``.
+    """
     fused_with_weight.sort(key=lambda pair: pair[0], reverse=True)
     final_dets: List[VisionDetection] = []
     final_boxes: List[Tuple[float, float, float, float]] = []
@@ -462,7 +519,13 @@ def _filter_uncovered_fallbacks(
     fallback_cover_dist_ratio: float,
     cell: float = 128.0,
 ) -> List[_TileDetectionCandidate]:
-    """Pass 3: Select unclipped margin-zone detections not already covered by a primary."""
+    """Filter unclipped margin-zone detections not already covered by a primary detection.
+
+    Stage: Stage 0/3 (Adaptive Tiling — Keep-Core Tile Stitcher).
+    Inputs: ``fallback_candidates``, accepted primaries ``(final_dets, final_boxes, final_grid)``,
+        coverage thresholds ``fallback_cover_iou`` and ``fallback_cover_dist_ratio``, and ``cell`` px.
+    Outputs: List of uncovered ``_TileDetectionCandidate`` items eligible for margin rescue.
+    """
     uncovered: List[_TileDetectionCandidate] = []
     for fb in fallback_candidates:
         fb_box = _det_xyxy(fb.det)
@@ -499,9 +562,14 @@ def _stitch_component_candidates(
     _run_collinear_ic_merge: bool = True,
     merge_ics_fn: Callable[..., List[VisionDetection]] = merge_collinear_ic_detections,
 ) -> List[VisionDetection]:
-    """Deduplicate & fuse Keep-Core component detections across overlapping tiles
-    in O(N) time using a spatial grid hash, rescuing uncovered margin detections
-    and unifying co-linear split DIP IC fragments."""
+    """Stitch global component candidates across tiles with crystal resolution, rescue, and IC merge.
+
+    Stage: Stage 0/3 (Adaptive Tiling — Keep-Core Tile Stitcher).
+    Inputs: Keep-Core ``candidates``, sheet dims ``(img_w, img_h)``, IoU/coverage thresholds,
+        optional ``fallback_candidates`` for margin rescue, ``coarse_only``, recursion guard
+        ``_run_collinear_ic_merge``, and ``merge_ics_fn`` callback.
+    Outputs: Deduplicated, fused list of global ``VisionDetection`` objects in sheet px.
+    """
     cell = 128.0
     final_dets: List[VisionDetection] = []
     final_boxes: List[Tuple[float, float, float, float]] = []
@@ -554,8 +622,13 @@ def _cluster_tile_point_candidates(
     *,
     radius_px: float = 14.0,
 ) -> List[Tuple[str, float, float, float, Tuple[int, int, int, int]]]:
-    """Deduplicate tile point candidates within ``radius_px`` using an O(N) spatial hash,
-    performing weighted coordinate refinement for same-kind cross-tile duplicates."""
+    """Deduplicate global point candidates within ``radius_px`` with weighted cross-tile averaging.
+
+    Stage: Stage 0/3 (Adaptive Tiling — Keep-Core Tile Stitcher).
+    Inputs: ``candidates`` list of ``_TilePointCandidate`` in global sheet px (sorted in place
+        by confidence then centeredness) and spatial merge radius ``radius_px``.
+    Outputs: List of ``(kind, x, y, best_conf, bbox)`` tuples for accepted point clusters.
+    """
     if not candidates:
         return []
 
@@ -600,7 +673,12 @@ def _deduplicate_junctions_and_crossings(
     *,
     radius_px: float = 14.0,
 ) -> Tuple[List[VisionJunction], List[VisionCrossing]]:
-    """Deduplicate junctions and crossings across overlapping tiles with mutual exclusivity."""
+    """Deduplicate junctions and crossings across tiles with mutual spatial exclusivity.
+
+    Stage: Stage 0/3 (Adaptive Tiling — Keep-Core Tile Stitcher).
+    Inputs: Mixed junction/crossing ``candidates`` in global sheet px and ``radius_px``.
+    Outputs: ``(junctions, crossings)`` tuple of ``VisionJunction`` and ``VisionCrossing`` lists.
+    """
     junctions: List[VisionJunction] = []
     crossings: List[VisionCrossing] = []
     for kind, px, py, conf, bbox in _cluster_tile_point_candidates(candidates, radius_px=radius_px):
@@ -616,7 +694,12 @@ def _deduplicate_cap_plus_marks(
     *,
     radius_px: float = 14.0,
 ) -> List[VisionCapPlus]:
-    """Deduplicate capacitor '+' polarity marks independently of junctions/crossings."""
+    """Deduplicate capacitor ``'+'`` polarity marks independently of junctions and crossings.
+
+    Stage: Stage 0/3 (Adaptive Tiling — Keep-Core Tile Stitcher).
+    Inputs: ``cap_plus`` ``candidates`` in global sheet px and ``radius_px`` merge distance.
+    Outputs: List of deduplicated ``VisionCapPlus`` detections in global sheet px.
+    """
     return [
         VisionCapPlus(x=px, y=py, confidence=conf, bbox=bbox)
         for _, px, py, conf, bbox in _cluster_tile_point_candidates(candidates, radius_px=radius_px)
@@ -627,7 +710,13 @@ def _deduplicate_ic_pin_candidates(
     ic_pin_candidates: List[_TileDetectionCandidate],
     detector: DetectorLike,
 ) -> List[VisionDetection]:
-    """Deduplicate global IC perimeter pin detections by pin-center distance and IoU."""
+    """Deduplicate global IC perimeter pin detections by pin-keypoint distance and box IoU.
+
+    Stage: Stage 0/3 (Adaptive Tiling — Keep-Core Tile Stitcher).
+    Inputs: ``ic_pin_candidates`` in global sheet px (sorted in place by weight) and
+        ``detector`` supplying ``ic_pin_min_dist_px`` and ``ic_pin_iou_threshold``.
+    Outputs: Deduplicated list of ``ic_pin`` ``VisionDetection`` objects in global sheet px.
+    """
     if not ic_pin_candidates:
         return []
     ic_pin_candidates.sort(key=lambda c: c.weight, reverse=True)
@@ -654,6 +743,12 @@ def _deduplicate_ic_pin_candidates(
 
 
 def _empty_tiled_result(model_name: str, elapsed_ms: float, img_w: int, img_h: int) -> VisionResult:
+    """Construct an empty postprocessed tiled ``VisionResult`` for degenerate or blank inputs.
+
+    Stage: Stage 0/3 (Adaptive Tiling — Keep-Core Tile Stitcher).
+    Inputs: ``model_name`` identifier, ``elapsed_ms`` wall-clock time, and sheet size ``(img_w, img_h)``.
+    Outputs: Empty ``VisionResult`` with ``tiled=True`` and ``postprocessed=True``.
+    """
     return VisionResult(
         detections=[],
         junctions=[],
@@ -683,7 +778,13 @@ def _run_detector_on_tiles(
     iou_threshold: Optional[float] = None,
     jc_iou_threshold: Optional[float] = None,
 ) -> Optional[List[Optional[VisionResult]]]:
-    """Slice active tile crops and run batched or per-tile detector inference."""
+    """Slice active tile crops from ``image`` and dispatch batched or per-tile ONNX inference.
+
+    Stage: Stage 0/3 (Adaptive Tiling — Keep-Core Tile Stitcher).
+    Inputs: Full-sheet ``image`` ndarray, ``detector`` (``DetectorLike``), ``active_windows``
+        sequence of ``TileWindow``, ``batch_size``, and optional per-class confidence/IoU thresholds.
+    Outputs: List of tile-local ``Optional[VisionResult]`` aligned with ``active_windows``, or ``None``.
+    """
     crops = [image[w.y0 : w.y1, w.x0 : w.x1] for w in active_windows]
     kwargs: Dict[str, Any] = {
         "conf_threshold": conf_threshold,
@@ -708,7 +809,13 @@ def _translate_detection(
     *,
     include_keypoints: bool = True,
 ) -> VisionDetection:
-    """Shift a tile-local ``VisionDetection`` into global native sheet coordinates."""
+    """Translate a tile-local ``VisionDetection`` into global sheet coordinates.
+
+    Stage: Stage 0/3 (Adaptive Tiling — Keep-Core Tile Stitcher).
+    Inputs: Tile-local ``det`` in ``tile_px``, tile origin ``(ox, oy)``, sheet bounds
+        ``(img_w, img_h)``, and ``include_keypoints`` flag (clears keypoints/rotation when False).
+    Outputs: New ``VisionDetection`` in global ``orig_px``/``work_px`` with keypoints clamped to bounds.
+    """
     bx, by, bw, bh = det.bbox
     global_kpts = (
         [
@@ -750,7 +857,14 @@ def _collect_tile_component_candidates(
     margin_edge_clearance: float = 12.0,
     coarse_only: bool = False,
 ) -> None:
-    """Translate tile component detections to global coords and bucket into Keep-Core vs margin rescue."""
+    """Translate tile component detections to global coords and split Keep-Core vs margin rescue.
+
+    Stage: Stage 0/3 (Adaptive Tiling — Keep-Core Tile Stitcher).
+    Inputs: ``win`` (``TileWindow``), tile-local ``res``, ``active_windows``, sheet dims
+        ``(img_w, img_h)``, output lists ``comp_candidates`` and ``margin_fallback_candidates``,
+        rescue thresholds (``margin_rescue_min_conf``, ``margin_edge_clearance``), and ``coarse_only``.
+    Outputs: ``None``; appends global ``_TileDetectionCandidate`` entries to the two lists in place.
+    """
     ox, oy = win.x0, win.y0
     for det in res.detections:
         gcx, gcy = det.cx + ox, det.cy + oy
@@ -782,10 +896,22 @@ def _collect_tile_aux_candidates(
     point_candidates: List[_TilePointCandidate],
     cap_plus_candidates: List[_TilePointCandidate],
 ) -> None:
-    """Keep-Core filter & translate tile junctions, crossings, cap_plus marks, and IC pins."""
+    """Keep-Core filter and translate tile junctions, crossings, cap_plus marks, and IC pins.
+
+    Stage: Stage 0/3 (Adaptive Tiling — Keep-Core Tile Stitcher).
+    Inputs: ``win`` (``TileWindow``), tile-local ``res``, sheet dims ``(img_w, img_h)``, and
+        mutable target lists ``ic_pin_candidates``, ``point_candidates``, and ``cap_plus_candidates``.
+    Outputs: ``None``; appends global Keep-Core auxiliary candidates into the target lists in place.
+    """
     ox, oy = win.x0, win.y0
 
     def _append_points(items: Sequence[Any], kind: str, target: List[_TilePointCandidate]) -> None:
+        """Translate one auxiliary point collection to global coords and Keep-Core filter it.
+
+        Stage: Stage 0/3 (Adaptive Tiling — Keep-Core Tile Stitcher).
+        Inputs: Tile-local point ``items``, ``kind`` label, and mutable ``target`` list.
+        Outputs: ``None``; appends Keep-Core ``_TilePointCandidate`` items to ``target`` in place.
+        """
         for pt in items:
             gx, gy = float(pt.x) + ox, float(pt.y) + oy
             if not win.contains_core(gx, gy):
@@ -823,7 +949,14 @@ def _stitch_tile_results(
     coarse_only: bool = False,
     merge_ics_fn: Callable[..., List[VisionDetection]] = merge_collinear_ic_detections,
 ) -> VisionResult:
-    """Collect Keep-Core detections & auxiliary points across tile results and stitch into one ``VisionResult``."""
+    """Collect Keep-Core detections and auxiliary points across tiles and stitch one ``VisionResult``.
+
+    Stage: Stage 0/3 (Adaptive Tiling — Keep-Core Tile Stitcher).
+    Inputs: ``active_windows``, parallel ``tile_results``, ``detector``, sheet dims
+        ``(img_w, img_h)``, ``model_name``, ``elapsed_ms``, dedup radii ``jc_dedup_radius``
+        and ``cap_plus_dedup_radius``, ``coarse_only`` flag, and ``merge_ics_fn`` callback.
+    Outputs: Global stitched ``VisionResult`` in ``orig_px``/``work_px`` with ``tiled=True``.
+    """
     comp_candidates: List[_TileDetectionCandidate] = []
     margin_fallback_candidates: List[_TileDetectionCandidate] = []
     ic_pin_candidates: List[_TileDetectionCandidate] = []
@@ -894,9 +1027,14 @@ def detect_non_circuit_blocks(
     min_ink_density: Optional[float] = None,
     component_pad_px: Optional[int] = None,
 ) -> List[Tuple[int, int, int, int]]:
-    """Identify high-ink active tiles/regions containing 0 detected components
-    (e.g. title blocks, switch legend tables, resistor notes blocks) so local OCR
-    skips them and never floods schematic annotation with legend text."""
+    """Identify high-ink active tile cores containing zero components (title blocks / legends).
+
+    Stage: Stage 0/2 (Adaptive Tiling — Non-Circuit Block Detection).
+    Inputs: ``plan`` (``LargeSheetTilePlan``), global ``vision_res``, optional
+        ``min_ink_density`` override, and ``component_pad_px`` margin trim around nearby symbols.
+    Outputs: Merged list of ``(x0, y0, x1, y1)`` non-circuit exclusion rects in global sheet px
+        (each at least 64x64 px) so local OCR skips title blocks and legend tables.
+    """
     active_wins = plan.active_windows
     if not active_wins:
         return []

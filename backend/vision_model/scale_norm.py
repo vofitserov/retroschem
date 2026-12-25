@@ -30,8 +30,14 @@ _PROBE_CLASSES = frozenset({"res", "cap", "polcap", "diode"})
 
 
 def probe_symbol_span(res: Optional[VisionResult]) -> Optional[float]:
-    """Median 2-pin symbol span (px) from a detector result (same strict/relaxed logic as
-    the detector's medium-sheet scale probe). None when there are too few symbols."""
+    """Compute the median 2-pin symbol bbox span from a detector probe result.
+
+    Stage: Stage 1/3 (Scale Normalization — Symbol Span Probe).
+    Inputs: ``res`` optional ``VisionResult`` whose detection bboxes are in ``work_px``
+        or detector-input px; uses strict ``res/cap/polcap/diode`` (conf >= 0.30, span >= 8)
+        with relaxed non-IC/transformer/opamp/ext_port fallback (min 3 detections).
+    Outputs: Median ``max(w, h)`` span in pixels as ``float``, or ``None`` if too few symbols.
+    """
     if res is None:
         return None
     dets = list(getattr(res, "detections", None) or [])
@@ -51,7 +57,15 @@ def probe_symbol_span(res: Optional[VisionResult]) -> Optional[float]:
 
 
 def nn_norm_factor(span: Optional[float]) -> Tuple[float, bool]:
-    """(factor, applied) for a probed span under the nn_norm_* scale params."""
+    """Compute the clamped detector-input rescale factor and deadband decision for a span.
+
+    Stage: Stage 1/3 (Scale Normalization — Scale Factor Calculation).
+    Inputs: ``span`` probed median symbol span in detector-input px (or ``None``);
+        reads ``nn_norm_target_px``, ``nn_norm_min_factor``, ``nn_norm_max_factor``,
+        and ``nn_norm_deadband`` scale params.
+    Outputs: ``(factor, applied)`` tuple; ``applied`` is ``True`` iff ``|factor - 1.0|``
+        exceeds ``nn_norm_deadband``.
+    """
     if span is None or span <= 0:
         return 1.0, False
     f = float(_sp("nn_norm_target_px")) / float(span)
@@ -60,6 +74,13 @@ def nn_norm_factor(span: Optional[float]) -> Tuple[float, bool]:
 
 
 def _scale_box(b: Tuple[int, int, int, int], inv: float, w: int, h: int) -> Tuple[int, int, int, int]:
+    """Back-project an ``(x, y, bw, bh)`` bounding box by ``inv`` and clamp to ``(w, h)``.
+
+    Stage: Stage 1/3 (Scale Normalization — Coordinate Back-Projection).
+    Inputs: ``b`` ``(x, y, bw, bh)`` box in resized detector-input px, ``inv`` scale ratio
+        back to ``work_px``, and target image dimensions ``(w, h)``.
+    Outputs: Clamped ``(x0, y0, bw_out, bh_out)`` bbox in ``work_px`` with width/height >= 1.
+    """
     x, y, bw, bh = b
     x0 = int(round(x * inv))
     y0 = int(round(y * inv))
@@ -71,6 +92,13 @@ def _scale_box(b: Tuple[int, int, int, int], inv: float, w: int, h: int) -> Tupl
 
 
 def _scale_det(d: VisionDetection, inv: float, w: int, h: int) -> VisionDetection:
+    """Back-project one ``VisionDetection`` (bbox, center, keypoints) into ``work_px``.
+
+    Stage: Stage 1/3 (Scale Normalization — Coordinate Back-Projection).
+    Inputs: ``d`` ``VisionDetection`` in resized detector-input px, ``inv`` coordinate
+        multiplier, and target ``work_px`` bounds ``(w, h)``.
+    Outputs: New ``VisionDetection`` with bbox, ``cx``/``cy``, and keypoints scaled to ``work_px``.
+    """
     return replace(
         d,
         bbox=_scale_box(d.bbox, inv, w, h),
@@ -81,7 +109,14 @@ def _scale_det(d: VisionDetection, inv: float, w: int, h: int) -> VisionDetectio
 
 
 def rescale_result(res: VisionResult, inv: float, w: int, h: int) -> VisionResult:
-    """Map a detector result computed on an image resized by 1/inv back to (w, h) coords."""
+    """Map an entire ``VisionResult`` from resized detector-input coords back to ``(w, h)``.
+
+    Stage: Stage 1/3 (Scale Normalization — Coordinate Back-Projection).
+    Inputs: ``res`` ``VisionResult`` produced on an image scaled by ``1 / inv``, ``inv``
+        ratio ``work_w / resized_w``, and target ``work_px`` dimensions ``(w, h)``.
+    Outputs: New ``VisionResult`` with detections, ``ic_pins``, ``junctions``,
+        ``crossings``, ``cap_plus_marks``, and image size mapped into ``work_px``.
+    """
     pts = lambda items: [replace(p, x=float(p.x) * inv, y=float(p.y) * inv, bbox=_scale_box(p.bbox, inv, w, h)) for p in items]  # noqa: E731
     return replace(
         res,
@@ -96,6 +131,12 @@ def rescale_result(res: VisionResult, inv: float, w: int, h: int) -> VisionResul
 
 
 def nn_norm_enabled() -> bool:
+    """Check whether NN-only detector input scale normalization is enabled.
+
+    Stage: Stage 1/3 (Scale Normalization — Feature Flag).
+    Inputs: None (reads ``backend.common.scale.param("nn_norm_enabled")``).
+    Outputs: ``True`` if adaptive detector-input rescaling is enabled, else ``False``.
+    """
     return bool(_sp("nn_norm_enabled"))
 
 
@@ -107,6 +148,13 @@ _BASE_RESCALE: contextvars.ContextVar[float] = contextvars.ContextVar("nn_base_r
 
 @contextmanager
 def detector_input_rescale(g: float) -> Iterator[None]:
+    """Context manager setting the base detector-input rescale factor relative to ``work_px``.
+
+    Stage: Stage 1/3 (Scale Normalization — Base Scale Context).
+    Inputs: ``g`` scale factor applied to ``work_px`` before running the neural detector
+        (e.g., ``1 / symbol_norm_factor`` to keep the NN at native ``orig_px``).
+    Outputs: Context-manager iterator; sets and resets ``_BASE_RESCALE`` ``ContextVar``.
+    """
     tok = _BASE_RESCALE.set(float(g))
     try:
         yield
@@ -115,6 +163,13 @@ def detector_input_rescale(g: float) -> Iterator[None]:
 
 
 def _run_at(image: np.ndarray, run: Callable[[np.ndarray], Optional[VisionResult]], g: float) -> Optional[VisionResult]:
+    """Run ``run`` on ``image`` scaled by ``g`` and back-project the result to ``work_px``.
+
+    Stage: Stage 1/3 (Scale Normalization — Resized Inference Runner).
+    Inputs: ``image`` ``(H, W[, C])`` ndarray in ``work_px``, detector callable ``run``,
+        and scale factor ``g`` (no-op fast path when ``|g - 1.0| <= 0.02``).
+    Outputs: ``VisionResult`` in ``image`` (``work_px``) coordinates, or ``None``.
+    """
     if abs(g - 1.0) <= 0.02:
         return run(image)
     h, w = image.shape[:2]
@@ -130,9 +185,15 @@ def detect_scale_normalized(
     *,
     info: Optional[Dict[str, Any]] = None,
 ) -> Optional[VisionResult]:
-    """Run the detector on `image` at the base detector-input scale (see
-    `detector_input_rescale`); if nn_norm is enabled and the probed symbol span is off-target,
-    re-run on a resized copy. Results are always in `image` coordinates."""
+    """Run detector inference at base scale and optionally re-run at symbol-normalized scale.
+
+    Stage: Stage 1/3 (Scale Normalization — Adaptive Detector Entry Point).
+    Inputs: ``image`` ``(H, W[, C])`` ndarray in ``work_px``, detector callable ``run``,
+        and optional mutable ``info`` dict populated with ``probe_span_px``, ``factor``,
+        and ``applied``.
+    Outputs: ``VisionResult`` always expressed in ``image`` (``work_px``) coordinates
+        (or ``None`` if unavailable); updates ``info`` in place when provided.
+    """
     g = float(_BASE_RESCALE.get())
     res = _run_at(image, run, g)
     if not nn_norm_enabled() or res is None:

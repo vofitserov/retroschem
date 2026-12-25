@@ -39,8 +39,8 @@ from backend.recognition.stages import s3_components, s5_wires
 from backend.recognition.stages.s2_ocr import TextLayer
 from backend.recognition.stages.s4_outlines import BackgroundLayer
 from backend.recognition.core.vector_graph import AnnotatedTextToken, VectorGraph
-from backend.vision_model import fusion as fusion_mod
-from backend.vision_model.fusion import (
+from backend.recognition.stages import fusion as fusion_mod
+from backend.recognition.stages.fusion import (
     VERIFIER_PIPELINE,
     fuse_vision_and_vector_geometry,
     run_verifiers,
@@ -76,7 +76,7 @@ def _encode_png(img: np.ndarray) -> bytes:
 
 def test_fusion_has_no_deferred_in_function_imports_and_canonical_verifier_pipeline():
     """`fusion.py` must have zero deferred in-function imports and expose all 5 ordered verifier steps."""
-    fusion_path = REPO_ROOT / "backend" / "vision_model" / "fusion.py"
+    fusion_path = REPO_ROOT / "backend" / "recognition" / "stages" / "fusion.py"
     tree = ast.parse(fusion_path.read_text(encoding="utf-8"), filename=str(fusion_path))
     deferred: List[str] = []
     for node in ast.walk(tree):

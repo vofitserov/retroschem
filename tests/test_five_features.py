@@ -51,10 +51,8 @@ from backend.ocr.classify import classify_text_token
 from backend.recognition.core import Element
 from backend.recognition.core.vector_graph import VectorGraph
 from backend.vintage_library import GRID_SIZE, SYMBOL_LIBRARY, get_world_pins
-from backend.vision_model.fusion import (
-    PLUS_SIDE_TO_POLCAP_ROT,
-    _dedup_junctions_and_crossings,
-)
+from backend.recognition.stages.fusion import _dedup_junctions_and_crossings
+from backend.recognition.verifiers.polcap_plus import PLUS_SIDE_TO_POLCAP_ROT
 from backend.vision_model.schema import (
     VisionCapPlus,
     VisionCrossing,

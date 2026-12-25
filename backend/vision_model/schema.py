@@ -10,10 +10,7 @@ single source of truth.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Dict, List, Tuple
-
-if TYPE_CHECKING:
-    from backend.recognition.core.types import Pin
+from typing import Any, Dict, List, Tuple
 
 
 # ---------------------------------------------------------------------------
@@ -118,7 +115,12 @@ CLASS_PIN_COUNT: Dict[str, int] = {
 
 
 def infer_port_side(px: float, py: float, bbox: Tuple[int, int, int, int]) -> str:
-    """Return the nearest bbox side ('L', 'R', 'T', 'B') for a pin coordinate."""
+    """Return the nearest bounding-box side (`'L'`, `'R'`, `'T'`, `'B'`) for a pin coordinate.
+
+    Stage: Stage 3 (Pure ONNX Detection Schema).
+    Inputs: Pin coordinates `(px, py)` and bounding box `bbox` `(x, y, w, h)` in pixel coords.
+    Outputs: Single-character side string `'L'`, `'R'`, `'T'`, or `'B'`.
+    """
     x, y, w, h = bbox
     cx = x + 0.5 * max(1, w)
     cy = y + 0.5 * max(1, h)
@@ -158,32 +160,37 @@ class VisionDetection:
 
     @property
     def bbox_xyxy(self) -> Tuple[int, int, int, int]:
+        """Convert `(x, y, w, h)` bounding box into `(x1, y1, x2, y2)` corners.
+
+        Stage: Stage 3 (Pure ONNX Detection Schema).
+        Inputs: Instance `self.bbox` `(x, y, w, h)`.
+        Outputs: 4-tuple `(x, y, x + w, y + h)` in the detection's pixel coordinate frame.
+        """
         x, y, w, h = self.bbox
         return (x, y, x + w, y + h)
 
-    def to_pins(self, min_conf: float = 0.25) -> List[Pin]:
-        """Convert visible keypoints into typed Element-compatible `Pin` objects."""
-        from backend.recognition.core.types import Pin
+    def to_ports(self, min_conf: float = 0.25) -> List[Dict[str, Any]]:
+        """Convert visible keypoints into pure stdlib Element-compatible port dicts.
 
-        pins: List[Pin] = []
+        Stage: Stage 3 (Pure ONNX Detection Schema).
+        Inputs: `min_conf` minimum keypoint confidence threshold (default `0.25`).
+        Outputs: List of dicts with keys `name`, `x`, `y`, `conf`, `side`, and `source="vision"`.
+        """
+        ports: List[Dict[str, Any]] = []
         for kp in self.keypoints:
             if kp.conf < min_conf:
                 continue
-            pins.append(
-                Pin(
-                    name=kp.name,
-                    x=float(kp.x),
-                    y=float(kp.y),
-                    conf=float(kp.conf),
-                    side=infer_port_side(kp.x, kp.y, self.bbox),
-                    source="vision",
-                )
+            ports.append(
+                {
+                    "name": kp.name,
+                    "x": float(kp.x),
+                    "y": float(kp.y),
+                    "conf": float(kp.conf),
+                    "side": infer_port_side(kp.x, kp.y, self.bbox),
+                    "source": "vision",
+                }
             )
-        return pins
-
-    def to_ports(self, min_conf: float = 0.25) -> List[Dict[str, Any]]:
-        """Convert visible keypoints into Element-compatible port dicts."""
-        return [p.to_dict() for p in self.to_pins(min_conf=min_conf)]
+        return ports
 
 
 @dataclass
@@ -214,6 +221,12 @@ class VisionCapPlus:
 
     @property
     def conf(self) -> float:
+        """Alias returning `self.confidence` for uniform confidence access.
+
+        Stage: Stage 3 (Pure ONNX Detection Schema).
+        Inputs: Instance `self.confidence`.
+        Outputs: Float detection confidence score.
+        """
         return self.confidence
 
 
@@ -234,10 +247,21 @@ class VisionResult:
 
     @property
     def ext_ports(self) -> List[VisionDetection]:
-        """Return detected external ports (class 23: ext_port) with 1 pin keypoint."""
+        """Return detected external ports (class 23: `ext_port`) with 1 pin keypoint.
+
+        Stage: Stage 3 (Pure ONNX Detection Schema).
+        Inputs: Instance `self.detections`.
+        Outputs: Filtered list of `VisionDetection` items whose `comp_type == "ext_port"`.
+        """
         return [d for d in self.detections if d.comp_type == "ext_port"]
 
     def to_summary_dict(self) -> Dict[str, Any]:
+        """Serialize compact inference telemetry and entity counts into a JSON-safe dict.
+
+        Stage: Stage 3 & Stage 8 (Pure ONNX Detection Schema / Telemetry).
+        Inputs: Instance detection, junction, crossing, cap-plus, and timing fields.
+        Outputs: Dict summarizing model name, `inference_ms`, entity counts, and `tiled` flag.
+        """
         return {
             "model_name": self.model_name,
             "inference_ms": round(self.inference_ms, 2),

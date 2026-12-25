@@ -39,7 +39,7 @@ from backend.recognition.wires import body_masks as body_masks_mod
 from backend.recognition.wires import repair as wire_repair_mod
 from backend.recognition.wires import tracer as tracer_mod
 from backend.recognition.wires.schema import compute_lattice_stride
-from backend.vision_model import polarity_tta as polarity_tta_mod
+from backend.recognition.verifiers import polarity_tta as polarity_tta_mod
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -52,7 +52,10 @@ _ZERO_DEFERRED_MODULES: Tuple[str, ...] = (
     "backend/recognition/verifiers/transistor_arrow.py",
     "backend/recognition/wires/repair.py",
     "backend/recognition/report/modules.py",
-    "backend/vision_model/polarity_tta.py",
+    "backend/recognition/coils/tap_probe.py",
+    "backend/recognition/stages/fusion.py",
+    "backend/recognition/verifiers/polcap_plus.py",
+    "backend/recognition/verifiers/polarity_tta.py",
     "backend/vision_model/wire_field_infer.py",
     "backend/vision_model/tile_planner.py",
     "backend/vision_model/tile_stitcher.py",
@@ -70,7 +73,9 @@ _ALL_CLEANED_IMPORT_NAMES: Tuple[str, ...] = (
     "backend.recognition.wires.repair",
     "backend.recognition.report.modules",
     "backend.vision_model.onnx_runtime",
-    "backend.vision_model.polarity_tta",
+    "backend.recognition.coils.tap_probe",
+    "backend.recognition.verifiers.polcap_plus",
+    "backend.recognition.verifiers.polarity_tta",
     "backend.vision_model.wire_field_infer",
     "backend.vision_model.tile_planner",
     "backend.vision_model.tile_stitcher",

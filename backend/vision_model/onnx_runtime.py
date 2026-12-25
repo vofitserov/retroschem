@@ -1,9 +1,10 @@
 """Shared thread-safe ONNX Runtime session cache and image normalization helpers.
 
-Used by both ``detector.py`` (YOLOv11n-pose) and ``wire_field_infer.py`` (6-ch
-wire-field CNN), plus ``tile_planner.py`` for ``to_gray_uint8``. Imports
-``onnxruntime`` lazily on first session/availability call so callers that only
-need image conversion never eagerly pull in ORT.
+Stage: Shared ONNX Runtime Infrastructure (used by Stage 0 ``tile_planner.py``,
+Stage 3 ``detector.py`` YOLOv11n-pose, and Stage 4/5 ``wire_field_infer.py``
+6-ch wire-field CNN). Imports ``onnxruntime`` lazily on first session or
+availability call so callers that only need image conversion never eagerly
+pull in ORT.
 """
 
 from __future__ import annotations
@@ -23,7 +24,12 @@ _SESSION_CACHE: Dict[Tuple[str, str], Tuple[Any, Dict[str, Any]]] = {}
 
 
 def get_ort() -> Any:
-    """Lazily import and return ``onnxruntime`` (or ``None`` if not installed)."""
+    """Lazily import and cache ``onnxruntime`` under a thread-safe double-checked lock.
+
+    Stage: Shared ONNX Runtime Infrastructure.
+    Inputs: None (reads/updates module-level ``_ORT_MOD`` guarded by ``SESSION_LOCK``).
+    Outputs: Imported ``onnxruntime`` module, or ``None`` if not installed.
+    """
     global _ORT_MOD
     if _ORT_MOD is _ORT_UNLOADED:
         with SESSION_LOCK:
@@ -37,18 +43,33 @@ def get_ort() -> Any:
 
 
 def is_onnxruntime_available() -> bool:
-    """Return True iff ``onnxruntime`` can be imported in this environment."""
+    """Check whether ``onnxruntime`` can be imported in the active runtime environment.
+
+    Stage: Shared ONNX Runtime Infrastructure.
+    Inputs: None.
+    Outputs: ``True`` if ``get_ort()`` succeeds, else ``False``.
+    """
     return get_ort() is not None
 
 
 def parse_input_dtype(inp: Any) -> Any:
-    """Resolve numpy input dtype (float16 vs float32) from an ONNX NodeArg."""
+    """Resolve the NumPy input dtype (``float16`` vs ``float32``) from an ONNX NodeArg.
+
+    Stage: Shared ONNX Runtime Infrastructure.
+    Inputs: ``inp`` ONNX Runtime ``NodeArg`` exposing ``.type`` (defaults to ``"tensor(float)"``).
+    Outputs: ``np.float16`` if ``"float16"`` appears in ``inp.type``, else ``np.float32``.
+    """
     input_type = getattr(inp, "type", None) or "tensor(float)"
     return np.float16 if "float16" in str(input_type) else np.float32
 
 
 def input_supports_dynamic_batch(inp: Any) -> bool:
-    """Return True iff a 4D ONNX input tensor declares a dynamic batch axis."""
+    """Check whether a 4D NCHW ONNX input tensor declares a dynamic batch axis.
+
+    Stage: Shared ONNX Runtime Infrastructure.
+    Inputs: ``inp`` ONNX Runtime ``NodeArg`` exposing ``.shape``.
+    Outputs: ``True`` if ``inp.shape`` has rank 4 and axis 0 is ``None``, symbolic ``str``, or ``<= 0``.
+    """
     in_shape = getattr(inp, "shape", None)
     if not in_shape or len(in_shape) != 4:
         return False
@@ -64,7 +85,15 @@ def get_or_create_session(
     intra_op_num_threads: int = 4,
     inter_op_num_threads: int = 1,
 ) -> Optional[Tuple[Any, Dict[str, Any]]]:
-    """Thread-safely load and cache an ``onnxruntime.InferenceSession`` on CPUExecutionProvider."""
+    """Thread-safely load and cache a CPU ``onnxruntime.InferenceSession`` and metadata.
+
+    Stage: Shared ONNX Runtime Infrastructure.
+    Inputs: ``weights_path`` ONNX file path, ``namespace`` cache bucket, optional
+        ``build_meta(session, resolved)`` metadata builder, and ORT thread counts
+        (``intra_op_num_threads``, ``inter_op_num_threads``).
+    Outputs: ``(session, meta)`` tuple cached in ``_SESSION_CACHE``, or ``None`` if
+        ``onnxruntime`` or the resolved weights file is unavailable.
+    """
     ort = get_ort()
     if ort is None:
         return None
@@ -105,7 +134,12 @@ def get_or_create_session(
 
 
 def clear_session_cache(namespace: Optional[str] = None) -> None:
-    """Thread-safely clear cached ONNX Runtime sessions (all or one namespace)."""
+    """Thread-safely evict cached ONNX Runtime sessions for one or all namespaces.
+
+    Stage: Shared ONNX Runtime Infrastructure.
+    Inputs: ``namespace`` optional cache bucket key (``None`` clears every cached session).
+    Outputs: ``None``; mutates module-level ``_SESSION_CACHE`` in place.
+    """
     with SESSION_LOCK:
         if namespace is None:
             _SESSION_CACHE.clear()
@@ -116,7 +150,13 @@ def clear_session_cache(namespace: Optional[str] = None) -> None:
 
 
 def to_rgb(image: np.ndarray) -> np.ndarray:
-    """Normalize an OpenCV image (BGR, BGRA, or Grayscale) to 3-channel uint8 RGB."""
+    """Normalize a BGR, BGRA, or grayscale OpenCV image to 3-channel ``uint8`` RGB.
+
+    Stage: Shared ONNX Runtime Infrastructure (Image Normalization).
+    Inputs: ``image`` ndarray of shape ``(H, W)``, ``(H, W, 1)``, ``(H, W, 3)`` (BGR),
+        or ``(H, W, 4)`` (BGRA) in ``orig_px``/``work_px``/``tile_px``.
+    Outputs: ``(H, W, 3)`` ``uint8`` RGB ndarray (raises ``ValueError`` on unsupported shapes).
+    """
     if image.ndim == 2:
         rgb = cv2.cvtColor(image, cv2.COLOR_GRAY2RGB)
     elif image.ndim == 3 and image.shape[2] == 4:
@@ -133,7 +173,13 @@ def to_rgb(image: np.ndarray) -> np.ndarray:
 
 
 def to_gray_uint8(image: np.ndarray) -> np.ndarray:
-    """Normalize an OpenCV image (BGR, BGRA, or Grayscale) to 2D uint8 grayscale."""
+    """Normalize a BGR, BGRA, or grayscale OpenCV image to 2D ``uint8`` grayscale.
+
+    Stage: Shared ONNX Runtime Infrastructure (Image Normalization).
+    Inputs: ``image`` ndarray of shape ``(H, W)``, ``(H, W, 1)``, ``(H, W, 3)`` (BGR),
+        or ``(H, W, 4)`` (BGRA) in ``orig_px``/``work_px``/``tile_px``.
+    Outputs: ``(H, W)`` ``uint8`` grayscale ndarray (raises ``ValueError`` on unsupported shapes).
+    """
     if image.ndim == 2:
         gray = image
     elif image.ndim == 3 and image.shape[2] == 4:

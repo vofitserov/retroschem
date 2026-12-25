@@ -52,7 +52,7 @@ _HEAVY_MODULES = (
     "backend.recognition.pipeline",
     "backend.vision_model",
     "backend.vision_model.detector",
-    "backend.vision_model.fusion",
+    "backend.recognition.stages.fusion",
     "backend.simulator",
     "backend.recognition.wires",
 )
@@ -131,11 +131,11 @@ def test_vision_model_schema_import_stays_zero_dependency():
 import json, sys
 from backend.vision_model.schema import CLASS_TO_ID, NUM_KEYPOINTS
 loaded_after_schema = [
-    m for m in ("cv2", "numpy", "scipy", "onnxruntime", "backend.vision_model.detector", "backend.vision_model.fusion")
+    m for m in ("cv2", "numpy", "scipy", "onnxruntime", "backend.vision_model.detector", "backend.recognition.stages.fusion")
     if m in sys.modules
 ]
 import backend.vision_model as vm
-has_lazy_exports = all(name in vm.__all__ for name in ("VisionDetector", "get_detector", "fuse_vision_and_vector_geometry"))
+has_lazy_exports = all(name in vm.__all__ for name in ("VisionDetector", "get_detector", "detect_schematic")) and "fuse_vision_and_vector_geometry" not in vm.__all__
 print(json.dumps({
     "num_classes": len(CLASS_TO_ID),
     "num_keypoints": NUM_KEYPOINTS,

@@ -2,6 +2,7 @@
 Zero-PyTorch ONNX Runtime inference module for the YOLOv11n-pose vintage circuit
 symbol + pin-keypoint + junction + crossing detector.
 
+Stage: Stage 3 (Pure ONNX Symbol Detector — YOLOv11n-pose).
 Dependencies: Python stdlib + numpy + cv2 + onnxruntime + backend.vision_model.schema.
 Safe to import and run inside the lean runtime `.venv` (no torch/ultralytics required).
 """
@@ -68,7 +69,13 @@ _DETECTOR_CACHE_NS: str = "detector"
 
 
 def _build_detector_meta(session: Any, resolved: Path) -> Dict[str, Any]:
-    """Inspect a YOLOv11n-pose ONNX session and return normalized runtime metadata."""
+    """Inspect a YOLOv11n-pose ONNX session and extract normalized runtime metadata.
+
+    Stage: Stage 3 (Pure ONNX Symbol Detector — Session Metadata).
+    Inputs: ``session`` ``onnxruntime.InferenceSession`` and ``resolved`` weights ``Path``.
+    Outputs: Metadata dict with input/output tensor names, ``input_dtype``, ``imgsz_h``/``imgsz_w``,
+        ``supports_dynamic_batch``, ``model_name``, ``output_shape``, and inferred ``model_num_classes``.
+    """
     inp = session.get_inputs()[0]
     out = session.get_outputs()[0]
 
@@ -111,7 +118,12 @@ def _build_detector_meta(session: Any, resolved: Path) -> Dict[str, Any]:
 
 
 def _get_or_create_session(weights_path: Path) -> Optional[Tuple[Any, Dict[str, Any]]]:
-    """Thread-safely load and cache a detector ``onnxruntime.InferenceSession``."""
+    """Thread-safely load and cache a detector ``onnxruntime.InferenceSession``.
+
+    Stage: Stage 3 (Pure ONNX Symbol Detector — Session Management).
+    Inputs: ``weights_path`` path to ``yolov11n_pose_circuit.onnx``.
+    Outputs: ``(session, meta)`` tuple from shared ORT cache under ``_DETECTOR_CACHE_NS``, or ``None``.
+    """
     return _get_shared_session(
         weights_path,
         namespace=_DETECTOR_CACHE_NS,
@@ -120,7 +132,12 @@ def _get_or_create_session(weights_path: Path) -> Optional[Tuple[Any, Dict[str, 
 
 
 def clear_session_cache() -> None:
-    """Thread-safely clear cached detector ONNX Runtime sessions."""
+    """Thread-safely evict all cached detector ONNX Runtime sessions.
+
+    Stage: Stage 3 (Pure ONNX Symbol Detector — Session Management).
+    Inputs: None.
+    Outputs: ``None``; clears the ``_DETECTOR_CACHE_NS`` namespace in shared session cache.
+    """
     _clear_shared_session_cache(_DETECTOR_CACHE_NS)
 
 
@@ -130,12 +147,13 @@ def _letterbox(
     target_w: int,
     pad_color: Tuple[int, int, int] = (114, 114, 114),
 ) -> Tuple[np.ndarray, float, float, int, int]:
-    """
-    Ultralytics-compatible letterbox resize preserving aspect ratio.
+    """Ultralytics-compatible aspect-preserving letterbox resize to ``(target_h, target_w)``.
 
-    Returns:
-        (padded_rgb, scale_x, scale_y, pad_left, pad_top)
-        such that original coords = ((x_lb - pad_left) / scale_x, (y_lb - pad_top) / scale_y).
+    Stage: Stage 3 (Pure ONNX Symbol Detector — Input Preprocessing).
+    Inputs: ``rgb`` ``(H, W, 3)`` ``uint8`` RGB crop in ``tile_px``/``work_px``, target
+        network size ``(target_h, target_w)`` (typically ``640x640``), and RGB ``pad_color``.
+    Outputs: ``(padded_rgb, scale_x, scale_y, pad_left, pad_top)`` so letterbox coordinates
+        invert via ``((x_lb - pad_left) / scale_x, (y_lb - pad_top) / scale_y)``.
     """
     h0, w0 = rgb.shape[:2]
     r = min(target_h / float(h0), target_w / float(w0))
@@ -181,7 +199,13 @@ def _nms_single(
     scores: np.ndarray,
     iou_threshold: float,
 ) -> List[int]:
-    """Greedy NMS on (N, 4) xyxy boxes returning kept indices sorted by score desc."""
+    """Run greedy single-class NMS on xyxy boxes sorted by descending score.
+
+    Stage: Stage 3 (Pure ONNX Symbol Detector — Postprocessing).
+    Inputs: ``boxes_xyxy`` ``(N, 4)`` float array, ``scores`` ``(N,)`` float array, and
+        ``iou_threshold`` suppression cutoff.
+    Outputs: List of kept integer indices ordered by descending confidence score.
+    """
     if len(scores) == 0:
         return []
     order = np.argsort(-scores)
@@ -215,7 +239,12 @@ def _compute_tile_windows(
     tile_size: int,
     overlap: float,
 ) -> List[Tuple[int, int, int, int]]:
-    """Generate overlapping (x0, y0, x1, y1) windows covering the entire image."""
+    """Generate overlapping ``(x0, y0, x1, y1)`` tile windows covering an image.
+
+    Stage: Stage 3 (Pure ONNX Symbol Detector — Uniform Tiling Helper).
+    Inputs: Sheet dimensions ``(img_w, img_h)``, ``tile_size`` in px, and ``overlap`` fraction.
+    Outputs: List of ``(x0, y0, x1, y1)`` integer tile rectangles in sheet px.
+    """
     _, _, windows = compute_tile_windows(img_w, img_h, tile_size, overlap)
     return [w.rect for w in windows]
 
@@ -235,6 +264,12 @@ class _DetectThresholds:
 
     @property
     def min_any_conf(self) -> float:
+        """Return the minimum confidence threshold across all detection heads for pre-filtering.
+
+        Stage: Stage 3 (Pure ONNX Symbol Detector — Threshold Resolution).
+        Inputs: ``self`` resolved per-class confidence thresholds.
+        Outputs: Minimum float threshold across component, junction, crossing, cap_plus, and ic_pin.
+        """
         return min(self.comp_thr, self.junc_thr, self.cross_thr, self.cp_thr, self.ip_thr)
 
 
@@ -243,7 +278,14 @@ def _extract_point_box_and_center(
     kpt0: np.ndarray,
     pad: float = 4.0,
 ) -> Tuple[Tuple[int, int, int, int], float, float]:
-    """Decode xyxy box and keypoint-0 refined (px, py) center for point-like classes."""
+    """Decode an integer ``(x, y, w, h)`` bbox and keypoint-0-refined center for point classes.
+
+    Stage: Stage 3 (Pure ONNX Symbol Detector — Auxiliary Point Decoding).
+    Inputs: ``box`` ``(4,)`` xyxy float array in image px, ``kpt0`` ``(3,)`` ``(x, y, conf)``
+        center keypoint, and ``pad`` bbox containment tolerance in px.
+    Outputs: ``(bbox_xywh, px, py)`` using ``kpt0`` when ``kconf >= 0.30`` inside padded box,
+        otherwise falling back to the geometric box center.
+    """
     x1, y1, x2, y2 = box
     bx = int(round(float(x1)))
     by = int(round(float(y1)))
@@ -289,6 +331,13 @@ class VisionDetector:
         tile_size: int = 896,
         tile_overlap: float = 0.28,
     ) -> None:
+        """Configure YOLOv11n-pose ONNX weights path, per-head thresholds, and tiling defaults.
+
+        Stage: Stage 3 (Pure ONNX Symbol Detector — Initialization).
+        Inputs: Optional ``weights_path`` (defaults to ``DEFAULT_WEIGHTS_PATH``), per-head
+            confidence/IoU thresholds, point/pin dedup distances in px, and tiling defaults.
+        Outputs: ``None``; stores configuration attributes lazily without loading ORT yet.
+        """
         self.weights_path: Path = (
             Path(weights_path) if weights_path is not None else DEFAULT_WEIGHTS_PATH
         )
@@ -309,18 +358,34 @@ class VisionDetector:
 
     @property
     def is_available(self) -> bool:
-        """Return True if onnxruntime is installed and the ONNX weights file exists."""
+        """Check whether ``onnxruntime`` is importable and the ONNX weights file exists.
+
+        Stage: Stage 3 (Pure ONNX Symbol Detector — Availability).
+        Inputs: ``self.weights_path``.
+        Outputs: ``True`` iff ORT is available and ``self.weights_path`` resolves to a file.
+        """
         return _is_onnxruntime_available() and self.weights_path.resolve().is_file()
 
     @property
     def supports_dynamic_batch(self) -> bool:
-        """Return True if the loaded ONNX model accepts dynamic batch dimensions (N > 1)."""
+        """Check whether the loaded ONNX model accepts dynamic batch sizes (``N > 1``).
+
+        Stage: Stage 3 (Pure ONNX Symbol Detector — Availability).
+        Inputs: ``self`` (triggers lazy session creation via ``_ensure_session``).
+        Outputs: ``True`` if session metadata declares dynamic batching, else ``False``.
+        """
         sess_bundle = self._ensure_session()
         if sess_bundle is None:
             return False
         return bool(sess_bundle[1].get("supports_dynamic_batch", False))
 
     def _ensure_session(self) -> Optional[Tuple[Any, Dict[str, Any]]]:
+        """Lazily load or retrieve the cached ONNX Runtime session for ``self.weights_path``.
+
+        Stage: Stage 3 (Pure ONNX Symbol Detector — Session Management).
+        Inputs: ``self.weights_path``.
+        Outputs: ``(session, meta)`` tuple, or ``None`` if ORT or weights are missing.
+        """
         return _get_or_create_session(self.weights_path)
 
     @staticmethod
@@ -328,7 +393,14 @@ class VisionDetector:
         meta: Dict[str, Any],
         rgb_crop: np.ndarray,
     ) -> Tuple[np.ndarray, float, float, int, int]:
-        """Letterbox an RGB crop and convert to a single NCHW tensor of shape (1, 3, H, W)."""
+        """Letterbox an RGB crop and convert to a normalized NCHW tensor ``(1, 3, H, W)``.
+
+    Stage: Stage 3 (Pure ONNX Symbol Detector — Input Preprocessing).
+    Inputs: ``meta`` dict providing ``imgsz_h``, ``imgsz_w`` (e.g. ``640x640``), and
+        ``input_dtype``, plus ``rgb_crop`` ``(H, W, 3)`` ``uint8`` RGB array in ``tile_px``.
+    Outputs: ``(tensor, scale_x, scale_y, pad_left, pad_top)`` with ``[0, 1]`` normalized
+        NCHW tensor and letterbox inverse transform parameters.
+    """
         imgsz_h = int(meta["imgsz_h"])
         imgsz_w = int(meta["imgsz_w"])
         input_dtype = meta["input_dtype"]
@@ -348,7 +420,14 @@ class VisionDetector:
         raw: np.ndarray,
         model_num_classes: Optional[int],
     ) -> Tuple[np.ndarray, int]:
-        """Normalize raw ONNX output tensor to shape `(num_preds, C)` and infer class count `nc`."""
+        """Normalize a raw YOLOv11-pose output tensor to ``(num_preds, C)`` and infer class count.
+
+    Stage: Stage 3 (Pure ONNX Symbol Detector — Raw Output Decoding).
+    Inputs: ``raw`` ONNX output array of shape ``(1, C, N)``, ``(C, N)``, or ``(N, C)`` and
+        optional ``model_num_classes`` from session metadata.
+    Outputs: ``(preds, nc)`` where ``preds`` is ``float32`` ``(num_preds, C)`` and ``nc`` is
+        the inferred class count (supports 23-, 24-, and 26-class exports).
+    """
         arr = np.asarray(raw, dtype=np.float32)
         if arr.ndim == 3:
             arr = arr[0]
@@ -393,7 +472,14 @@ class VisionDetector:
         nc: int,
         min_any_conf: float,
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """Select above-threshold anchors with dual/tri-tower non-interference for ext_port & ic_pin."""
+        """Select above-threshold anchors with non-interfering ``core``, ``ext_port``, and ``ic_pin`` towers.
+
+    Stage: Stage 3 (Pure ONNX Symbol Detector — Raw Output Decoding).
+    Inputs: Oriented ``preds`` ``(num_preds, C)``, class count ``nc``, and ``min_any_conf``
+        pre-filter cutoff (masks retired ``TRANSFORMER_CLASS_ID`` and gates ``ext_port``
+        against strong core hits ``>= 0.45``).
+    Outputs: ``(sel_preds, sel_scores, sel_cids)`` concatenated arrays of surviving anchors.
+    """
         cls_scores = preds[:, 4 : 4 + nc]
         if nc > EXT_PORT_CLASS_ID:
             base_core = [c for c in range(EXT_PORT_CLASS_ID) if c != TRANSFORMER_CLASS_ID]
@@ -471,12 +557,15 @@ class VisionDetector:
         min_any_conf: float,
         model_num_classes: Optional[int] = None,
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """Decode one model output array into full-image (boxes, scores, class_ids, kpts).
+        """Decode one raw ONNX output tensor into full-image boxes, scores, class IDs, and keypoints.
 
-        Supports 23-class (`C=39`), 24-class (`C=40`, adding `23: ext_port`), and
-        26-class (`C=42`, adding `24: ic_pin` and `25: crystal`) ONNX weights
-        seamlessly by auto-detecting `model_num_classes = C - 4 - NUM_KEYPOINTS * KPT_DIMS`.
-        """
+    Stage: Stage 3 (Pure ONNX Symbol Detector — Raw Output Decoding).
+    Inputs: ``raw`` ONNX output array in letterbox coords (e.g. ``640x640``), inverse
+        letterbox factors ``(scale_x, scale_y, pad_left, pad_top)``, crop offset
+        ``(offset_x, offset_y)``, ``min_any_conf``, and optional ``model_num_classes``.
+    Outputs: ``(boxes_xyxy, scores, class_ids, kpts)`` with shapes ``(N, 4)``, ``(N,)``,
+        ``(N,)``, and ``(N, 4, 3)`` mapped into full-image/crop pixel coordinates.
+    """
         kpt_channels = NUM_KEYPOINTS * KPT_DIMS
         preds, nc = VisionDetector._orient_raw_predictions(raw, model_num_classes)
         empty = (
@@ -523,11 +612,13 @@ class VisionDetector:
         offset_y: float,
         min_any_conf: float,
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """
-        Run a single ONNX forward pass on an RGB crop and decode raw candidate
-        boxes (N, 4 xyxy), scores (N,), class_ids (N,), and keypoints (N, 4, 3)
-        mapped back to full-image coordinates.
-        """
+        """Execute one ONNX forward pass on an RGB crop and decode candidates to image coordinates.
+
+    Stage: Stage 3 (Pure ONNX Symbol Detector — Single-Crop Inference).
+    Inputs: ``session``, ``meta``, ``rgb_crop`` ``(H, W, 3)`` ``uint8`` RGB array in ``tile_px``,
+        global origin ``(offset_x, offset_y)``, and ``min_any_conf`` pre-filter cutoff.
+    Outputs: Decoded ``(boxes_xyxy, scores, class_ids, kpts)`` mapped to full-image px.
+    """
         tensor, scale_x, scale_y, pad_left, pad_top = self._prepare_crop_tensor(
             meta, rgb_crop
         )
@@ -553,7 +644,13 @@ class VisionDetector:
         indices: Sequence[int],
         alt_by_idx: Optional[Dict[int, Tuple[str, float]]] = None,
     ) -> List[VisionDetection]:
-        """Materialize `VisionDetection` objects with decoded keypoints and inferred rotation."""
+        """Materialize ``VisionDetection`` objects with named pin keypoints and inferred rotation.
+
+    Stage: Stage 3 (Pure ONNX Symbol Detector — Postprocessing).
+    Inputs: Clipped ``boxes`` ``(M, 4)``, ``scores`` ``(M,)``, ``cids`` ``(M,)``, ``kpts``
+        ``(M, 4, 3)`` in image px, kept ``indices``, and optional ``alt_by_idx`` runner-up map.
+    Outputs: List of ``VisionDetection`` instances in image/crop pixel coordinates.
+    """
         detections: List[VisionDetection] = []
         for idx in indices:
             cid = int(cids[idx])
@@ -604,7 +701,13 @@ class VisionDetector:
         comp_thr: float,
         comp_iou: float,
     ) -> List[VisionDetection]:
-        """Class-aware NMS, crystal/cross-class conflict resolution, and keypoint decoding."""
+        """Run class-aware NMS, crystal/cross-class conflict suppression, and component decoding.
+
+    Stage: Stage 3 (Pure ONNX Symbol Detector — Postprocessing).
+    Inputs: Clipped ``boxes``, ``scores``, ``cids``, ``kpts`` in image px, component score
+        cutoff ``comp_thr`` (raised to >= 0.40 for ``ic``/``opamp``), and ``comp_iou``.
+    Outputs: Filtered list of ``VisionDetection`` objects with runner-up ``alt_class``/``alt_conf``.
+    """
         comp_indices_kept: List[int] = []
         for cid in COMPONENT_CLASS_IDS:
             if cid == TRANSFORMER_CLASS_ID:
@@ -679,7 +782,13 @@ class VisionDetector:
         cross_thr: float,
         jc_iou: float,
     ) -> Tuple[List[VisionJunction], List[VisionCrossing]]:
-        """Tighter NMS + mutual spatial distance dedup for junctions and crossings."""
+        """Run tight NMS and mutually exclusive spatial distance dedup for junctions and crossings.
+
+    Stage: Stage 3 (Pure ONNX Symbol Detector — Postprocessing).
+    Inputs: Clipped ``boxes``, ``scores``, ``cids``, ``kpts`` in image px, ``junc_thr``,
+        ``cross_thr``, and ``jc_iou`` (uses ``self.jc_min_dist_px`` mutual spacing).
+    Outputs: ``(junctions, crossings)`` tuple of ``VisionJunction`` and ``VisionCrossing`` lists.
+    """
         jc_candidates: List[Tuple[int, float, int]] = []
         for cid, thr in (
             (JUNCTION_CLASS_ID, junc_thr),
@@ -719,7 +828,13 @@ class VisionDetector:
         cp_thr: float,
         jc_iou: float,
     ) -> List[VisionCapPlus]:
-        """NMS + spatial distance dedup for capacitor '+' polarity marks (class 22)."""
+        """Run NMS and spatial distance dedup for capacitor ``'+'`` polarity marks (class 22).
+
+    Stage: Stage 3 (Pure ONNX Symbol Detector — Postprocessing).
+    Inputs: Clipped ``boxes``, ``scores``, ``cids``, ``kpts`` in image px, ``cp_thr``,
+        and ``jc_iou`` (deduplicated within ``self.jc_min_dist_px``).
+    Outputs: List of ``VisionCapPlus`` detections in image pixel coordinates.
+    """
         cp_pool = np.flatnonzero((cids == CAP_PLUS_CLASS_ID) & (scores >= cp_thr))
         if cp_pool.size == 0:
             return []
@@ -746,7 +861,13 @@ class VisionDetector:
         ip_thr: float,
         ip_iou: float,
     ) -> List[VisionDetection]:
-        """Tight NMS + pin-center dedup for IC perimeter pin detections (class 24)."""
+        """Run tight NMS and pin-keypoint distance dedup for IC perimeter pins (class 24).
+
+    Stage: Stage 3 (Pure ONNX Symbol Detector — Postprocessing).
+    Inputs: Clipped ``boxes``, ``scores``, ``cids``, ``kpts`` in image px, ``ip_thr``,
+        and ``ip_iou`` (deduplicated within ``self.ic_pin_min_dist_px``).
+    Outputs: List of ``ic_pin`` ``VisionDetection`` objects with ``pin``/``exit`` keypoints.
+    """
         ip_pool = np.flatnonzero((cids == IC_PIN_CLASS_ID) & (scores >= ip_thr))
         if ip_pool.size == 0:
             return []
@@ -817,7 +938,14 @@ class VisionDetector:
         ic_pin_thr: Optional[float] = None,
         ic_pin_iou: Optional[float] = None,
     ) -> VisionResult:
-        """Apply class-aware NMS, cross-class dedup, keypoint decoding, and J/C/cap_plus/ic_pin dedup."""
+        """Clip raw decoded arrays and assemble a complete postprocessed ``VisionResult``.
+
+    Stage: Stage 3 (Pure ONNX Symbol Detector — Postprocessing).
+    Inputs: Decoded ``(boxes, scores, cids, kpts)`` in image px, image dims ``(img_w, img_h)``,
+        per-head confidence/IoU thresholds, ``model_name``, ``elapsed_ms``, and ``tiled`` flag.
+    Outputs: Postprocessed ``VisionResult`` with collinear-merged components, junctions,
+        crossings, ``cap_plus_marks``, and ``ic_pins``.
+    """
         cp_thr = self.cap_plus_conf_threshold if cap_plus_thr is None else float(cap_plus_thr)
         ip_thr = self.ic_pin_conf_threshold if ic_pin_thr is None else float(ic_pin_thr)
         ip_iou = self.ic_pin_iou_threshold if ic_pin_iou is None else float(ic_pin_iou)
@@ -879,6 +1007,12 @@ class VisionDetector:
         jc_iou_threshold: Optional[float],
         ic_pin_iou_threshold: Optional[float],
     ) -> _DetectThresholds:
+        """Resolve optional per-call threshold overrides against instance defaults.
+
+        Stage: Stage 3 (Pure ONNX Symbol Detector — Threshold Resolution).
+        Inputs: Optional per-head confidence and NMS IoU float overrides.
+        Outputs: Frozen ``_DetectThresholds`` bundle with all thresholds materialized.
+        """
         return _DetectThresholds(
             comp_thr=self.conf_threshold if conf_threshold is None else float(conf_threshold),
             junc_thr=(
@@ -919,7 +1053,13 @@ class VisionDetector:
         thr: _DetectThresholds,
         model_name: str,
     ) -> List[VisionResult]:
-        """Run true batched `(B, 3, H, W)` forward passes for dynamic-batch ONNX models."""
+        """Execute true batched ``(B, 3, H, W)`` ONNX forward passes for dynamic-batch models.
+
+    Stage: Stage 3 (Pure ONNX Symbol Detector — Batched Inference).
+    Inputs: ``session``, ``meta``, ``crops`` sequence in ``tile_px``, ``eff_batch`` chunk size,
+        resolved ``thr`` (``_DetectThresholds``), and ``model_name``.
+    Outputs: List of crop-local ``VisionResult`` instances aligned 1:1 with ``crops``.
+    """
         n_crops = len(crops)
         results: List[VisionResult] = [VisionResult(model_name=model_name) for _ in range(n_crops)]
         for start in range(0, n_crops, eff_batch):
@@ -993,13 +1133,14 @@ class VisionDetector:
         jc_iou_threshold: Optional[float] = None,
         ic_pin_iou_threshold: Optional[float] = None,
     ) -> Optional[List[VisionResult]]:
-        """
-        Run ONNX inference across a sequence of schematic crops (BGR or grayscale).
+        """Run ONNX inference over a sequence of schematic crops (batched or thread-pooled).
 
-        Dynamic batch models execute true batched ``(B, 3, H, W)`` forward passes;
-        static ``batch=1`` models execute concurrently via a bounded ``ThreadPoolExecutor``.
-        Returns ``None`` if ONNX weights / ``onnxruntime`` are unavailable.
-        """
+    Stage: Stage 3 (Pure ONNX Symbol Detector — Batched Inference).
+    Inputs: ``crops`` sequence of BGR/grayscale ``tile_px`` ndarrays, ``batch_size``, and
+        optional per-head confidence/IoU threshold overrides.
+    Outputs: List of crop-local ``VisionResult`` aligned with ``crops``, or ``None`` if
+        ONNX weights or ``onnxruntime`` are unavailable.
+    """
         sess_bundle = self._ensure_session()
         if sess_bundle is None:
             return None
@@ -1026,6 +1167,12 @@ class VisionDetector:
             return self._detect_batch_dynamic(session, meta, crops, eff_batch, thr, model_name)
 
         def _infer_one(crop: np.ndarray) -> VisionResult:
+            """Run single-crop ONNX inference and postprocessing for static-batch models.
+
+            Stage: Stage 3 (Pure ONNX Symbol Detector — Batched Inference).
+            Inputs: ``crop`` BGR/grayscale ndarray in ``tile_px`` (captures session/meta/thr).
+            Outputs: Crop-local postprocessed ``VisionResult`` (empty if ``crop`` is empty).
+            """
             if crop is None or crop.size == 0:
                 return VisionResult(model_name=model_name)
             t_start = time.perf_counter()
@@ -1075,7 +1222,14 @@ class VisionDetector:
         iou_threshold: Optional[float],
         jc_iou_threshold: Optional[float],
     ) -> Optional[VisionResult]:
-        """Probe a medium-dense schematic (1100..2200px) and tile with Keep-Core if dense or oversized."""
+        """Probe a medium schematic (1100..2200 px) and split into Keep-Core tiles if dense or oversized.
+
+    Stage: Stage 3 (Pure ONNX Symbol Detector — Medium-Sheet Tiling Dispatch).
+    Inputs: ``image`` ndarray in ``work_px``, dimensions ``(img_w_in, img_h_in)``,
+        ``t_overlap_eff``, and optional per-head confidence/IoU thresholds.
+    Outputs: Single-pass probe ``VisionResult`` or Keep-Core stitched tiled ``VisionResult``
+        in ``image`` coordinates (``None`` if probe fails).
+    """
         probe_res = self.detect(
             image,
             conf_threshold=conf_threshold,
@@ -1154,7 +1308,14 @@ class VisionDetector:
         iou_threshold: Optional[float],
         jc_iou_threshold: Optional[float],
     ) -> Optional[VisionResult]:
-        """Dispatch large (>2200px) and dense medium (t_trigger..2200px) sheets to Keep-Core tiling."""
+        """Route large (``>2200 px``) and medium (``t_trigger..2200 px``) sheets to Keep-Core tiling.
+
+    Stage: Stage 3 (Pure ONNX Symbol Detector — Auto-Scale Tiling Dispatch).
+    Inputs: ``image`` ndarray in ``orig_px``/``work_px``, dims ``(img_w_in, img_h_in)``,
+        ``t_trigger``, ``t_overlap``, tiling control flags (``auto_scale_tiling``,
+        ``force_tiling``, ``tile_size``), and optional per-head thresholds.
+    Outputs: Stitched ``VisionResult`` if auto-scale tiled path handled the image, else ``None``.
+    """
         if not auto_scale_tiling or tile_size is not None:
             return None
         max_dim = max(img_h_in, img_w_in)
@@ -1206,12 +1367,15 @@ class VisionDetector:
         force_tiling: Optional[bool] = None,
         auto_scale_tiling: bool = True,
     ) -> Optional[VisionResult]:
-        """Run YOLOv11n-pose ONNX inference on a schematic image (BGR or grayscale ndarray).
+        """Run YOLOv11n-pose ONNX inference on a schematic image with automatic tiling dispatch.
 
-        Routes huge full-sheet schematics (`max(h, w) > 2200`) and dense medium sheets
-        through auto-scale Keep-Core tiling when `auto_scale_tiling=True`; otherwise runs
-        single-pass or uniform-tile inference. Returns `None` if ONNX weights are unavailable.
-        """
+    Stage: Stage 3 (Pure ONNX Symbol Detector — Main Inference Entry Point).
+    Inputs: ``image`` BGR/grayscale ndarray in ``orig_px``/``work_px``, optional per-head
+        confidence/IoU thresholds, and tiling controls (``tile_trigger_px``, ``tile_size``,
+        ``tile_overlap``, ``force_tiling``, ``auto_scale_tiling``).
+    Outputs: Global ``VisionResult`` in ``image`` coordinates, or ``None`` if ONNX weights
+        or ``onnxruntime`` are unavailable.
+    """
         sess_bundle = self._ensure_session()
         if sess_bundle is None:
             return None
@@ -1307,7 +1471,12 @@ _DEFAULT_DETECTOR: Optional[VisionDetector] = None
 
 
 def get_detector(weights_path: Optional[Path | str] = None) -> VisionDetector:
-    """Return a shared VisionDetector instance (thread-safe singleton for default weights)."""
+    """Return the thread-safe default ``VisionDetector`` singleton or a custom-weights instance.
+
+    Stage: Stage 3 (Pure ONNX Symbol Detector — Public Entry Point).
+    Inputs: Optional ``weights_path`` override (``None`` returns process-wide singleton).
+    Outputs: Configured ``VisionDetector`` instance.
+    """
     global _DEFAULT_DETECTOR
     if weights_path is not None:
         return VisionDetector(weights_path=weights_path)
@@ -1323,5 +1492,11 @@ def detect_schematic(
     weights_path: Optional[Path | str] = None,
     **kwargs: Any,
 ) -> Optional[VisionResult]:
-    """Convenience entry point returning VisionResult or None if weights unavailable."""
+    """Run symbol detection on a schematic image via ``get_detector(weights_path).detect``.
+
+    Stage: Stage 3 (Pure ONNX Symbol Detector — Public Entry Point).
+    Inputs: ``image`` BGR/grayscale ndarray in ``orig_px``/``work_px``, optional
+        ``weights_path``, and keyword arguments forwarded to ``VisionDetector.detect``.
+    Outputs: ``VisionResult`` in ``image`` coordinates, or ``None`` if weights are unavailable.
+    """
     return get_detector(weights_path).detect(image, **kwargs)

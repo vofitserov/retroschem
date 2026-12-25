@@ -1,5 +1,6 @@
 """Public coordinator & re-export facade for large-schematic tiled detection.
 
+Stage: Stage 0/3 (Adaptive Tiling — Large-Sheet Detection Coordinator).
 Composes ``tile_planner`` (auto-scale probing & ink-gated Keep-Core plans),
 ``tile_stitcher`` (Keep-Core stitching, box/keypoint fusion, non-circuit blocks),
 and ``tile_geometry`` (window geometry & collinear IC merging).
@@ -58,8 +59,16 @@ def detect_large_schematic_tiled(
     cap_plus_dedup_radius: Optional[float] = None,
     coarse_only: bool = False,
 ) -> Tuple[VisionResult, LargeSheetTilePlan]:
-    """Run auto-scaled, ink-gated batched ONNX inference over active overlapping tiles
-    and stitch detections cleanly with Keep-Core filtering + class-aware fusion."""
+    """Run auto-scaled, ink-gated tiled ONNX detection and stitch results with Keep-Core fusion.
+
+    Stage: Stage 0/3 (Adaptive Tiling — Large-Sheet Detection Coordinator).
+    Inputs: ``image`` ``(H, W[, C])`` ndarray in ``orig_px``/``work_px``, ``detector``
+        (``DetectorLike``), optional precomputed ``plan`` (``LargeSheetTilePlan``),
+        ``batch_size``, optional per-class confidence/IoU thresholds, dedup radii in px
+        (``jc_dedup_radius``, ``cap_plus_dedup_radius``), and ``coarse_only`` flag.
+    Outputs: ``(stitched_res, plan)`` tuple containing the global ``VisionResult`` in
+        input image coordinates and the ``LargeSheetTilePlan`` used.
+    """
     t0 = time.perf_counter()
     if plan is None:
         plan = estimate_symbol_scale_and_plan_tiles(image, detector)
@@ -112,7 +121,16 @@ def detect_coarse_sheet_layout(
     conf_threshold: Optional[float] = None,
     iou_threshold: Optional[float] = None,
 ) -> Tuple[VisionResult, List[Tuple[int, int, int, int]], LargeSheetTilePlan]:
-    """Lightweight coarse sheet pre-scan for adaptive multi-tile planning."""
+    """Run a fast coarse tiled scan to locate components and non-circuit legend/title blocks.
+
+    Stage: Stage 0/2 (Adaptive Tiling — Coarse Sheet Layout Pre-Scan).
+    Inputs: ``image`` ``(H, W[, C])`` ndarray in ``orig_px``/``work_px``, ``detector``
+        (``DetectorLike``), optional ``plan`` (``LargeSheetTilePlan``), ``batch_size``,
+        and optional ``conf_threshold`` / ``iou_threshold``.
+    Outputs: ``(coarse_vr, non_circuit_blocks, used_plan)`` where ``coarse_vr`` has
+        auxiliary classes suppressed and ``non_circuit_blocks`` lists ``(x0, y0, x1, y1)``
+        rectangles in input image coordinates.
+    """
     coarse_vr, used_plan = detect_large_schematic_tiled(
         image,
         detector,

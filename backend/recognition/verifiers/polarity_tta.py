@@ -29,9 +29,14 @@ _PART_NUMBER_VOTE = 4.0  # a polarity-bearing part number (2SA/2SB vs 2SC/2SD) ~
 def part_number_overrides_polarity(
     polarity: Optional[PolarityInfo], old: str, hint: str
 ) -> bool:
-    """May a part-number polarity (often bound to a neighbouring device) replace the polarity read
-    from the symbol pixels? Only if it outweighs the multi-view votes; without votes, unless the
-    arrowhead check confirms the current polarity."""
+    """Decide whether an OCR part-number polarity hint may override a BJT's pixel-read polarity.
+
+    Stage: Stage 3 & Stage 7 (Verifiers / Semantic Labeling — BJT Polarity Guard).
+    Inputs: Optional `polarity` (`PolarityInfo`) holding `polarity_votes` and `arrow_polarity`,
+        current BJT type `old` (`'npn'`/`'pnp'`), and part-number `hint` (`'npn'`/`'pnp'`).
+    Outputs: `True` if the part-number vote outweighs multi-view TTA votes (or if no votes
+        exist and the arrowhead check does not confirm `old`), else `False`.
+    """
     if polarity is None:
         return True
     votes = polarity.polarity_votes
@@ -41,7 +46,12 @@ def part_number_overrides_polarity(
 
 
 def _views(image: np.ndarray, el: Element, size: int) -> List[Tuple[np.ndarray, Tuple[float, float]]]:
-    """(crop, symbol center in crop) for the plain and mirrored view at one symbol size."""
+    """Generate plain and horizontally mirrored context crops for one BJT at a target symbol scale.
+
+    Stage: Stage 3 (Verifiers — Verifier Step `bjt_polarity_tta`).
+    Inputs: BGR `image` (`work_px`), BJT `el` (`Element`), and target symbol span `size` in px.
+    Outputs: List of `(crop_bgr, (cx_in_crop, cy_in_crop))` pairs (empty if crop is empty).
+    """
     bx, by, bw, bh = (int(v) for v in el.bbox)
     span = float(max(bw, bh, 4))
     m = int(_CONTEXT * span)
@@ -57,7 +67,14 @@ def _views(image: np.ndarray, el: Element, size: int) -> List[Tuple[np.ndarray, 
 
 
 def refine_bjt_polarity(image: np.ndarray, elements: Sequence[Element], detector: Any) -> None:
-    """Re-read npn/pnp of every BJT element in place (records `polarity_votes`, `type_refined_from`)."""
+    """Re-read `npn`/`pnp` polarity for every BJT via multi-scale mirrored crop TTA.
+
+    Stage: Stage 3 (Verifiers — Verifier Step `bjt_polarity_tta`).
+    Inputs: Grayscale or BGR `image` (`work_px`), `elements` sequence, and an available
+        ONNX `detector` exposing `.detect(canvas)`.
+    Outputs: None (mutates BJT elements in place: records `el.polarity.polarity_votes`,
+        updates `el.comp_type`, and records `el.labels.type_refined_from` when flipped).
+    """
     bjts = [el for el in elements if el.comp_type in _BJT]
     if not bjts or detector is None or not getattr(detector, "is_available", False):
         return
@@ -104,3 +121,9 @@ def refine_bjt_polarity(image: np.ndarray, elements: Sequence[Element], detector
             if lbl.type_refined_from is None:
                 lbl.type_refined_from = el.comp_type
             el.comp_type = best_type
+
+
+__all__ = [
+    "part_number_overrides_polarity",
+    "refine_bjt_polarity",
+]

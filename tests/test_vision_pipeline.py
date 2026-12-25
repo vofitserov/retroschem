@@ -23,6 +23,7 @@ from backend.recognition.core.vector_graph import (
     VecSegment,
     VectorGraph,
 )
+from backend.recognition.stages.fusion import fuse_vision_and_vector_geometry
 from backend.vision_model import (
     CLASS_NAMES,
     CLASS_PIN_COUNT,
@@ -34,7 +35,6 @@ from backend.vision_model import (
     VisionJunction,
     VisionKeypoint,
     VisionResult,
-    fuse_vision_and_vector_geometry,
     get_detector,
 )
 from tests.tile_benchmark.gemini_oracle import extract_ground_truth_with_gemini

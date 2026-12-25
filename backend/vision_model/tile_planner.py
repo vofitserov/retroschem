@@ -1,5 +1,6 @@
 """Low-res integral activity maps, symbol-scale probing, ink gating, and tile planning.
 
+Stage: Stage 0 (Adaptive Tiling — Tile Planner).
 Dependencies: Python stdlib + numpy + cv2 + ``backend.vision_model.{onnx_runtime, scale_norm, schema, tile_geometry}``.
 Never imports ``detector.py`` or ``tile_stitcher.py``.
 """
@@ -39,8 +40,15 @@ def _build_lowres_activity_maps(
     image: np.ndarray,
     max_dim: int = 1000,
 ) -> Tuple[float, int, int, np.ndarray, np.ndarray, np.ndarray]:
-    """Build downsampled (~1000px max dim) integral images for ink, Canny edge,
-    and Harris corner density after suppressing outer page-border frame lines."""
+    """Build downsampled integral images for ink, Canny edge, and Harris corner activity.
+
+    Stage: Stage 0 (Adaptive Tiling — Tile Planner).
+    Inputs: ``image`` ``(H, W[, C])`` ndarray in ``orig_px``/``work_px`` and ``max_dim``
+        maximum side length (default 1000 px); normalizes dark/light polarity and masks
+        detected outer page-border frame lines.
+    Outputs: ``(scale, sw, sh, ink_ii, edge_ii, corner_ii)`` with downscale factor,
+        low-res dimensions ``(sw, sh)``, and three ``(sh + 1, sw + 1)`` ``cv2.integral`` arrays.
+    """
     img_h, img_w = image.shape[:2]
     scale = min(1.0, float(max_dim) / float(max(1, img_h, img_w)))
     sw, sh = max(1, int(round(img_w * scale))), max(1, int(round(img_h * scale)))
@@ -94,7 +102,13 @@ def _build_lowres_activity_maps(
 
 
 def _rect_mean_from_integral(integral: np.ndarray, sx0: int, sy0: int, sx1: int, sy1: int) -> float:
-    """Compute mean value inside [sx0, sx1) x [sy0, sy1) in O(1) from a cv2.integral image."""
+    """Compute O(1) mean density inside ``[sx0, sx1) x [sy0, sy1)`` from a ``cv2.integral`` map.
+
+    Stage: Stage 0 (Adaptive Tiling — Tile Planner).
+    Inputs: ``integral`` ``(sh + 1, sw + 1)`` summed-area table and rectangle bounds
+        ``(sx0, sy0, sx1, sy1)`` in low-res map pixel coordinates.
+    Outputs: Clamped rectangular mean density as ``float`` (``0.0`` if area is degenerate).
+    """
     h_map, w_map = integral.shape[0] - 1, integral.shape[1] - 1
     x0 = max(0, min(w_map - 1, sx0))
     y0 = max(0, min(h_map - 1, sy0))
@@ -119,7 +133,15 @@ def _find_top_activity_centers(
     n_patches: int = 4,
     patch_hint_px: int = 960,
 ) -> List[Tuple[int, int]]:
-    """Locate 3-4 spatially separated highest-activity patch centers (in native pixels)."""
+    """Select spatially separated, quadrant-balanced highest-activity probe patch centers.
+
+    Stage: Stage 0 (Adaptive Tiling — Tile Planner).
+    Inputs: Native sheet dims ``(img_w, img_h)``, low-res ``(scale, sw, sh)`` and integral
+        maps ``(ink_ii, edge_ii, corner_ii)``, target count ``n_patches``, and sliding
+        window size hint ``patch_hint_px`` in native px.
+    Outputs: List of up to ``n_patches`` ``(cx, cy)`` centers in native ``orig_px``/``work_px``
+        (falls back to sheet center when no active cells qualify).
+    """
     cell_s = max(16, min(sw, sh, max(24, int(round(patch_hint_px * scale)))))
     step_s = max(8, cell_s // 2)
 
@@ -152,6 +174,13 @@ def _find_top_activity_centers(
     picked: List[Tuple[int, int]] = []
 
     def _add_separated(pool: Sequence[Tuple[float, int, int]], sep2: float) -> None:
+        """Greedily append spatially separated centers from ``pool`` into ``picked``.
+
+        Stage: Stage 0 (Adaptive Tiling — Tile Planner).
+        Inputs: ``pool`` sequence of ``(score, cx, cy)`` candidates in native px and
+            minimum squared Euclidean separation ``sep2`` in px^2.
+        Outputs: ``None``; appends up to ``n_patches`` centers into outer ``picked`` in place.
+        """
         for _, cx, cy in pool:
             if len(picked) >= n_patches:
                 break
@@ -183,7 +212,12 @@ def _find_top_activity_centers(
 
 
 def _filter_supported_kwargs(fn: Any, kwargs: Dict[str, Any]) -> Dict[str, Any]:
-    """Return subset of ``kwargs`` accepted by ``fn`` (all if ``**kwargs`` is present)."""
+    """Filter ``kwargs`` down to keyword parameters accepted by ``fn``.
+
+    Stage: Stage 0 (Adaptive Tiling — Tile Planner).
+    Inputs: ``fn`` callable to inspect and ``kwargs`` candidate keyword dict.
+    Outputs: Subset dict accepted by ``fn`` (returns all ``kwargs`` if ``fn`` takes ``**kwargs``).
+    """
     if not kwargs:
         return {}
     try:
@@ -207,7 +241,14 @@ def _call_detector_crops(
     batch_size: int = 4,
     **kwargs: Any,
 ) -> Optional[List[Optional[VisionResult]]]:
-    """Run ``detector.detect_batch`` (or per-crop ``detect``) with OpenCV thread guard."""
+    """Run detector inference over tile crops using ``detect_batch`` or per-crop ``detect``.
+
+    Stage: Stage 0/3 (Adaptive Tiling — Batched Crop Dispatch).
+    Inputs: ``detector`` (``DetectorLike``), ``crops`` sequence of ``tile_px`` ndarrays,
+        ``batch_size`` (sets OpenCV to 1 thread during multi-crop batching to avoid thread
+        contention), and forwarded threshold ``kwargs``.
+    Outputs: List of ``Optional[VisionResult]`` aligned with ``crops``, or ``None``.
+    """
     if not crops:
         return []
     if hasattr(detector, "detect_batch"):
@@ -232,7 +273,13 @@ def _call_detector_crops(
 
 
 def _crop_centered(image: np.ndarray, cx: int, cy: int, crop_size: int) -> np.ndarray:
-    """Extract a native-resolution square crop centered near (cx, cy), clamped to bounds."""
+    """Extract a native-resolution square crop centered near ``(cx, cy)``, clamped to bounds.
+
+    Stage: Stage 0 (Adaptive Tiling — Tile Planner).
+    Inputs: ``image`` ``(H, W[, C])`` ndarray in native px, center ``(cx, cy)``, and
+        requested square side ``crop_size`` in px.
+    Outputs: Cropped ndarray view in ``tile_px`` of shape ``(min(H, crop_size), min(W, crop_size)[, C])``.
+    """
     h, w = image.shape[:2]
     cw, ch = min(w, crop_size), min(h, crop_size)
     x0 = max(0, min(w - cw, cx - cw // 2))
@@ -248,7 +295,14 @@ def _summarize_probe_spans(
     relaxed_spans: Sequence[float],
     any_comp_spans: Sequence[float],
 ) -> Optional[float]:
-    """Aggregate probe-crop symbol spans into a scale-robust median native symbol span (px)."""
+    """Aggregate multi-scale probe symbol spans into one scale-robust native symbol span.
+
+    Stage: Stage 0 (Adaptive Tiling — Tile Planner).
+    Inputs: Strict 2-pin probe spans grouped by scale (``strict_by_scale``) and patch
+        (``strict_by_patch``, ``strict_res_by_patch``, ``strict_compact_by_patch``), plus
+        fallback pools ``relaxed_spans`` and ``any_comp_spans`` in native px.
+    Outputs: Equal-weight, class-balanced median native symbol span in px, or ``None``.
+    """
     non_empty_scales = [(ps, vals) for ps, vals in strict_by_scale.items() if vals]
     if non_empty_scales:
         if len(non_empty_scales) == 2:
@@ -287,8 +341,13 @@ def _estimate_symbol_span_with_detector(
     centers: Sequence[Tuple[int, int]],
     probe_scales: Tuple[int, int] = _DEFAULT_PROBE_SCALES,
 ) -> Optional[float]:
-    """Probe top-activity patches at 2 candidate crop scales using the ONNX detector
-    and return the median native span (px) of detected res/cap/polcap/diode symbols."""
+    """Probe top-activity patches at two crop scales with the ONNX detector to estimate symbol span.
+
+    Stage: Stage 0 (Adaptive Tiling — Tile Planner).
+    Inputs: ``image`` ndarray in native px, ``detector`` (``DetectorLike``), ``centers``
+        sequence of ``(cx, cy)`` probe coordinates, and ``probe_scales`` crop sizes in px.
+    Outputs: Median native span in px of detected 2-pin symbols, or ``None`` if unavailable.
+    """
     if not centers or (hasattr(detector, "is_available") and not detector.is_available):
         return None
 
@@ -342,8 +401,13 @@ def _estimate_symbol_span_with_detector(
 
 
 def _estimate_symbol_span_fallback(image: np.ndarray, centers: Sequence[Tuple[int, int]]) -> float:
-    """Deterministic stroke-width + non-wire connected-component span heuristic used
-    when no ONNX detector is provided or no probe detections are found."""
+    """Estimate native symbol span via stroke-width distance transform and non-wire CC heuristic.
+
+    Stage: Stage 0 (Adaptive Tiling — Tile Planner).
+    Inputs: ``image`` ndarray in native px and ``centers`` sequence of ``(cx, cy)`` probe
+        centers (inspects up to 3 crops of 800 px).
+    Outputs: Deterministic estimated symbol span clamped to ``[24.0, 120.0]`` px (``52.0`` if empty).
+    """
     if not centers:
         return 52.0
 
@@ -393,7 +457,12 @@ def _estimate_symbol_span_fallback(image: np.ndarray, centers: Sequence[Tuple[in
 
 
 def _snap_tile_size(est_span: float, min_t: int, max_t: int) -> int:
-    """Snap calibrated tile size to a multiple of 16 (YOLO P4 stride) clamped to [min_t, max_t]."""
+    """Calibrate tile size as ``18 * est_span`` snapped to a multiple of 16 (YOLO P4 stride).
+
+    Stage: Stage 0 (Adaptive Tiling — Tile Planner).
+    Inputs: ``est_span`` estimated native symbol span in px and clamp bounds ``[min_t, max_t]``.
+    Outputs: Clamped integer tile side length in px.
+    """
     return int(min(max_t, max(min_t, int(round((18.0 * est_span) / 16.0)) * 16)))
 
 
@@ -406,7 +475,14 @@ def _apply_ink_gating(
     cols: int,
     skip_empty: bool,
 ) -> Tuple[int, int]:
-    """Measure Keep-Core ink/edge density per tile in O(1) and mark blank tiles inactive."""
+    """Measure O(1) Keep-Core ink and edge density per tile and deactivate blank tiles.
+
+    Stage: Stage 0 (Adaptive Tiling — Tile Planner).
+    Inputs: ``windows`` sequence of ``TileWindow``, low-res ``scale``, integral maps
+        ``(ink_ii, edge_ii)``, grid dimensions ``(rows, cols)``, and ``skip_empty`` flag.
+    Outputs: ``(active_count, skipped_count)`` tuple; mutates ``ink_density``,
+        ``edge_density``, and ``active`` on each ``TileWindow`` in place.
+    """
     core_inks: List[float] = []
     core_edges: List[float] = []
     for win in windows:
@@ -448,8 +524,16 @@ def estimate_symbol_scale_and_plan_tiles(
     skip_empty: bool = True,
     estimated_symbol_px_override: Optional[float] = None,
 ) -> LargeSheetTilePlan:
-    """Auto-calibrate schematic symbol scale and construct an ink-gated overlapping
-    tile plan with Keep-Core interior boundaries."""
+    """Auto-calibrate schematic symbol scale and build an ink-gated overlapping tile plan.
+
+    Stage: Stage 0 (Adaptive Tiling — Tile Planner).
+    Inputs: ``image`` ``(H, W[, C])`` ndarray in ``orig_px``/``work_px``, optional
+        ``detector`` for probe inference, ``overlap`` fraction (clamped to ``[0.05, 0.49]``),
+        ``min_tile_px``/``max_tile_px`` bounds, ``skip_empty`` flag, and optional
+        ``estimated_symbol_px_override``.
+    Outputs: ``LargeSheetTilePlan`` with calibrated ``tile_size``, Keep-Core ``TileWindow``
+        grid, and active/skipped counts.
+    """
     if image is None or image.size == 0:
         return LargeSheetTilePlan(0, 0, 0.0, int(min_tile_px), float(overlap), 0, 0, [], 0, 0)
 
@@ -498,8 +582,14 @@ def build_medium_tile_plan(
     min_tile_px: int = 640,
     max_tile_px: int = 1360,
 ) -> LargeSheetTilePlan:
-    """Construct a symbol-scale-calibrated overlapping tile plan with Keep-Core bounds
-    for medium-dense schematics (1100..2200px) without full-sheet ink-gating overhead."""
+    """Build an all-active symbol-calibrated Keep-Core tile plan for medium schematics.
+
+    Stage: Stage 0 (Adaptive Tiling — Tile Planner).
+    Inputs: Native sheet size ``(img_w, img_h)``, ``estimated_symbol_px`` span in px,
+        optional ``tile_size_override``, ``overlap`` fraction, and ``min_tile_px``/``max_tile_px``
+        bounds (skips full-sheet low-res ink gating).
+    Outputs: ``LargeSheetTilePlan`` covering ``(img_w, img_h)`` with all tiles marked active.
+    """
     eff_overlap = float(np.clip(overlap, 0.05, 0.49))
     min_t = max(64, int(min_tile_px))
     max_t = max(min_t, int(max_tile_px))
