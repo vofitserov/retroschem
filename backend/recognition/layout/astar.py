@@ -43,7 +43,7 @@ from .planar import SchPt
 
 @dataclass
 class NetRouteSpec:
-    """Routing specification for one electrical net (or one spatial cluster of a global rail)."""
+    """Routing specification for one electrical net or global-rail spatial cluster in `schematic_grid` (16u)."""
 
     net_name: str
     terminals: List[SchPt]
@@ -55,7 +55,7 @@ class NetRouteSpec:
 
 @dataclass
 class AStarRouteResult:
-    """Output of `route_schematic_nets_astar(...)`."""
+    """Aggregated routing outputs, unrouted diagnostics, and PathFinder stats from `route_schematic_nets_astar`."""
 
     wires_by_net: Dict[str, List[Tuple[int, int, int, int]]] = field(default_factory=dict)
     accepted_wires: List[Tuple[int, int, int, int, str]] = field(default_factory=list)
@@ -83,7 +83,7 @@ class _AStarConfig:
 
 @dataclass
 class _HistoryPenalties:
-    """PathFinder historical congestion penalties indexed by axis (0=H, 1=V) and vertex."""
+    """PathFinder historical congestion penalties indexed by axis (`0=H`, `1=V`) and `unit_grid` vertex."""
 
     edges: Tuple[Dict[GridPt, float], Dict[GridPt, float]] = field(
         default_factory=lambda: (defaultdict(float), defaultdict(float))
@@ -91,7 +91,12 @@ class _HistoryPenalties:
     pts: Dict[GridPt, float] = field(default_factory=lambda: defaultdict(float))
 
     def bump(self, c_edges: Iterable[Tuple[int, GridPt]], c_pts: Iterable[GridPt], delta: float) -> None:
-        """Increment PathFinder historical congestion penalties on contested edges and vertices."""
+        """Increment PathFinder historical congestion penalties on contested edges and vertices.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — A*)
+        Inputs: `c_edges` (iterable of `(axis, GridPt)` in `unit_grid`), `c_pts` (iterable of `GridPt` in `unit_grid`), and `delta` (float penalty increment).
+        Outputs: `None`; mutates `self.edges` and `self.pts` in place.
+        """
         for ax, edge in c_edges:
             self.edges[ax][edge] += delta
         for pt in c_pts:
@@ -104,6 +109,12 @@ class _HistoryPenalties:
 
 
 def _step_dir_label(ux: int, uy: int, vx: int, vy: int) -> str:
+    """Return the cardinal direction label (`"R"`, `"L"`, `"B"`, or `"T"`) for a step from `(ux, uy)` to `(vx, vy)`.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — A*)
+    Inputs: `ux`, `uy`, `vx`, `vy` (int coordinates of adjacent points in `unit_grid` or `schematic_grid`).
+    Outputs: Single-character cardinal direction string (`"R"`, `"L"`, `"B"`, or `"T"`).
+    """
     if vx > ux:
         return "R"
     if vx < ux:
@@ -124,7 +135,12 @@ def _pin_exit_penalty(
     ic_off_axis_pen: float = 6.0,
     passive_off_axis_pen: float = 6.0,
 ) -> float:
-    """Penalty for departing/entering a pin off its natural outward side (`L/R/T/B`)."""
+    """Compute the cost penalty for departing from or entering a pin off its natural outward side (`L/R/T/B`).
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — A*)
+    Inputs: `pin_pt`, `neighbor_pt` (`GridPt` in `unit_grid`), `pin_sides_g` (`Dict[GridPt, str]`), `ic_pins_g`, `same_net_pins_g` (`Set[GridPt]`), and optional float penalties (`inward_pen`, `ic_off_axis_pen`, `passive_off_axis_pen`).
+    Outputs: Float penalty (`0.0` for outward exits, unannotated pins, or direct same-net pin-to-pin jumpers; otherwise inward or off-axis penalty).
+    """
     side = pin_sides_g.get(pin_pt)
     if not side or neighbor_pt in same_net_pins_g:
         # Direct pin-to-pin jumper (e.g. tied IC pins 2-3) is never penalized
@@ -205,6 +221,12 @@ class _AStarStepContext:
         allow_foreign: bool,
         use_history: bool,
     ) -> None:
+        """Bind read-only obstacle, occupancy, corridor, penalty, and history lookups for one A* search.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — A*)
+        Inputs: Goal `(tx, ty)` and bbox origin/width `(min_gx, min_gy, w)` in `unit_grid`, `net_name`, pin metadata (`same_net_pins_g`, `pin_sides_g`, `ic_pins_g`), `obs`, `occ`, `corridor`, `cfg`, `history`, and search flags (`allow_foreign`, `use_history`).
+        Outputs: `None`; populates all slotted attributes on `self`.
+        """
         self.tx = tx
         self.ty = ty
         self.min_gx = min_gx
@@ -242,12 +264,24 @@ class _AStarStepContext:
 
 
 def _pack_astar_state(gx: int, gy: int, axis: int, min_gx: int, min_gy: int, w: int, use_dense: bool) -> int:
+    """Pack a `(gx, gy, axis)` A* search state into a single non-negative integer key.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — A*)
+    Inputs: `gx`, `gy` (`unit_grid` ints), `axis` (`0=H` or `1=V`), bbox origin/width `(min_gx, min_gy, w)` in `unit_grid`, and `use_dense` (bool selecting dense vs. sparse stride encoding).
+    Outputs: Packed integer state key encoding `(gx, gy, axis)`.
+    """
     if use_dense:
         return ((gy - min_gy) * w + (gx - min_gx)) * 2 + axis
     return ((gy + _SPARSE_OFF) * _SPARSE_STRIDE + (gx + _SPARSE_OFF)) * 2 + axis
 
 
 def _unpack_astar_state(key: int, min_gx: int, min_gy: int, w: int, use_dense: bool) -> Tuple[int, int, int]:
+    """Unpack a packed integer A* state key back into `(gx, gy, axis)`.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — A*)
+    Inputs: `key` (packed int state), bbox origin/width `(min_gx, min_gy, w)` in `unit_grid`, and `use_dense` (bool matching packing mode).
+    Outputs: Tuple `(gx, gy, axis)` in `unit_grid` with `axis` in `{0, 1}`.
+    """
     axis = key & 1
     cell = key >> 1
     if use_dense:
@@ -271,7 +305,12 @@ def _seed_astar_sources(
     g_cost: Any,
     heap: List[Tuple[float, int, int]],
 ) -> Set[GridPt]:
-    """Seed valid Steiner tree nodes into the A* open set with exact departure-axis costs."""
+    """Seed in-bounds Steiner tree nodes into the A* open heap with axis-aware departure costs.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — A*)
+    Inputs: `sources` (`Set[GridPt]`), goal `(tx, ty)`, bbox bounds `(min_gx, min_gy, max_gx, max_gy, w)` in `unit_grid`, `net_name`, `same_net_pins_g`, `occ` (`_RouterOccupancy`), `use_dense`, and mutable `g_cost` and `heap`.
+    Outputs: `Set[GridPt]` of in-bounds seeded source nodes in `unit_grid`; mutates `g_cost` and `heap` in place.
+    """
     h_node_deg, v_node_deg = occ.node_deg
     seed_pts: Set[GridPt] = set()
     for sx, sy in sources:
@@ -308,7 +347,12 @@ def _eval_astar_neighbor_cost(
     vy: int,
     move_ax: int,
 ) -> Optional[float]:
-    """Return total step cost for `(ux, uy) -> (vx, vy)` along `move_ax`, or None if blocked."""
+    """Evaluate the single-step A* transition cost from `(ux, uy)` to `(vx, vy)` along `move_ax`, or reject blocked moves.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — A*)
+    Inputs: `ctx` (`_AStarStepContext`), source `(ux, uy)`, arrival axis `cur_ax`, `u_is_seed` (bool), neighbor `(vx, vy)` in `unit_grid`, and `move_ax` (`0=H`, `1=V`).
+    Outputs: Total float step cost (step, bend, crossing, corridor, pin-exit, soft interior, IC wall, congestion, and history costs), or `None` if blocked.
+    """
     u_pt = (ux, uy)
     v_pt = (vx, vy)
     # 1. Static hard obstacles (IC interiors, magnetic cores, collinear 2-pin bodies, foreign pins)
@@ -383,7 +427,12 @@ def _reconstruct_astar_path(
     w: int,
     use_dense: bool,
 ) -> List[GridPt]:
-    """Reconstruct grid polyline from seed -> goal from packed parent pointers."""
+    """Reconstruct an ordered unit-grid polyline from a seeded source to the goal using packed parent pointers.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — A*)
+    Inputs: `best_goal_state` (packed int goal key), `parent` (dense list or sparse dict of parent keys), bbox origin/width `(min_gx, min_gy, w)` in `unit_grid`, and `use_dense` (bool).
+    Outputs: Ordered `List[GridPt]` from source to goal in `unit_grid`.
+    """
     rev_pts: List[GridPt] = []
     cur = best_goal_state
     while cur >= 0:
@@ -405,7 +454,12 @@ def _run_astar_loop(
     use_dense: bool,
     max_expansions: int,
 ) -> int:
-    """Run main A* open-set expansion loop; returns packed goal state or -1."""
+    """Execute the 2-layer (H/V) orthogonal A* expansion loop until reaching the goal or hitting the expansion limit.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — A*)
+    Inputs: `ctx` (`_AStarStepContext`), mutable `g_cost`, `parent`, and min-`heap`, `seed_pts` (`Set[GridPt]`), bbox maxima `(max_gx, max_gy)` in `unit_grid`, `use_dense` (bool), and `max_expansions` (int).
+    Outputs: Packed goal state integer if reached, else `-1`; mutates `g_cost`, `parent`, and `heap` in place.
+    """
     tx, ty, min_gx, min_gy, w = ctx.tx, ctx.ty, ctx.min_gx, ctx.min_gy, ctx.w
     allow_foreign = ctx.allow_foreign
     net_name = ctx.net_name
@@ -467,12 +521,14 @@ def _astar_connect_to_terminal(
     use_history: bool = True,
     max_expansions: Optional[int] = None,
 ) -> Optional[List[GridPt]]:
-    """
-    Multi-source single-target 2-layer (H/V) orthogonal A* from any node in `sources`
-    (already on net `net_name`'s Steiner tree) to `goal`.
+    """Run multi-source single-target 2-layer (H/V) orthogonal A* from an existing Steiner tree to `goal`.
 
-    Using multi-source `sources -> goal` gives an exact O(1) admissible Manhattan heuristic
-    `abs(gx - tx) + abs(gy - ty)` regardless of how large the existing Steiner tree is!
+    Using multi-source `sources -> goal` preserves an O(1) admissible Manhattan heuristic
+    regardless of how large the existing Steiner tree is.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — A*)
+    Inputs: `sources` (`Set[GridPt]`), `goal` (`GridPt`), `bbox` (`(min_gx, min_gy, max_gx, max_gy)`) in `unit_grid`, `net_name`, pin metadata (`same_net_pins_g`, `pin_sides_g`, `ic_pins_g`), `obs`, `occ`, `corridor`, `cfg`, `history`, and flags (`allow_foreign`, `use_history`, `max_expansions`).
+    Outputs: Ordered `List[GridPt]` path in `unit_grid` from a source node to `goal`, or `None` if unreachable.
     """
     if goal in sources:
         return [goal]
@@ -512,7 +568,12 @@ def _compute_net_bbox_g(
     step: int,
     margin: int,
 ) -> Tuple[int, int, int, int]:
-    """Compute bounded grid search box covering terminals, corridor guides, and intersecting ICs + margin."""
+    """Compute a bounded unit-grid search box spanning a net's terminals, corridor guides, and intersecting ICs.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — A*)
+    Inputs: `terms_g` (`Sequence[GridPt]`) and `corridor_g` (`Sequence[Tuple[int, int, int, int]]`) in `unit_grid`, `ic_world_boxes` (`Sequence[IcObstacle]` in `schematic_grid`), `step` (int grid step), and `margin` (int `unit_grid` padding).
+    Outputs: Bounding box tuple `(min_gx, min_gy, max_gx, max_gy)` in `unit_grid`.
+    """
     xs = [p[0] for p in terms_g]
     ys = [p[1] for p in terms_g]
     for x1, y1, x2, y2 in corridor_g:
@@ -535,7 +596,12 @@ def _compute_net_bbox_g(
 
 
 def _initial_steiner_pair_order(terms_g: Sequence[GridPt]) -> Tuple[List[GridPt], List[GridPt]]:
-    """Seed Steiner tree ordering from the closest Manhattan terminal pair."""
+    """Initialize incremental Steiner routing by picking the closest Manhattan terminal pair first.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — A*)
+    Inputs: `terms_g` (`Sequence[GridPt]` with length >= 2 in `unit_grid`).
+    Outputs: Tuple `(connected, remaining)` of `List[GridPt]` with the closest pair split across `connected[0]` and `remaining[0]`.
+    """
     best_i, best_j = 0, 1
     best_d = abs(terms_g[0][0] - terms_g[1][0]) + abs(terms_g[0][1] - terms_g[1][1])
     if len(terms_g) > 2:
@@ -569,6 +635,12 @@ class _SteinerPairRouter:
         history: _HistoryPenalties,
         use_history: bool,
     ) -> None:
+        """Initialize the tight search box and corridor distance field for one net's Steiner pair routing.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — A*)
+        Inputs: `net_name`, `terms_g`, `corridor_g`, `pin_sides_g`, `ic_pins_g` in `unit_grid`, `obs`, `occ`, `ic_world_boxes` (`schematic_grid`), `cfg`, `history`, and `use_history` (bool).
+        Outputs: `None`; populates tight `bbox_small`/`corr_small` and defers wide fallback fields on `self`.
+        """
         self.net_name = net_name
         self.terms_g = terms_g
         self.corridor_g = corridor_g
@@ -598,6 +670,12 @@ class _SteinerPairRouter:
         allow_foreign: bool,
         max_expansions: int,
     ) -> Optional[List[GridPt]]:
+        """Run `_astar_connect_to_terminal` for one `(sources, target)` query inside a given box and corridor field.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — A*)
+        Inputs: `sources` (`Set[GridPt]`), `target` (`GridPt`), `bbox` (`unit_grid`), `corridor` (`CorridorDistanceField`), `allow_foreign` (bool), and `max_expansions` (int).
+        Outputs: Ordered `List[GridPt]` path in `unit_grid`, or `None` if no route is found.
+        """
         return _astar_connect_to_terminal(
             sources=sources,
             goal=target,
@@ -617,6 +695,12 @@ class _SteinerPairRouter:
         )
 
     def run(self, sources: Set[GridPt], target: GridPt, *, allow_foreign: bool) -> Optional[List[GridPt]]:
+        """Route from `sources` to `target` in the tight corridor box, lazily falling back to a wider gentler box.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — A*)
+        Inputs: `sources` (`Set[GridPt]`), `target` (`GridPt`) in `unit_grid`, and `allow_foreign` (bool).
+        Outputs: Ordered `List[GridPt]` path in `unit_grid`, or `None`; lazily caches `self.bbox_wide` and `self.corr_wide`.
+        """
         path = self._run_in_box(
             sources, target, self.bbox_small, self.corr_small,
             allow_foreign=allow_foreign, max_expansions=self.cfg.max_expansions_per_pair,
@@ -652,10 +736,11 @@ def _route_single_net_steiner(
     history: _HistoryPenalties,
     use_history: bool,
 ) -> Tuple[List[GridPt], Set[int], List[Tuple[int, GridPt]], List[GridPt]]:
-    """
-    Route all terminals of `spec` into a single orthogonal Steiner tree on `occ`.
+    """Route all terminals of one net into an orthogonal Steiner tree on `occ`, diagnosing blockers on failure.
 
-    Returns `(failed_terms, diag_blockers, diag_edges, diag_pts)`.
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — A*)
+    Inputs: `route_id` (int), `spec` (`NetRouteSpec`), `terms_g`, `corridor_g`, `pin_sides_g`, `ic_pins_g` in `unit_grid`, `obs`, `occ`, `ic_world_boxes` (`schematic_grid`), `cfg`, `history`, and `use_history` (bool).
+    Outputs: Tuple `(failed_terms, diag_blockers, diag_edges, diag_pts)` in `unit_grid`; commits routed paths to `occ` in place.
     """
     net_name = spec.net_name
     if len(terms_g) < 2:
@@ -713,7 +798,12 @@ _PreparedRoute = Tuple[NetRouteSpec, List[GridPt], List[Tuple[int, int, int, int
 def _route_sort_key(
     item: Tuple[int, NetRouteSpec, List[GridPt], List[Tuple[int, int, int, int]], Dict[GridPt, str], Set[GridPt]]
 ) -> Tuple[int, int, int, int, str, int]:
-    """Deterministic net ordering: short local 2-pin & tight IC-fanout nets first, long rails/GND last."""
+    """Compute the deterministic routing priority key placing short local and tight IC-fanout nets before global rails.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — A*)
+    Inputs: `item` tuple `(raw_idx, spec, terms_g, corr_g, sides_g, ic_g)` with coordinates in `unit_grid`.
+    Outputs: Sort-key tuple `(is_global_rail, has_tight_ic, fanout_bucket, hpwl, net_name, raw_idx)`.
+    """
     raw_idx, spec, terms_g, _corr_g, _sides_g, ic_g = item
     xs = [p[0] for p in terms_g]
     ys = [p[1] for p in terms_g]
@@ -729,7 +819,12 @@ def _prepare_routable_nets(
     obs: _ObstacleMap,
     step: int,
 ) -> Tuple[Dict[GridPt, str], Dict[int, _PreparedRoute], List[int]]:
-    """Reserve terminals, filter/convert net geometries to grid coords, and sort deterministically."""
+    """Reserve terminal ownership, convert and filter net geometries to `unit_grid`, and sort routes deterministically.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — A*)
+    Inputs: `net_specs` (`Sequence[NetRouteSpec]` in `schematic_grid`), `pin_coord_to_tnet` (`Dict[SchPt, str]`), `obs` (`_ObstacleMap`), and `step` (int grid step).
+    Outputs: Tuple `(terminal_owner, by_id, route_order)` mapping unit-grid terminals to nets, route IDs to prepared specs, and deterministic routing order.
+    """
     terminal_owner: Dict[GridPt, str] = {_to_grid(pt, step): tn for pt, tn in pin_coord_to_tnet.items()}
     for spec in net_specs:
         for pt in spec.terminals:
@@ -781,7 +876,12 @@ def _attempt_ripup_group(
     history: _HistoryPenalties,
     history_increment: float,
 ) -> Tuple[bool, int]:
-    """Snapshot, rip up, and reroute a blocked net with its blockers; rollback if unimproved."""
+    """Snapshot, rip up, and reroute a blocked net with its blockers, rolling back if total failures do not drop.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — A*)
+    Inputs: `rid` (failed route ID), `b_ids` (blocker route IDs), `by_id`, `occ`, `failed_by_route`, `blockers_by_route`, `route_one` callback, `history`, and `history_increment` (float).
+    Outputs: Tuple `(improved, ripped_blocker_count)`; mutates `occ`, `failed_by_route`, `blockers_by_route`, and `history` in place.
+    """
     group = [rid] + b_ids
     before_fail_total = sum(len(failed_by_route.get(g_id, ())) for g_id in group)
     snapshots: Dict[int, Tuple[Set[GridPt], Set[GridPt], List[GridPt], Set[int]]] = {}
@@ -843,7 +943,12 @@ def _run_pathfinder_ripup_passes(
     history: _HistoryPenalties,
     cfg: _AStarConfig,
 ) -> Tuple[int, int]:
-    """Run bounded PathFinder rip-up-and-reroute passes over blocked nets."""
+    """Run bounded PathFinder rip-up-and-reroute passes over routes with failed terminals and known blockers.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — A*)
+    Inputs: `route_order`, `by_id`, `occ`, `failed_by_route`, `blockers_by_route`, `route_one` callback, `history`, and `cfg` (`_AStarConfig`).
+    Outputs: Tuple `(ripped_up_count, reroute_passes)`; mutates `occ`, failure/blocker dicts, and `history` in place.
+    """
     ripped_up_count = 0
     reroute_passes = 0
     for pass_i in range(cfg.max_ripup_passes):
@@ -879,7 +984,12 @@ def _build_astar_route_result(
     ripped_up_count: int,
     reroute_passes: int,
 ) -> AStarRouteResult:
-    """Export coalesced schematic wires and summarize per-net routing statistics."""
+    """Export coalesced schematic-grid wires from occupancy state and summarize per-net routing statistics.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — A*)
+    Inputs: `route_order`, `by_id`, `failed_by_route` (`unit_grid`), `occ` (`_RouterOccupancy`), `step` (int grid step), `ripped_up_count`, and `reroute_passes`.
+    Outputs: `AStarRouteResult` with coalesced wires and unrouted terminal coordinates in `schematic_grid` (16u).
+    """
     wires_by_net, accepted_wires = occ.export_coalesced_wires(step)
     unrouted_nets: Set[str] = set()
     unrouted_terminals: Dict[str, List[SchPt]] = defaultdict(list)
@@ -925,16 +1035,14 @@ def route_schematic_nets_astar(
     history_increment: float = 12.0,
     max_expansions_per_pair: int = 35_000,
 ) -> AStarRouteResult:
-    """
-    Route all schematic nets on the 16-unit CAD grid using a 2-layer (H/V) obstacle-aware
-    corridor-guided Steiner A* router with bounded PathFinder rip-up-and-reroute (up to 3 passes).
+    """Route all schematic nets on the CAD grid using 2-layer (H/V) obstacle-aware corridor-guided Steiner A* with PathFinder rip-up.
 
-    Guarantees:
-      - Zero IC/op-amp/magnetic-core interior crossings.
-      - Zero collinear 2-pin component body crossings.
-      - Zero foreign-pin touches and zero cross-net shorts (bare perpendicular wire crossings
-        pass strictly in wire interiors with no bend, endpoint, or junction dot).
-      - Strictly acyclic Steiner trees whose leaves are real net terminals (zero dangling stubs).
+    Enforces zero IC/core interior crossings, zero collinear 2-pin body crossings, zero cross-net
+    shorts (permitting bare perpendicular wire-interior crossings), and acyclic terminal-anchored trees.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — A*)
+    Inputs: `net_specs` (`Sequence[NetRouteSpec]`), `pin_coord_to_tnet`, `ic_world_boxes`, `h_bodies_by_y`, `v_bodies_by_x`, `comp_soft_interior_pts` in `schematic_grid` (16u), plus grid `step`, rip-up count, and cost/expansion limits.
+    Outputs: `AStarRouteResult` with coalesced wires, unrouted diagnostics, and PathFinder statistics in `schematic_grid` (16u).
     """
     cfg = _AStarConfig(
         step=step,
@@ -967,6 +1075,12 @@ def route_schematic_nets_astar(
     blockers_by_route: Dict[int, Set[int]] = {}
 
     def _route_one(rid: int, use_history: bool) -> Tuple[List[GridPt], Set[int], List[Tuple[int, GridPt]], List[GridPt]]:
+        """Route one prepared net ID on the shared occupancy grid with optional PathFinder history penalties.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — A*)
+        Inputs: `rid` (int prepared route ID) and `use_history` (bool enabling historical congestion penalties).
+        Outputs: Tuple `(failed_terms, diag_blockers, diag_edges, diag_pts)` in `unit_grid`; commits paths to `occ` in place.
+        """
         spec, terms_g, corr_g, sides_g, ic_g = by_id[rid]
         return _route_single_net_steiner(
             rid, spec, terms_g, corr_g, sides_g, ic_g, obs, occ, ic_world_boxes,

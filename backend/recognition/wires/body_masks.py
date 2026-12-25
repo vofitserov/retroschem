@@ -1,6 +1,9 @@
-"""Component body masks, pin exclusion masks, GND validation, and text/symbol blocking masks.
+"""Component body masks, pin exclusion masks, GND validation, and text/bezel blocking masks.
 
-Layer 1a of ``backend.recognition.wires``: depends strictly on ``schema``, ``profiles`` + common/cv2/numpy.
+Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+Layer 1a of ``backend.recognition.wires``: constructs compact ``_CroppedMask`` body
+exclusion masks, ground validations, 2-pin orientation priors, bezel/OCR masks, and
+diagonal rim routing zones across ``work_px`` and ``wire_lattice`` coordinate frames.
 """
 
 from __future__ import annotations
@@ -24,7 +27,12 @@ from .schema import _MaskLike, px_to_lat
 
 
 def _is_tapped_coil(el: Element) -> bool:
-    """Return True if ``el`` is a middle-tapped / 3+-pin inductor."""
+    """Check whether a component element represents a middle-tapped or multi-tap inductor.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+    Inputs: `el` (Stage 3 ``Element`` with ``comp_type``, optional ``coil`` metadata, and ``pins``).
+    Outputs: ``True`` if `el` is ``ind_tapped`` or a coil carrying tap metadata/middle-tap pins.
+    """
     if el.comp_type == "ind_tapped":
         return True
     if not get_component_wire_profile(el.comp_type).is_coil:
@@ -40,6 +48,12 @@ def _is_tapped_coil(el: Element) -> bool:
 
 
 def _is_3pin_crystal(el: Element) -> bool:
+    """Check whether a crystal element has three terminals (two signal pins plus ground case).
+
+    Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+    Inputs: `el` (Stage 3 crystal ``Element`` with ``crystal_terminals`` and ``pins``).
+    Outputs: ``True`` if ``crystal_terminals == 3`` or any pin is named ``"gnd"`` or ``"3"``.
+    """
     return (
         int(el.crystal_terminals or 0) == 3
         or any(str(p.name or "").strip().lower() in ("gnd", "3") for p in (el.pins or ()))
@@ -47,7 +61,12 @@ def _is_3pin_crystal(el: Element) -> bool:
 
 
 def _is_diagonal_element(el: Element) -> bool:
-    """Return True if a diode/zener is oriented diagonally (~45 deg bridge arm)."""
+    """Check whether a diode or zener is oriented diagonally (~45 degrees, e.g., rectifier bridge arm).
+
+    Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+    Inputs: `el` (Stage 3 ``Element`` with optional ``polarity`` metadata and ``pins`` in ``work_px``).
+    Outputs: ``True`` if flagged ``diagonal_bridge_diode`` or its first two pins span diagonally.
+    """
     if el.polarity is not None and el.polarity.diagonal_bridge_diode:
         return True
     pts = [(float(p.x), float(p.y)) for p in (el.pins or ()) if p.x is not None and p.y is not None]
@@ -60,7 +79,13 @@ def _is_diagonal_element(el: Element) -> bool:
 
 
 def _fill_small_pinholes(binary: np.ndarray, max_area: int = 10) -> np.ndarray:
-    """Fill tiny 1-10px scan pinholes trapped inside strokes & junction dots."""
+    """Fill tiny 4-connected white scan pinholes trapped inside dark strokes and junction dots.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Body Masks / Analytical Cost).
+    Inputs: `binary` (2D ``uint8`` binary foreground mask in ``work_px``), `max_area` (maximum
+        enclosed hole pixel area, also capped at 5x5 ``work_px`` bbox).
+    Outputs: Copy of `binary` (``uint8`` in ``work_px``) with qualifying small holes set to 255.
+    """
     inv = cv2.bitwise_not(binary)
     n_lbl, labels, stats, _ = cv2.connectedComponentsWithStats(inv, connectivity=4)
     if n_lbl <= 2:
@@ -84,7 +109,13 @@ def _fill_small_pinholes(binary: np.ndarray, max_area: int = 10) -> np.ndarray:
 def _line_hits_mask(
     mask: np.ndarray, x1: float, y1: float, x2: float, y2: float, pad: int = 0
 ) -> bool:
-    """Return True if any sample along ``(x1, y1) -> (x2, y2)`` hits non-zero ``mask``."""
+    """Test whether a sampled line segment intersects any non-zero pixel in a 2D mask.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+    Inputs: `mask` (2D numeric mask in ``work_px``), `x1`, `y1`, `x2`, `y2` (segment endpoints
+        in ``work_px``), `pad` (optional half-width box radius in ``work_px`` around each sample).
+    Outputs: ``True`` if any linearly sampled point (up to 64 samples) hits non-zero `mask`.
+    """
     h, w = mask.shape
     length = math.hypot(x2 - x1, y2 - y1)
     n = max(3, min(64, int(round(length)) + 1))
@@ -111,7 +142,12 @@ def _line_hits_mask(
 
 
 def _gnd_anchor_px(g: Element) -> Tuple[int, int]:
-    """Pixel anchor of a ground symbol's connection point (its ``gnd``/top port, else bbox top)."""
+    """Compute the pixel anchor where a ground symbol attaches to its incoming wire.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Body Masks / Terminal Seeding).
+    Inputs: `g` (Stage 3 ground ``Element`` in ``work_px``).
+    Outputs: Integer ``(tx, ty)`` anchor in ``work_px`` from its ``"gnd"``/top pin, else bbox top center.
+    """
     pin = next((p for p in g.pins if p.name == "gnd" or p.side == "T"), None)
     if pin is None and g.pins:
         pin = g.pins[0]
@@ -125,9 +161,12 @@ def _is_valid_gnd_element(
     solid_bin: np.ndarray,
     non_gnd_elements: List[Element],
 ) -> bool:
-    """Filter out false-positive ground detections (floating bar fragments with no
-    incoming wire, 2-bar cap plates, or symbols overlapping another component)
-    while cleanly accepting both vector earth/triangle grounds and YOLO chassis-rake grounds.
+    """Validate a candidate ground symbol by rejecting overlapping or wire-less false positives.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+    Inputs: `el` (candidate ground ``Element`` in ``work_px``), `solid_bin` (2D ``uint8`` ink mask
+        in ``work_px``), `non_gnd_elements` (other Stage 3 component elements in ``work_px``).
+    Outputs: ``True`` if `el` has < 35% bbox overlap with other components and sufficient incoming lead ink.
     """
     bx, by, bw, bh = el.bbox
     ev = el.vector_evidence or {}
@@ -152,6 +191,13 @@ def _is_valid_gnd_element(
     side = (pin.side if pin is not None else "T") or "T"
 
     def _lead_cov(dx0: int, dx1: int, dy0: int, dy1: int, axis: int) -> float:
+        """Compute directional ink coverage in a rectangular probe window relative to ``(tx, ty)``.
+
+        Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+        Inputs: `dx0`, `dx1`, `dy0`, `dy1` (pixel offsets from `(tx, ty)` in ``work_px``),
+            `axis` (reduction axis 0 for H probe, 1 for V probe).
+        Outputs: Fraction in ``[0.0, 1.0]`` of probe slices containing ink in `solid_bin`.
+        """
         xa, xb = max(0, min(w, tx + dx0)), max(0, min(w, tx + dx1))
         ya, yb = max(0, min(h, ty + dy0)), max(0, min(h, ty + dy1))
         if xb <= xa or yb <= ya:
@@ -182,9 +228,13 @@ def _is_valid_gnd_element(
 
 
 def _infer_2pin_is_horiz(el: Element, solid_bin: np.ndarray) -> bool:
-    """Determine whether a 2-terminal element's electrical leads exit horizontally (L/R)
-    or vertically (T/B). Checks physical incoming wire probes AND well-separated
-    keypoints so noisy YOLO keypoints never flip a vertical cap/polcap into horizontal.
+    """Infer whether a 2-terminal component's leads exit horizontally (L/R) or vertically (T/B).
+
+    Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+    Inputs: `el` (Stage 3 2-pin ``Element`` in ``work_px``), `solid_bin` (2D ``uint8`` ink mask
+        in ``work_px``).
+    Outputs: ``True`` for horizontal (L/R) lead axis, ``False`` for vertical (T/B), fusing
+        keypoint separation, external ink probes, port sides, and rotation fallback.
     """
     h, w = solid_bin.shape
     bx, by, bw, bh = el.bbox
@@ -192,6 +242,13 @@ def _infer_2pin_is_horiz(el: Element, solid_bin: np.ndarray) -> bool:
     win = max(3, min(7, min(bw, bh) // 3))
 
     def _probe(x0: int, x1: int, y0: int, y1: int, axis: int) -> float:
+        """Compute directional ink coverage inside a clamped ``work_px`` probe rectangle.
+
+        Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+        Inputs: `x0`, `x1`, `y0`, `y1` (probe rectangle bounds in ``work_px``),
+            `axis` (0 to measure horizontal coverage, 1 for vertical coverage).
+        Outputs: Float ink coverage fraction in ``[0.0, 1.0]``.
+        """
         xa, xb = max(0, min(w, x0)), max(0, min(w, x1))
         ya, yb = max(0, min(h, y0)), max(0, min(h, y1))
         if xb <= xa or yb <= ya:
@@ -256,17 +313,23 @@ def _infer_2pin_is_horiz(el: Element, solid_bin: np.ndarray) -> bool:
 
 
 class _CroppedMask:
-    """Compact bbox-cropped uint8 mask supporting full-image ``(H, W)`` slicing & numpy ops.
+    """Compact bbox-cropped ``uint8`` mask emulating a full ``(H, W)`` ``work_px`` NumPy array.
 
-    Stores only the ``(y1 - y0, x1 - x0)`` crop instead of a full ``(H, W)`` image,
-    slashing ``el_masks`` peak RAM from ``O(N * H * W)`` to ``O(sum(bbox_area))``
-    while keeping pixel-exact ``.shape``, slicing ``m[y0:y1, x0:x1]``, pixel lookup
-    ``m[y, x]``, ``np.count_nonzero(m)``, and ``np.any(m)``.
+    Algorithm stage: Stage 5 (Wire Tracing — Body Masks / Terminal Seeding).
+    Stores only the active ``(y1 - y0, x1 - x0)`` sub-crop to keep per-component mask
+    memory ``O(sum(bbox_area))`` while supporting full-image slicing, indexing, and reductions.
     """
 
     __slots__ = ("h", "w", "x0", "y0", "x1", "y1", "crop")
 
     def __init__(self, h: int, w: int, x0: int, y0: int, crop: np.ndarray) -> None:
+        """Initialize a cropped mask embedded inside a full ``(h, w)`` ``work_px`` canvas.
+
+        Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+        Inputs: `h`, `w` (canvas dimensions in ``work_px``), `x0`, `y0` (crop top-left in ``work_px``),
+            `crop` (2D mask array converted to ``uint8`` if non-empty).
+        Outputs: Initializes bounding coordinates and ``uint8`` crop storage in-place.
+        """
         self.h = int(h)
         self.w = int(w)
         if crop.size == 0 or crop.shape[0] == 0 or crop.shape[1] == 0:
@@ -285,10 +348,22 @@ class _CroppedMask:
 
     @classmethod
     def empty(cls, h: int, w: int) -> "_CroppedMask":
+        """Construct an all-zero cropped mask with virtual canvas dimensions ``(h, w)``.
+
+        Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+        Inputs: `h`, `w` (virtual canvas size in ``work_px``).
+        Outputs: Empty ``_CroppedMask`` with a ``(0, 0)`` backing buffer.
+        """
         return cls(h, w, 0, 0, np.empty((0, 0), dtype=np.uint8))
 
     @classmethod
     def from_rect(cls, h: int, w: int, x0: int, y0: int, x1: int, y1: int) -> "_CroppedMask":
+        """Construct a solid filled rectangular ``_CroppedMask`` clipped to ``(h, w)``.
+
+        Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+        Inputs: `h`, `w` (canvas size in ``work_px``), `x0`, `y0`, `x1`, `y1` (rectangle bounds in ``work_px``).
+        Outputs: ``_CroppedMask`` filled with 255 inside the clipped rectangle, or empty if degenerate.
+        """
         cx0, cy0 = max(0, int(x0)), max(0, int(y0))
         cx1, cy1 = min(int(w), int(x1)), min(int(h), int(y1))
         if cx1 <= cx0 or cy1 <= cy0:
@@ -297,45 +372,105 @@ class _CroppedMask:
 
     @property
     def shape(self) -> Tuple[int, int]:
+        """Return virtual full-image shape ``(h, w)`` in ``work_px``.
+
+        Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+        Inputs: None.
+        Outputs: ``Tuple[int, int]`` ``(self.h, self.w)``.
+        """
         return (self.h, self.w)
 
     @property
     def ndim(self) -> int:
+        """Return array dimensionality (always 2).
+
+        Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+        Inputs: None.
+        Outputs: Integer ``2``.
+        """
         return 2
 
     @property
     def dtype(self) -> np.dtype:
+        """Return NumPy data type of mask pixels (``uint8``).
+
+        Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+        Inputs: None.
+        Outputs: ``np.dtype(np.uint8)``.
+        """
         return np.dtype(np.uint8)
 
     @property
     def size(self) -> int:
+        """Return virtual full-image element count ``h * w``.
+
+        Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+        Inputs: None.
+        Outputs: Integer pixel count ``self.h * self.w``.
+        """
         return self.h * self.w
 
     @property
     def nbytes(self) -> int:
+        """Return actual backing byte footprint of the cropped storage array.
+
+        Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+        Inputs: None.
+        Outputs: Integer byte size ``int(self.crop.nbytes)``.
+        """
         return int(self.crop.nbytes)
 
     def stamp_or(self, dst: np.ndarray) -> None:
+        """Bitwise-OR this cropped mask into a full-image ``uint8`` destination buffer.
+
+        Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+        Inputs: `dst` (2D ``(h, w)`` ``uint8`` array in ``work_px``).
+        Outputs: None; mutates `dst` in-place within ``[y0:y1, x0:x1]``.
+        """
         if self.crop.size:
             dst[self.y0 : self.y1, self.x0 : self.x1] = cv2.bitwise_or(
                 dst[self.y0 : self.y1, self.x0 : self.x1], self.crop
             )
 
     def stamp_value(self, dst: np.ndarray, value: int) -> None:
+        """Write a scalar label value into a full-image array wherever this mask is non-zero.
+
+        Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+        Inputs: `dst` (2D ``(h, w)`` integer array in ``work_px``), `value` (scalar label to write).
+        Outputs: None; mutates `dst` in-place on foreground pixels of the crop.
+        """
         if self.crop.size:
             dst[self.y0 : self.y1, self.x0 : self.x1][self.crop > 0] = value
 
     def to_dense(self) -> np.ndarray:
+        """Materialize a full-resolution ``(h, w)`` dense ``uint8`` array from the crop.
+
+        Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+        Inputs: None.
+        Outputs: Dense 2D ``(h, w)`` ``uint8`` array in ``work_px``.
+        """
         out = np.zeros((self.h, self.w), dtype=np.uint8)
         if self.crop.size:
             out[self.y0 : self.y1, self.x0 : self.x1] = self.crop
         return out
 
     def __array__(self, dtype: Any = None, copy: Any = None) -> np.ndarray:
+        """Implement the NumPy array protocol by materializing a dense ``(h, w)`` array.
+
+        Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+        Inputs: `dtype` (optional target NumPy dtype), `copy` (unused NumPy protocol arg).
+        Outputs: Dense 2D NumPy array in ``work_px`` cast to `dtype` if provided.
+        """
         arr = self.to_dense()
         return arr.astype(dtype, copy=False) if dtype is not None else arr
 
     def __array_function__(self, func: Any, types: Any, args: Any, kwargs: Any) -> Any:
+        """Fast-path ``np.count_nonzero`` and ``np.any`` directly on the crop without densifying.
+
+        Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+        Inputs: `func` (NumPy callable), `types`, `args`, `kwargs` (NumPy dispatch arguments).
+        Outputs: Exact scalar count/bool for global reductions, or ``NotImplemented`` to fall back.
+        """
         if func is np.count_nonzero and len(args) >= 1 and args[0] is self:
             axis = args[1] if len(args) > 1 else kwargs.get("axis", None)
             keepdims = args[2] if len(args) > 2 else kwargs.get("keepdims", False)
@@ -351,6 +486,12 @@ class _CroppedMask:
         return NotImplemented
 
     def __getitem__(self, key: Any) -> Any:
+        """Support ``work_px`` scalar ``[y, x]`` and unit-step ``[y0:y1, x0:x1]`` slicing without full densification.
+
+        Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+        Inputs: `key` (2D integer pair, 2D slice pair, or general NumPy index expression).
+        Outputs: ``np.uint8`` pixel value or cropped/dense ``np.ndarray`` slice (raises ``IndexError`` out of bounds).
+        """
         if isinstance(key, tuple) and len(key) == 2:
             ky, kx = key
             if isinstance(ky, (int, np.integer)) and isinstance(kx, (int, np.integer)):
@@ -394,7 +535,13 @@ def _expand_plate_edges(
     is_horiz: bool,
     max_ext: int,
 ) -> Tuple[int, int, int, int]:
-    """Absorb thick capacitor/diode plate bars sticking slightly outside bbox."""
+    """Expand an axial body rectangle outward to absorb thick capacitor or diode plate bars.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+    Inputs: `solid_bin` (2D ``uint8`` ink mask in ``work_px``), initial rectangle ``(x0, x1, y0, y1)``
+        and bbox ``(bx, by, bw, bh)`` in ``work_px``, `is_horiz` (lead axis), `max_ext` (max outward pixels).
+    Outputs: Updated ``(x0, x1, y0, y1)`` rectangle bounds in ``work_px``.
+    """
     h, w = solid_bin.shape
     if is_horiz:
         perp_thr = max(9, int(round(bh * 0.42)))
@@ -434,7 +581,12 @@ def _expand_plate_edges(
 
 
 def _ic_pin_badges_bounds(el: Element, h: int, w: int) -> Optional[Tuple[int, int, int, int]]:
-    """Return clipped ``(x0, y0, x1, y1)`` covering all circled IC pin badges, or ``None``."""
+    """Compute the clipped bounding rectangle enclosing all circled IC pin badges on an element.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+    Inputs: `el` (Stage 3 IC/opamp ``Element`` with optional ``ic.ic_pins``), `h`, `w` (image size in ``work_px``).
+    Outputs: Clipped ``(x0, y0, x1, y1)`` bounds in ``work_px``, or ``None`` if no badges exist.
+    """
     bx0, by0, bx1, by1 = w, h, 0, 0
     found = False
     for pin_p in ((el.ic.ic_pins if el.ic is not None else None) or ()):
@@ -454,7 +606,13 @@ def _ic_pin_badges_bounds(el: Element, h: int, w: int) -> Optional[Tuple[int, in
 
 
 def _paint_ic_pin_badges(m: np.ndarray, el: Element, *, x_off: int = 0, y_off: int = 0) -> None:
-    """Mask circled pin badges ``(x, y, badge_radius)`` so touching badge outlines never short pins."""
+    """Draw filled circles over an IC element's circled pin badges so badge rings never short pins.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+    Inputs: `m` (2D ``uint8`` target mask crop in ``work_px``), `el` (Stage 3 ``Element``),
+        `x_off`, `y_off` (crop top-left offset in ``work_px``).
+    Outputs: None; paints filled 255 circles into `m` in-place.
+    """
     for pin_p in ((el.ic.ic_pins if el.ic is not None else None) or ()):
         br = float(pin_p.badge_radius or 0.0)
         if br > 0.0 and pin_p.x is not None and pin_p.y is not None:
@@ -468,7 +626,12 @@ def _paint_ic_pin_badges(m: np.ndarray, el: Element, *, x_off: int = 0, y_off: i
 
 
 def _triangle_body_polygon(el: Element) -> np.ndarray:
-    """Op-amp triangle: annotated vertices, else bbox triangle by rotation."""
+    """Construct the 3-vertex polygon for a triangular op-amp or triangular IC body.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+    Inputs: `el` (Stage 3 triangular ``Element`` with ``bbox``, ``rotation``, and optional ``ic.tri_vertices`` in ``work_px``).
+    Outputs: ``(3, 2)`` ``int32`` vertex array in ``work_px`` (using annotated vertices if present, else bbox/rotation fallback).
+    """
     bx, by, bw, bh = el.bbox
     tri_verts_ann = el.ic.tri_vertices if el.ic is not None else None
     if isinstance(tri_verts_ann, (list, tuple)) and len(tri_verts_ann) == 3:
@@ -484,7 +647,13 @@ def _triangle_body_polygon(el: Element) -> np.ndarray:
 
 
 def _paint_triangle_body(h: int, w: int, el: Element, stroke_w: float) -> _CroppedMask:
-    """Filled op-amp triangle, dilated past thick borders, plus circled pin badges."""
+    """Rasterize a stroke-dilated triangular body mask plus any circled IC pin badges.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+    Inputs: `h`, `w` (image size in ``work_px``), `el` (Stage 3 opamp/triangle-IC ``Element``),
+        `stroke_w` (wire stroke width in ``work_px``).
+    Outputs: ``_CroppedMask`` covering the dilated triangle interior and pin badges in ``work_px``.
+    """
     pts = _triangle_body_polygon(el)
     dk = max(7, int(math.ceil(stroke_w * 3.2)) | 1)
     dk = min(13, dk | 1)
@@ -511,7 +680,13 @@ def _paint_triangle_body(h: int, w: int, el: Element, stroke_w: float) -> _Cropp
 def _paint_round_body(
     h: int, w: int, el: Element, pad_stroke: int, prof: Optional[ComponentWireProfile] = None
 ) -> _CroppedMask:
-    """Transistors and voltage/current sources: inscribed ellipse, circle, or bbox."""
+    """Rasterize a body exclusion mask for transistors and circular voltage/current sources.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+    Inputs: `h`, `w` (image size in ``work_px``), `el` (Stage 3 ``Element``), `pad_stroke`
+        (stroke padding in ``work_px``), optional `prof` (``ComponentWireProfile``).
+    Outputs: ``_CroppedMask`` using an inscribed ellipse, circle, or clipped bbox rectangle in ``work_px``.
+    """
     bx, by, bw, bh = el.bbox
     p = prof if prof is not None else get_component_wire_profile(el.comp_type)
     circled = bool((el.vector_evidence or {}).get("circled", False))
@@ -547,6 +722,12 @@ def _paint_round_body(
 
 
 def _vision_pin_points(el: Element, prof: Optional[ComponentWireProfile] = None) -> List[Tuple[float, float]]:
+    """Extract up to two vision-detected end-pin coordinates from a component element.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+    Inputs: `el` (Stage 3 ``Element`` in ``work_px``), optional `prof` (``ComponentWireProfile``).
+    Outputs: List of ``(x, y)`` float pin coordinates in ``work_px`` (preferring ``p0``/``p1``/``1``/``2`` for coils).
+    """
     p = prof if prof is not None else get_component_wire_profile(el.comp_type)
     if p.use_end_pins_for_orientation:
         end_vis = [
@@ -574,11 +755,13 @@ def _paint_two_pin_body(
     pad_stroke: int,
     prof: Optional[ComponentWireProfile] = None,
 ) -> _CroppedMask:
-    """Paint 2-pin capacitor, resistor, inductor, or diode body mask.
+    """Rasterize a rectangular body mask for 2-pin capacitors, resistors, inductors, or diodes.
 
-    Applies profile-driven axial/perpendicular stroke padding, transverse keypoint
-    clamping (preventing tall noisy bboxes from swallowing parallel wires), and
-    plate-edge expansion for capacitors/diodes.
+    Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+    Inputs: `el` (Stage 3 ``Element``), `solid_bin` (2D ``uint8`` ink mask in ``work_px``),
+        `is_horiz` (lead axis), `stroke_w` and `pad_stroke` (``work_px``), optional `prof`.
+    Outputs: ``_CroppedMask`` with profile-driven stroke padding, transverse keypoint clamping,
+        and outward plate-edge expansion in ``work_px``.
     """
     h, w = solid_bin.shape[:2]
     bx, by, bw, bh = el.bbox
@@ -633,7 +816,14 @@ def _paint_crystal_body(
     pad_stroke: int,
     prof: Optional[ComponentWireProfile] = None,
 ) -> _CroppedMask:
-    """Mask the piezo slab + electrode bars, leaving every lead tip exposed (``is_horiz`` None = 3-pin)."""
+    """Rasterize a crystal resonator body mask while keeping lead tips exposed for tracing.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+    Inputs: `h`, `w` (image size in ``work_px``), `el` (Stage 3 crystal ``Element``),
+        `is_horiz` (``True``/``False`` for 2-pin crystals, ``None`` for 3-pin crystals),
+        `pad_stroke` (``work_px``), optional `prof`.
+    Outputs: Inset rectangular ``_CroppedMask`` covering the piezo slab and electrodes in ``work_px``.
+    """
     bx, by, bw, bh = el.bbox
     p = prof if prof is not None else get_component_wire_profile(el.comp_type)
     if is_horiz is not None:
@@ -661,7 +851,13 @@ def _paint_crystal_body(
 def _paint_ic_box_body(
     el: Element, solid_bin: np.ndarray, stroke_w: float, pad_stroke: int
 ) -> _CroppedMask:
-    """IC box grown past thick frame walls (ink coverage >= 0.30) + 1px clearance, plus pin badges."""
+    """Rasterize a rectangular IC package body mask grown past thick frame walls plus circled pin badges.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+    Inputs: `el` (Stage 3 box IC ``Element``), `solid_bin` (2D ``uint8`` ink mask in ``work_px``),
+        `stroke_w` and `pad_stroke` (``work_px``).
+    Outputs: ``_CroppedMask`` covering the expanded IC frame (+1 px clearance) and pin badges in ``work_px``.
+    """
     h, w = solid_bin.shape[:2]
     bx, by, bw, bh = el.bbox
     x0 = max(0, bx - pad_stroke)
@@ -721,13 +917,15 @@ def _build_component_body_masks(
     solid_bin: np.ndarray,
     stroke_w: float,
 ) -> Tuple[np.ndarray, List[_CroppedMask], Dict[int, bool]]:
-    """Build the union component-body exclusion mask ``comp_body_mask``, compact per-component
-    cropped masks ``el_masks``, and 2-terminal lead orientation map ``two_pin_is_horiz``.
+    """Build the union component-body exclusion mask, per-element cropped masks, and 2-pin orientations.
 
-    - Capacitor / electrolytic plates are fully covered so plates never become fake wires.
-    - Op-amp triangles use a stroke-aware dilation so thick edges never bridge pins.
-    - DIP IC outlines are fully covered so box frames never short pins.
-    - ext_port bodies stay empty so wires through the terminal post are never severed.
+    Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+    Inputs: `h`, `w` (image dimensions in ``work_px``), `comp_elements` and `valid_gnds`
+        (Stage 3 ``Element`` sequences in ``work_px``), `solid_bin` (2D ``uint8`` ink mask in ``work_px``),
+        `stroke_w` (wire stroke width in ``work_px``).
+    Outputs: ``(comp_body_mask, el_masks, two_pin_is_horiz)`` where `comp_body_mask` is ``(h, w)``
+        ``uint8``, `el_masks` has one ``_CroppedMask`` per component (empty for ``ext_port``), and
+        `two_pin_is_horiz` maps 2-pin component indices to horizontal-lead booleans.
     """
     comp_body_mask = np.zeros((h, w), dtype=np.uint8)
     el_masks: List[_CroppedMask] = []
@@ -777,7 +975,12 @@ def _build_component_body_masks(
 
 
 def _build_comp_owner_image(h: int, w: int, el_masks: Sequence[_MaskLike]) -> np.ndarray:
-    """Build full-resolution int32 component-owner map (``-1`` outside component bodies)."""
+    """Stamp per-component body masks into a full-image integer ownership map.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+    Inputs: `h`, `w` (image dimensions in ``work_px``), `el_masks` (sequence of ``_CroppedMask`` or dense masks).
+    Outputs: ``(h, w)`` ``int32`` array in ``work_px`` with component index ``0..N-1`` inside bodies and ``-1`` outside.
+    """
     comp_owner = np.full((h, w), -1, dtype=np.int32)
     for c_idx, m in enumerate(el_masks):
         if isinstance(m, _CroppedMask):
@@ -793,9 +996,12 @@ def _build_comp_owner_image(h: int, w: int, el_masks: Sequence[_MaskLike]) -> np
 
 
 def _strip_bezel_frames(wire_only_bin: np.ndarray, stroke_w: float) -> None:
-    """In place: erase heavy mechanical bezel/enclosure frames (stroke >= 3.55 * wire stroke)
-    when both horizontal and vertical ultra-thick bars are present. Shorter elongated thick
-    bars near the confirmed frame are erased too; round junction dots are kept (aspect test).
+    """Erase heavy mechanical enclosure/bezel bars in-place while preserving thinner wires and round dots.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+    Inputs: `wire_only_bin` (2D ``uint8`` non-body ink mask in ``work_px``), `stroke_w` (wire stroke
+        width in ``work_px``; bezel threshold is ``>= 3.55 * stroke_w``).
+    Outputs: None; zeroes pixels belonging to confirmed long/short orthogonal bezel bars in `wire_only_bin`.
     """
     h, w = wire_only_bin.shape[:2]
     thick_k = max(16, int(round(stroke_w * 3.55)))
@@ -843,7 +1049,13 @@ def _strip_bezel_frames(wire_only_bin: np.ndarray, stroke_w: float) -> None:
 
 
 def _compute_bezel_mask(solid_bin: np.ndarray, comp_body_mask: np.ndarray, stroke_w: float) -> np.ndarray:
-    """Detect heavy mechanical bezel frames without mutating ``solid_bin``."""
+    """Detect heavy mechanical bezel frame pixels non-destructively outside component bodies.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Body Masks / Analytical Cost).
+    Inputs: `solid_bin` (2D ``uint8`` ink mask in ``work_px``), `comp_body_mask` (2D ``uint8``
+        component body mask in ``work_px``), `stroke_w` (wire stroke width in ``work_px``).
+    Outputs: 2D bool mask in ``work_px`` true only on ink pixels removed by ``_strip_bezel_frames``.
+    """
     probe = solid_bin.copy()
     probe[comp_body_mask > 0] = 0
     before = probe > 0
@@ -856,7 +1068,14 @@ def _build_text_box_mask(
     w: int,
     ocr_tokens: Optional[Sequence[AnnotatedTextToken]],
 ) -> np.ndarray:
-    """Boolean pixel mask of OCR text boxes (``refdes``/``value``/``part_number``/``other``/``net``)."""
+    """Rasterize relevant Stage 2 OCR token bounding boxes into a boolean ``work_px`` mask.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Body Masks / Analytical Cost).
+    Inputs: `h`, `w` (image dimensions in ``work_px``), `ocr_tokens` (optional sequence of
+        ``AnnotatedTextToken`` with roles and ``work_px`` bboxes).
+    Outputs: 2D ``(h, w)`` bool mask in ``work_px`` covering size-filtered text boxes (``refdes``,
+        ``value``, ``part_number``, ``other``, ``net``).
+    """
     mask = np.zeros((h, w), dtype=np.bool_)
     if not ocr_tokens:
         return mask
@@ -883,11 +1102,12 @@ def _build_diag_zone_mask(
     lh: int,
     lw: int,
 ) -> np.ndarray:
-    """Lattice boolean mask tight around BJT/FET rims and 45-deg tilted diodes.
+    """Build a lattice mask tightly bounding transistor rims and diagonal bridge diodes where 45-degree steps are allowed.
 
-    Strictly avoids orthogonal H/V diodes, rotary switches, terminal posts, and
-    distant neighboring wires/resistors so diagonal edges never short parallel
-    orthogonal rails or bypass crossing armpits.
+    Algorithm stage: Stage 5 (Wire Tracing — Body Masks / Analytical Cost).
+    Inputs: `h`, `w` (image size in ``work_px``), `comp_elements` (Stage 3 elements in ``work_px``),
+        `stride` (px per cell), `lh`, `lw` (dimensions of ``wire_lattice``).
+    Outputs: 2D ``(lh, lw)`` bool mask in ``wire_lattice`` restricting diagonal edges away from orthogonal rails.
     """
     zone = np.zeros((lh, lw), dtype=np.bool_)
     for el in comp_elements:

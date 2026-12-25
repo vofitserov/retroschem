@@ -1,7 +1,10 @@
-"""Polyline simplification, segment coalescing, rail/ground net naming, boundary port promotion,
-junction/crossing emission, and pin-touch assembly.
+"""Stage 5 polyline simplification, segment coalescing, net naming, and topology emission.
 
-Layer 2 of ``backend.recognition.wires``: depends strictly on ``schema`` and ``body_masks``.
+Converts ``wire_lattice`` paths into centerline-snapped ``work_px`` ``TraceSegment``s,
+attaches net flags and unifies global power/ground rails, promotes border-exiting leads,
+assigns deterministic SPICE net names, prunes unanchored wires, and emits junctions,
+crossings, and pin-touch maps. Layer 2 of ``backend.recognition.wires``: depends strictly
+on ``schema`` and ``body_masks``.
 """
 
 from __future__ import annotations
@@ -39,9 +42,13 @@ from .schema import (
 
 
 def _is_global_rail_flag_name(name: str, is_ground: bool) -> bool:
-    """Return True ONLY for global ground/power rail flags (0, GND, VCC, +15V, -15V, etc.)
-    that legitimately unify separated nets, NOT unsigned DC bias test-point annotations
-    like '6.3V' or '11.2V' printed on both stereo channels.
+    """Classify whether a net flag names a global power/ground rail that legitimately unifies nets.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Net Naming).
+    Inputs: ``name`` (``str`` net flag text), ``is_ground`` (``bool`` ground indicator).
+    Outputs: ``True`` for ground flags, canonical rail names (``0``, ``GND``, ``VCC``, ``VDD``,
+        ``VEE``, ``VSS``, ``B+``, etc.), or signed voltages (``[+-]<num>V``); ``False`` for
+        unsigned DC bias annotations (e.g. ``6.3V``) and local signal labels.
     """
     if is_ground:
         return True
@@ -68,7 +75,16 @@ def _snap_run_centerline(
     h: int,
     w: int,
 ) -> float:
-    """Snap an H run's y (or V run's x) onto the true ink centerline within +-(stride+1)."""
+    """Snap an H run's y-coordinate or V run's x-coordinate to the median ink stroke centerline.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Net Naming).
+    Inputs: ``solid_bin`` (``Optional[np.ndarray]`` ``(H, W)`` binary ink mask in ``work_px``),
+        ``orient`` (``"H"`` or ``"V"``), ``coord_est`` (``float`` transverse estimate in
+        ``work_px``), ``a``/``b`` (``float`` run span in ``work_px``), ``stride``, ``h``, ``w``
+        (``int`` in ``work_px``).
+    Outputs: Snapped ``float`` centerline coordinate within ``+-(stride + 1)`` px, or
+        ``coord_est`` when fewer than 2 valid stroke slices are sampled.
+    """
     if solid_bin is None or abs(b - a) < 2.0:
         return coord_est
     lo = max(0, int(round(min(a, b))))
@@ -106,7 +122,15 @@ def _path_to_orthogonal_segments(
     comp_body_mask: np.ndarray,
     stroke_w: float,
 ) -> List[Tuple[str, float, float, float, float]]:
-    """Convert a lattice ``(r, c, layer)`` path into clean snapped orthogonal segments."""
+    """Convert a lattice ``(r, c, layer)`` path into centerline-snapped orthogonal wire segments.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Net Naming).
+    Inputs: ``rcl_path`` (``Sequence[(r, c, layer)]`` in ``wire_lattice``), ``cf``
+        (``WireCostField``), ``comp_body_mask`` (``np.ndarray`` ``(H, W)`` body mask in
+        ``work_px``), ``stroke_w`` (``float`` in ``work_px``).
+    Outputs: ``List[Tuple[str, float, float, float, float]]`` of normalized
+        ``("H"|"V", x1, y1, x2, y2)`` segments (length ``>= 1.0`` px) in ``work_px``.
+    """
     if len(rcl_path) < 2:
         return []
     h, w = cf.origin_hw
@@ -211,7 +235,15 @@ def _coalesce_net_segments(
     comp_body_mask: np.ndarray,
     stroke_w: float,
 ) -> Tuple[List[TraceSegment], Dict[int, int]]:
-    """Merge collinear overlapping/touching segments on the same net root into maximal TraceSegments."""
+    """Merge collinear overlapping or near-touching segments per net root into maximal TraceSegments.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Net Naming).
+    Inputs: ``net_raw_segs`` (``Dict[int, List[(orient, x1, y1, x2, y2)]]`` in ``work_px`` keyed
+        by net root), ``comp_body_mask`` (``np.ndarray`` ``(H, W)`` in ``work_px``), ``stroke_w``
+        (``float`` in ``work_px``).
+    Outputs: Tuple ``(trace_segs, seg_to_root)`` of coalesced ``TraceSegment`` instances in
+        ``work_px`` (never bridging across ``comp_body_mask``) and segment-ID-to-root lookup.
+    """
     coord_tol = max(2.8, stroke_w * 1.3)
     gap_tol = max(3.5, stroke_w * 1.6)
     hw_default = max(0.5, 0.5 * stroke_w)
@@ -279,7 +311,13 @@ def _extract_component_free_segments(
     blocked_px: np.ndarray,
     stroke_w: float,
 ) -> List[TraceSegment]:
-    """Fallback segment extractor for component-free diagnostic/unit-test calls (``prune=False``)."""
+    """Extract horizontal and vertical wire segments via morphological opening for component-free calls.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Net Naming).
+    Inputs: ``solid_bin`` (``np.ndarray`` ``(H, W)`` binary ink mask in ``work_px``),
+        ``blocked_px`` (``np.ndarray`` ``(H, W)`` bool exclusion mask), ``stroke_w`` (``float`` px).
+    Outputs: ``List[TraceSegment]`` in ``work_px`` with sequential ``N001..`` net names.
+    """
     h, w = solid_bin.shape[:2]
     clean = np.where((solid_bin > 0) & (~blocked_px), 255, 0).astype(np.uint8)
     min_run = max(10, int(round(stroke_w * 4.5)))
@@ -319,6 +357,13 @@ def _extract_component_free_segments(
 def _nearest_segment(
     trace_segs: Sequence[TraceSegment], px: float, py: float, max_d: float
 ) -> Optional[TraceSegment]:
+    """Find the closest traced wire segment to a pixel coordinate within a distance threshold.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Net Naming).
+    Inputs: ``trace_segs`` (``Sequence[TraceSegment]`` in ``work_px``), ``px``/``py`` (``float``
+        query coordinates in ``work_px``), ``max_d`` (``float`` strict distance cutoff in ``work_px``).
+    Outputs: Closest ``TraceSegment`` with point-to-segment distance ``< max_d``, or ``None``.
+    """
     best_s: Optional[TraceSegment] = None
     best_d = max_d
     for s in trace_segs:
@@ -337,7 +382,15 @@ def _attach_net_flags_and_unify_rails(
     uf: _IntUnionFind,
     gnd_node_id: int,
 ) -> Dict[int, int]:
-    """Attach seeded and nearby (<=42px) net flags and unify global power/ground rail flags."""
+    """Attach seeded and nearby net flags to net roots and unify global power/ground rail flags.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Net Naming).
+    Inputs: ``terminals`` (``Sequence[_Terminal]``), ``flags_list`` (``Sequence[Dict[str, Any]]``
+        in ``work_px``), ``trace_segs`` (``Sequence[TraceSegment]``), ``seg_to_root``
+        (``Dict[int, int]``), ``uf`` (``_IntUnionFind``), ``gnd_node_id`` (``int`` sentinel root).
+    Outputs: ``Dict[int, int]`` mapping flag indices to attached net roots (using a 42 px segment
+        fallback); mutates ``uf`` in place to merge global rails sharing a canonical name.
+    """
     flag_to_root: Dict[int, int] = {}
     global_name_to_node: Dict[str, int] = {"0": gnd_node_id}
 
@@ -379,7 +432,15 @@ def _promote_boundary_ports(
     *,
     seam_margins_px: Optional[Tuple[int, int, int, int]] = None,
 ) -> List[Dict[str, Any]]:
-    """Promote component-connected wires exiting non-seam tile borders into ``EXT_{L,R,T,B}n``."""
+    """Promote component-anchored wires exiting non-seam borders into ``EXT_{L,R,T,B}n`` port flags.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Net Naming).
+    Inputs: ``trace_segs``, ``seg_to_root``, ``flags_list``, ``valid_gnds``, ``comp_roots``
+        (``Set[int]``), ``flag_to_root`` (``Dict[int, int]``), ``env`` (``_TraceEnv``), ``state``
+        (``_SolveState``), ``seam_margins_px`` (``Optional[(ml, mt, mr, mb)]`` in ``work_px``).
+    Outputs: ``List[Dict[str, Any]]`` of deduplicated promoted ``boundary_wire`` flag dicts in
+        ``work_px``; mutates ``flag_to_root`` in place with each promoted flag's net root.
+    """
     h, w = env.origin_hw
     terminals = state.terminals
     uf = state.uf
@@ -471,6 +532,15 @@ def _border_edge_for_port(
     h: int,
     border_reach: float,
 ) -> Optional[Tuple[str, float, float]]:
+    """Project a near-border component pin perpendicularly onto its facing image edge.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Net Naming).
+    Inputs: ``el`` (``Element`` in ``work_px``), ``pside`` (``str`` uppercase pin side),
+        ``px_p``/``py_p`` (``float`` pin coordinates in ``work_px``), ``w``/``h`` (``int`` image
+        dimensions), ``border_reach`` (``float`` maximum reach in ``work_px``).
+    Outputs: Tuple ``(edge_side, ex, ey)`` in ``work_px`` if the pin faces a border within
+        ``border_reach``, otherwise ``None``.
+    """
     if pside == "B" and (h - 1 - py_p) <= border_reach:
         return ("B", px_p, float(h - 1))
     if pside == "T" and py_p <= border_reach:
@@ -508,8 +578,15 @@ def _promote_border_exiting_leads(
     *,
     seam_margins_px: Optional[Tuple[int, int, int, int]] = None,
 ) -> None:
-    """Synthesize border segments & ``EXT_{L,R,T,B}n`` ports for still-unconnected near-border
-    pins whose straight ink lead runs cleanly out to the tile edge.
+    """Synthesize border segments and ``EXT_{L,R,T,B}n`` ports for unconnected near-border ink leads.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Net Naming).
+    Inputs: ``active_term_ids``, ``trace_segs``, ``seg_to_root``, ``flags_list``,
+        ``promoted_boundary_flags``, ``valid_gnds``, ``flag_to_root``, ``comp_roots``, ``env``
+        (``_TraceEnv``), ``state`` (``_SolveState``), ``seam_margins_px`` (``Optional[(ml, mt, mr, mb)]``).
+    Outputs: ``None``; mutates ``state.terminals``, ``state.uf``, ``active_term_ids``,
+        ``comp_roots``, ``trace_segs``, ``seg_to_root``, ``flag_to_root``, and
+        ``promoted_boundary_flags`` in place for unobstructed leads with ``ray_cov >= 0.55``.
     """
     comp_elements = env.comp_elements
     el_masks = env.el_masks
@@ -669,7 +746,15 @@ def _assign_deterministic_net_names(
     state: _SolveState,
     gnd_node_id: int,
 ) -> Dict[int, str]:
-    """Assign deterministic names (``"0"``, global rails, unique local flags, ``N001..``) to net roots."""
+    """Assign deterministic net names (``"0"``, global rails, unique local flags, ``N001..``) to roots.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Net Naming).
+    Inputs: ``all_flags_list`` (``Sequence[Dict[str, Any]]``), ``flag_to_root`` (``Dict[int, int]``),
+        ``trace_segs`` (``Sequence[TraceSegment]`` in ``work_px``), ``seg_to_root`` (``Dict[int, int]``),
+        ``active_term_ids`` (``Set[int]``), ``state`` (``_SolveState``), ``gnd_node_id`` (``int``).
+    Outputs: ``Dict[int, str]`` mapping union-find net roots to assigned net names; mutates
+        ``s.net_name`` on every ``TraceSegment`` in place.
+    """
     terminals = state.terminals
     uf = state.uf
     root_to_name: Dict[int, str] = {uf.find(gnd_node_id): "0"}
@@ -743,7 +828,15 @@ def _prune_unanchored_segments(
     w: int,
     seam_margins_px: Optional[Tuple[int, int, int, int]],
 ) -> List[TraceSegment]:
-    """Prune unanchored border-to-border segments while preserving multi-seam tile corridors."""
+    """Prune unanchored wire segments while preserving multi-seam pass-through corridors on tiles.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Net Naming).
+    Inputs: ``trace_segs`` (``List[TraceSegment]`` in ``work_px``), ``comp_roots`` (``Set[int]``),
+        ``root_to_name`` (``Dict[int, str]``), ``uf`` (``_IntUnionFind``), ``h``/``w`` (``int`` in
+        ``work_px``), ``seam_margins_px`` (``Optional[(ml, mt, mr, mb)]``).
+    Outputs: Filtered ``List[TraceSegment]`` keeping component-anchored nets and nets touching
+        at least two active tile seams.
+    """
     keep_nets: Set[str] = {root_to_name[uf.find(r)] for r in comp_roots if uf.find(r) in root_to_name}
     if seam_margins_px is not None and any(m > 0 for m in seam_margins_px):
         ml, mt, mr, mb = seam_margins_px
@@ -775,7 +868,15 @@ def _emit_junctions_and_crossings(
     cf: WireCostField,
     stroke_w: float,
 ) -> Tuple[List[TracedJunction], List[TracedCrossing]]:
-    """Emit deduplicated ``TracedJunction``s and ``TracedCrossing``s on surviving nets."""
+    """Emit deduplicated electrical junctions and insulated crossings on surviving wire segments.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Net Naming).
+    Inputs: ``trace_segs`` (``Sequence[TraceSegment]`` in ``work_px``), ``cf`` (``WireCostField``
+        providing ``junction_priors`` and ``crossing_priors`` in ``work_px``), ``stroke_w``
+        (``float`` in ``work_px``).
+    Outputs: Tuple ``(traced_junctions, traced_crossings)`` containing deduplicated
+        ``TracedJunction`` (prior-backed and geometric T/4-way) and ``TracedCrossing`` records.
+    """
     tol = max(7.0, stroke_w * 2.8)
     h_segs = [s for s in trace_segs if s.orient == "H"]
     v_segs = [s for s in trace_segs if s.orient == "V"]
@@ -783,6 +884,13 @@ def _emit_junctions_and_crossings(
     traced_junctions: List[TracedJunction] = []
 
     def _add_junc(jx: float, jy: float, deg: int, net_nm: str, src: str) -> None:
+        """Append a deduplicated ``TracedJunction`` when no existing junction lies within 8.0 px.
+
+        Algorithm stage: Stage 5 (Wire Tracing — Net Naming).
+        Inputs: ``jx``/``jy`` (``float`` coords in ``work_px``), ``deg`` (``int`` arm degree),
+            ``net_nm`` (``str`` net name), ``src`` (``str`` provenance label).
+        Outputs: ``None``; appends a rounded ``TracedJunction`` to ``traced_junctions`` in place.
+        """
         if any(math.hypot(jx - tj.x, jy - tj.y) <= 8.0 for tj in traced_junctions):
             return
         traced_junctions.append(
@@ -851,7 +959,15 @@ def _build_pin_touches_and_nets(
     env: _TraceEnv,
     state: _SolveState,
 ) -> Tuple[Dict[int, List[PinTouch]], Dict[str, Set[int]], Dict[str, Dict[str, str]]]:
-    """Assemble ``comp_touches``, ``net_to_comp_indices``, and ``element_pin_nets``."""
+    """Assemble per-component pin touches, net-to-component memberships, and element pin-net maps.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Net Naming).
+    Inputs: ``active_term_ids`` (``Set[int]``), ``root_to_name`` (``Dict[int, str]``), ``env``
+        (``_TraceEnv``), ``state`` (``_SolveState``).
+    Outputs: 3-tuple ``(comp_touches, net_to_comp_indices, element_pin_nets)`` in ``work_px``
+        keyed by component index, net name, and ``element.id``, including rim-projected touches
+        for interior transistor keypoints.
+    """
     comp_elements = env.comp_elements
     terminals = state.terminals
     uf = state.uf

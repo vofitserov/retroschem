@@ -1,5 +1,6 @@
 """Component orientation reconciliation and pin-to-traced-net binding strategies.
 
+Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Pin Binding).
 Layer 0 (leaf) of ``backend.recognition.layout``:
   - 2-pin axis alignment and unverified polcap polarity flipping
     (``_align_two_pin_orientation``)
@@ -51,7 +52,13 @@ from backend.vintage_library import (
 
 
 def _get_ic_pins(el: Element, comp: ComponentModel) -> List[Pin]:
-    """Return typed `Pin` list for an IC / multi-pin op-amp from `el.ic` or `comp.annotations`."""
+    """Return normalized typed `Pin` entries for an IC or multi-pin op-amp.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Pin Binding).
+    Inputs: `el` (`Element` with optional `ic.ic_pins` in `work_px`); `comp`
+        (`ComponentModel` with optional `annotations["ic_pins"]`).
+    Outputs: `List[Pin]` converted via `Pin.from_dict` where needed (empty if none).
+    """
     if el.ic is not None and el.ic.ic_pins:
         return [p if isinstance(p, Pin) else Pin.from_dict(p) for p in el.ic.ic_pins]
     raw = (comp.annotations or {}).get("ic_pins") or ()
@@ -63,7 +70,14 @@ def _set_rotation_preserving_pin_midpoint(
     el: Element,
     new_rot: str,
 ) -> None:
-    """Update `comp.rotation` (and sync `el.rotation`) while preserving the schematic pin midpoint."""
+    """Update a component's LTspice rotation while holding its schematic pin midpoint fixed.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Pin Binding).
+    Inputs: `comp` (`ComponentModel` in `schematic_grid` 16u); `el` (`Element`);
+        `new_rot` (`str` rotation/mirror token such as `"R0"`, `"R90"`, `"M0"`).
+    Outputs: `None`; mutates `comp.x`, `comp.y` (grid-snapped), `comp.rotation`,
+        and `el.rotation` in place.
+    """
     new_rot_u = (new_rot or "R0").upper()
     if (comp.rotation or "R0").upper() == new_rot_u:
         el.rotation = new_rot_u
@@ -82,7 +96,13 @@ def _set_rotation_preserving_pin_midpoint(
 
 
 def _is_anchored_net(net_name: str, c_idx: int, net_to_comp_set: Dict[str, Set[int]]) -> bool:
-    """Return True if `net_name` connects to GND, another component, or a named rail/external port."""
+    """Check whether a traced net connects to GND, another component, or a named rail/port.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Pin Binding).
+    Inputs: `net_name` (`str` traced net identifier); `c_idx` (`int` component index);
+        `net_to_comp_set` (`Dict[str, Set[int]]` mapping net names to component indices).
+    Outputs: `bool` (`True` if anchored, `False` for empty or isolated `N###` stubs).
+    """
     if not net_name:
         return False
     if net_name == "0":
@@ -112,9 +132,14 @@ def _align_two_pin_orientation(
     wpins: List[Dict[str, Any]],
     trace: GraphTraceResult,
 ) -> None:
-    """
-    Snap a 2-pin part's axis to decisive physical wire entry, and flip an unverified
-    polcap 180 degrees when its traced `+`/`-` keypoints oppose the placed polarity.
+    """Align a 2-pin part's axis to decisive wire entry and flip unverified opposing polcaps.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Pin Binding).
+    Inputs: `c_idx` (`int`); `el` (`Element` in `work_px`); `comp` (`ComponentModel` in
+        `schematic_grid` 16u); `touches` (`Sequence[PinTouch]` in `work_px`); `wpins`
+        (2 world-pin dicts in `schematic_grid` 16u); `trace` (`GraphTraceResult`).
+    Outputs: `None`; may mutate `comp.x`, `comp.y`, `comp.rotation`, and `el.rotation`
+        in place while preserving the pin midpoint.
     """
     phys_h = trace.two_pin_is_horiz.get(c_idx)
     ann = comp.annotations or {}
@@ -188,8 +213,16 @@ def _bind_transistor_pins(
     touches: Sequence[PinTouch],
     trace: GraphTraceResult,
 ) -> Dict[str, str]:
-    """Identity-based traced net per transistor pin + chirality-matched orientation (all 8 transforms)
-    plus inline-collector / inline-emitter custom pin geometry when traced leads exit opposite Base."""
+    """Bind transistor pins by identity, pick 8-way chirality, and synthesize inline pin geometry.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Pin Binding).
+    Inputs: `c_idx` (`int`); `el` (`Element` in `work_px`); `comp` (`ComponentModel` in
+        `schematic_grid` 16u); `touches` (`Sequence[PinTouch]` in `work_px`); `trace`
+        (`GraphTraceResult` with `net_to_comp_indices` and `traced_segments` in `work_px`).
+    Outputs: `Dict[str, str]` mapping transistor pin names to traced net names; mutates
+        `comp` rotation/coords and, if inline leads are detected, `custom_pins`,
+        `custom_bbox`, `annotations`, and `el.polarity`.
+    """
     tr_size = float(max(1, min(el.bbox[2], el.bbox[3])))
     ring = el.polarity.body_ring if el.polarity is not None else None
     pin_nets, rot = resolve_transistor_pins(
@@ -235,16 +268,15 @@ def _align_component_orientations_to_trace(
     *,
     bind_transistor_fn: Optional[Callable[..., Dict[str, str]]] = None,
 ) -> Dict[int, Dict[str, str]]:
-    """
-    Reconcile placed schematic orientations against traced image-space wire entries BEFORE
-    pin assignment so:
-      1. 2-pin components whose rotation axis contradicts decisive physical wire entry
-         (`phys_is_horiz`) snap to the physical axis (never 90 degrees off their wires).
-      2. Unverified `polcap` components whose traced `+` side opposes placed `rotation`
-         flip 180 degrees so symbol polarity and wire sides agree without crossing.
-      3. 3-pin transistors bind traced nets to pins by identity (named keypoints, then lead
-         direction) and select the matching LTspice orientation across all 8 transforms.
-    Returns the transistor pin bindings {c_idx: {pin name: traced net}}.
+    """Reconcile non-custom component orientations against traced image-space wire entries.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Pin Binding).
+    Inputs: `trace` (`GraphTraceResult` in `work_px`); `comp_elements` (`List[Element]`
+        in `work_px`); `components` (`List[ComponentModel]` in `schematic_grid` 16u);
+        `bind_transistor_fn` (optional override callable for 3-pin transistor binding).
+    Outputs: `Dict[int, Dict[str, str]]` mapping transistor index `c_idx` to
+        `{pin_name: traced_net}`; mutates component/element rotations, positions, and
+        inline transistor metadata in place.
     """
     _bind_fn = bind_transistor_fn if bind_transistor_fn is not None else _bind_transistor_pins
     tr_pins: Dict[int, Dict[str, str]] = {}
@@ -271,10 +303,14 @@ def _assign_2pin_along_world_axis(
     *,
     is_polarized: bool = False,
 ) -> Dict[str, str]:
-    """
-    Assign image-space `touches` onto 2 world pins (`p0`, `p1`) strictly along the
-    EXACT SIGNED world-pin vector `(p1 - p0)`. Guarantees left-to-left, right-to-right,
-    top-to-top, and bottom-to-bottom binding across ALL rotations (`R0`, `R90`, `R180`, `R270`).
+    """Assign image-space touches onto two world pins along the signed `(p1 - p0)` axis.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Pin Binding).
+    Inputs: `el` (`Element` in `work_px`); `p0`, `p1` (world-pin dicts in `schematic_grid`
+        16u); `touches` (`List[PinTouch]` in `work_px`); `name_map` (`Dict[str, str]`
+        vision-to-LTspice pin map); `is_polarized` (`bool` prioritizes explicit port names).
+    Outputs: `Dict[str, str]` mapping up to two pin names (`p0["name"]`, `p1["name"]`) to
+        traced net names, ordered consistently with the signed world-pin vector.
     """
     wdx = float(p1["x"] - p0["x"])
     wdy = float(p1["y"] - p0["y"])
@@ -353,7 +389,15 @@ def _match_named_or_port_touch(
     min_dist: float = 24.0,
     max_dist_ratio: float = 0.48,
 ) -> Optional[PinTouch]:
-    """Match a side/auxiliary pin touch first by explicit port name, else nearest touch to its `el.pins` port."""
+    """Match an auxiliary or side pin touch by explicit port name or nearest `el.pins` port.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Pin Binding).
+    Inputs: `el` (`Element` in `work_px`); `touches` (`Sequence[PinTouch]` in `work_px`);
+        `name_map` (`Dict[str, str]`); `match_name` (`Callable[[str, str], bool]` predicate
+        on `(mapped_upper, raw_port_name)`); `port_extra` (optional `Pin` predicate);
+        `min_dist` (`float` `work_px`); `max_dist_ratio` (`float` fraction of max bbox side).
+    Outputs: Best matching `PinTouch`, or `None` if no touch falls within the search radius.
+    """
     named_hits = [
         t
         for t in touches
@@ -396,12 +440,15 @@ def _assign_axial_plus_side_pins(
     side_pin_names: Sequence[str],
     name_map: Dict[str, str],
 ) -> Dict[str, str]:
-    """
-    Unified pin matcher for 3+-pin axial + perpendicular side-pin components:
-      - Variable resistors (`varres`: pins `1`, `2`, `W`)
-      - Middle-tapped coils (`ind` with `custom_pins` / `ind_tapped`: pins `1`, `2`, `TAP`/`TAP1`/`TAP2`)
-    Matches side pin(s) directly by port name or port proximity, then assigns axial pins
-    `1` and `2` strictly along the SIGNED world-pin axis `p1 - p0`.
+    """Bind pins on axial + perpendicular side-pin parts (`varres`, tapped coils).
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Pin Binding).
+    Inputs: `el` (`Element` in `work_px`); `wpins` (`List[Dict[str, Any]]` in
+        `schematic_grid` 16u); `touches` (`List[PinTouch]` in `work_px`);
+        `side_pin_names` (`Sequence[str]`, e.g. `("W",)` or `("TAP",)`); `name_map`
+        (`Dict[str, str]` vision-to-LTspice alias map).
+    Outputs: `Dict[str, str]` mapping side pins and axial end pins `"1"`/`"2"` to traced
+        net names (including rheostat wiper fallback for 2-terminal `varres`).
     """
     pin_assign: Dict[str, str] = {}
     wpin_by_name = {str(wp["name"]): wp for wp in wpins}
@@ -431,6 +478,12 @@ def _assign_axial_plus_side_pins(
         distinct_touch_nets = {t.net_name for t in touches if t.net_name}
 
         def _is_side_touch(t: PinTouch) -> bool:
+            """Return True if a touch's port name belongs to a side or coil-tap terminal.
+
+            Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Pin Binding).
+            Inputs: `t` (`PinTouch` with optional `port_name` metadata).
+            Outputs: `bool` indicating whether `t` should be excluded from axial end pins.
+            """
             raw_pn = str(t.port_name or "").strip()
             mapped_up = name_map.get(raw_pn, raw_pn).upper()
             return mapped_up in side_set or (
@@ -477,12 +530,14 @@ def _assign_3pin_crystal_pins(
     touches: List[PinTouch],
     name_map: Dict[str, str],
 ) -> Dict[str, str]:
-    """
-    Exact pin assignment for 3-pin ceramic crystal filters (`Z101 10.7MM` style:
-    split-side pins `"1"`, `"2"` + opposite center `"GND"` across all 4 rotations):
-      1. Matches `"GND"` by explicit `gnd` keypoint / port proximity / projection along
-         the vector `mid(1, 2) -> GND`.
-      2. Matches `"1"` and `"2"` strictly along the signed split-side vector `(p2 - p1)`.
+    """Bind pins `"1"`, `"2"`, and `"GND"`/`"3"` on a 3-pin ceramic crystal filter.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Pin Binding).
+    Inputs: `el` (`Element` in `work_px`); `wpins` (`List[Dict[str, Any]]` in
+        `schematic_grid` 16u); `touches` (`List[PinTouch]` in `work_px`); `name_map`
+        (`Dict[str, str]` vision-to-LTspice pin alias map).
+    Outputs: `Dict[str, str]` mapping `"GND"`/`"3"` and split-side pins `"1"`/`"2"` to
+        traced net names (empty dict if any required world pin is absent).
     """
     pin_assign: Dict[str, str] = {}
     wpin_by_name = {str(wp["name"]): wp for wp in wpins}
@@ -525,6 +580,12 @@ def _assign_3pin_crystal_pins(
     gnd_span = float(max(el.bbox[2], el.bbox[3]))
 
     def _is_gnd_side_touch(t: PinTouch) -> bool:
+        """Return True if a touch lies on or names the 3-pin crystal's GND half.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Pin Binding).
+        Inputs: `t` (`PinTouch` in `work_px`).
+        Outputs: `bool` (`True` to exclude `t` from split-side `"1"`/`"2"` binding).
+        """
         if used_gnd_touch is not None and t is used_gnd_touch:
             return True
         mapped = name_map.get(str(t.port_name or ""), str(t.port_name or ""))
@@ -545,6 +606,12 @@ def _assign_3pin_crystal_pins(
 
 
 def _pt_to_segment_dist(px_f: float, py_f: float, seg: TraceSegment) -> float:
+    """Compute Euclidean point-to-segment distance from `(px_f, py_f)` to `seg`.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Pin Binding).
+    Inputs: `px_f`, `py_f` (`float` point in `work_px`); `seg` (`TraceSegment` in `work_px`).
+    Outputs: `float` shortest distance in `work_px`.
+    """
     return point_to_segment_dist(px_f, py_f, seg.x1, seg.y1, seg.x2, seg.y2)
 
 
@@ -555,7 +622,15 @@ def _assign_custom_ic_pins(
     ic_pins_meta: Sequence[Any],
     traced_segments: Optional[Sequence[TraceSegment]],
 ) -> Dict[str, str]:
-    """Multi-pin IC / hybrid op-amp: named touches, else nearest touch / wire to the ic_pin port."""
+    """Bind traced nets onto connected custom IC or hybrid op-amp pins by name or proximity.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Pin Binding).
+    Inputs: `el` (`Element` in `work_px`); `wpins` (`List[Dict[str, Any]]` in
+        `schematic_grid` 16u); `touches` (`List[PinTouch]` in `work_px`); `ic_pins_meta`
+        (`Sequence[Any]` `Pin`/dict port descriptors in `work_px`); `traced_segments`
+        (`Optional[Sequence[TraceSegment]]` in `work_px`).
+    Outputs: `Dict[str, str]` mapping each connected custom pin name to a traced net name.
+    """
     pin_assign_ic: Dict[str, str] = {}
     pins_norm = [ip if isinstance(ip, Pin) else Pin.from_dict(ip) for ip in ic_pins_meta]
     ic_pin_by_name: Dict[str, Pin] = {
@@ -618,7 +693,14 @@ def _assign_named_keypoint_touches(
     name_map: Dict[str, str],
     connected_touch_nets: Set[str],
 ) -> Dict[str, str]:
-    """Bind named vision keypoint touches, rejecting dead-end specks."""
+    """Bind explicit vision keypoint touches to LTspice pin names while filtering dead-end specks.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Pin Binding).
+    Inputs: `el` (`Element` in `work_px`); `comp` (`ComponentModel`); `wpins`
+        (`List[Dict[str, Any]]`); `touches` (`List[PinTouch]` in `work_px`); `name_map`
+        (`Dict[str, str]`); `connected_touch_nets` (`Set[str]` of anchored nets).
+    Outputs: `Dict[str, str]` mapping matched LTspice pin names to traced net names.
+    """
     pin_assign: Dict[str, str] = {}
     valid_pin_names = {wp["name"] for wp in wpins}
     near_real_rad = max(32.0, 0.42 * float(max(el.bbox[2], el.bbox[3])))
@@ -656,7 +738,15 @@ def _assign_remaining_pins_by_geometry(
     wpin_dir: Dict[str, Tuple[float, float]],
     pin_assign: Dict[str, str],
 ) -> None:
-    """Hungarian assignment of unassigned pins to unused touch-net centroids (in place)."""
+    """Assign remaining unmatched pins to unused touch-net centroids via Hungarian matching.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Pin Binding).
+    Inputs: `c_idx` (`int`); `el` (`Element` in `work_px`); `wpins` (`List[Dict[str, Any]]`);
+        `touches` (`List[PinTouch]` in `work_px`); `net_to_comp_set` (`Dict[str, Set[int]]`);
+        `wpin_dir` (`Dict[str, Tuple[float, float]]` normalized pin directions); `pin_assign`
+        (`Dict[str, str]` partial pin-to-net bindings).
+    Outputs: `None`; mutates `pin_assign` in place with geometry-matched `{pin: net}` pairs.
+    """
     el_rx = max(1.0, 0.5 * el.bbox[2])
     el_ry = max(1.0, 0.5 * el.bbox[3])
     remaining_wpins = [wp for wp in wpins if wp["name"] not in pin_assign]
@@ -722,14 +812,15 @@ def _assign_touches_to_world_pins(
     net_to_comp_set: Dict[str, Set[int]],
     traced_segments: Optional[Sequence[TraceSegment]] = None,
 ) -> Dict[str, str]:
-    """
-    Map traced image touches for component ``el`` onto exact LTspice world pins:
-      - Multi-pin IC / hybrid op-amp (`custom_pins` on `ic`/`opamp*` or `ic_pins` metadata)
-      - Axial + side-pin components (`varres` with `W`; tapped `ind`/`ind_tapped` with `TAP*`)
-      - 2-pin components: the SIGNED world-pin vector `(p1 - p0)` binds left wires to the
-        left pin, right to right, top to top, bottom to bottom across all rotations.
-      - 3+ pin components (transistors, 3-pin op-amps): named vision keypoints
-        (filtering dead-end noise specks) + unit-normalized Hungarian geometric assignment.
+    """Dispatch traced image touches onto exact LTspice or custom world pins for one component.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Pin Binding).
+    Inputs: `c_idx` (`int`); `el` (`Element` in `work_px`); `comp` (`ComponentModel` in
+        `schematic_grid` 16u); `wpins` (`List[Dict[str, Any]]` in `schematic_grid` 16u);
+        `touches` (`List[PinTouch]` in `work_px`); `net_to_comp_set` (`Dict[str, Set[int]]`);
+        `traced_segments` (`Optional[Sequence[TraceSegment]]` in `work_px`).
+    Outputs: `Dict[str, str]` mapping pin names to traced net names across IC, 3-pin
+        crystal, axial+side, 1-pin, 2-pin, and general 3+-pin dispatch strategies.
     """
     if not wpins:
         return {}
@@ -795,7 +886,14 @@ def _assign_component_pin_nets(
     components: Sequence[ComponentModel],
     tr_pins: Optional[Dict[int, Dict[str, str]]] = None,
 ) -> Dict[str, Dict[str, str]]:
-    """Traced net per LTspice / custom pin name for every component (transistors: identity binding)."""
+    """Compute traced net bindings per LTspice or custom pin name for every component.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Pin Binding).
+    Inputs: `trace` (`GraphTraceResult` in `work_px`); `comp_elements` (`Sequence[Element]`
+        in `work_px`); `components` (`Sequence[ComponentModel]` in `schematic_grid` 16u);
+        `tr_pins` (`Optional[Dict[int, Dict[str, str]]]` pre-resolved transistor bindings).
+    Outputs: `Dict[str, Dict[str, str]]` keyed by `comp.id` mapping pin names to traced nets.
+    """
     comp_pin_tnet: Dict[str, Dict[str, str]] = {}
     for c_idx, (el, comp) in enumerate(zip(comp_elements, components)):
         if tr_pins is not None and c_idx in tr_pins:
@@ -821,14 +919,15 @@ def _reconcile_partial_border_components(
     comp_pin_tnet: Dict[str, Dict[str, str]],
     px_to_sch: Callable[[float, float], Tuple[int, int]],
 ) -> None:
-    """Cleanly reconcile pin binding / mirror chirality on border-clipped components:
-    1. Single-port 2-pin crystals (`len(pin_map) == 1`, `len(el.pins) == 1`): bind the
-       single traced net to whichever of the two world pins (`1`/`2`) lies closer in
-       schematic space to that single detected port (avoids arbitrary axis-midpoint flips).
-    2. Partial 2-lead transistors (`B` + one of `C`/`E`, missing the other): if a vision
-       keypoint for the unassigned role (`C`/`E`) sits right on the assigned lead's side
-       and mirroring across the base axis places that role on that exact side (matching
-       both the vision keypoint and conventional chirality), flip to that mirror rotation.
+    """Reconcile pin binding and mirror chirality on border-clipped partial components.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Pin Binding).
+    Inputs: `trace` (`GraphTraceResult` in `work_px`); `comp_elements` (`Sequence[Element]`
+        in `work_px`); `components` (`Sequence[ComponentModel]` in `schematic_grid` 16u);
+        `comp_pin_tnet` (`Dict[str, Dict[str, str]]`); `px_to_sch` (`work_px -> schematic_grid`
+        16u projection callable).
+    Outputs: `None`; mutates `comp_pin_tnet[comp.id]` for single-port crystals and may
+        update `comp.rotation` and `comp_pin_tnet[comp.id]` on partial 2-lead transistors.
     """
     for c_idx, (el, comp) in enumerate(zip(comp_elements, components)):
         pin_map = comp_pin_tnet.get(comp.id)

@@ -34,19 +34,36 @@ def _fast_indexed_point_to_net(
     junctions: List[JunctionModel],
     labels: List[NetLabelModel],
 ) -> Dict[Tuple[int, int], str]:
-    """Spatially-indexed O(W + P) point-to-net map delegating cleanly to `backend.netlist.extract_point_to_net`."""
+    """Compute the spatially indexed schematic point-to-topology-net map excluding NC pins.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Labels)
+    Inputs: `components`, `wires`, `junctions`, and `labels` in `schematic_grid` (16u).
+    Outputs: `Dict[Tuple[int, int], str]` mapping `schematic_grid` (16u) points to topology net names.
+    """
     return extract_point_to_net(components, wires, junctions, labels, include_nc_pins=False)
 
 
 class _LabelEmitter:
-    """Deduplicating NetLabelModel factory (one label per (name, grid point))."""
+    """Deduplicating `NetLabelModel` factory allowing at most one label per `(name, grid_point)`."""
 
     def __init__(self) -> None:
+        """Initialize an empty deduplicated label list and monotonic ID counter.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Labels)
+        Inputs: `None`.
+        Outputs: `None`; initializes `self.labels`, `self.placed_keys`, and `self.next_id`.
+        """
         self.labels: List[NetLabelModel] = []
         self.placed_keys: Set[Tuple[str, int, int]] = set()
         self.next_id = 1
 
     def add(self, name: str, x: int, y: int) -> Optional[str]:
+        """Snap `(x, y)` onto the schematic grid and emit a `NetLabelModel` if `(name, gx, gy)` is new.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Labels)
+        Inputs: `name` (str label name) and `x`, `y` (int coordinates in `schematic_grid` 16u).
+        Outputs: Assigned label ID (`"lblN"`), or `None` if deduplicated; appends to `self.labels` in place.
+        """
         gx, gy = snap_to_grid(x), snap_to_grid(y)
         key = (name, gx, gy)
         if key in self.placed_keys:
@@ -58,7 +75,12 @@ class _LabelEmitter:
         return lid
 
     def reset(self, labels: List[NetLabelModel]) -> None:
-        """Adopt a new label list (ids keep counting up)."""
+        """Adopt a replacement label list and rebuild the deduplication set while keeping `next_id` monotonic.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Labels)
+        Inputs: `labels` (`List[NetLabelModel]` in `schematic_grid` 16u).
+        Outputs: `None`; replaces `self.labels` and `self.placed_keys` in place.
+        """
         self.labels = labels
         self.placed_keys = {(l.name, int(l.x), int(l.y)) for l in labels}
 
@@ -70,7 +92,12 @@ def _emit_ground_labels(
     pins: _ProjectedPinIndex,
     emitter: _LabelEmitter,
 ) -> None:
-    """GND "0" label per valid ground symbol, snapped onto a nearby ground wire end or pin."""
+    """Emit a `"0"` ground label per valid ground symbol, snapped onto a nearby ground wire end or pin.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Labels)
+    Inputs: `trace` (`GraphTraceResult` with `valid_gnd_elements` in `work_px`), `px_to_sch` (`work_px -> schematic_grid` 16u), `wire_idx` (`_GridWireIndex`), `pins` (`_ProjectedPinIndex`), and `emitter` (`_LabelEmitter`).
+    Outputs: `None`; appends collision-free `"0"` labels to `emitter` in place.
+    """
     gnd_wires = wire_idx.wires_by_net.get("0", [])
     for g in trace.valid_gnd_elements:
         port = next((p for p in g.pins if p.name == "gnd" or p.side == "T"), None)
@@ -111,7 +138,12 @@ def _snap_flag_label_point(
     wire_idx: _GridWireIndex,
     pins: _ProjectedPinIndex,
 ) -> Tuple[int, int]:
-    """Snap a flag label onto its net's nearest wire end (dangling ends preferred for ext ports) or pin."""
+    """Snap a flag label onto its net's nearest wire endpoint or pin, extending short external-port stubs if clear.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Labels)
+    Inputs: `lx`, `ly` (`schematic_grid` 16u ints), `target_tnet` (optional str traced net), `is_ext` (bool), `valid_proj_nets` (`Set[str]`), `wire_idx` (`_GridWireIndex`), and `pins` (`_ProjectedPinIndex`).
+    Outputs: Snapped `(x, y)` coordinate in `schematic_grid` (16u); may add a `<= 48u` external-port wire extension to `wire_idx` in place.
+    """
     cand_wires = wire_idx.wires_by_net.get(target_tnet, []) if target_tnet is not None else []
     best_pt = (lx, ly)
     if wire_idx.point_on_wire(best_pt, target_tnet):
@@ -150,7 +182,12 @@ def _collect_ext_port_pin_locs(
     components: Sequence[ComponentModel],
     comp_pin_tnet: Dict[str, Dict[str, str]],
 ) -> List[Tuple[int, int, str]]:
-    """Collect `(x, y, traced_net)` tuples for all placed `ext_port` components."""
+    """Collect schematic coordinates and traced net names for all placed `ext_port` components.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Labels)
+    Inputs: `components` (`Sequence[ComponentModel]` in `schematic_grid` 16u) and `comp_pin_tnet` (`Dict[str, Dict[str, str]]`).
+    Outputs: `List[Tuple[int, int, str]]` of `(x, y, traced_net)` tuples in `schematic_grid` (16u).
+    """
     return [
         (int(c.x), int(c.y), comp_pin_tnet.get(c.id, {}).get("1", ""))
         for c in components
@@ -166,7 +203,12 @@ def _match_flag_to_ext_port(
     *,
     max_dist: float = 64.0,
 ) -> Tuple[int, int, Optional[str], bool]:
-    """Snap an external-port flag onto the nearest compatible `ext_port` pin within `max_dist`."""
+    """Snap an external-port flag onto the nearest net-compatible `ext_port` pin within `max_dist`.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Labels)
+    Inputs: `lx`, `ly` (`schematic_grid` 16u ints), `target_tnet` (optional str traced net), `ext_port_pin_locs` (`Sequence[Tuple[int, int, str]]`), and `max_dist` (float distance cap in `schematic_grid` units).
+    Outputs: Tuple `(x, y, resolved_tnet, matched)` with coordinates in `schematic_grid` (16u).
+    """
     if not ext_port_pin_locs:
         return lx, ly, target_tnet, False
     near_eps = [
@@ -196,9 +238,11 @@ def _emit_net_flag_labels(
     pins: _ProjectedPinIndex,
     emitter: _LabelEmitter,
 ) -> None:
-    """
-    Labels for OCR net flags and external edge ports on component-anchored nets.
-    External-port labels anchor onto matching wired `ext_port` pins.
+    """Emit net labels for OCR net flags and external ports on anchored nets, avoiding foreign-net collisions.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Labels)
+    Inputs: `trace`, `components`, `all_net_flags` (`work_px` centroids), `comp_pin_tnet`, `ocr_tokens`, `px_to_sch` (`work_px -> schematic_grid` 16u), `valid_proj_nets`, `wire_idx`, `pins`, and `emitter`.
+    Outputs: `None`; appends labels to `emitter`, may extend external-port wires in `wire_idx`, and assigns `assigned_element_id` on matching `ocr_tokens` in place.
     """
     pin_coord_to_tnet = pins.pin_coord_to_tnet
     ext_port_pin_locs = _collect_ext_port_pin_locs(components, comp_pin_tnet)
@@ -256,9 +300,11 @@ def _drop_net_merging_labels(
     pins: _ProjectedPinIndex,
     emitter: _LabelEmitter,
 ) -> Dict[Tuple[int, int], str]:
-    """
-    Remove labels that short distinct traced nets together in the schematic topology.
-    Returns the (possibly recomputed) point -> topology net map.
+    """Remove emitted labels that merge distinct traced nets in the extracted schematic topology.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Labels)
+    Inputs: `components`, `sch_wires`, `sch_junctions`, `pins` (`_ProjectedPinIndex`), and `emitter` (`_LabelEmitter`) in `schematic_grid` (16u).
+    Outputs: Recomputed `Dict[Tuple[int, int], str]` point-to-topology-net map; updates `emitter.labels` in place if shorting labels are dropped.
     """
     labels = emitter.labels
     point_to_net = _fast_indexed_point_to_net(components, sch_wires, sch_junctions, labels)
@@ -288,9 +334,11 @@ def _choose_emit_net_names(
     labels: Sequence[NetLabelModel],
     point_to_net: Dict[Tuple[int, int], str],
 ) -> Tuple[Dict[str, str], int]:
-    """
-    Label name per traced net that needs one; auto/conflicting names become NETnnn.
-    Returns (traced net -> emitted name, next NETnnn index).
+    """Assign conflict-free label names for multi-pin and labeled traced nets, rewriting auto/colliding names to `NETnnn`.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Labels)
+    Inputs: `tnet_to_pin_coords` (`Dict[str, List[Tuple[int, int]]]` in `schematic_grid` 16u), `labels` (`Sequence[NetLabelModel]`), and `point_to_net` (`Dict[Tuple[int, int], str]`).
+    Outputs: Tuple `(tnet_to_emit_name, next_safe_idx)` mapping traced nets to safe emitted label names plus next `NETnnn` index.
     """
     existing_label_names = {l.name for l in labels}
     tnet_to_emit_name: Dict[str, str] = {}
@@ -326,7 +374,12 @@ def _label_split_net_clusters(
     point_to_net: Dict[Tuple[int, int], str],
     emitter: _LabelEmitter,
 ) -> None:
-    """Rejoin traced nets split across several topology clusters (and ground) with labels."""
+    """Rejoin traced nets split across multiple topology clusters (and ungrounded `"0"` clusters) using matching net labels.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Labels)
+    Inputs: `tnet_to_emit_name`, `tnet_to_pin_coords` (`schematic_grid` 16u), `point_to_net`, and `emitter` (`_LabelEmitter`).
+    Outputs: `None`; appends cluster-bridging labels to `emitter` in place.
+    """
     for tnet, emit_name in tnet_to_emit_name.items():
         pcoords = sorted(set(tnet_to_pin_coords[tnet]))
         if not pcoords:
@@ -350,7 +403,12 @@ def _label_floating_custom_pins(
     pins: _ProjectedPinIndex,
     emitter: _LabelEmitter,
 ) -> None:
-    """Guarantee no connected custom IC / tapped-coil pin is left floating (labels pin + nearest wire end)."""
+    """Ensure no connected custom IC or tapped-coil pin remains floating by labeling the pin and its net's nearest wire end.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Labels)
+    Inputs: `accepted_wires` (`(x1, y1, x2, y2, net)` in `schematic_grid` 16u), `tnet_to_emit_name`, `safe_idx` (int `NETnnn` counter), `pins` (`_ProjectedPinIndex`), and `emitter` (`_LabelEmitter`).
+    Outputs: `None`; updates `tnet_to_emit_name` and appends pin/wire-endpoint labels to `emitter` in place.
+    """
     wire_idx = _GridWireIndex.from_wires(accepted_wires, track_accepted=True)
     labels = emitter.labels
     lbl_pts_now: Set[Tuple[int, int]] = {(int(l.x), int(l.y)) for l in labels}

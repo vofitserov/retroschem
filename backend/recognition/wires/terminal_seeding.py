@@ -1,6 +1,9 @@
-"""Terminal seeding on the wire-tracing lattice (component pins, rim fallbacks, ext_ports, grounds, flags, borders).
+"""Stage 5 wire-tracing terminal seeding on the tracing lattice.
 
-Layer 2 of ``backend.recognition.wires``: depends strictly on ``schema``, ``profiles``, and ``body_masks``.
+Seeds component keypoint ports, rim fallback blobs, external ports, ground symbols,
+net flags, and tile border/seam exits by bridging ``work_px`` geometry to ``wire_lattice``
+cells. Layer 2 of ``backend.recognition.wires``: depends strictly on ``schema``,
+``profiles``, and ``body_masks``.
 """
 
 from __future__ import annotations
@@ -33,7 +36,11 @@ _K9 = np.ones((9, 9), dtype=np.uint8)
 
 @dataclass
 class _RayProbeState:
-    """Mutable per-ray state for outward pin probing along one candidate direction."""
+    """Mutable per-ray state accumulated while probing outward from a port along one direction.
+
+    Tracks collected ink, soft-cost, and crossing seed cells in ``wire_lattice``,
+    direct foreign-body hits in ``work_px``, and step counters across perpendicular sweeps.
+    """
 
     c_idx: int
     offs_ordered: Sequence[int]
@@ -63,6 +70,13 @@ class _RayProbeState:
 
 
 def _transistor_control_side(el: Element) -> Optional[str]:
+    """Find the bounding-box side of a transistor's base (``B``) or gate (``G``) control pin.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Terminal Seeding).
+    Inputs: ``el`` (``Element`` whose ``pins`` carry pin names and cardinal ``side`` tags).
+    Outputs: Cardinal side string (``"L"``, ``"R"``, ``"T"``, or ``"B"``) for the first
+        ``B``/``G`` pin, or ``None`` if no control pin has a valid cardinal side.
+    """
     for pt_c in el.pins:
         if str(pt_c.name or "").upper() in ("B", "G") and pt_c.side in _DIR_VECS:
             return str(pt_c.side)
@@ -70,7 +84,13 @@ def _transistor_control_side(el: Element) -> Optional[str]:
 
 
 def _is_ind_tap_port(port: Pin, prof: ComponentWireProfile) -> bool:
-    """Return True if ``port`` is a middle/center tap on a coil element."""
+    """Determine whether a component pin represents a middle or center tap on a coil element.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Terminal Seeding).
+    Inputs: ``port`` (``Pin`` with ``name`` and ``is_middle_tap``), ``prof`` (``ComponentWireProfile``).
+    Outputs: ``True`` if ``prof.is_coil`` is set and ``port`` is marked ``is_middle_tap``,
+        named ``"CT"``, or prefixed with ``"tap"``; otherwise ``False``.
+    """
     if not prof.is_coil:
         return False
     pname = str(port.name or "").strip()
@@ -84,7 +104,16 @@ def _port_probe_directions(
     tr_ctrl_side: Optional[str],
     prof: Optional[ComponentWireProfile] = None,
 ) -> List[Tuple[float, float]]:
-    """Deduplicated outward probe directions for one keypoint/port."""
+    """Build deduplicated outward unit probe vectors for one component port.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Terminal Seeding).
+    Inputs: ``el`` (``Element`` in ``work_px``), ``port`` (``Pin`` in ``work_px``),
+        ``is_transistor`` (``bool``), ``tr_ctrl_side`` (``Optional[str]`` control pin side),
+        ``prof`` (``Optional[ComponentWireProfile]``).
+    Outputs: Ordered ``List[Tuple[float, float]]`` of deduplicated unit ``(ox, oy)``
+        directions in ``work_px`` (cosine similarity <= 0.92), ordered by ``lead_exit_dir``,
+        coil-tap or transistor rules, cardinal side, and radial outward vector.
+    """
     p = prof if prof is not None else get_element_wire_profile(el)
     px_f = float(port.x) if port.x is not None else float(el.cx)
     py_f = float(port.y) if port.y is not None else float(el.cy)
@@ -142,6 +171,15 @@ def _transistor_max_step_out(
     base_step_out: int,
     stroke_w: float,
 ) -> int:
+    """Compute the outward ray reach needed for a transistor pin to exit its bounding box.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Terminal Seeding).
+    Inputs: ``bbox`` (``(bx, by, bw, bh)`` in ``work_px``), ``px_f``/``py_f`` (pin origin in
+        ``work_px``), ``ox``/``oy`` (unit ray vector), ``base_step_out`` (``int`` floor in
+        ``work_px``), ``stroke_w`` (``float`` stroke width in ``work_px``).
+    Outputs: Maximum ray length in ``work_px`` (``int``), at least ``base_step_out`` and
+        capped at ``0.72 * max(bw, bh)`` beyond the bbox exit margin.
+    """
     bx, by, bw, bh = bbox
     dist_to_edge = 0.0
     if abs(ox) > 1e-4:
@@ -168,6 +206,16 @@ def _px_has_wire_ink(
     solid_bin_ref: Optional[np.ndarray],
     has_neural_outline: bool,
 ) -> bool:
+    """Test whether a single full-resolution pixel contains wire ink.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Terminal Seeding).
+    Inputs: ``xx``/``yy`` (``int`` coordinates in ``work_px``), ``ink_px_ref``
+        (``Optional[np.ndarray]`` ``(H, W)`` wire ink strength), ``solid_bin_ref``
+        (``Optional[np.ndarray]`` ``(H, W)`` binary ink mask), ``has_neural_outline``
+        (``bool`` suppressing ``solid_bin_ref`` fallback when ``ink_px_ref`` is active).
+    Outputs: ``True`` if ``ink_px_ref[yy, xx] >= 0.35`` (or ``solid_bin_ref[yy, xx] > 0``
+        when permitted), otherwise ``False``.
+    """
     if ink_px_ref is not None:
         if float(ink_px_ref[yy, xx]) >= 0.35:
             return True
@@ -187,7 +235,15 @@ def _collect_crossing_exit_cells(
     probe: _RayProbeState,
     env: _TraceEnv,
 ) -> None:
-    """Record single-axis crossing seed cells when a pin exits directly into a crossing zone."""
+    """Record single-axis crossing seed cells when an outward pin ray enters a bare crossing zone.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Terminal Seeding).
+    Inputs: ``cx_s``/``cy_s`` (ray sample in ``work_px``), ``ox``/``oy`` (unit ray vector),
+        ``step`` (``int`` step index in ``work_px``), ``probe`` (``_RayProbeState``),
+        ``env`` (``_TraceEnv``).
+    Outputs: ``None``; mutates ``probe.xing_cells``, ``probe.seen_xing``, and
+        ``probe.first_ink_step`` in place with qualifying ``wire_lattice`` ``(r, c)`` cells.
+    """
     cf = env.cf
     h, w = env.origin_hw
     lh, lw = env.shape
@@ -216,7 +272,15 @@ def _sweep_probe_step_offsets(
     probe: _RayProbeState,
     env: _TraceEnv,
 ) -> None:
-    """Sweep centerline-first perpendicular offsets at one outward ray step."""
+    """Sweep centerline-first perpendicular offsets at one ray step to collect seed cells or direct hits.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Terminal Seeding).
+    Inputs: ``cx_s``/``cy_s`` (ray centerline point in ``work_px``), ``ox``/``oy`` (unit ray
+        vector), ``step`` (``int`` step in ``work_px``), ``probe`` (``_RayProbeState``),
+        ``env`` (``_TraceEnv``).
+    Outputs: ``None``; mutates ``probe`` in place with ``wire_lattice`` ``ink_cells`` and
+        ``soft_cells``, ink-seen flags, and any ``work_px`` foreign-body ``direct_hit``.
+    """
     cf = env.cf
     h, w = env.origin_hw
     lh, lw = env.shape
@@ -280,8 +344,16 @@ def _probe_port_exit_cells(
     env: _TraceEnv,
     min_hv: Optional[np.ndarray] = None,
 ) -> Tuple[List[Tuple[int, int]], Optional[Tuple[int, float, float, int]], int, bool]:
-    """Step outward from ``(px_f, py_f)`` along ``(ox, oy)`` to find the first walkable
-    lattice cell(s) outside ``c_idx``'s body mask (centerline-first perpendicular sweep).
+    """Step outward from a port coordinate to find the first walkable lattice seed cells outside its body.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Terminal Seeding).
+    Inputs: ``px_f``/``py_f`` (port origin in ``work_px``), ``ox``/``oy`` (unit ray vector),
+        ``max_step_out``/``perp_half`` (``int`` ray reach and sweep half-width in ``work_px``),
+        ``c_idx`` (``int`` component index), ``env`` (``_TraceEnv``), ``min_hv``
+        (``Optional[np.ndarray]`` ``(lh, lw)`` minimum H/V cost in ``wire_lattice``).
+    Outputs: 4-tuple ``(seed_cells, direct_hit, first_step, locked_axis)`` containing
+        ``wire_lattice`` ``(r, c)`` seeds, optional ``(other_ci, hit_x, hit_y, step)`` in
+        ``work_px``, first-hit step distance, and whether a crossing zone locked the axis.
     """
     cf = env.cf
     h, w = env.origin_hw
@@ -361,8 +433,13 @@ def _continuing_wire_len(
     d_oy: float,
     env: _TraceEnv,
 ) -> int:
-    """Count outward lattice steps with continuing ink so a 1-cell circle-edge speck
-    never preempts a true continuing inline/vertical transistor lead.
+    """Count consecutive outward lattice steps with continuing wire ink from a candidate exit cell.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Terminal Seeding).
+    Inputs: ``cells_chk`` (``Sequence[(r, c)]`` seed cells in ``wire_lattice``), ``d_ox``/``d_oy``
+        (unit outward direction in ``work_px``), ``env`` (``_TraceEnv``).
+    Outputs: Integer run count (``0..6``) of consecutive outward ``wire_lattice`` cells with
+        ``ink_support >= 0.25`` outside component bodies and blocked masks.
     """
     if not cells_chk:
         return 0
@@ -395,7 +472,15 @@ def _seed_ext_port_terminal(
     env: _TraceEnv,
     min_hv: np.ndarray,
 ) -> Optional[_Terminal]:
-    """Seed one ``ext_port`` element while preventing adjacent header posts from stealing seeds."""
+    """Seed one external-port element while preventing adjacent header posts from stealing seeds.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Terminal Seeding).
+    Inputs: ``c_idx`` (``int`` component index), ``el`` (``Element`` in ``work_px``),
+        ``ext_port_infos`` (``Sequence[(comp_idx, cx, cy, radius)]`` in ``work_px``),
+        ``env`` (``_TraceEnv``), ``min_hv`` (``np.ndarray`` ``(lh, lw)`` in ``wire_lattice``).
+    Outputs: ``_Terminal`` (``kind="ext_port"``) populated with non-crossing ``wire_lattice``
+        seed cells, or ``None`` if no walkable seed cell is found.
+    """
     cf = env.cf
     h, w = env.origin_hw
     lh, lw = env.shape
@@ -412,6 +497,13 @@ def _seed_ext_port_terminal(
     other_eps = [(ox_e, oy_e, or_e) for ci_e, ox_e, oy_e, or_e in ext_port_infos if ci_e != c_idx]
 
     def _cell_too_close_to_other_ep(rc: Tuple[int, int]) -> bool:
+        """Check whether a candidate seed cell encroaches on or lies closer to a neighboring ext_port.
+
+        Algorithm stage: Stage 5 (Wire Tracing — Terminal Seeding).
+        Inputs: ``rc`` (``Tuple[int, int]`` ``(r, c)`` cell in ``wire_lattice``).
+        Outputs: ``True`` if the cell's ``work_px`` center falls within another port's exclusion
+            radius or is closer to another port by more than 2.0 px; otherwise ``False``.
+        """
         cx_l, cy_l = lat_to_px(rc[0], rc[1], stride, h, w)
         d_self = math.hypot(cx_l - el.cx, cy_l - el.cy)
         for ox_e, oy_e, or_e in other_eps:
@@ -491,7 +583,17 @@ def _probe_best_port_direction(
     env: _TraceEnv,
     min_hv: np.ndarray,
 ) -> Tuple[List[Tuple[int, int]], Optional[Tuple[int, float, float, int]], int, Tuple[float, float], bool, int]:
-    """Probe candidate outward directions for a single port and select the strongest exit."""
+    """Probe candidate outward directions for a single port and select the strongest wire exit.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Terminal Seeding).
+    Inputs: ``c_idx`` (``int``), ``el`` (``Element``), ``port`` (``Pin`` in ``work_px``),
+        ``prof`` (``ComponentWireProfile``), ``uniq_dirs`` (``Sequence[(ox, oy)]``),
+        ``base_step_out``/``perp_half`` (``int`` in ``work_px``), ``env`` (``_TraceEnv``),
+        ``min_hv`` (``np.ndarray`` ``(lh, lw)`` in ``wire_lattice``).
+    Outputs: 6-tuple ``(best_cells, best_hit, best_step, best_dir, best_lock_axis, best_cont_len)``
+        giving winning ``wire_lattice`` seeds, optional ``work_px`` direct hit, step distance,
+        unit vector, crossing-axis lock flag, and continuing ink run length.
+    """
     _, _, bw, bh = el.bbox
     px_f, py_f = float(port.x), float(port.y)
     is_ind_tap = _is_ind_tap_port(port, prof)
@@ -545,7 +647,16 @@ def _seed_component_keypoint_ports(
     add_term: Callable[[_Terminal], int],
     direct_bridges: List[_DirectBridge],
 ) -> Tuple[List[Tuple[float, float]], List[Tuple[float, float]]]:
-    """Seed all declared ports/keypoints on a single component."""
+    """Seed lattice terminals and direct inter-component bridges for all declared pins on a component.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Terminal Seeding).
+    Inputs: ``c_idx`` (``int``), ``el`` (``Element``), ``prof`` (``ComponentWireProfile``),
+        ``tr_ctrl_side`` (``Optional[str]``), ``base_step_out``/``perp_half`` (``int`` in
+        ``work_px``), ``env`` (``_TraceEnv``), ``min_hv`` (``np.ndarray`` ``(lh, lw)``),
+        ``add_term`` (terminal registrar), ``direct_bridges`` (``List[_DirectBridge]``).
+    Outputs: Tuple ``(kp_seeded_pts, tr_weak_kps)`` of seeded port coordinates and weak-lead
+        transistor keypoints in ``work_px``; registers terminals and appends ``direct_bridges``.
+    """
     kp_seeded_pts: List[Tuple[float, float]] = []
     tr_weak_kps: List[Tuple[float, float]] = []
 
@@ -594,8 +705,13 @@ def _find_smeared_rim_exit_cell(
     el: Element,
     env: _TraceEnv,
 ) -> Optional[Tuple[int, int]]:
-    """Step outward along cardinal bbox-normal directions (then radial fallback) when
-    ``comp_body_lat`` smeared a rim contact cell at stride 3..4.
+    """Recover a walkable lattice exit cell when coarse body-mask downsampling smears a rim contact.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Terminal Seeding).
+    Inputs: ``rim_x``/``rim_y`` (rim blob centroid in ``work_px``), ``c_idx`` (``int``),
+        ``el`` (``Element`` in ``work_px``), ``env`` (``_TraceEnv``).
+    Outputs: First walkable ``(r, c)`` cell in ``wire_lattice`` found along bbox-normal or
+        radial ink rays within ``3 * stride + 2`` px, or ``None`` if unreachable.
     """
     cf = env.cf
     h, w = env.origin_hw
@@ -665,7 +781,16 @@ def _rim_blob_passes_filter(
     kp_seed_px_pts: Sequence[Tuple[float, float]],
     dup_r: float,
 ) -> Tuple[bool, Optional[str]]:
-    """Apply transistor ring, 2-pin axial-alignment, and duplicate-radius filters to a rim blob."""
+    """Filter a rim-contact ink blob by transistor ring, 2-pin alignment, and duplicate-seed radius.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Terminal Seeding).
+    Inputs: ``rim_x``/``rim_y`` (blob centroid in ``work_px``), ``el`` (``Element``), ``prof``
+        (``ComponentWireProfile``), ``is_2pin``/``el_is_horiz`` (``bool``), ``tr_ring``
+        (``Optional[Sequence[float]]``), ``tr_has_all3_high_conf`` (``bool``), ``tr_target_kps``
+        and ``kp_seed_px_pts`` (``Sequence[(x, y)]`` in ``work_px``), ``dup_r`` (``float`` px).
+    Outputs: Tuple ``(accepted, rim_side)`` where ``accepted`` is ``bool`` and ``rim_side`` is
+        ``"L"``/``"R"``/``"T"``/``"B"`` for non-coil 2-pin parts or ``None``.
+    """
     bx, by, bw, bh = el.bbox
     rim_side: Optional[str] = None
     if prof.is_transistor and tr_ring is not None and len(tr_ring) >= 4:
@@ -711,7 +836,15 @@ def _seed_component_rim_fallbacks(
     env: _TraceEnv,
     add_term: Callable[[_Terminal], int],
 ) -> None:
-    """Seed rim contact blobs for multi-pin parts, coils, crystals, varres, or uncovered ports."""
+    """Detect uncovered rim ink blobs around a component body and register fallback pin terminals.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Terminal Seeding).
+    Inputs: ``c_idx`` (``int``), ``el`` (``Element``), ``prof`` (``ComponentWireProfile``),
+        ``kp_seeded_pts``/``tr_weak_kps`` (``Sequence[(x, y)]`` in ``work_px``), ``terminals``
+        (existing ``Sequence[_Terminal]``), ``env`` (``_TraceEnv``), ``add_term`` (registrar).
+    Outputs: ``None``; registers filtered fallback ``_Terminal(kind="pin", from_keypoint=False)``
+        entries (up to 6 ``wire_lattice`` cells each) via ``add_term``.
+    """
     cf = env.cf
     h, w = env.origin_hw
     lh, lw = env.shape
@@ -804,7 +937,14 @@ def _seed_ground_terminals(
     env: _TraceEnv,
     add_term: Callable[[_Terminal], int],
 ) -> None:
-    """Seed valid ground symbols (kept distinct during tracing so ground bus wires are emitted)."""
+    """Seed each validated ground symbol as a distinct lattice terminal so ground bus wires trace.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Terminal Seeding).
+    Inputs: ``valid_gnds`` (``Sequence[Element]`` in ``work_px``), ``env`` (``_TraceEnv``),
+        ``add_term`` (terminal registrar).
+    Outputs: ``None``; registers one ``_Terminal(kind="gnd")`` with up to 6 ``wire_lattice``
+        seed cells per ground symbol via ``add_term``.
+    """
     cf = env.cf
     h, w = env.origin_hw
     lh, lw = env.shape
@@ -856,7 +996,14 @@ def _seed_net_flag_terminals(
     env: _TraceEnv,
     add_term: Callable[[_Terminal], int],
 ) -> None:
-    """Seed net flags on the single nearest clear wire-ink cell within <= 24px."""
+    """Seed each net flag on the single nearest clear wire-ink lattice cell within 24 px.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Terminal Seeding).
+    Inputs: ``net_flags`` (``Sequence[Dict[str, Any]]`` carrying ``cx``/``cy`` in ``work_px``),
+        ``env`` (``_TraceEnv``), ``add_term`` (terminal registrar).
+    Outputs: ``None``; registers one ``_Terminal(kind="flag")`` per matched flag with a single
+        non-crossing ``wire_lattice`` seed cell via ``add_term``.
+    """
     cf = env.cf
     h, w = env.origin_hw
     lh, lw = env.shape
@@ -911,7 +1058,15 @@ def _border_inward_anchor(
     inward_d: int,
     perp_tol: int,
 ) -> Optional[Tuple[float, float]]:
-    """Return border anchor ``(ax, ay)`` if wire ink continues inward along ``bside``."""
+    """Verify inward wire continuation from a border stub and compute its snapped edge anchor.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Terminal Seeding).
+    Inputs: ``bside`` (``"L"``/``"R"``/``"T"``/``"B"``), ``cx_b``/``cy_b`` (stub centroid in
+        ``work_px``), ``wire_edge_mask`` (``np.ndarray`` ``(H, W)`` bool), ``inward_d`` and
+        ``perp_tol`` (``int`` inward probe depth and perpendicular tolerance in ``work_px``).
+    Outputs: Snapped ``(ax, ay)`` anchor on the image edge in ``work_px`` if inward ink is
+        detected, otherwise ``None``.
+    """
     h, w = wire_edge_mask.shape[:2]
     if bside in ("L", "R"):
         ix_in = min(w - 1, inward_d) if bside == "L" else max(0, w - 1 - inward_d)
@@ -942,7 +1097,14 @@ def _seed_border_and_seam_terminals(
     seam_margins_px: Optional[Tuple[int, int, int, int]],
     add_term: Callable[[_Terminal], int],
 ) -> None:
-    """Seed tile-border and tiled-sheet seam wire exits."""
+    """Seed axis-locked terminals for wire stubs exiting image borders or tiled-sheet seam edges.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Terminal Seeding).
+    Inputs: ``env`` (``_TraceEnv``), ``promote_boundary_ports`` (``bool``), ``seam_margins_px``
+        (``Optional[(ml, mt, mr, mb)]`` tile seam flags in ``work_px``), ``add_term`` (registrar).
+    Outputs: ``None``; registers ``_Terminal(kind="seam" | "border")`` entries locked to H (0)
+        on L/R edges or V (1) on T/B edges via ``add_term``.
+    """
     cf = env.cf
     h, w = env.origin_hw
     lh, lw = env.shape
@@ -1004,7 +1166,16 @@ def _seed_single_component_terminals(
     add_term: Callable[[_Terminal], int],
     direct_bridges: List[_DirectBridge],
 ) -> None:
-    """Seed one component (ext_port, or keypoint ports + rim fallback blobs via ComponentWireProfile)."""
+    """Seed all terminals for one component using its wire profile (ext_port or keypoints + rim).
+
+    Algorithm stage: Stage 5 (Wire Tracing — Terminal Seeding).
+    Inputs: ``c_idx`` (``int``), ``el`` (``Element`` in ``work_px``), ``ext_port_infos``
+        (``Sequence[(comp_idx, cx, cy, radius)]``), ``terminals`` (existing list), ``env``
+        (``_TraceEnv``), ``min_hv`` (``np.ndarray`` ``(lh, lw)`` in ``wire_lattice``),
+        ``add_term`` (registrar), ``direct_bridges`` (``List[_DirectBridge]``).
+    Outputs: ``None``; registers component terminals via ``add_term`` and appends any direct
+        inter-component touches to ``direct_bridges``.
+    """
     prof = get_element_wire_profile(el)
     if prof.is_ext_port:
         ep_term = _seed_ext_port_terminal(c_idx, el, ext_port_infos, env, min_hv)
@@ -1037,12 +1208,26 @@ def _seed_all_terminals(
     promote_boundary_ports: bool = True,
     seam_margins_px: Optional[Tuple[int, int, int, int]] = None,
 ) -> Tuple[List[_Terminal], List[_DirectBridge]]:
-    """Create lattice seed terminals for all pins, rim exits, ext_ports, grounds, flags, and borders."""
+    """Build all lattice seed terminals and direct inter-component bridges for a trace run.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Terminal Seeding).
+    Inputs: ``env`` (``_TraceEnv``), ``valid_gnds`` (``Sequence[Element]`` in ``work_px``),
+        ``net_flags`` (``Sequence[Dict[str, Any]]`` in ``work_px``), ``promote_boundary_ports``
+        (``bool``), ``seam_margins_px`` (``Optional[(ml, mt, mr, mb)]`` in ``work_px``).
+    Outputs: Tuple ``(terminals, direct_bridges)`` of sequentially indexed ``_Terminal``
+        records (``work_px`` anchors + ``wire_lattice`` seeds) and ``_DirectBridge`` touches.
+    """
     min_hv = np.minimum(env.cf.cost_h, env.cf.cost_v)
     terminals: List[_Terminal] = []
     direct_bridges: List[_DirectBridge] = []
 
     def _add_term(t: _Terminal) -> int:
+        """Assign the next sequential terminal ID and append the terminal to the shared list.
+
+        Algorithm stage: Stage 5 (Wire Tracing — Terminal Seeding).
+        Inputs: ``t`` (``_Terminal`` to register).
+        Outputs: Assigned integer ``tid`` (also written to ``t.tid`` and appended to ``terminals``).
+        """
         t.tid = len(terminals)
         terminals.append(t)
         return t.tid

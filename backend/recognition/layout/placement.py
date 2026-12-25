@@ -1,6 +1,6 @@
-"""
-CAD Schematic Grid Placement, Wire-Track Alignment & Pre-Routing Separation.
+"""CAD schematic grid placement, wire-track alignment, and pre-routing separation.
 
+Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
 Layer 1 of ``backend.recognition.layout`` (depends ONLY on ``pin_binding``):
   - Orientation reconciliation & pin-to-traced-net binding delegated to and re-exported
     from ``pin_binding.py`` (``_align_component_orientations_to_trace``,
@@ -79,9 +79,12 @@ def _resolve_grid_pin_collisions(
     components: Sequence[ComponentModel],
     comp_pin_tnet: Dict[str, Dict[str, str]],
 ) -> None:
-    """
-    Nudge discrete components minimally on the 16-unit grid if two distinct-net pins
-    landed on the exact same `(x, y)` coordinate (keeping custom multi-pin ICs anchored).
+    """Nudge colliding components minimally on the 16u grid to separate foreign-net pins.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+    Inputs: `components` (`Sequence[ComponentModel]` in `schematic_grid` 16u; custom ICs
+        and magnetic groups are anchored first); `comp_pin_tnet` (`Dict[str, Dict[str, str]]`).
+    Outputs: `None`; mutates colliding components' `x` and `y` in place by 16u/32u/48u steps.
     """
     occupied_pin_net: Dict[Tuple[int, int], str] = {}
     collision_order = sorted(
@@ -93,6 +96,12 @@ def _resolve_grid_pin_collisions(
         wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins)
 
         def _collides(dx_off: int, dy_off: int) -> bool:
+            """Check whether shifting the component by `(dx_off, dy_off)` hits a foreign pin.
+
+            Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+            Inputs: `dx_off`, `dy_off` (`int` candidate offsets in `schematic_grid` 16u).
+            Outputs: `bool` (`True` if any shifted world pin collides with another net).
+            """
             for wp in wpins:
                 pt = (int(wp["x"]) + dx_off, int(wp["y"]) + dy_off)
                 my_net = pin_assign.get(wp["name"], f"__NC_{comp.id}_{wp['name']}")
@@ -127,7 +136,14 @@ def _cluster_axis_tracks(
     seg_grid: Dict[int, Tuple[int, int, int, int]],
     collinear_px_tol: float,
 ) -> None:
-    """Merge nearly-collinear same-net pixel segments onto length-weighted dominant 16u tracks."""
+    """Cluster nearly-collinear same-net pixel segments onto length-weighted 16u tracks.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+    Inputs: `segs` (`Sequence[TraceSegment]` in `work_px`); `is_h` (`bool`, `True` for
+        horizontal tracks, `False` for vertical); `seg_grid` (`Dict[int, Tuple[int, int, int, int]]`
+        in `schematic_grid` 16u); `collinear_px_tol` (`float` max adjacent gap in `work_px`).
+    Outputs: `None`; mutates `seg_grid[s.id]` coordinates in place for merged clusters.
+    """
     if len(segs) < 2:
         return
     items = [
@@ -172,7 +188,14 @@ def _snap_axis_endpoints(
     is_h: bool,
     seg_grid: Dict[int, Tuple[int, int, int, int]],
 ) -> None:
-    """Snap endpoints of `segs` within <= 16u onto intersecting orthogonal `perp_tracks`."""
+    """Snap orthogonal segment endpoints within 16u onto intersecting perpendicular tracks.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+    Inputs: `segs` (`Sequence[TraceSegment]`); `perp_tracks` (`Sequence[Tuple[int, int, int]]`
+        `(coord, lo, hi)` in `schematic_grid` 16u); `is_h` (`bool`); `seg_grid`
+        (`Dict[int, Tuple[int, int, int, int]]` in `schematic_grid` 16u).
+    Outputs: `None`; mutates `seg_grid[s.id]` endpoints in place when snapped.
+    """
     for s in segs:
         gx1, gy1, gx2, gy2 = seg_grid[s.id]
         if (gy1 != gy2) if is_h else (gx1 != gx2):
@@ -197,14 +220,14 @@ def _build_snapped_wire_tracks(
     *,
     collinear_px_tol: float = 7.5,
 ) -> Dict[int, Tuple[int, int, int, int]]:
-    """
-    Cluster nearly-collinear same-net pixel segments onto unified 16-unit schematic
-    grid tracks (weighted by physical wire length so long bus rails win) BEFORE
-    component alignment & wire projection.
+    """Project traced wire segments onto unified 16u schematic tracks with snapped corners.
 
-    Prevents a single physical wire with +/-3..7px scan wobble from splitting across
-    two adjacent 16u tracks (e.g. y=144 on the left, y=160 on the right), and snaps
-    same-net corner endpoints cleanly onto their intersecting unified tracks.
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+    Inputs: `traced_segments` (`Sequence[TraceSegment]` in `work_px`); `px_to_sch`
+        (`work_px -> schematic_grid` 16u projection callable); `collinear_px_tol`
+        (`float` pixel tolerance for collinear track clustering in `work_px`).
+    Outputs: `Dict[int, Tuple[int, int, int, int]]` mapping `TraceSegment.id` to unified
+        `(gx1, gy1, gx2, gy2)` coordinates in `schematic_grid` (16u).
     """
     seg_grid: Dict[int, Tuple[int, int, int, int]] = {}
     if not traced_segments:
@@ -252,7 +275,13 @@ def _build_snapped_wire_tracks(
 
 
 class _WireTrackAligner:
-    """Shared state for wire-track-first component placement (track index + pin locks)."""
+    """Shared state and shift validators for wire-track-first component alignment.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+    Indexes per-net unified horizontal/vertical `schematic_grid` (16u) tracks alongside
+    `work_px` segments, IC obstacle boxes, and locked pin coordinates to perform
+    conflict-free discrete component snapping.
+    """
 
     def __init__(
         self,
@@ -260,6 +289,14 @@ class _WireTrackAligner:
         comp_pin_tnet: Dict[str, Dict[str, str]],
         seg_grid_map: Dict[int, Tuple[int, int, int, int]],
     ) -> None:
+        """Index per-net H/V unified wire tracks and initialize pin/IC lock state.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+        Inputs: `trace` (`GraphTraceResult` in `work_px`); `comp_pin_tnet`
+            (`Dict[str, Dict[str, str]]`); `seg_grid_map` (`Dict[int, Tuple[int, int, int, int]]`
+            in `schematic_grid` 16u).
+        Outputs: `None`; populates `net_h_segs`, `net_v_segs`, and empty lock/obstacle tables.
+        """
         self.trace = trace
         self.comp_pin_tnet = comp_pin_tnet
         # Traced segments by net, with both image-space and unified grid coordinates
@@ -282,6 +319,12 @@ class _WireTrackAligner:
 
     @staticmethod
     def _pt_to_img_seg_dist(px: float, py: float, s: TraceSegment) -> float:
+        """Compute Euclidean point-to-segment distance in `work_px` to a traced segment.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+        Inputs: `px`, `py` (`float` in `work_px`); `s` (`TraceSegment` in `work_px`).
+        Outputs: `float` shortest distance in `work_px`.
+        """
         return point_to_segment_dist(px, py, s.x1, s.y1, s.x2, s.y2)
 
     def best_track_for_pin(
@@ -296,8 +339,16 @@ class _WireTrackAligner:
         max_grid_shift: int = 48,
         max_perp: Optional[float] = None,
     ) -> Optional[Tuple[int, float]]:
-        """Best unified grid track (`gx` if want_v else `gy`) for a pin touch, with its score.
-        `max_perp` bounds the image offset between the touch and the wire's axis coordinate."""
+        """Select the best unified 16u track coordinate and score for a pin on `net_nm`.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+        Inputs: `net_nm` (`str`); `img_x`, `img_y` (`float` in `work_px`); `cur_g_coord`
+            (`int` current `schematic_grid` 16u axis coordinate); `want_v` (`bool`, `True`
+            for vertical `gx` tracks, `False` for horizontal `gy`); `max_img_d`, `max_perp`
+            (`float` in `work_px`); `max_grid_shift` (`int` in `schematic_grid` 16u).
+        Outputs: `Optional[Tuple[int, float]]` `(track_coord, score)` in `schematic_grid`
+            (16u), or `None` if no segment meets all bounds.
+        """
         pool = self.net_v_segs.get(net_nm, ()) if want_v else self.net_h_segs.get(net_nm, ())
         if not pool:
             return None
@@ -326,8 +377,13 @@ class _WireTrackAligner:
         return best_g, best_score
 
     def start_locking(self, components: Sequence[ComponentModel]) -> None:
-        """Snapshot IC obstacles and lock pins of all fixed multi-pin components (leaving
-        coupled magnetic-group windings unlocked until `align_magnetic_groups_on_grid` runs)."""
+        """Snapshot non-magnetic IC boxes and lock fixed multi-pin component coordinates.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+        Inputs: `components` (`Sequence[ComponentModel]` in `schematic_grid` 16u).
+        Outputs: `None`; populates `self.ic_world_boxes` and locks fixed multi-pin parts
+            in `self.locked_pin_net` (leaving coupled magnetic windings and inline transistors free).
+        """
         self.ic_world_boxes = _get_ic_world_boxes(components, include_magnetic_cores=False)
         for comp in components:
             if comp.type in ("ind", "ind_tapped") and (comp.annotations or {}).get("magnetic_group_id"):
@@ -338,6 +394,12 @@ class _WireTrackAligner:
                 self.lock_comp_pins(comp)
 
     def lock_comp_pins(self, comp: ComponentModel) -> None:
+        """Register all world pins of `comp` as locked coordinates in `schematic_grid` (16u).
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+        Inputs: `comp` (`ComponentModel` in `schematic_grid` 16u).
+        Outputs: `None`; updates `self.locked_pin_net` and (for `ext_port`) `self.locked_ext_port_pts`.
+        """
         pa = self.comp_pin_tnet.get(comp.id, {})
         for wp in get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins):
             pt = (int(wp["x"]), int(wp["y"]))
@@ -346,6 +408,14 @@ class _WireTrackAligner:
                 self.locked_ext_port_pts.add(pt)
 
     def is_safe_shift(self, comp: ComponentModel, dx: int, dy: int, pa: Dict[str, str]) -> bool:
+        """Verify that translating `comp` by `(dx, dy)` avoids IC, pin, and 2-pin body conflicts.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+        Inputs: `comp` (`ComponentModel` in `schematic_grid` 16u); `dx`, `dy` (`int` shift
+            in `schematic_grid` 16u); `pa` (`Dict[str, str]` pin-to-net map for `comp`).
+        Outputs: `bool` (`True` if the shifted placement is free of IC interior hits,
+            duplicate `ext_port` coordinates, foreign locked pins, and swallowed pins).
+        """
         if dx == 0 and dy == 0:
             return True
         locked_pin_net = self.locked_pin_net
@@ -385,7 +455,13 @@ class _WireTrackAligner:
         pname: str,
         tnet: Optional[str],
     ) -> Tuple[float, float]:
-        """Image-space position of a pin: mean of its traced touches, else its port, else center."""
+        """Resolve a pin's representative `work_px` position from touches, ports, or center.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+        Inputs: `c_idx` (`int`); `el` (`Element` in `work_px`); `comp` (`ComponentModel`);
+            `pname` (`str` LTspice pin name); `tnet` (`Optional[str]` traced net name).
+        Outputs: `Tuple[float, float]` `(x, y)` coordinate in `work_px`.
+        """
         name_map = _VISION_PIN_TO_LTSPICE.get(comp.type, {})
         touches = self.trace.comp_touches.get(c_idx, [])
         if tnet:
@@ -403,7 +479,13 @@ class _WireTrackAligner:
         return el.cx, el.cy
 
     def apply_best_shift(self, comp: ComponentModel, dx: int, dy: int, pa: Dict[str, str]) -> None:
-        """Apply the grid-snapped (dx, dy) shift, else its single-axis parts, if conflict-free."""
+        """Apply the grid-snapped `(dx, dy)` shift, or a single-axis fallback, if conflict-free.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+        Inputs: `comp` (`ComponentModel` in `schematic_grid` 16u); `dx`, `dy` (`int` target
+            offsets); `pa` (`Dict[str, str]` pin-to-net map for `comp`).
+        Outputs: `None`; mutates `comp.x` and/or `comp.y` in place on the first safe candidate.
+        """
         dx, dy = snap_to_grid(dx), snap_to_grid(dy)
         for cdx, cdy in ((dx, dy), (dx, 0), (0, dy)):
             if (cdx != 0 or cdy != 0) and self.is_safe_shift(comp, cdx, cdy, pa):
@@ -425,7 +507,15 @@ class _WireTrackAligner:
         max_grid_shift: int,
         max_perp: Optional[float] = None,
     ) -> Optional[int]:
-        """Lowest-score track among the named pins' tracks (all compared against `cur_coord`)."""
+        """Pick the lowest-score unified track coordinate voted on by `pin_names`.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+        Inputs: `c_idx` (`int`); `el` (`Element` in `work_px`); `comp` (`ComponentModel`);
+            `pa` (`Dict[str, str]`); `pin_names` (`Sequence[str]`); `cur_coord` (`int` in
+            `schematic_grid` 16u); `want_v` (`bool`); `max_img_d`, `max_perp` (`float` in
+            `work_px`); `max_grid_shift` (`int` in `schematic_grid` 16u).
+        Outputs: Winning `int` track coordinate in `schematic_grid` (16u), or `None`.
+        """
         votes: List[Tuple[float, int]] = []
         for pnm in pin_names:
             tn = pa.get(pnm)
@@ -449,7 +539,15 @@ def _anchor_ic_pins_to_tracks(
     components: Sequence[ComponentModel],
     px_to_sch: Callable[[float, float], Tuple[int, int]],
 ) -> None:
-    """Anchor each connected IC / op-amp pin's `custom_pins` coordinate onto its wire's track."""
+    """Anchor connected custom IC/op-amp pin coordinates onto their traced wire tracks.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+    Inputs: `al` (`_WireTrackAligner`); `comp_elements` (`Sequence[Element]` in `work_px`);
+        `components` (`Sequence[ComponentModel]` in `schematic_grid` 16u); `px_to_sch`
+        (`work_px -> schematic_grid` 16u projection callable).
+    Outputs: `None`; rebuilds custom IC/op-amp geometry in place via
+        `_build_grid_aligned_ic_geometry` whenever pin track targets are resolved.
+    """
     for c_idx, (el, comp) in enumerate(zip(comp_elements, components)):
         if not comp.custom_pins or comp.type not in ("ic", "opamp", "opamp2"):
             continue
@@ -512,10 +610,14 @@ def _transistor_track_shift(
     p_b: Tuple[int, int],
     lock_ax: int,
 ) -> Tuple[int, int]:
-    """
-    Decoupled transistor shift. `lock_ax` is the coordinate C/E (D/S) share (0 = x for a
-    vertical pair). Returns (shift along lock_ax from the C/E wires, shift along the other
-    axis from the B/G wire, falling back to a C/E rail within +-32u).
+    """Compute decoupled axis shifts for a 3-pin transistor along C/E (D/S) and B (G) tracks.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+    Inputs: `al` (`_WireTrackAligner`); `c_idx` (`int`); `el` (`Element` in `work_px`);
+        `comp` (`ComponentModel`); `pa` (`Dict[str, str]`); `ctrl_nm` (`"B"`/`"G"`);
+        `pair_nms` (`("C","E")`/`("D","S")`); `p_ctrl`, `p_a`, `p_b` (`Tuple[int, int]` in
+        `schematic_grid` 16u); `lock_ax` (`int`, `0` for `x` or `1` for `y`).
+    Outputs: `Tuple[int, int]` `(d_lock, d_ctrl)` shifts in `schematic_grid` (16u).
     """
     ctrl_ax = 1 - lock_ax
     d_lock = 0
@@ -562,8 +664,13 @@ def _align_transistors_to_tracks(
     comp_elements: Sequence[Element],
     components: Sequence[ComponentModel],
 ) -> None:
-    """3-pin transistors: lock C/E (D/S) onto their wire track and B (G) onto its orthogonal track
-    (including inline-collector / inline-emitter custom-pin BJTs/JFETs)."""
+    """Snap 3-pin and inline custom-pin transistors onto their traced wire tracks and lock pins.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+    Inputs: `al` (`_WireTrackAligner`); `comp_elements` (`Sequence[Element]` in `work_px`);
+        `components` (`Sequence[ComponentModel]` in `schematic_grid` 16u).
+    Outputs: `None`; mutates transistor `comp.x`/`comp.y` and registers pins in `al`.
+    """
     for c_idx, (el, comp) in enumerate(zip(comp_elements, components)):
         if comp.type not in _TRANSISTOR_TYPES:
             continue
@@ -629,10 +736,13 @@ def _two_pin_track_shift(
     wpins: Sequence[Dict[str, Any]],
     lock_ax: int,
 ) -> Tuple[int, int]:
-    """
-    2-pin / varres shift. `lock_ax` is the coordinate both pins share (0 = x for a vertical
-    part). Returns (transverse lock from axial wires, gentle along-axis shift from the
-    wiper wire or a +-16u perpendicular rail).
+    """Compute transverse and along-axis grid shifts for a 2-pin passive or `varres`.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+    Inputs: `al` (`_WireTrackAligner`); `c_idx` (`int`); `el` (`Element` in `work_px`);
+        `comp` (`ComponentModel`); `pa` (`Dict[str, str]`); `wpins` (`Sequence[Dict[str, Any]]`
+        in `schematic_grid` 16u); `lock_ax` (`int`, `0` for `x` or `1` for `y`).
+    Outputs: `Tuple[int, int]` `(d_lock, d_cross)` shifts in `schematic_grid` (16u).
     """
     cross_ax = 1 - lock_ax
     p0, p1 = wpins[0], wpins[1]
@@ -685,7 +795,14 @@ def _align_two_pins_to_tracks(
     components: Sequence[ComponentModel],
     locked_indices: Optional[Set[int]] = None,
 ) -> None:
-    """2-pin passives & varres: lock the transverse axis onto their traced axial wires."""
+    """Snap non-magnetic 2-pin passives and `varres` components onto their traced tracks.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+    Inputs: `al` (`_WireTrackAligner`); `comp_elements` (`Sequence[Element]` in `work_px`);
+        `components` (`Sequence[ComponentModel]` in `schematic_grid` 16u); `locked_indices`
+        (`Optional[Set[int]]` component indices already positioned and locked).
+    Outputs: `None`; mutates component `x`/`y` and registers pins in `al`.
+    """
     two_pin_or_var = _SYMMETRIC_2PIN_TYPES | _POLARIZED_2PIN_TYPES | {"varres"}
     skip_idxs = locked_indices or set()
     for c_idx, (el, comp) in enumerate(zip(comp_elements, components)):
@@ -714,7 +831,13 @@ def _align_ext_ports_to_tracks(
     comp_elements: Sequence[Element],
     components: Sequence[ComponentModel],
 ) -> None:
-    """1-pin ext_ports: snap pin "1" onto the line or corner of its incoming wire(s)."""
+    """Snap 1-pin `ext_port` components onto the track or corner of their incoming wire(s).
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+    Inputs: `al` (`_WireTrackAligner`); `comp_elements` (`Sequence[Element]` in `work_px`);
+        `components` (`Sequence[ComponentModel]` in `schematic_grid` 16u).
+    Outputs: `None`; mutates `ext_port` `x`/`y` and registers locked coordinates in `al`.
+    """
     for c_idx, (el, comp) in enumerate(zip(comp_elements, components)):
         if comp.type != "ext_port":
             continue
@@ -752,10 +875,14 @@ def _align_components_to_wire_tracks(
     seg_grid_map: Dict[int, Tuple[int, int, int, int]],
     px_to_sch: Callable[[float, float], Tuple[int, int]],
 ) -> None:
-    """
-    Wire-track-first component placement: snap ICs/op-amps, transistors, 2-pin
-    passives/varres and 1-pin ext_ports onto the unified 16u tracks of their attached
-    traced wires before wire projection, using only conflict-free discrete shifts.
+    """Run wire-track-first placement across ICs, magnetic groups, transistors, passives, and ports.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+    Inputs: `trace` (`GraphTraceResult` in `work_px`); `comp_elements` (`Sequence[Element]`
+        in `work_px`); `components` (`Sequence[ComponentModel]` in `schematic_grid` 16u);
+        `comp_pin_tnet` (`Dict[str, Dict[str, str]]`); `seg_grid_map` (`Dict[int, Tuple[int, int, int, int]]`
+        in `schematic_grid` 16u); `px_to_sch` (`work_px -> schematic_grid` 16u callable).
+    Outputs: `None`; mutates `components` positions and custom IC geometry in place.
     """
     if not components:
         return
@@ -776,11 +903,22 @@ def _separate_overlapping_2pin_bodies(
     *,
     step: int = GRID_SIZE,
 ) -> None:
-    """Minimally nudge collinear 2-pin components whose grid bodies strictly overlap
-    (e.g. stacked series diodes snapped 32u apart on a 64u body) so neither pin is trapped
-    inside the other component's hard body span."""
+    """Separate collinear 2-pin components whose grid body spans strictly overlap.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+    Inputs: `components` (`Sequence[ComponentModel]` in `schematic_grid` 16u);
+        `comp_pin_tnet` (`Dict[str, Dict[str, str]]`); `step` (`int` grid step, default 16).
+    Outputs: `None`; nudges overlapping collinear 2-pin `x` or `y` coordinates in place
+        without introducing foreign-net pin collisions.
+    """
     # Index all pin coordinates for collision checking
     def _all_pin_nets(exclude_ids: Set[str]) -> Dict[SchPt, str]:
+        """Map all placed world-pin coordinates to net names excluding `exclude_ids`.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+        Inputs: `exclude_ids` (`Set[str]` component IDs omitted from the occupancy map).
+        Outputs: `Dict[SchPt, str]` mapping `schematic_grid` (16u) pin points to net names.
+        """
         occ_p: Dict[SchPt, str] = {}
         for c in components:
             if c.id in exclude_ids:
@@ -824,6 +962,12 @@ def _separate_overlapping_2pin_bodies(
             occ_other = _all_pin_nets({ca.id, cb.id})
 
             def _pair_ok(da: int, db: int) -> bool:
+                """Check whether shifting `(ca, cb)` by `(da, db)` avoids foreign pin collisions.
+
+                Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+                Inputs: `da`, `db` (`int` axial offsets in `schematic_grid` 16u).
+                Outputs: `bool` (`True` if shifted pins conflict with neither `occ_other` nor each other).
+                """
                 dax, day = (da, 0) if ori == "H" else (0, da)
                 dbx, dby = (db, 0) if ori == "H" else (0, db)
                 pts_a: Dict[SchPt, str] = {}
@@ -870,7 +1014,13 @@ def _separate_overlapping_2pin_bodies(
 
 @dataclass
 class _ProjectedPinIndex:
-    """Grid-space pin lookups, outward exit sides/axes, and body obstacles built once after placement."""
+    """Post-placement spatial index of world pins, outward exit directions, and body spans.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+    Stores `schematic_grid` (16u) coordinate-to-net lookups, net-to-pin lists, row/column
+    pin buckets, outward exit sides/axes, custom IC pin sets, 2-pin body spans, and
+    transistor soft-interior points for downstream routing and label placement.
+    """
     pin_coord_to_tnet: Dict[Tuple[int, int], str] = field(default_factory=dict)
     tnet_to_pin_coords: Dict[str, List[Tuple[int, int]]] = field(default_factory=lambda: defaultdict(list))
     pins_by_y: Dict[int, List[Tuple[int, str]]] = field(default_factory=lambda: defaultdict(list))
@@ -894,7 +1044,13 @@ def _record_pair_outward_sides(
     pin_coord_to_side: Dict[SchPt, str],
     pin_out_axis: Optional[Dict[SchPt, str]],
 ) -> None:
-    """Assign natural outward sides (`L/R` or `T/B`) and optional outward axis for an axial 2-pin pair."""
+    """Record natural outward sides (`L/R` or `T/B`) and optional axis for an axial 2-pin pair.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+    Inputs: `p0`, `p1` (`SchPt` in `schematic_grid` 16u); `pin_coord_to_side`
+        (`Dict[SchPt, str]`); `pin_out_axis` (`Optional[Dict[SchPt, str]]`).
+    Outputs: `None`; mutates `pin_coord_to_side` (via `setdefault`) and `pin_out_axis` in place.
+    """
     if p0[1] == p1[1] and p0[0] != p1[0]:
         lo, hi = (p0, p1) if p0[0] < p1[0] else (p1, p0)
         pin_coord_to_side.setdefault(lo, "L")
@@ -916,7 +1072,14 @@ def _index_comp_outward_sides_and_tr_box(
     wpins: Sequence[Dict[str, Any]],
     ix: _ProjectedPinIndex,
 ) -> Optional[Tuple[int, int, int, int]]:
-    """Populate `pin_coord_to_side`, `pin_out_axis`, `ic_pin_pts`, and optional transistor pin bbox."""
+    """Index a component's outward pin sides/axes, custom IC pins, and transistor bounding box.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+    Inputs: `comp` (`ComponentModel`); `wpins` (`Sequence[Dict[str, Any]]` world pins in
+        `schematic_grid` 16u); `ix` (`_ProjectedPinIndex`).
+    Outputs: `Optional[Tuple[int, int, int, int]]` `(x0, y0, x1, y1)` transistor pin bbox
+        in `schematic_grid` (16u) for standard 3-pin transistors, else `None`; mutates `ix`.
+    """
     if len(wpins) == 2:
         p0 = (int(wpins[0]["x"]), int(wpins[0]["y"]))
         p1 = (int(wpins[1]["x"]), int(wpins[1]["y"]))
@@ -980,7 +1143,13 @@ def _index_projected_pins(
     *,
     step: int = GRID_SIZE,
 ) -> _ProjectedPinIndex:
-    """Index world pins by coordinate / traced net / outward side & axis plus body spans and soft interiors."""
+    """Build the post-placement pin, outward-side, body-span, and soft-interior spatial index.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+    Inputs: `components` (`Sequence[ComponentModel]` in `schematic_grid` 16u);
+        `comp_pin_tnet` (`Dict[str, Dict[str, str]]`); `step` (`int` grid step, default 16).
+    Outputs: `_ProjectedPinIndex` populated in `schematic_grid` (16u) coordinates.
+    """
     ix = _ProjectedPinIndex()
     tr_boxes: List[Tuple[int, int, int, int]] = []
     for comp in components:
@@ -1037,7 +1206,13 @@ def _index_projected_pins(
 
 @dataclass
 class GridPlacementResult:
-    """Output of the pre-routing CAD component placement phase (`place_components_on_grid`)."""
+    """Bundled output of the pre-routing CAD component placement phase.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+    Holds per-component pin net assignments (`comp_pin_tnet`), unified 16u wire tracks
+    (`seg_grid_map`), indexed world pins/bodies (`pins`), IC obstacles (`ic_world_boxes`),
+    routable net names (`valid_proj_nets`), and resolved transistor bindings (`tr_pins`).
+    """
 
     comp_pin_tnet: Dict[str, Dict[str, str]]
     seg_grid_map: Dict[int, Tuple[int, int, int, int]]
@@ -1056,18 +1231,16 @@ def place_components_on_grid(
     seam_sch_bounds: Optional[Tuple[Optional[int], Optional[int], Optional[int], Optional[int]]] = None,
     bind_transistor_fn: Optional[Callable[..., Any]] = None,
 ) -> GridPlacementResult:
-    """
-    Run the complete CAD component placement phase strictly before A* wire routing:
-      1. Grid-aligned multi-pin IC/op-amp geometry synthesis (for any unbuilt custom pins).
-      2. Rare 5+ pin coil spine tap attachment (`attach_extra_ind_spine_taps`).
-      3. 2-pin axis + unverified polcap polarity + 8-way transistor chirality alignment.
-      4. Component pin-to-traced-net assignment across all component families.
-      5. Unified 16-unit wire track clustering (`seg_grid_map`).
-      6. Wire-track-first component alignment (IC pins, coupled magnetic groups,
-         transistors, 2-pin passives/varres, external ports).
-      7. Partial border-clipped component reconciliation.
-      8. Grid pin collision resolution & overlapping collinear 2-pin body separation.
-      9. Placed pin & obstacle indexing (`_ProjectedPinIndex`, `ic_world_boxes`, `valid_proj_nets`).
+    """Execute the full pre-routing CAD component placement pipeline on the 16u schematic grid.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
+    Inputs: `trace` (`GraphTraceResult` in `work_px`); `comp_elements` (`List[Element]` in
+        `work_px`); `components` (`List[ComponentModel]` in `schematic_grid` 16u);
+        `px_to_sch` (`work_px -> schematic_grid` 16u callable); `seam_sch_bounds` (optional
+        `(sx_lo, sy_lo, sx_hi, sy_hi)` tile-seam bounds in `schematic_grid` 16u);
+        `bind_transistor_fn` (optional override callable for 3-pin transistor binding).
+    Outputs: `GridPlacementResult` with pin bindings, unified wire tracks, pin/body index,
+        IC obstacles, and routable nets; mutates `components` and `comp_elements` in place.
     """
     for el, comp in zip(comp_elements, components):
         if not comp.custom_pins:

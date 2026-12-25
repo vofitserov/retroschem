@@ -1,5 +1,6 @@
-"""Planar wire coalescing, spatial wire indexing, connectivity enforcement & junctions.
+"""Planar wire coalescing, spatial wire indexing, connectivity enforcement, and junctions.
 
+Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Planar).
 Layer 0 (leaf) of ``backend.recognition.layout``:
   - 1D interval merging and O(W log W) per-net planarization / maximal segment
     reconstruction (``_merge_1d_intervals``, ``_planarize_net_segments``,
@@ -26,7 +27,12 @@ SchPt = Tuple[int, int]  # Schematic grid coordinates (x, y) in multiples of GRI
 
 
 def _merge_1d_intervals(ivals: List[Tuple[int, int]]) -> List[Tuple[int, int]]:
-    """Merge sorted/unsorted overlapping or touching closed 1D intervals `[a, b]`."""
+    """Merge overlapping or touching closed 1D integer intervals `[a, b]`.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Planar).
+    Inputs: `ivals` (`List[Tuple[int, int]]` closed intervals in `schematic_grid` 16u).
+    Outputs: `List[Tuple[int, int]]` of sorted disjoint merged intervals; sorts `ivals` in place.
+    """
     if not ivals:
         return []
     ivals.sort()
@@ -50,10 +56,14 @@ def _planarize_net_segments(
     *,
     anchor_tol: int = 0,
 ) -> Tuple[Dict[SchPt, Set[SchPt]], Set[SchPt]]:
-    """
-    Merge collinear orthogonal segments of one net, split at every same-net HxV
-    intersection and every anchor point (within `anchor_tol`), and return
-    `(adjacency_graph, snapped_anchors_on_net)`. Runs in O(W log W).
+    """Planarize one net's orthogonal segments by splitting at HxV crossings and anchors.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Planar).
+    Inputs: `segs` (`Sequence[Tuple[int, int, int, int]]` orthogonal segments in
+        `schematic_grid` 16u); `anchor_by_y`, `anchor_by_x` (`Dict[int, List[int]]` anchor
+        coordinates indexed by row/col); `anchor_tol` (`int` snap tolerance in `schematic_grid`).
+    Outputs: `Tuple[Dict[SchPt, Set[SchPt]], Set[SchPt]]` `(adj, net_anchors)` in
+        `schematic_grid` (16u), computed in O(W log W).
     """
     h_raw: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
     v_raw: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
@@ -128,7 +138,14 @@ def _reconstruct_maximal_wires(
     net_name: str,
     surviving_nodes: Optional[Set[SchPt]] = None,
 ) -> List[Tuple[int, int, int, int, str]]:
-    """Collapse planar orthogonal adjacency edges back into maximal collinear wire segments."""
+    """Collapse planar orthogonal adjacency edges back into maximal collinear wire segments.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Planar).
+    Inputs: `adj` (`Dict[SchPt, Set[SchPt]]` planar graph in `schematic_grid` 16u);
+        `net_name` (`str`); `surviving_nodes` (`Optional[Set[SchPt]]` vertex filter).
+    Outputs: `List[Tuple[int, int, int, int, str]]` maximal `(x1, y1, x2, y2, net_name)`
+        segments in `schematic_grid` (16u).
+    """
     h_edges: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
     v_edges: Dict[int, List[Tuple[int, int]]] = defaultdict(list)
     nodes = surviving_nodes if surviving_nodes is not None else adj.keys()
@@ -151,11 +168,11 @@ def _reconstruct_maximal_wires(
 
 
 class _GridWireIndex:
-    """
-    O(1) axis-unified spatial index for grid-aligned orthogonal wires, enforcing zero
-    cross-net shorts, zero IC-interior crossings, and zero 2-pin component body crossings.
-    Supports incremental edge addition/removal (`index_existing`, `unindex`) and
-    pin movement (`add_pin`, `remove_pin`) with zero O(W) full rebuilds.
+    """Axis-unified O(1) spatial index for grid-aligned orthogonal schematic wires.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Planar).
+    Enforces zero cross-net shorts, IC-interior avoidance, and collinear 2-pin body
+    clearance on `schematic_grid` (16u) with incremental edge and pin updates.
     """
 
     def __init__(
@@ -168,6 +185,15 @@ class _GridWireIndex:
         v_bodies_by_x: Optional[Dict[int, List[Tuple[int, int]]]] = None,
         track_accepted: bool = True,
     ) -> None:
+        """Initialize pin, IC obstacle, 2-pin body, and H/V wire bucket tables.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Planar).
+        Inputs: `pins_by_y`, `pins_by_x` (optional `schematic_grid` 16u pin buckets);
+            `ic_world_boxes` (`Sequence` of IC obstacles in `schematic_grid` 16u);
+            `h_bodies_by_y`, `v_bodies_by_x` (optional 2-pin body span buckets);
+            `track_accepted` (`bool` recording accepted wire lists).
+        Outputs: `None`; initializes empty H/V wire, endpoint, and acceptance structures.
+        """
         self.pins_by_y: Dict[int, List[Tuple[int, str]]] = (
             pins_by_y if pins_by_y is not None else defaultdict(list)
         )
@@ -206,7 +232,13 @@ class _GridWireIndex:
         *,
         track_accepted: bool = False,
     ) -> "_GridWireIndex":
-        """Build a spatial index directly from `(x1, y1, x2, y2, net_name)` tuples."""
+        """Build a populated `_GridWireIndex` directly from wire segment tuples.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Planar).
+        Inputs: `wires` (`Sequence[Tuple[int, int, int, int, str]]` in `schematic_grid` 16u);
+            `track_accepted` (`bool`, default `False`).
+        Outputs: `_GridWireIndex` with all orthogonal segments indexed unconditionally.
+        """
         idx = cls(track_accepted=track_accepted)
         for x1, y1, x2, y2, net_name in wires:
             idx.index_existing(x1, y1, x2, y2, net_name)
@@ -214,6 +246,12 @@ class _GridWireIndex:
 
     @staticmethod
     def _remove_one(bucket: List[Any], item: Any) -> None:
+        """Remove at most one matching occurrence of `item` from `bucket`.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Planar).
+        Inputs: `bucket` (`List[Any]` spatial hash bucket); `item` (`Any` entry to remove).
+        Outputs: `None`; mutates `bucket` in place, ignoring absent items.
+        """
         try:
             bucket.remove(item)
         except ValueError:
@@ -221,7 +259,13 @@ class _GridWireIndex:
 
     @staticmethod
     def _orth_span(x1: int, y1: int, x2: int, y2: int) -> Optional[Tuple[int, int, int, int]]:
-        """Decompose a non-zero orthogonal segment into `(axis, coord, lo, hi)` or None."""
+        """Decompose a non-zero orthogonal segment into `(axis, coord, lo, hi)`.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Planar).
+        Inputs: `x1`, `y1`, `x2`, `y2` (`int` endpoints in `schematic_grid` 16u).
+        Outputs: `Tuple[int, int, int, int]` `(axis, coord, lo, hi)` (`0=H`, `1=V`),
+            or `None` if zero-length or diagonal.
+        """
         if x1 == x2 and y1 == y2:
             return None
         if y1 == y2:
@@ -231,13 +275,23 @@ class _GridWireIndex:
         return None
 
     def add_pin(self, pt: SchPt, net_name: str) -> None:
-        """Register one pin/label point incrementally."""
+        """Register one pin or net-label coordinate incrementally in the spatial index.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Planar).
+        Inputs: `pt` (`SchPt` in `schematic_grid` 16u); `net_name` (`str`).
+        Outputs: `None`; appends `(x, net_name)` and `(y, net_name)` to `pins_by_y`/`pins_by_x`.
+        """
         px, py = int(pt[0]), int(pt[1])
         self.pins_by_y[py].append((px, net_name))
         self.pins_by_x[px].append((py, net_name))
 
     def remove_pin(self, pt: SchPt, net_name: str) -> None:
-        """Remove one pin/label point incrementally."""
+        """Remove one pin or net-label coordinate incrementally from the spatial index.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Planar).
+        Inputs: `pt` (`SchPt` in `schematic_grid` 16u); `net_name` (`str`).
+        Outputs: `None`; removes one matching entry from `pins_by_y` and `pins_by_x`.
+        """
         px, py = int(pt[0]), int(pt[1])
         for bucket, item in ((self.pins_by_y.get(py), (px, net_name)), (self.pins_by_x.get(px), (py, net_name))):
             if bucket is not None:
@@ -253,7 +307,14 @@ class _GridWireIndex:
         *,
         allow_end: Optional[SchPt] = None,
     ) -> bool:
-        """True if orthogonal segment `(x1,y1)-(x2,y2)` violates IC, body, or foreign-net separation."""
+        """Check whether an orthogonal segment violates IC, body, or foreign-net separation.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Planar).
+        Inputs: `x1`, `y1`, `x2`, `y2` (`int` in `schematic_grid` 16u); `net_name` (`str`);
+            `allow_end` (`Optional[SchPt]` endpoint exempted from foreign contact checks).
+        Outputs: `bool` (`True` if invalid, hits an IC interior/2-pin body, or shorts a
+            foreign pin/wire within `+-2u`).
+        """
         span = self._orth_span(x1, y1, x2, y2)
         if span is None or _seg_hits_ic_interior(x1, y1, x2, y2, self.ic_world_boxes):
             return True
@@ -288,7 +349,13 @@ class _GridWireIndex:
         return False
 
     def index_existing(self, x1: int, y1: int, x2: int, y2: int, net_name: str) -> None:
-        """Register an existing orthogonal wire segment unconditionally into the spatial index."""
+        """Insert a valid orthogonal wire segment unconditionally into the spatial index.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Planar).
+        Inputs: `x1`, `y1`, `x2`, `y2` (`int` in `schematic_grid` 16u); `net_name` (`str`).
+        Outputs: `None`; updates `seen_wire_keys`, wire/endpoint buckets, and (when enabled)
+            `accepted_wires` and `wires_by_net`.
+        """
         a, b = (int(x1), int(y1)), (int(x2), int(y2))
         span = self._orth_span(a[0], a[1], b[0], b[1])
         if span is None:
@@ -304,7 +371,12 @@ class _GridWireIndex:
         ends[hi].append((coord, net_name))
 
     def unindex(self, x1: int, y1: int, x2: int, y2: int, net_name: str) -> None:
-        """Remove one orthogonal wire segment from the spatial index in O(1) bucket time."""
+        """Remove one orthogonal wire segment from spatial wire and endpoint buckets in O(1).
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Planar).
+        Inputs: `x1`, `y1`, `x2`, `y2` (`int` in `schematic_grid` 16u); `net_name` (`str`).
+        Outputs: `None`; discards the key from `seen_wire_keys` and removes the bucket entries.
+        """
         a, b = (int(x1), int(y1)), (int(x2), int(y2))
         span = self._orth_span(a[0], a[1], b[0], b[1])
         if span is None:
@@ -321,6 +393,12 @@ class _GridWireIndex:
                 self._remove_one(ep_bucket, (coord, net_name))
 
     def try_add(self, x1: int, y1: int, x2: int, y2: int, net_name: str) -> bool:
+        """Grid-snap and insert an orthogonal wire segment if unseen and conflict-free.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Planar).
+        Inputs: `x1`, `y1`, `x2`, `y2` (`int` snapped to `schematic_grid` 16u); `net_name` (`str`).
+        Outputs: `bool` (`True` if added via `index_existing`, `False` if rejected).
+        """
         a, b = (snap_to_grid(x1), snap_to_grid(y1)), (snap_to_grid(x2), snap_to_grid(y2))
         if self._orth_span(a[0], a[1], b[0], b[1]) is None:
             return False
@@ -331,6 +409,13 @@ class _GridWireIndex:
         return True
 
     def _matches_wire_at(self, pt: SchPt, pred: Callable[[str], bool]) -> bool:
+        """Test whether any indexed H or V wire within `+-2u` of `pt` satisfies `pred`.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Planar).
+        Inputs: `pt` (`SchPt` in `schematic_grid` 16u); `pred` (`Callable[[str], bool]`
+            net-name filter predicate).
+        Outputs: `bool` (`True` on the first matching wire within `+-2u`).
+        """
         px, py = pt
         for axis, coord, pos in ((0, py, px), (1, px, py)):
             wires_map = self._wires[axis]
@@ -341,9 +426,21 @@ class _GridWireIndex:
         return False
 
     def point_has_foreign(self, pt: SchPt, net_name: str) -> bool:
+        """Return True if any wire of a net other than `net_name` passes within `+-2u` of `pt`.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Planar).
+        Inputs: `pt` (`SchPt` in `schematic_grid` 16u); `net_name` (`str`).
+        Outputs: `bool` indicating foreign-wire presence at `pt`.
+        """
         return self._matches_wire_at(pt, lambda wnet: wnet != net_name)
 
     def point_on_wire(self, pt: SchPt, net_name: Optional[str] = None) -> bool:
+        """Return True if an indexed wire (optionally matching `net_name`) lies within `+-2u` of `pt`.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Planar).
+        Inputs: `pt` (`SchPt` in `schematic_grid` 16u); `net_name` (`Optional[str]`).
+        Outputs: `bool` indicating whether `pt` touches a matching wire.
+        """
         if net_name is None:
             return self._matches_wire_at(pt, lambda _wnet: True)
         return self._matches_wire_at(pt, lambda wnet: wnet == net_name)
@@ -355,7 +452,13 @@ class _GridWireIndex:
 
 
 def _peel_unanchored_tips(adj: Dict[SchPt, Set[SchPt]], all_anchors: Set[SchPt]) -> None:
-    """Iteratively peel every planar degree-1 wire tip not sitting on an anchor (in place)."""
+    """Iteratively prune all degree-1 wire vertices not sitting on a valid anchor.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Planar).
+    Inputs: `adj` (`Dict[SchPt, Set[SchPt]]` planar graph in `schematic_grid` 16u);
+        `all_anchors` (`Set[SchPt]` pins, labels, and extra anchor points).
+    Outputs: `None`; mutates `adj` in place by removing unanchored dead-end chains.
+    """
     peel_q: deque[SchPt] = deque(
         pt for pt, nbrs in adj.items() if len(nbrs) == 1 and pt not in all_anchors
     )
@@ -380,7 +483,15 @@ def _filter_anchored_components(
     extra_set: Set[SchPt],
     require_component_anchor: bool,
 ) -> Set[SchPt]:
-    """Return surviving vertices belonging to validly anchored connected components."""
+    """Select planar graph vertices belonging to validly anchored connected components.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Planar).
+    Inputs: `adj` (`Dict[SchPt, Set[SchPt]]` in `schematic_grid` 16u); `comp_pin_points`
+        (`Set[SchPt]`); `all_anchors` (`Set[SchPt]`); `extra_set` (`Set[SchPt]` extra
+        rail/seam anchors); `require_component_anchor` (`bool`).
+    Outputs: `Set[SchPt]` of surviving vertices from components with `>= 2` anchors
+        (and a component pin or `>= 64u`-spanning extra-anchor span when required).
+    """
     visited: Set[SchPt] = set()
     surviving_nodes: Set[SchPt] = set()
     for start in list(adj.keys()):
@@ -420,7 +531,14 @@ def _prune_orphan_labels(
     comp_pin_points: Set[SchPt],
     require_component_anchor: bool,
 ) -> List[NetLabelModel]:
-    """Drop floating NetLabelModels sitting on neither any component pin nor any surviving wire."""
+    """Drop floating net labels sitting on neither a component pin nor a surviving wire.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Planar).
+    Inputs: `clean_output` (`Sequence[Tuple[int, int, int, int, str]]` in `schematic_grid`
+        16u); `labels` (`Sequence[NetLabelModel]` in `schematic_grid` 16u);
+        `comp_pin_points` (`Set[SchPt]`); `require_component_anchor` (`bool`).
+    Outputs: `List[NetLabelModel]` of retained anchored labels (all labels if check disabled).
+    """
     if not require_component_anchor:
         return list(labels)
     wire_idx = _GridWireIndex.from_wires(clean_output, track_accepted=False)
@@ -439,14 +557,15 @@ def enforce_strictly_connected_wires(
     require_component_anchor: bool = True,
     extra_anchors: Optional[Set[SchPt]] = None,
 ) -> Tuple[List[Tuple[int, int, int, int, str]], List[NetLabelModel]]:
-    """
-    Enforce the strict zero-dangling / component-anchored schematic wire invariant in
-    O(W log W) time via exact per-net planarization:
+    """Enforce zero-dangling, component-anchored wire connectivity via O(W log W) planarization.
 
-      1. Unbounded degree-1 dead-end peeling of every unanchored tip (`_peel_unanchored_tips`).
-      2. Component-anchored connected-component survival (`_filter_anchored_components`).
-      3. Maximal collinear interval re-merging for crisp schematic wire segments.
-      4. Orphan label cleanup (`_prune_orphan_labels`).
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Planar).
+    Inputs: `accepted_wires` (`Sequence[Tuple[int, int, int, int, str]]` in `schematic_grid`
+        16u); `comp_pin_points` (`Set[SchPt]` component pin coordinates); `labels`
+        (`Sequence[NetLabelModel]`); `require_component_anchor` (`bool`); `extra_anchors`
+        (`Optional[Set[SchPt]]` additional valid wire endpoints).
+    Outputs: `Tuple[List[Tuple[int, int, int, int, str]], List[NetLabelModel]]` of
+        maximal collinear cleaned wires and non-orphan labels in `schematic_grid` (16u).
     """
     if not accepted_wires:
         if require_component_anchor and comp_pin_points:
@@ -491,10 +610,13 @@ def _emit_clean_same_net_junctions(
     accepted_wires: Sequence[Tuple[int, int, int, int, str]],
     pin_coord_to_tnet: Dict[SchPt, str],
 ) -> List[JunctionModel]:
-    """
-    Emit `JunctionModel` dots ONLY at true same-net degree >= 3 intersections
-    (3-wire T-junctions and 4-wire connected crosses), NEVER at smooth 2-wire
-    L-corners and NEVER touching foreign wires or pins. Runs in O(W log W).
+    """Emit `JunctionModel` dots at true same-net degree >= 3 HxV wire intersections.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Planar).
+    Inputs: `accepted_wires` (`Sequence[Tuple[int, int, int, int, str]]` in `schematic_grid`
+        16u); `pin_coord_to_tnet` (`Dict[SchPt, str]` pin-net map in `schematic_grid` 16u).
+    Outputs: `List[JunctionModel]` deduplicated T-junction and 4-way cross dots in
+        `schematic_grid` (16u), excluding L-corners and foreign pin/wire contacts.
     """
     wire_idx = _GridWireIndex.from_wires(accepted_wires, track_accepted=False)
     h_by_net: Dict[str, List[Tuple[int, int, int]]] = defaultdict(list)

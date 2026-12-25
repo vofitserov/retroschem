@@ -1,6 +1,9 @@
-"""Horizontal/vertical stroke run extraction and 4-way crossing vs. junction geometry.
+"""Horizontal/vertical stroke run extraction and 4-way crossing vs. junction classification.
 
-Layer 1a of ``backend.recognition.wires``: depends strictly on ``schema`` + common/cv2/numpy.
+Algorithm stage: Stage 5 (Wire Tracing — H/V Graph).
+Layer 1a of ``backend.recognition.wires``: extracts orthogonal wire centerlines from
+``work_px`` opened masks, measures arm half-widths and armpit fill ratios, and produces
+``wire_lattice`` junction/crossing priors for analytical and neural cost fields.
 """
 
 from __future__ import annotations
@@ -24,7 +27,12 @@ from .schema import TraceSegment, px_to_lat
 
 
 def _max_zero_run(hits: np.ndarray) -> int:
-    """Return the longest contiguous run of False values in a 1D boolean array."""
+    """Find the longest contiguous run of ``False`` entries in a 1D boolean sample array.
+
+    Algorithm stage: Stage 5 (Wire Tracing — H/V Graph).
+    Inputs: `hits` (1D bool array sampled along a wire arm in ``work_px``).
+    Outputs: Integer length of the longest contiguous zero/``False`` gap in ``work_px``.
+    """
     max_z = 0
     cur_z = 0
     for h_val in hits:
@@ -38,7 +46,13 @@ def _max_zero_run(hits: np.ndarray) -> int:
 
 
 def _normalize_xyc_list(items: Optional[Sequence[Any]]) -> List[Tuple[float, float, float]]:
-    """Accept tuples ``(x, y[, conf])`` or VisionJunction/VisionCrossing/VecJunction objects."""
+    """Normalize heterogeneous junction or crossing detections into ``(x, y, conf)`` float tuples.
+
+    Algorithm stage: Stage 5 (Wire Tracing — H/V Graph).
+    Inputs: `items` (optional sequence of 2/3-tuples or objects exposing ``.x``, ``.y``, and
+        optional ``.confidence``/``.conf`` in ``work_px``).
+    Outputs: List of ``(x, y, conf)`` float tuples in ``work_px`` (defaulting `conf` to 1.0).
+    """
     out: List[Tuple[float, float, float]] = []
     if not items:
         return out
@@ -55,7 +69,12 @@ def _normalize_xyc_list(items: Optional[Sequence[Any]]) -> List[Tuple[float, flo
 
 
 def _vg_border_tracks(vg: VectorGraph) -> List[Tuple[str, float, float, float]]:
-    """Convert VectorGraph ``border_segments`` into ``(orient, coord, start, end)`` tracks."""
+    """Convert ``VectorGraph.border_segments`` into normalized 1D axis tracks for border rejection.
+
+    Algorithm stage: Stage 5 (Wire Tracing — H/V Graph).
+    Inputs: `vg` (Stage 3/4 ``VectorGraph`` holding ``border_segments`` in ``work_px``).
+    Outputs: List of ``(orient, coord, start, end)`` tuples in ``work_px`` for H and V borders.
+    """
     tracks: List[Tuple[str, float, float, float]] = []
     for bs in getattr(vg, "border_segments", []) or []:
         if bs.orient == "H":
@@ -73,6 +92,13 @@ def _is_on_border_track(
     border_tracks: List[Tuple[str, float, float, float]],
     tol: float = 5.5,
 ) -> bool:
+    """Check whether a candidate orthogonal wire run coincides with a known non-wire border track.
+
+    Algorithm stage: Stage 5 (Wire Tracing — H/V Graph).
+    Inputs: `orient` (``"H"`` or ``"V"``), `coord`, `a`, `b` (run position and span in ``work_px``),
+        `border_tracks` (list of ``(orient, coord, start, end)`` in ``work_px``), `tol` (``work_px``).
+    Outputs: ``True`` if a same-orientation border lies within `tol` and overlaps >= 55% of `[a, b]`.
+    """
     seg_len = max(1.0, b - a)
     for bo, bc, ba, bb in border_tracks:
         if bo != orient:
@@ -97,7 +123,13 @@ def _build_multi_track_col_runs(
     non_empty: np.ndarray,
     is_single: np.ndarray,
 ) -> List[List[Tuple[int, int]]]:
-    """Build per-column vertical ink spans for a multi-track connected-component ROI."""
+    """Compute per-column vertical foreground intervals for a multi-track connected-component ROI.
+
+    Algorithm stage: Stage 5 (Wire Tracing — H/V Graph).
+    Inputs: `roi` (2D bool ``(bh, bw)`` mask in ``work_px``), `first`/`last` (per-column min/max row
+        indices), `non_empty` and `is_single` (1D bool masks of length `bw`).
+    Outputs: List of length `bw`, each entry holding ``(r_start, r_end)`` inclusive row runs in ROI pixels.
+    """
     bh, bw = roi.shape[:2]
     col_runs: List[List[Tuple[int, int]]] = [[] for _ in range(bw)]
     for dx in np.flatnonzero(is_single).tolist():
@@ -124,7 +156,14 @@ def _should_drop_axis_run(
     *,
     hairline_len_cap: float,
 ) -> bool:
-    """Reject margin-hugging edge artifacts and short 1px residual hairlines."""
+    """Determine whether an extracted orthogonal run is a border-hugging edge artifact or short hairline.
+
+    Algorithm stage: Stage 5 (Wire Tracing — H/V Graph).
+    Inputs: `med_h` (median thickness in ``work_px``), `yc` (center coordinate in ``work_px``),
+        `span` (run length in ``work_px``), `work_h` (axis height in ``work_px``), `stroke_w` (``work_px``),
+        `hairline_len_cap` (max length of 1px residual hairline in ``work_px``).
+    Outputs: ``True`` if the run should be discarded as an artifact.
+    """
     if stroke_w >= 1.8 and med_h <= 1.5 and (yc <= 1.0 or yc >= float(work_h - 2)):
         return True
     if stroke_w >= 2.2 and (
@@ -137,7 +176,13 @@ def _should_drop_axis_run(
 def _chain_multi_track_runs(
     col_runs: Sequence[Sequence[Tuple[int, int]]], max_bus_t: int
 ) -> List[List[Any]]:
-    """Split a multi-track connected component into parallel runs via midpoint chaining."""
+    """Split a multi-track connected component into separate parallel wire chains via midpoint tracking.
+
+    Algorithm stage: Stage 5 (Wire Tracing — H/V Graph).
+    Inputs: `col_runs` (per-column ``(r0, r1)`` intervals in ROI ``work_px``), `max_bus_t`
+        (maximum bus thickness in ``work_px`` before treating a wide span as a bridge/dot).
+    Outputs: List of chain accumulators ``[x0, x1, mids, heights, last_r0, last_r1]`` in ROI ``work_px``.
+    """
     active: List[List[Any]] = []
     finished: List[List[Any]] = []
 
@@ -185,6 +230,13 @@ def _chain_multi_track_runs(
 def _append_trace_segment(
     segs: List[TraceSegment], next_id: int, orient: str, a: float, b: float, yc: float, med_h: float
 ) -> int:
+    """Append an axis-aligned ``TraceSegment`` to the list and return the incremented segment ID.
+
+    Algorithm stage: Stage 5 (Wire Tracing — H/V Graph).
+    Inputs: `segs` (target list), `next_id` (int ID), `orient` (``"H"`` or ``"V"``),
+        `a`, `b`, `yc`, `med_h` (span endpoints, centerline coordinate, and thickness in ``work_px``).
+    Outputs: Next integer segment ID (`next_id + 1`); appends one ``TraceSegment`` to `segs` in-place.
+    """
     hw = max(0.5, 0.5 * med_h)
     if orient == "H":
         segs.append(TraceSegment(next_id, "H", a, yc, b, yc, hw))
@@ -202,8 +254,13 @@ def _extract_runs_from_axis_mask(
     next_id: int,
     stroke_w: float = 2.0,
 ) -> Tuple[List[TraceSegment], int]:
-    """Extract clean centerline wire segments (thin signal wires AND thick power/ground
-    buses, even with junction dots attached) from an H or V morphologically opened mask.
+    """Extract clean centerline wire segments from a morphologically opened H or V binary mask.
+
+    Algorithm stage: Stage 5 (Wire Tracing — H/V Graph).
+    Inputs: `axis_mask` (2D ``uint8`` opened mask in ``work_px``), `orient` (``"H"`` or ``"V"``),
+        `min_run` and `max_bus_t` (length/thickness limits in ``work_px``), `border_tracks`
+        (border tracks to exclude), `next_id` (starting segment ID), `stroke_w` (``work_px``).
+    Outputs: ``(segs, next_id)`` where `segs` are ``TraceSegment`` centerlines in ``work_px``.
     """
     segs: List[TraceSegment] = []
     work = axis_mask if orient == "H" else axis_mask.T
@@ -270,9 +327,12 @@ def _extract_runs_from_axis_mask(
 def _measure_continuous_arm_halfwidths(
     solid_bin: np.ndarray, px: int, py: int, is_horiz: bool, d_sample: int, fallback_hw: float
 ) -> Tuple[float, float]:
-    """Measure exact continuous foreground half-widths ``(neg_side, pos_side)`` of an H or V
-    wire strictly OUTSIDE a crossing/dot at distance ``d_sample`` on both sides, taking
-    the minimum across valid sides so adjacent text/symbols never inflate wire width.
+    """Measure negative- and positive-side ink half-widths of a wire arm outside an intersection.
+
+    Algorithm stage: Stage 5 (Wire Tracing — H/V Graph).
+    Inputs: `solid_bin` (2D ``uint8`` ink mask in ``work_px``), `px`, `py` (peak center in ``work_px``),
+        `is_horiz` (arm orientation), `d_sample` (sample offset in ``work_px``), `fallback_hw` (``work_px``).
+    Outputs: ``(neg_hw, pos_hw)`` minimum half-widths in ``work_px`` across valid probes, or fallback pair.
     """
     h, w = solid_bin.shape
     max_scan = min(14, max(5, int(math.ceil(fallback_hw)) + 5))
@@ -314,7 +374,13 @@ def _measure_continuous_arm_halfwidths(
 def _find_local_dt_peak(
     dt: np.ndarray, ix: int, iy: int, search_r: int = 5
 ) -> Tuple[int, int, float]:
-    """Locate the Euclidean distance-transform maximum within +-search_r of ``(ix, iy)``."""
+    """Locate the local Euclidean distance-transform maximum within a square neighborhood.
+
+    Algorithm stage: Stage 5 (Wire Tracing — H/V Graph).
+    Inputs: `dt` (2D ``float32`` distance transform in ``work_px``), `ix`, `iy` (seed point in ``work_px``),
+        `search_r` (half-window radius in ``work_px``).
+    Outputs: ``(peak_x, peak_y, r_peak)`` coordinates and radius value in ``work_px``.
+    """
     h, w = dt.shape
     x0, x1 = max(0, ix - search_r), min(w, ix + search_r + 1)
     y0, y1 = max(0, iy - search_r), min(h, iy + search_r + 1)
@@ -329,6 +395,13 @@ def _find_local_dt_peak(
 def _best_nearby_conf(
     pts: Sequence[Tuple[float, float, float]], x: float, y: float, radius: float
 ) -> float:
+    """Return the highest detection confidence among ``(px, py, conf)`` points within ``radius``.
+
+    Algorithm stage: Stage 5 (Wire Tracing — H/V Graph).
+    Inputs: `pts` (sequence of ``(px, py, conf)`` in ``work_px``), `x`, `y` (query point in ``work_px``),
+        `radius` (Euclidean match radius in ``work_px``).
+    Outputs: Maximum confidence float in ``[0.0, 1.0]`` (0.0 if no points fall within `radius`).
+    """
     best = 0.0
     r2 = radius * radius
     for px, py, conf in pts:
@@ -348,7 +421,13 @@ def _measure_armpit_fills(
     v_left: float,
     v_right: float,
 ) -> List[float]:
-    """Measure foreground fill ratios in the four diagonal 2x2 armpits outside a bare cross."""
+    """Measure ink fill fractions in the four 2x2 diagonal armpits just outside a 4-way cross.
+
+    Algorithm stage: Stage 5 (Wire Tracing — H/V Graph).
+    Inputs: `solid_bin` (2D ``uint8`` ink mask in ``work_px``), `px`, `py` (peak center in ``work_px``),
+        `h_top`, `h_bot`, `v_left`, `v_right` (measured arm half-widths in ``work_px``).
+    Outputs: 4-element list of foreground fill ratios in ``[0.0, 1.0]`` for TL, TR, BL, BR quadrants.
+    """
     h, w = solid_bin.shape
     clr = 2
     ox_l = max(2, int(math.ceil(v_left)) + clr)
@@ -390,8 +469,14 @@ def _classify_4way_intersection(
     yolo_juncs: Sequence[Tuple[float, float, float]],
     yolo_crossings: Sequence[Tuple[float, float, float]],
 ) -> Tuple[bool, str]:
-    """Decide whether a verified 4-arm '+' intersection is a TRUE JUNCTION or an
-    INSULATED CROSSING by fusing DT excess, 4-armpit diagonal fill, and YOLO priors.
+    """Classify a verified 4-arm intersection as a solid-dot electrical junction or insulated crossing.
+
+    Algorithm stage: Stage 5 (Wire Tracing — H/V Graph).
+    Inputs: `solid_bin` (2D ``uint8`` in ``work_px``), `px`, `py`, `r_peak` (DT peak in ``work_px``),
+        arm half-widths (`h_top`, `h_bot`, `v_left`, `v_right`), `stroke_w` (``work_px``), and
+        `yolo_juncs`/`yolo_crossings` ``(x, y, conf)`` priors in ``work_px``.
+    Outputs: ``(is_junction, source_tag)`` where `source_tag` is one of ``"dot_img"``, ``"dot_yolo"``,
+        ``"yolo_crossing"``, or ``"bare_img"``.
     """
     h_eff = 0.5 * (h_top + h_bot) + 0.5
     v_eff = 0.5 * (v_left + v_right) + 0.5
@@ -465,7 +550,14 @@ def _has_continuous_arm(
     arm_dir: int,
     arm_hw: float,
 ) -> bool:
-    """Return True if a continuous arm extends outward from ``(px, py)`` in the probe box."""
+    """Verify that a continuous wire arm extends outward from ``(px, py)`` without a >=3px break.
+
+    Algorithm stage: Stage 5 (Wire Tracing — H/V Graph).
+    Inputs: `solid_bin` (2D ``uint8`` in ``work_px``), `px`, `py` (center in ``work_px``),
+        relative probe box ``(dx0, dx1, dy0, dy1)`` in ``work_px``, `is_h_arm` (bool),
+        `arm_dir` (-1 or +1), and `arm_hw` (arm half-width in ``work_px``).
+    Outputs: ``True`` if probe coverage >= 55% and no contiguous gap >= 3 ``work_px`` breaks the arm.
+    """
     h, w = solid_bin.shape[:2]
     xa, xb = max(0, min(w, px + dx0)), max(0, min(w, px + dx1))
     ya, yb = max(0, min(h, py + dy0)), max(0, min(h, py + dy1))
@@ -499,9 +591,13 @@ def _arms_share_track(
     is_h: bool,
     dilate_1px: bool = False,
 ) -> bool:
-    """Return True iff the two opposing arms share at least one aligned track
-    (row for H-arms, column for V-arms) carrying continuous wire ink (>=40% fill).
-    Immune to nearby parallel wires or T-branches while rejecting offset double-Ts.
+    """Check whether opposing arms of a crossing share a collinear row/column track to reject offset double-Ts.
+
+    Algorithm stage: Stage 5 (Wire Tracing — H/V Graph).
+    Inputs: `solid_bin` (2D ``uint8`` in ``work_px``), `px`, `py` (peak center in ``work_px``),
+        `arm_s`, `arm_e` (radial probe start/end in ``work_px``), `cpad` (transverse pad in ``work_px``),
+        `is_h` (axis flag), `dilate_1px` (allow 1px track drift on thin strokes).
+    Outputs: ``True`` if at least one shared track has >= 40% ink fill on both opposing sides.
     """
     h, w = solid_bin.shape[:2]
     span_end = min(arm_e, arm_s + 10)
@@ -541,7 +637,13 @@ def _append_axis_intersection_candidates(
     stroke_w: float,
     cand_pts: List[Tuple[int, int, float, float, float, float, float, float]],
 ) -> None:
-    """Append candidate ``(ix, iy, h_hw, v_hw, hx0, hx1, vy0, vy1)`` HxV intersections."""
+    """Extract H and V wire runs and append their pairwise ``work_px`` intersections as candidates.
+
+    Algorithm stage: Stage 5 (Wire Tracing — H/V Graph).
+    Inputs: `wire_clean`, `solid_bin`, `comp_body_mask` (2D ``uint8`` in ``work_px``), `k_len`,
+        `max_bus_t`, `int_tol`, `stroke_w` (``work_px`` thresholds), and `cand_pts` accumulator list.
+    Outputs: None; appends ``(ix, iy, h_hw, v_hw, hx0, hx1, vy0, vy1)`` tuples to `cand_pts` in-place.
+    """
     h, w = wire_clean.shape[:2]
     if h <= k_len or w <= k_len or not np.any(wire_clean):
         return
@@ -606,7 +708,13 @@ def _collect_crossing_candidates(
     y_juncs: Sequence[Tuple[float, float, float]],
     y_cross: Sequence[Tuple[float, float, float]],
 ) -> List[Tuple[int, int, float, float, float, float, float, float]]:
-    """Collect deduplicated HxV and YOLO intersection candidates sorted by min arm length."""
+    """Gather and deduplicate HxV geometric and YOLO crossing/junction candidates sorted by arm length.
+
+    Algorithm stage: Stage 5 (Wire Tracing — H/V Graph).
+    Inputs: `solid_bin`, `comp_body_mask`, `blocked_px` (2D ``work_px`` masks), `stroke_w` (``work_px``),
+        `y_juncs`, `y_cross` (``(x, y, conf)`` sequences in ``work_px``).
+    Outputs: Sorted list of ``(ix, iy, h_hw, v_hw, hx0, hx1, vy0, vy1)`` candidates in ``work_px``.
+    """
     h, w = solid_bin.shape[:2]
     wire_clean = np.where((solid_bin > 0) & (comp_body_mask == 0) & (~blocked_px), 255, 0).astype(np.uint8)
     k_arm = max(
@@ -658,7 +766,14 @@ def _probe_intersection_arms(
     int, int, int, int, int, int,
     bool, bool, bool, bool, int, bool,
 ]:
-    """Measure arm half-widths and check continuity along all four orthogonal arms."""
+    """Measure arm half-widths and test ink continuity along all four cardinal arms of a candidate intersection.
+
+    Algorithm stage: Stage 5 (Wire Tracing — H/V Graph).
+    Inputs: `solid_bin` (2D ``uint8`` in ``work_px``), peak `(px, py)` and raw `(ix, iy)` in ``work_px``,
+        `r_peak`, run half-widths/spans (`hs_hw`, `vs_hw`, `hx0`, `hx1`, `vy0`, `vy1`), `stroke_w`, `arm_span`.
+    Outputs: 16-tuple of arm half-widths, probe bounds/pads, L/R/U/D booleans, `n_arms`, and
+        `boundary_clipped_tee` flag.
+    """
     h, w = solid_bin.shape[:2]
     cap_h = max(hs_hw + 1.5, 5.5)
     cap_v = max(vs_hw + 1.5, 5.5)
@@ -724,7 +839,14 @@ def _detect_hv_crossings_and_junctions(
     List[Tuple[float, float, int, str]],
     List[Tuple[float, float, str]],
 ]:
-    """Non-destructive 4-arm crossing & junction prior builder at lattice resolution."""
+    """Detect and classify 3-arm tees and 4-arm crossings/junctions into lattice-resolution prior maps.
+
+    Algorithm stage: Stage 5 (Wire Tracing — H/V Graph).
+    Inputs: `solid_bin`, `dt`, `comp_body_mask`, `blocked_px` (2D ``work_px`` arrays), `stroke_w`
+        (``work_px``), `stride` (px per lattice cell), `y_juncs`/`y_cross` (``(x, y, conf)`` in ``work_px``).
+    Outputs: ``(p_junc, p_cross, crossing_zones, junction_priors, crossing_priors)`` with ``(lh, lw)``
+        ``wire_lattice`` probability maps and ``work_px`` zone/prior coordinate lists.
+    """
     h, w = solid_bin.shape[:2]
     lh = (h + stride - 1) // stride
     lw = (w + stride - 1) // stride

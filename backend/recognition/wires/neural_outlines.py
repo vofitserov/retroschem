@@ -1,8 +1,9 @@
-"""Phase 3A neural non-wire outline mask, track, and shield-box extraction.
+"""Neural non-wire outline mask, axis track, and border-segment extraction.
 
-Layer 2 of ``backend.recognition.wires``: imports top-level from sibling
-``schema``, ``repair``, ``backend.recognition.core.vector_graph``, and pure ONNX
-inference module ``backend.vision_model.wire_field_infer`` (0 deferred imports).
+Algorithm stage: Stage 4 (Neural Non-Wire Outlines).
+Layer 2 of ``backend.recognition.wires``: converts 6-channel ``wire_field.onnx``
+lattice probability maps (``wire_lattice``) into wire-preserving ``work_px`` outline
+masks, merged H/V tracks, and ``VecSegment`` borders via ``wire_field_infer``.
 """
 
 from __future__ import annotations
@@ -25,6 +26,12 @@ from .schema import compute_lattice_stride
 
 
 def _norm_prob_f32_2d(arr: np.ndarray) -> np.ndarray:
+    """Normalize a 2D probability map from ``uint8`` or float into clamped ``float32`` in ``[0, 1]``.
+
+    Algorithm stage: Stage 4 (Neural Non-Wire Outlines).
+    Inputs: `arr` (2D array of ``uint8`` ``[0, 255]`` or floating probabilities on ``wire_lattice``).
+    Outputs: 2D ``float32`` probability array in ``[0.0, 1.0]`` (raises ``ValueError`` if not 2D).
+    """
     a = np.asarray(arr)
     if a.ndim != 2:
         raise ValueError(f"Expected 2D probability map, got shape {a.shape}")
@@ -45,7 +52,14 @@ def _extract_raw_axis_tracks(
     axis_px_total: float,
     perp_px_total: float,
 ) -> List[Tuple[float, float, float, float]]:
-    """Extract raw ``(coord_px, s0_px, s1_px, thick_px)`` track candidates from ``opened`` CCs."""
+    """Extract raw 1D outline track spans from morphologically opened lattice connected components.
+
+    Algorithm stage: Stage 4 (Neural Non-Wire Outlines).
+    Inputs: `work`, `opened` (2D ``uint8`` lattice masks oriented with target axis along columns),
+        `k_open`/`max_band_lat` (lattice thresholds), `min_track_px` (``work_px`` minimum length),
+        and `axis_scale`/`perp_scale`/`axis_px_total`/`perp_px_total` (lattice-to-``work_px`` scale).
+    Outputs: List of ``(coord_px, s0_px, s1_px, thick_px)`` tuples in ``work_px``.
+    """
     raw_tracks: List[Tuple[float, float, float, float]] = []
     n_cc, labels, stats, cents = cv2.connectedComponentsWithStats(opened, connectivity=8)
     for cid in range(1, n_cc):
@@ -106,7 +120,13 @@ def _track_gap_within_limit(
     short_merge_gap: float,
     long_merge_gap: float,
 ) -> bool:
-    """Return True if two collinear 1D track spans fall within the stroke-scaled merge gap."""
+    """Check whether two collinear 1D track intervals lie within the stroke-scaled merge gap.
+
+    Algorithm stage: Stage 4 (Neural Non-Wire Outlines).
+    Inputs: `a_s0`, `a_s1`, `b_s0`, `b_s1` (1D span endpoints in ``work_px``),
+        `short_merge_gap` and `long_merge_gap` (gap limits in ``work_px``).
+    Outputs: ``True`` if the separation between intervals is at most the applicable gap limit.
+    """
     gap = max(b_s0 - a_s1, a_s0 - b_s1)
     comb_span = max(a_s1, b_s1) - min(a_s0, b_s0)
     gap_lim = (
@@ -125,6 +145,13 @@ def _absorb_track(
     s1: float,
     thick: float,
 ) -> None:
+    """Fold a collinear track span into a mutable weighted-average track accumulator.
+
+    Algorithm stage: Stage 4 (Neural Non-Wire Outlines).
+    Inputs: `dst` (5-element list ``[coord_sum, weight_sum, s0, s1, max_thick]`` in ``work_px``),
+        `coord_w`, `weight`, `s0`, `s1`, `thick` (incoming track statistics in ``work_px``).
+    Outputs: None; updates `dst` in-place with combined weighted coordinate, union span, and max thickness.
+    """
     dst[0] += coord_w
     dst[1] += weight
     dst[2] = min(dst[2], s0)
@@ -137,7 +164,13 @@ def _merge_collinear_tracks(
     *,
     sw: float,
 ) -> List[List[float]]:
-    """Merge collinear track segments across hollow terminal posts and crossing wires."""
+    """Iteratively merge collinear outline track fragments across crossing wires and terminal posts.
+
+    Algorithm stage: Stage 4 (Neural Non-Wire Outlines).
+    Inputs: `raw_tracks` (list of ``(coord_px, s0_px, s1_px, thick_px)`` in ``work_px``; sorted in-place),
+        `sw` (clamped wire stroke width in ``work_px``).
+    Outputs: List of merged ``[coord_weighted_sum, weight_sum, s0, s1, max_thick]`` accumulators in ``work_px``.
+    """
     coord_tol = max(6.0, sw * 2.5)
     short_merge_gap = max(32.0, min(44.0, sw * 12.0))
     long_merge_gap = max(56.0, min(80.0, sw * 22.0))
@@ -187,7 +220,13 @@ def _extract_axis_tracks_from_lattice(
     w: int,
     stroke_w: float,
 ) -> List[Tuple[str, float, float, float, float]]:
-    """Extract clean merged 1D tracks ``(orient, coord_px, s0_px, s1_px, thick_px)`` from ``om_bin``."""
+    """Extract support-verified, merged H or V outline tracks from a binary lattice outline mask.
+
+    Algorithm stage: Stage 4 (Neural Non-Wire Outlines).
+    Inputs: `om_bin` (2D ``uint8`` binary mask on ``wire_lattice``), `orient` (``"H"`` or ``"V"``),
+        `h`, `w` (full image size in ``work_px``), `stroke_w` (wire stroke width in ``work_px``).
+    Outputs: List of ``(orient, coord_px, s0_px, s1_px, thick_px)`` tracks in ``work_px``.
+    """
     lh, lw = om_bin.shape[:2]
     if lh == 0 or lw == 0 or not np.any(om_bin):
         return []
@@ -259,7 +298,15 @@ def _build_wire_protected_outline_px(
     p_h_lat: Optional[np.ndarray],
     p_v_lat: Optional[np.ndarray],
 ) -> Tuple[np.ndarray, bool]:
-    """Upsample ``p_out_f32`` to pixel resolution, intersect with ink, and protect neural wires."""
+    """Upsample outline probabilities to ``work_px``, intersect with ink, and preserve neural wire pixels.
+
+    Algorithm stage: Stage 4 (Neural Non-Wire Outlines).
+    Inputs: `p_out_f32` (2D ``float32`` outline probabilities in ``wire_lattice``), `bin_bool`
+        (2D bool ink mask in ``work_px``), `thr` (threshold), optional `p_wire_max_lat`/`p_h_lat`/`p_v_lat`
+        (2D ``wire_lattice`` wire probability maps).
+    Outputs: ``(outline_px, has_wire_priors)`` where `outline_px` is a 2D bool mask in ``work_px``
+        with protected wire pixels (and 1-px high-prob fringe) cleared.
+    """
     h, w = bin_bool.shape
     p_out_px = cv2.resize(p_out_f32, (w, h), interpolation=cv2.INTER_LINEAR)
     outline_px = bin_bool & (p_out_px >= thr)
@@ -292,7 +339,13 @@ def _apply_geometric_crossing_protection(
     *,
     stroke_w: float,
 ) -> None:
-    """Protect perpendicular solid wires crossing outline tracks when neural wire probs were omitted."""
+    """Protect long perpendicular solid wires crossing outline tracks when neural wire priors are absent.
+
+    Algorithm stage: Stage 4 (Neural Non-Wire Outlines).
+    Inputs: `outline_px` (2D bool mask in ``work_px``), `bin_bool` (2D bool original ink in ``work_px``),
+        `h_tracks_full`, `v_tracks_full` (5-tuple track lists in ``work_px``), `stroke_w` (``work_px``).
+    Outputs: None; clears pixels in `outline_px` in-place where perpendicular long strokes cross tracks.
+    """
     h, w = bin_bool.shape
     bin_u8 = np.where(bin_bool, 255, 0).astype(np.uint8)
     sw = max(1.2, float(stroke_w))
@@ -329,7 +382,15 @@ def extract_neural_outline_tracks_and_mask(
     p_v_lat: Optional[np.ndarray] = None,
     prob_thr: float = 0.50,
 ) -> Tuple[np.ndarray, List[Tuple[str, float, float, float]], List[VecSegment]]:
-    """Extract wire-preserving pixel outline mask, H/V ``dotted_tracks``, and ``VecSegment`` borders."""
+    """Convert lattice outline probabilities into a wire-preserving pixel mask, H/V tracks, and border segments.
+
+    Algorithm stage: Stage 4 (Neural Non-Wire Outlines).
+    Inputs: `p_outline_lat` (2D outline probabilities on ``wire_lattice``), `orig_binary` (2D ``uint8``
+        ink mask in ``work_px``), `stride` (unused, derived from shapes), `stroke_w` (``work_px``),
+        optional wire probability maps (`p_wire_max_lat`, `p_h_lat`, `p_v_lat`), and `prob_thr`.
+    Outputs: ``(neural_dotted_mask, dotted_tracks, border_segments)`` in ``work_px`` (``uint8`` mask,
+        4-tuple tracks, and ``VecSegment`` list with ``role="border"``).
+    """
     if orig_binary is None or orig_binary.size == 0 or p_outline_lat is None or np.asarray(p_outline_lat).size == 0:
         empty = (
             np.zeros((0, 0), dtype=np.uint8)
@@ -403,7 +464,14 @@ def detect_neural_outlines(
     comp_body_mask: Optional[np.ndarray] = None,
     prob_thr: float = 0.50,
 ) -> Optional[DottedDashedResult]:
-    """Run the 6-channel ``wire_field`` model to return a ``DottedDashedResult`` (or ``None`` if unavailable)."""
+    """Run the 6-channel ``wire_field.onnx`` model to segment non-wire outlines and shield borders.
+
+    Algorithm stage: Stage 4 (Neural Non-Wire Outlines).
+    Inputs: `orig_binary` (2D ink mask in ``work_px``), optional `gray`/`bgr` images in ``work_px``,
+        optional `stroke_w` (``work_px``), optional `comp_body_mask` (``work_px``), and `prob_thr`.
+    Outputs: ``DottedDashedResult`` in ``work_px`` with mask, tracks, borders, and ``neural_outline``
+        count, or ``None`` if the ONNX predictor is disabled, lacks image inputs, or has < 6 channels.
+    """
     if orig_binary is None or orig_binary.size == 0:
         return empty_dotted_dashed_result((0, 0))
     if bgr is None and gray is None:

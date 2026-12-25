@@ -1,5 +1,6 @@
 """Grid spatial data structures for corridor-guided 2-layer (H/V) Steiner A* routing.
 
+Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Grid Index).
 Layer 1 of ``backend.recognition.layout`` (depends ONLY on ``planar``):
   - Grid coordinate helpers & direction constants (``GridPt``, ``_AXIS_H``, ``_AXIS_V``,
     ``_DIR_TO_VEC``, ``_OPPOSITE_DIR``, ``_to_grid``, ``_to_sch``)
@@ -43,10 +44,22 @@ _OPPOSITE_DIR: Dict[str, str] = {"L": "R", "R": "L", "T": "B", "B": "T"}
 
 
 def _to_grid(pt: SchPt, step: int) -> GridPt:
+    """Convert a `schematic_grid` coordinate `(x, y)` into rounded `unit_grid` indices.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Grid Index).
+    Inputs: `pt` (`SchPt` in `schematic_grid` 16u); `step` (`int` schematic units per cell).
+    Outputs: `GridPt` `(gx, gy)` integer indices in `unit_grid`.
+    """
     return (int(round(pt[0] / float(step))), int(round(pt[1] / float(step))))
 
 
 def _to_sch(pt: GridPt, step: int) -> SchPt:
+    """Convert a `unit_grid` index `(gx, gy)` back to a `schematic_grid` coordinate.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Grid Index).
+    Inputs: `pt` (`GridPt` in `unit_grid`); `step` (`int` schematic units per cell).
+    Outputs: `SchPt` `(gx * step, gy * step)` in `schematic_grid` (16u).
+    """
     return (pt[0] * step, pt[1] * step)
 
 
@@ -56,10 +69,11 @@ def _to_sch(pt: GridPt, step: int) -> SchPt:
 
 
 class CorridorDistanceField:
-    """
-    Fast O(1) Manhattan distance lookup `dist(gx, gy)` to a net's projected corridor guide
-    segments within a bounded grid box, backed by C-compiled `distance_transform_cdt`
-    (with automatic segment-distance fallback for giant sparse bounding boxes).
+    """Manhattan corridor-deviation penalty field within a bounded `unit_grid` search box.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Grid Index).
+    Uses a dense C-compiled taxicab distance transform (`<= 160_000` cells) for O(1)
+    lookups and falls back automatically to direct segment distance on giant sparse boxes.
     """
 
     _MAX_DENSE_CELLS = 160_000
@@ -76,6 +90,14 @@ class CorridorDistanceField:
         weight: float = 1.6,
         off_corridor_base: float = 5.0,
     ) -> None:
+        """Build corridor edge sets and an optional dense Manhattan cost table.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Grid Index).
+        Inputs: `corridor_segs_g` (`Sequence[Tuple[int, int, int, int]]` in `unit_grid`);
+            `min_gx`, `min_gy`, `max_gx`, `max_gy` (`int` inclusive `unit_grid` bounds);
+            `clamp` (`int` max Manhattan distance); `weight`, `off_corridor_base` (`float`).
+        Outputs: `None`; initializes `h_edges`, `v_edges`, `_segs_g`, `_table`, and `has_guide`.
+        """
         self.min_gx = min_gx
         self.min_gy = min_gy
         self.max_gx = max_gx
@@ -114,7 +136,14 @@ class CorridorDistanceField:
         max_gy: int,
         pad: int,
     ) -> List[Tuple[int, int, int, int]]:
-        """Filter segments intersecting/near the search box and index exact H/V corridor edges."""
+        """Filter `unit_grid` corridor segments near the search box and index exact H/V edges.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Grid Index).
+        Inputs: `corridor_segs_g` (`Sequence[Tuple[int, int, int, int]]` in `unit_grid`);
+            `min_gx`, `min_gy`, `max_gx`, `max_gy`, `pad` (`int` in `unit_grid`).
+        Outputs: `List[Tuple[int, int, int, int]]` normalized clipped segments; mutates
+            `self.h_edges` and `self.v_edges` in place.
+        """
         clipped: List[Tuple[int, int, int, int]] = []
         h_edges, v_edges = self.h_edges, self.v_edges
         for x1, y1, x2, y2 in corridor_segs_g:
@@ -132,7 +161,13 @@ class CorridorDistanceField:
         return clipped
 
     def _build_dense_distance_table(self, clipped: Sequence[Tuple[int, int, int, int]]) -> bool:
-        """Rasterize clipped corridor segments and compute O(1) clamped Manhattan cost table."""
+        """Rasterize clipped corridor segments and compute the flat O(1) Manhattan cost table.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Grid Index).
+        Inputs: `clipped` (`Sequence[Tuple[int, int, int, int]]` segments in `unit_grid`).
+        Outputs: `bool` (`True` if any cell landed inside the box and `self._table` was built,
+            `False` otherwise).
+        """
         min_gx, min_gy, max_gx, max_gy = self.min_gx, self.min_gy, self.max_gx, self.max_gy
         mask = np.ones((self.h, self.w), dtype=np.uint8)
         any_on = False
@@ -170,7 +205,13 @@ class CorridorDistanceField:
         return True
 
     def cost_at_idx(self, cell_idx: int, gx: int, gy: int) -> float:
-        """Corridor deviation penalty at grid point `(gx, gy)` (O(1) when dense table is active)."""
+        """Return the corridor deviation penalty at `unit_grid` cell `(gx, gy)`.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Grid Index).
+        Inputs: `cell_idx` (`int` row-major flat index `(gy - min_gy) * w + (gx - min_gx)`);
+            `gx`, `gy` (`int` coordinates in `unit_grid`).
+        Outputs: `float` penalty (`0.0` when on-corridor or unguided, else clamped taxicab cost).
+        """
         if not self.has_guide:
             return 0.0
         tbl = self._table
@@ -197,7 +238,12 @@ _CorridorField = CorridorDistanceField
 
 
 class _ObstacleMap:
-    """Precomputed static grid obstacles (IC boxes, magnetic cores, 2-pin bodies, soft interiors)."""
+    """Precomputed static `unit_grid` obstacle sets for A* routing.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Grid Index).
+    Stores blocked interior points/edges for IC, op-amp, and magnetic-core boxes, IC wall
+    edges, collinear 2-pin component body spans/spines, soft interiors, and per-net pin escapes.
+    """
 
     def __init__(
         self,
@@ -210,6 +256,17 @@ class _ObstacleMap:
         pin_coord_to_tnet: Optional[Dict[SchPt, str]] = None,
         pin_sides: Optional[Dict[SchPt, str]] = None,
     ) -> None:
+        """Rasterize static schematic obstacles and pin escapes onto `unit_grid`.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Grid Index).
+        Inputs: `ic_world_boxes` (`Sequence[IcObstacle]` in `schematic_grid` 16u);
+            `h_bodies_by_y`, `v_bodies_by_x` (2-pin body spans in `schematic_grid` 16u);
+            `step` (`int`, default `GRID_SIZE = 16`); `comp_soft_interior_pts`
+            (`Optional[Set[GridPt]]` in `unit_grid`); `pin_coord_to_tnet`, `pin_sides`
+            (optional pin maps in `schematic_grid` 16u).
+        Outputs: `None`; populates `hard_*`, `ic_wall_*`, `body_interior_pts`,
+            `soft_interior_pts`, and `pin_escape_*` sets in `unit_grid`.
+        """
         self.step = step
         self.hard_pts: Set[GridPt] = set()
         self.hard_h: Set[GridPt] = set()  # Unit H-edge (gx, gy) -- (gx+1, gy)
@@ -232,7 +289,13 @@ class _ObstacleMap:
             self._populate_pin_escapes(pin_coord_to_tnet, pin_sides or {}, step)
 
     def _populate_ic_obstacles(self, ic_world_boxes: Sequence[IcObstacle], step: int) -> None:
-        """Precompute exact blocked points & unit edges for IC / op-amp / magnetic-core obstacles."""
+        """Populate `unit_grid` blocked points, interior edges, and boundary walls for IC boxes.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Grid Index).
+        Inputs: `ic_world_boxes` (`Sequence[IcObstacle]` in `schematic_grid` 16u);
+            `step` (`int` schematic units per grid cell).
+        Outputs: `None`; populates `hard_pts`, `hard_h`, `hard_v`, `ic_wall_h`, and `ic_wall_v`.
+        """
         for box in ic_world_boxes:
             ix0, iy0, ix1, iy1 = int(box[0]), int(box[1]), int(box[2]), int(box[3])
             gx0 = int(math.floor(ix0 / float(step)))
@@ -268,7 +331,13 @@ class _ObstacleMap:
         v_bodies_by_x: Dict[int, List[Tuple[int, int]]],
         step: int,
     ) -> None:
-        """Precompute collinear-blocked edges AND interior spine points for 2-pin component bodies."""
+        """Populate collinear blocked `unit_grid` edges and spine vertices for 2-pin bodies.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Grid Index).
+        Inputs: `h_bodies_by_y`, `v_bodies_by_x` (`Dict[int, List[Tuple[int, int]]]` spans in
+            `schematic_grid` 16u); `step` (`int` schematic units per grid cell).
+        Outputs: `None`; updates `hard_h`, `hard_v`, and `body_interior_pts` in `unit_grid`.
+        """
         for axis, bodies_map in ((_AXIS_H, h_bodies_by_y), (_AXIS_V, v_bodies_by_x)):
             hard_set = self.hard_edges[axis]
             for coord, spans in bodies_map.items():
@@ -290,7 +359,14 @@ class _ObstacleMap:
         sides_map: Dict[SchPt, str],
         step: int,
     ) -> None:
-        """Allow real component pins quantized near sloped walls to escape strictly on their own net."""
+        """Register per-net `unit_grid` escape points and edges for pins near sloped walls.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Grid Index).
+        Inputs: `pin_coord_to_tnet` (`Dict[SchPt, str]` in `schematic_grid` 16u);
+            `sides_map` (`Dict[SchPt, str]` outward side `"L"/"R"/"T"/"B"` in `schematic_grid`
+            16u); `step` (`int` schematic units per grid cell).
+        Outputs: `None`; populates `pin_escape_pts`, `pin_escape_h`, and `pin_escape_v`.
+        """
         for pt, net_nm in pin_coord_to_tnet.items():
             if not net_nm or net_nm.startswith("__NC_"):
                 continue
@@ -329,15 +405,20 @@ class _ObstacleMap:
 
 
 class _RouterOccupancy:
-    """
-    Exact 2-layer (H/V) unit-edge occupancy index guaranteeing zero cross-net shorts.
+    """Axis-unified 2-layer (H/V) `unit_grid` edge occupancy index for Steiner A* routing.
 
-    Stores axis-indexed 2-tuples `(H, V)` for edge owners, edge route sets, per-vertex
-    incident degrees per net, and per-route unit edges, enabling O(1) conflict & pure
-    crossing checks and O(|route|) PathFinder rip-up / restore.
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Grid Index).
+    Tracks edge net ownership, active route IDs, and per-vertex per-net degrees to enforce
+    zero cross-net shorts and enable O(|route|) PathFinder rip-up and rollback.
     """
 
     def __init__(self, terminal_owner: Dict[GridPt, str]) -> None:
+        """Initialize terminal ownership and empty H/V edge and vertex occupancy tables.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Grid Index).
+        Inputs: `terminal_owner` (`Dict[GridPt, str]` mapping `unit_grid` pin terminals to nets).
+        Outputs: `None`; allocates `(H, V)` owner/route/degree/edge maps and legacy aliases.
+        """
         self.terminal_owner: Dict[GridPt, str] = dict(terminal_owner)
         self.edge_owner: Tuple[Dict[GridPt, str], Dict[GridPt, str]] = ({}, {})
         self.edge_routes: Tuple[Dict[GridPt, Set[int]], Dict[GridPt, Set[int]]] = (
@@ -361,6 +442,13 @@ class _RouterOccupancy:
 
     @staticmethod
     def _adjust_node_deg(deg_map: Dict[GridPt, Dict[str, int]], pt: GridPt, net_name: str, delta: int) -> None:
+        """Increment or decrement a net's incident wire degree at `unit_grid` vertex `pt`.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Grid Index).
+        Inputs: `deg_map` (`Dict[GridPt, Dict[str, int]]`); `pt` (`GridPt` in `unit_grid`);
+            `net_name` (`str`); `delta` (`int` signed degree change).
+        Outputs: `None`; mutates `deg_map` in place and prunes zero-degree entries.
+        """
         if delta > 0:
             d = deg_map[pt]
             d[net_name] = d.get(net_name, 0) + delta
@@ -377,6 +465,14 @@ class _RouterOccupancy:
             d[net_name] = nv
 
     def add_unit_edge(self, route_id: int, net_name: str, axis: int, edge: GridPt) -> None:
+        """Record one occupied `unit_grid` H or V edge for `(route_id, net_name)`.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Grid Index).
+        Inputs: `route_id` (`int`); `net_name` (`str`); `axis` (`int`, `_AXIS_H` or `_AXIS_V`);
+            `edge` (`GridPt` lower-left origin in `unit_grid`).
+        Outputs: `None`; updates `route_net`, `route_edges`, `edge_routes`, and (on first
+            occupant) `edge_owner` and endpoint `node_deg`.
+        """
         self.route_net[route_id] = net_name
         r_edges = self.route_edges[axis][route_id]
         if edge in r_edges:
@@ -394,6 +490,13 @@ class _RouterOccupancy:
             self._adjust_node_deg(deg_map, (gx + dx, gy + dy), net_name, 1)
 
     def commit_path(self, route_id: int, net_name: str, pts: Sequence[GridPt]) -> None:
+        """Commit every consecutive unit step of an orthogonal `unit_grid` path into occupancy.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Grid Index).
+        Inputs: `route_id` (`int`); `net_name` (`str`); `pts` (`Sequence[GridPt]` orthogonal
+            unit-step vertices in `unit_grid`).
+        Outputs: `None`; registers each H/V unit edge via `add_unit_edge`.
+        """
         for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
             if y1 == y2 and abs(x2 - x1) == 1:
                 self.add_unit_edge(route_id, net_name, _AXIS_H, (min(x1, x2), y1))
@@ -401,7 +504,13 @@ class _RouterOccupancy:
                 self.add_unit_edge(route_id, net_name, _AXIS_V, (x1, min(y1, y2)))
 
     def rip_up_route(self, route_id: int) -> Tuple[Set[GridPt], Set[GridPt]]:
-        """Remove all unit edges owned by `route_id`; returns `(old_h, old_v)` for rollback."""
+        """Remove all H and V `unit_grid` edges belonging to `route_id` for rip-up/reroute.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Grid Index).
+        Inputs: `route_id` (`int` route identifier).
+        Outputs: `Tuple[Set[GridPt], Set[GridPt]]` `(old_h_edges, old_v_edges)` in `unit_grid`
+            for rollback; clears edge owners and endpoint degrees for vacated edges.
+        """
         net_name = self.route_net.get(route_id, "")
         removed: List[Set[GridPt]] = []
         for axis in (_AXIS_H, _AXIS_V):
@@ -426,18 +535,34 @@ class _RouterOccupancy:
     def restore_route(
         self, route_id: int, net_name: str, h_edges: Iterable[GridPt], v_edges: Iterable[GridPt]
     ) -> None:
+        """Restore previously ripped-up H and V `unit_grid` edge sets for `(route_id, net_name)`.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Grid Index).
+        Inputs: `route_id` (`int`); `net_name` (`str`); `h_edges`, `v_edges` (`Iterable[GridPt]`
+            in `unit_grid`).
+        Outputs: `None`; re-inserts all edges via `add_unit_edge`.
+        """
         for axis, edges in ((_AXIS_H, h_edges), (_AXIS_V, v_edges)):
             for e in edges:
                 self.add_unit_edge(route_id, net_name, axis, e)
 
     def has_foreign_wire(self, pt: GridPt, net_name: str) -> bool:
+        """Return True if any net other than `net_name` has wire degree at `unit_grid` `pt`.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Grid Index).
+        Inputs: `pt` (`GridPt` in `unit_grid`); `net_name` (`str`).
+        Outputs: `bool` indicating whether a foreign net occupies vertex `pt`.
+        """
         return any(m != net_name for deg_map in self.node_deg for m in deg_map.get(pt, ()))
 
     def is_pure_foreign_crossing(self, pt: GridPt, net_name: str, move_axis: int) -> bool:
-        """
-        True iff `pt` carries ONLY a straight perpendicular pass-through wire of a foreign
-        net (degree 2 on `1 - move_axis`, degree 0 on `move_axis`, no same-net wire on
-        `1 - move_axis`, and no terminal/pin at `pt`).
+        """Check whether `pt` holds only a straight perpendicular foreign pass-through wire.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Grid Index).
+        Inputs: `pt` (`GridPt` in `unit_grid`); `net_name` (`str`); `move_axis` (`int`,
+            `_AXIS_H` or `_AXIS_V` of the crossing wire).
+        Outputs: `bool` (`True` iff `pt` is not a terminal, has zero foreign degree on
+            `move_axis`, and has only degree-2 foreign wire(s) on `1 - move_axis`).
         """
         if pt in self.terminal_owner:
             return False
@@ -452,7 +577,14 @@ class _RouterOccupancy:
     def blocking_routes_along_path(
         self, pts: Sequence[GridPt], net_name: str
     ) -> Tuple[Set[int], List[Tuple[int, GridPt]], List[GridPt]]:
-        """Inspect a congestion-mode path `pts` and return `(blockers, contested_edges, contested_pts)`."""
+        """Identify foreign blocking routes, contested edges, and contested vertices along `pts`.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Grid Index).
+        Inputs: `pts` (`Sequence[GridPt]` congestion-mode orthogonal path in `unit_grid`);
+            `net_name` (`str`).
+        Outputs: `Tuple[Set[int], List[Tuple[int, GridPt]], List[GridPt]]`
+            `(blockers, contested_edges, contested_pts)` in `unit_grid`.
+        """
         blockers: Set[int] = set()
         contested_edges: List[Tuple[int, GridPt]] = []
         contested_pts: List[GridPt] = []
@@ -480,7 +612,13 @@ class _RouterOccupancy:
     def valid_tree_nodes(
         self, route_id: int, net_name: str, connected_terminals: Iterable[GridPt]
     ) -> Set[GridPt]:
-        """All grid vertices currently on `route_id`'s Steiner tree where a new branch may safely attach."""
+        """Collect all foreign-wire-free Steiner tree vertices where `route_id` may attach.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Grid Index).
+        Inputs: `route_id` (`int`); `net_name` (`str`); `connected_terminals`
+            (`Iterable[GridPt]` already-connected pins in `unit_grid`).
+        Outputs: `Set[GridPt]` of safe attachment vertices in `unit_grid`.
+        """
         pts: Set[GridPt] = {t for t in connected_terminals if not self.has_foreign_wire(t, net_name)}
         for axis, (dx, dy) in enumerate(_EDGE_STEP):
             for gx, gy in self.route_edges[axis].get(route_id, ()):
@@ -492,7 +630,13 @@ class _RouterOccupancy:
     def export_coalesced_wires(
         self, step: int
     ) -> Tuple[Dict[str, List[Tuple[int, int, int, int]]], List[Tuple[int, int, int, int, str]]]:
-        """Merge collinear unit edges per electrical net into maximal clean schematic segments."""
+        """Scale occupied `unit_grid` edges by `step` and merge collinear segments per net.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Grid Index).
+        Inputs: `step` (`int` schematic units per grid cell, typically `GRID_SIZE = 16`).
+        Outputs: `Tuple[Dict[str, List[Tuple[int, int, int, int]]], List[Tuple[int, int, int, int, str]]]`
+            `(wires_by_net, accepted_wires)` in `schematic_grid` (16u).
+        """
         by_axis: Tuple[Dict[str, Dict[int, List[Tuple[int, int]]]], Dict[str, Dict[int, List[Tuple[int, int]]]]] = (
             defaultdict(lambda: defaultdict(list)),
             defaultdict(lambda: defaultdict(list)),

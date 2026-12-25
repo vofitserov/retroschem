@@ -1,8 +1,9 @@
 """Declarative per-component-family wire-tracing geometry profiles.
 
+Algorithm stage: Stage 5 (Wire Tracing — Profiles / Body Masks / Seeding).
 Rank-0 leaf of ``backend.recognition.wires``: pure Python stdlib with zero OpenCV,
-SciPy, ML, or sibling-module dependencies. Safe to import directly from all
-``backend.recognition.wires.*`` modules without introducing any circular import SCC.
+SciPy, ML, or sibling-module dependencies. Encodes ``work_px`` body-mask, keep-out,
+diagonal-zone, lead-probing, and direct-bridge rules per component family.
 """
 
 from __future__ import annotations
@@ -14,7 +15,12 @@ from typing import Any, Dict, FrozenSet, Optional, Tuple
 
 @dataclass(frozen=True)
 class ComponentWireProfile:
-    """Unified body-mask, keep-out, diagonal-zone, and lead-probe rules for one component family."""
+    """Immutable geometry and probing rule set for one component family in ``work_px``.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Profiles / Body Masks / Terminal Seeding).
+    Centralizes body-mask shape, plate expansion, diagonal routing zone, lead-probe,
+    and direct-bridge snap parameters consumed across Stage 5 modules.
+    """
 
     family: str
     # --- Body-mask geometry ---
@@ -66,7 +72,13 @@ class ComponentWireProfile:
     direct_bridge_snap_fixed: Optional[float] = None
 
     def compute_diag_zone_pad(self, bw: int, bh: int, *, is_diagonal: bool = False) -> Optional[int]:
-        """Return pixel pad around bbox for local 45-degree diagonal routing, or ``None``."""
+        """Compute pixel padding around a component bbox enabling local 45-degree diagonal routing.
+
+        Algorithm stage: Stage 5 (Wire Tracing — Profiles / Body Masks).
+        Inputs: `bw`, `bh` (component bbox dimensions in ``work_px``), `is_diagonal` (whether
+            the component's body is oriented diagonally).
+        Outputs: Clamped integer padding in ``work_px``, or ``None`` if diagonal routing is disabled.
+        """
         if self.diag_zone_mode == "never":
             return None
         if self.diag_zone_mode == "when_diagonal" and not is_diagonal:
@@ -77,7 +89,13 @@ class ComponentWireProfile:
     def compute_fallback_body_rect(
         self, bx: int, by: int, bw: int, bh: int, img_w: int, img_h: int
     ) -> Optional[Tuple[int, int, int, int]]:
-        """Return clipped inset body rectangle ``(x0, y0, x1, y1)`` for fallback neural masking."""
+        """Compute an inset component body rectangle clipped to image bounds for fallback neural masking.
+
+        Algorithm stage: Stage 5 (Wire Tracing — Profiles / Neural Cost).
+        Inputs: `bx`, `by`, `bw`, `bh` (component bbox in ``work_px``), `img_w`, `img_h`
+            (image dimensions in ``work_px``).
+        Outputs: Clipped ``(x0, y0, x1, y1)`` tuple in ``work_px``, or ``None`` if excluded or degenerate.
+        """
         if self.exclude_from_neural_body_mask or bw <= 2 or bh <= 2:
             return None
         ix = min(self.fallback_body_inset_max, max(self.fallback_body_inset_min, int(round(bw * self.fallback_body_inset_frac))))
@@ -91,7 +109,12 @@ class ComponentWireProfile:
         return (x0, y0, x1, y1)
 
     def compute_kp_transverse_max_half(self, kp_span: float) -> Optional[int]:
-        """Return maximum transverse body half-width from keypoint span, or ``None`` if unclamped."""
+        """Compute the maximum transverse body half-width allowed from an axial keypoint span.
+
+        Algorithm stage: Stage 5 (Wire Tracing — Profiles / Body Masks).
+        Inputs: `kp_span` (distance between opposing end-pin keypoints in ``work_px``).
+        Outputs: Clamped integer half-width in ``work_px``, or ``None`` if unclamped.
+        """
         if self.kp_transverse_frac <= 0.0:
             return None
         val = max(self.kp_transverse_min, int(round(kp_span * self.kp_transverse_frac)))
@@ -100,19 +123,34 @@ class ComponentWireProfile:
         return val
 
     def compute_plate_expand_max_ext(self, stroke_w: float) -> int:
-        """Return max outward pixel scan distance to absorb thick cap/diode plate bars."""
+        """Compute maximum outward scan distance to absorb thick capacitor or diode plate bars.
+
+        Algorithm stage: Stage 5 (Wire Tracing — Profiles / Body Masks).
+        Inputs: `stroke_w` (estimated wire stroke width in ``work_px``).
+        Outputs: Non-negative integer outward scan distance in ``work_px`` (0 if disabled).
+        """
         if self.plate_expand_stroke_k <= 0.0 and self.plate_expand_min <= 0:
             return 0
         return max(self.plate_expand_min, int(math.ceil(stroke_w * self.plate_expand_stroke_k)))
 
     def compute_perp_half(self, stroke_w: float, bw: int, bh: int) -> int:
-        """Return perpendicular corridor half-width in pixels when probing outward from a pin."""
+        """Compute perpendicular corridor half-width when probing outward along a component lead.
+
+        Algorithm stage: Stage 5 (Wire Tracing — Profiles / Terminal Seeding).
+        Inputs: `stroke_w` (wire stroke width in ``work_px``), `bw`, `bh` (component bbox size in ``work_px``).
+        Outputs: Integer corridor half-width in ``work_px``.
+        """
         if self.is_transistor:
             return max(5, min(11, int(round(max(stroke_w * 1.8, 0.12 * max(bw, bh))))))
         return max(3, int(round(stroke_w * 1.1)))
 
     def compute_direct_bridge_max_snap(self, bw: int, bh: int) -> float:
-        """Return max snap radius in pixels for direct inter-component bridges."""
+        """Compute maximum snap radius for forming direct inter-component bridges.
+
+        Algorithm stage: Stage 5 (Wire Tracing — Profiles / Terminal Seeding).
+        Inputs: `bw`, `bh` (component bbox dimensions in ``work_px``).
+        Outputs: Float maximum snap distance in ``work_px``.
+        """
         if self.direct_bridge_snap_fixed is not None:
             return float(self.direct_bridge_snap_fixed)
         return max(24.0, min(34.0, 0.58 * float(max(bw, bh))))
@@ -312,13 +350,23 @@ NEURAL_BODY_EXCLUDED_TYPES: FrozenSet[str] = frozenset(
 
 
 def get_component_wire_profile(comp_type: Optional[str]) -> ComponentWireProfile:
-    """Look up the declarative ``ComponentWireProfile`` for a ``comp_type`` string."""
+    """Look up the declarative wire-tracing profile for a component type string.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Profiles).
+    Inputs: `comp_type` (optional component type string such as ``"res"``, ``"npn"``, ``"ic"``).
+    Outputs: Matching ``ComponentWireProfile`` from ``COMPONENT_WIRE_PROFILES``, or ``_DEFAULT_PROFILE``.
+    """
     key = str(comp_type or "").strip().lower()
     return COMPONENT_WIRE_PROFILES.get(key, _DEFAULT_PROFILE)
 
 
 def get_element_wire_profile(el: Any) -> ComponentWireProfile:
-    """Resolve the effective ``ComponentWireProfile`` for an ``Element`` (handling triangular ICs)."""
+    """Resolve the effective wire-tracing profile for a detected ``Element``, handling triangular ICs.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Profiles).
+    Inputs: `el` (component ``Element`` with ``comp_type`` and optional ``ic.ic_shape`` attribute).
+    Outputs: ``_IC_TRIANGLE_PROFILE`` for triangular ICs, or the registry/default ``ComponentWireProfile``.
+    """
     ct = str(getattr(el, "comp_type", "") or "").strip().lower()
     if ct == "ic":
         ic_info = getattr(el, "ic", None)

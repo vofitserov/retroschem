@@ -1,7 +1,7 @@
-"""Canonical wire-tracing data structures, schema types, constants, and lattice coordinate helpers.
+"""Stage 5 wire-tracing data structures, constants, and lattice coordinate helpers.
 
-Layer 0 of ``backend.recognition.wires``: zero OpenCV/SciPy runtime imports and zero
-dependencies on sibling ``wires`` modules.
+Layer 0 of ``backend.recognition.wires`` (zero OpenCV/SciPy/sibling imports) covering
+public/internal ``work_px`` and ``wire_lattice`` schemas.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 
 @dataclass
 class TraceSegment:
-    """Clean orthogonal wire centerline extracted from the wire-only ink mask."""
+    """Clean orthogonal wire centerline segment in ``work_px`` (Stage 5 — Schema / Net Naming)."""
 
     id: int
     orient: str  # "H" | "V"
@@ -39,7 +39,7 @@ class TraceSegment:
 
 @dataclass
 class TracedJunction:
-    """Verified electrical wire junction (T-junction or solid-dot 4-way)."""
+    """Verified electrical wire junction (T or 4-way dot) in ``work_px`` (Stage 5 — Schema)."""
 
     x: float
     y: float
@@ -50,7 +50,7 @@ class TracedJunction:
 
 @dataclass
 class TracedCrossing:
-    """Verified insulated (non-connecting) 4-way wire crossing."""
+    """Verified insulated 4-way wire crossing in ``work_px`` (Stage 5 — Schema)."""
 
     x: float
     y: float
@@ -61,7 +61,7 @@ class TracedCrossing:
 
 @dataclass
 class PinTouch:
-    """Single traced electrical contact from a component pin/port or rim."""
+    """Single traced electrical contact from a component pin/port or rim in ``work_px`` (Stage 5)."""
 
     x: float
     y: float
@@ -74,7 +74,7 @@ class PinTouch:
 
 @dataclass
 class GraphTraceResult:
-    """Complete image-space electrical connectivity trace result."""
+    """Complete ``work_px`` electrical connectivity trace output contract to Stage 6 (Stage 5)."""
 
     element_pin_nets: Dict[str, Dict[str, str]] = field(default_factory=dict)
     comp_touches: Dict[int, List[PinTouch]] = field(default_factory=dict)
@@ -94,13 +94,7 @@ class GraphTraceResult:
 
 @dataclass
 class WireCostField:
-    """Lattice-resolution soft traversal costs and topology priors for the wire tracer.
-
-    Stage 1 constructs this analytically via ``build_analytical_wire_cost_field(...)``.
-    Stage 3 drops in neural predictions from ``wire_field.onnx`` with the exact same
-    core fields (``cost_h``, ``cost_v``, ``cost_d``, ``p_junc``, ``p_cross``,
-    ``ink_support``, ``text_mask_lat``, ``comp_body_lat``, ``origin_hw``, ``stride``).
-    """
+    """``wire_lattice`` soft traversal costs, topology priors, and ``work_px`` masks (Stage 5 — Analytical/Neural Cost)."""
 
     cost_h: np.ndarray  # (lh, lw) float32
     cost_v: np.ndarray  # (lh, lw) float32
@@ -130,11 +124,14 @@ class WireCostField:
 
     @property
     def shape(self) -> Tuple[int, int]:
+        """Return ``wire_lattice`` shape ``(lh, lw)`` (Algorithm stage: Stage 5 — Schema;
+        Inputs: None; Outputs: ``Tuple[int, int]`` ``(lh, lw)`` from ``self.cost_h.shape``)."""
         return (int(self.cost_h.shape[0]), int(self.cost_h.shape[1]))
 
     @property
     def no_switch_lat(self) -> np.ndarray:
-        """Lattice mask of bare insulated crossings where H<->V layer switching is forbidden."""
+        """Boolean ``wire_lattice`` mask blocking H<->V switching on bare crossings (Algorithm stage:
+        Stage 5 — Schema; Inputs: None; Outputs: ``(lh, lw)`` bool ``(p_cross > 0.5) & (p_junc <= 0.5)``)."""
         return (self.p_cross > 0.5) & (self.p_junc <= 0.5)
 
 
@@ -145,7 +142,7 @@ class WireCostField:
 
 @dataclass
 class _Terminal:
-    """Single electrical seed terminal on the tracing lattice."""
+    """Electrical seed terminal linking a ``work_px`` anchor to ``wire_lattice`` cells (Stage 5 — Seeding)."""
 
     tid: int
     kind: str  # "pin" | "ext_port" | "gnd" | "flag" | "border" | "seam"
@@ -165,7 +162,7 @@ class _Terminal:
 
 @dataclass
 class _DirectBridge:
-    """Short verified component-to-component touch where zero lattice cells separate bodies."""
+    """Verified direct component-to-component contact with zero lattice gap (Stage 5 — Seeding)."""
 
     tid_a: int
     other_comp_idx: int
@@ -176,7 +173,7 @@ class _DirectBridge:
 
 @dataclass
 class _LatticeGraph:
-    """Sparse 2-layer (H/V) + local diagonal CSR graphs over active lattice cells."""
+    """Sparse 2-layer (H/V) + diagonal CSR graphs over active ``wire_lattice`` cells (Stage 5 — Voronoi-Kruskal)."""
 
     n_cells: int
     cell_id: np.ndarray  # (lh, lw) int32, -1 if inactive
@@ -189,7 +186,7 @@ class _LatticeGraph:
 
 @dataclass(frozen=True)
 class _TraceEnv:
-    """Immutable lattice/pixel geometry, masks, and cost-field bundle for one trace run."""
+    """Immutable ``work_px``/``wire_lattice`` masks and cost-field bundle for one Stage 5 trace run."""
 
     cf: WireCostField
     comp_owner: np.ndarray
@@ -208,20 +205,26 @@ class _TraceEnv:
 
     @property
     def origin_hw(self) -> Tuple[int, int]:
+        """Return full image ``(h, w)`` in ``work_px`` (Algorithm stage: Stage 5 — Schema;
+        Inputs: None; Outputs: ``Tuple[int, int]`` delegated from ``self.cf.origin_hw``)."""
         return self.cf.origin_hw
 
     @property
     def shape(self) -> Tuple[int, int]:
+        """Return ``wire_lattice`` grid ``(lh, lw)`` (Algorithm stage: Stage 5 — Schema;
+        Inputs: None; Outputs: ``Tuple[int, int]`` delegated from ``self.cf.shape``)."""
         return self.cf.shape
 
     @property
     def stride(self) -> int:
+        """Return integer ``work_px``-to-``wire_lattice`` stride (Algorithm stage: Stage 5 — Schema;
+        Inputs: None; Outputs: ``int`` pixel stride delegated from ``self.cf.stride``)."""
         return self.cf.stride
 
 
 @dataclass
 class _SolveState:
-    """Mutable connectivity solver state across Voronoi-Kruskal, pinch, and rescue passes."""
+    """Mutable solver state across Voronoi-Kruskal, pinch, and rescue passes (Stage 5 — Voronoi-Kruskal)."""
 
     terminals: List[_Terminal]
     uf: _IntUnionFind
@@ -233,9 +236,11 @@ class _SolveState:
 
 
 class _IntUnionFind(UnionFind[int]):
-    """Deterministic int Union-Find attaching larger roots under smaller roots."""
+    """Deterministic integer Union-Find attaching larger roots under smaller roots (Stage 5)."""
 
     def __init__(self) -> None:
+        """Initialize an empty min-root integer Union-Find (Algorithm stage: Stage 5 — Schema;
+        Inputs: None; Outputs: Initializes parent map with ``prefer_min=True``)."""
         super().__init__(prefer_min=True)
 
 
@@ -299,19 +304,28 @@ _OCR_BRIDGE_COST: float = 3.5
 
 
 def compute_lattice_stride(stroke_w: float) -> int:
-    """Choose lattice stride in ``[2, 4]`` matching wire stroke thickness."""
+    """Choose the integer ``wire_lattice`` downsampling stride matching wire thickness.
+    Algorithm stage: Stage 4 (Outlines) / Stage 5 (Wire Tracing — Schema).
+    Inputs: `stroke_w` (wire thickness in ``work_px``). Outputs: ``int`` stride in ``[2, 4]``.
+    """
     return max(2, min(4, int(round(float(stroke_w) * 0.85))))
 
 
 def px_to_lat(x: float, y: float, stride: int, lh: int, lw: int) -> Tuple[int, int]:
-    """Map full-resolution pixel ``(x, y)`` to clamped lattice ``(r, c)``."""
+    """Map full-resolution ``work_px`` coordinates to a clamped ``wire_lattice`` cell.
+    Algorithm stage: Stage 5 (Wire Tracing — Schema).
+    Inputs: `x`, `y` (``work_px``), `stride`, `lh`, `lw`. Outputs: Clamped ``(r, c)`` in ``wire_lattice``.
+    """
     r = max(0, min(lh - 1, int(y) // stride))
     c = max(0, min(lw - 1, int(x) // stride))
     return r, c
 
 
 def lat_to_px(r: int, c: int, stride: int, h: int, w: int) -> Tuple[float, float]:
-    """Map lattice ``(r, c)`` to full-resolution pixel block center ``(x, y)``."""
+    """Map a ``wire_lattice`` cell index to its clamped ``work_px`` block center.
+    Algorithm stage: Stage 5 (Wire Tracing — Schema).
+    Inputs: `r`, `c` (``wire_lattice``), `stride`, `h`, `w` (``work_px``). Outputs: ``(x, y)`` in ``work_px``.
+    """
     off = 0.5 * (stride - 1)
     x = min(float(w - 1), float(c * stride) + off)
     y = min(float(h - 1), float(r * stride) + off)

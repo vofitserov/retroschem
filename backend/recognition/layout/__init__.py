@@ -1,6 +1,8 @@
-"""CAD Schematic Grid Placement and Corridor-Guided Orthogonal Steiner A* Routing.
+"""CAD schematic grid placement and corridor-guided orthogonal Steiner A* routing package.
 
-Strictly layered acyclic DAG inside ``backend/recognition/layout/``:
+Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Package Exports).
+Re-exports the public placement and routing API from the strictly layered acyclic
+DAG inside ``backend/recognition/layout/``:
   - ``pin_binding`` (Layer 0): 2-pin axis/polarity alignment, 8-way transistor
     chirality + inline-pin binding, IC/crystal/axial+side/Hungarian pin assignment,
     and border-clipped partial component reconciliation.

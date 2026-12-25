@@ -32,13 +32,23 @@ def _index_pin_outward_axes(
     Set[SchPt],
     List[ComponentModel],
 ]:
-    """Return `(comp_by_pin, pin_out_axis, all_pin_pts, ext_port_comps)` via `_index_projected_pins`."""
+    """Build pin-to-component, outward-axis, pin-set, and external-port lookup tables from placed components.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Cleanup)
+    Inputs: `components` (`Sequence[ComponentModel]` positioned in `schematic_grid` 16u).
+    Outputs: Tuple `(comp_by_pin, pin_out_axis, all_pin_pts, ext_port_comps)` indexed in `schematic_grid` (16u).
+    """
     ix = _index_projected_pins(components, {})
     return ix.comp_by_pin, ix.pin_out_axis, set(ix.comp_by_pin.keys()), ix.ext_port_comps
 
 
 def _pt_on_same_net_adj(pt: SchPt, adj: Dict[SchPt, Set[SchPt]]) -> bool:
-    """True if `pt` is a node of, or lies on an edge of, the planar net graph `adj`."""
+    """Check whether a grid point is a vertex of, or lies along an orthogonal edge of, a planar net graph.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Cleanup)
+    Inputs: `pt` (`SchPt` in `schematic_grid` 16u) and `adj` (`Dict[SchPt, Set[SchPt]]` planar adjacency map for one net).
+    Outputs: `bool` (`True` if `pt` hits any vertex or segment of `adj`, else `False`).
+    """
     if pt in adj:
         return True
     px, py = pt
@@ -53,11 +63,17 @@ def _pt_on_same_net_adj(pt: SchPt, adj: Dict[SchPt, Set[SchPt]]) -> bool:
 
 
 def _axis_of(a: SchPt, b: SchPt) -> str:
+    """Return the orthogonal orientation label (`"H"` or `"V"`) of the segment connecting two grid points.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Cleanup)
+    Inputs: `a`, `b` (`SchPt` endpoints in `schematic_grid` 16u).
+    Outputs: `"H"` if `a[1] == b[1]`, otherwise `"V"`.
+    """
     return "H" if a[1] == b[1] else "V"
 
 
 class _ElbowStraightener:
-    """Per-net planar wire graphs plus a foreign-wire/pin index for conflict-free edits."""
+    """Per-net planar wire graphs plus a foreign-wire/pin conflict index for post-routing micro-elbow edits."""
 
     def __init__(
         self,
@@ -70,6 +86,12 @@ class _ElbowStraightener:
         *,
         pins: Optional[_ProjectedPinIndex] = None,
     ) -> None:
+        """Build planarized per-net wire adjacency graphs and a strict conflict index for wire cleanup.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Cleanup)
+        Inputs: `accepted_wires` (`(x1, y1, x2, y2, net)` tuples), `components`, `labels`, `ic_world_boxes`, `two_pin_bodies`, `pin_coord_to_tnet`, and optional precomputed `pins` (`_ProjectedPinIndex`), all in `schematic_grid` (16u).
+        Outputs: `None`; initializes `self.net_adjs`, `self.wire_idx`, and pin/label/body lookup structures.
+        """
         self.ic_world_boxes = ic_world_boxes
         self.pin_coord_to_tnet = pin_coord_to_tnet
         self.components = components
@@ -137,13 +159,30 @@ class _ElbowStraightener:
                         self.wire_idx.index_existing(u[0], u[1], v[0], v[1], nm)
 
     def seg_conflicts_strict(self, a: SchPt, b: SchPt, net_nm: str) -> bool:
-        """True if a new wire a->b would touch a foreign pin/wire/endpoint, an IC interior, or a 2-pin body."""
+        """Check whether a candidate wire segment conflicts with a foreign pin/wire, IC interior, or 2-pin body.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Cleanup)
+        Inputs: `a`, `b` (`SchPt` endpoints in `schematic_grid` 16u) and `net_nm` (str net name).
+        Outputs: `bool` (`True` if any obstacle or foreign-net conflict exists, else `False`).
+        """
         return self.wire_idx.conflicts(a[0], a[1], b[0], b[1], net_nm)
 
     def point_has_foreign_wire(self, pt: SchPt, net_nm: str) -> bool:
+        """Check whether a grid point lies on an indexed wire belonging to a different net.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Cleanup)
+        Inputs: `pt` (`SchPt` in `schematic_grid` 16u) and `net_nm` (str current net name).
+        Outputs: `bool` (`True` if a foreign-net wire touches `pt`, else `False`).
+        """
         return self.wire_idx.point_has_foreign(pt, net_nm)
 
     def add_edge(self, adj: Dict[SchPt, Set[SchPt]], u: SchPt, v: SchPt, net_nm: str) -> None:
+        """Insert an undirected wire edge into a net's planar graph and register it in the conflict index.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Cleanup)
+        Inputs: `adj` (`Dict[SchPt, Set[SchPt]]`), `u`, `v` (`SchPt` in `schematic_grid` 16u), and `net_nm` (str net name).
+        Outputs: `None`; mutates `adj` and `self.wire_idx` in place (no-op if `u == v`).
+        """
         if u == v:
             return
         adj[u].add(v)
@@ -157,6 +196,12 @@ class _ElbowStraightener:
         v: SchPt,
         net_nm: Optional[str] = None,
     ) -> None:
+        """Remove an undirected wire edge from a net's planar graph and optionally unindex it.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Cleanup)
+        Inputs: `adj` (`Dict[SchPt, Set[SchPt]]`), `u`, `v` (`SchPt` in `schematic_grid` 16u), and optional `net_nm` (str net name for unindexing).
+        Outputs: `None`; mutates `adj` (pruning isolated vertices) and `self.wire_idx` in place.
+        """
         if u in adj:
             adj[u].discard(v)
             if not adj[u]:
@@ -174,7 +219,12 @@ class _ElbowStraightener:
         tnet_to_pin_coords: Dict[str, List[SchPt]],
         labels: List[NetLabelModel],
     ) -> bool:
-        """Pass 1: move an ext_port sitting on a <=32u stub onto the stub's wire corner K."""
+        """Snap `ext_port` components sitting on short (`<= 32u`) stub elbows directly onto the turning wire corner.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Cleanup)
+        Inputs: `comp_pin_tnet` (`Dict[str, Dict[str, str]]`), `tnet_to_pin_coords` (`Dict[str, List[SchPt]]`), and `labels` (`List[NetLabelModel]`) in `schematic_grid` (16u).
+        Outputs: `bool` (`True` if any `ext_port` snapped); mutates moved `ext_port`s, `labels`, `tnet_to_pin_coords`, pin maps, `self.net_adjs`, and `self.wire_idx` in place.
+        """
         changed = False
         comp_by_pin = self.comp_by_pin
         pin_coord_to_tnet = self.pin_coord_to_tnet
@@ -243,10 +293,14 @@ class _ElbowStraightener:
         len_pk: int,
         len_kq: int,
     ) -> bool:
-        """
-        Pattern A: short off-axis L-elbow P -> K (<=32u) -> Q, where P->K leaves P
-        perpendicular to its natural outward axis and Q meets a perpendicular wire.
-        Rewires as P -> Q' (+ Q -> Q'). Valid on-axis leads are never collapsed.
+        """Attempt to collapse a short (`<= 32u`) off-axis pin L-elbow `P -> K -> Q` into a straight outward lead `P -> Q'`.
+
+        Handles both perpendicular-wire re-entry (Pattern A) and sliding a pure degree-1 label
+        onto the pin's natural outward axis (Pattern A2), while leaving valid on-axis leads untouched.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Cleanup)
+        Inputs: `adj`, `net_nm`, elbow vertices `p_pt`, `k_pt`, `q_pt` (`SchPt` in `schematic_grid` 16u), leg axes `ax_pk`, `ax_kq`, and Manhattan lengths `len_pk`, `len_kq`.
+        Outputs: `bool` (`True` if collapsed); mutates `adj`, `self.wire_idx`, and (in Pattern A2) `self.labels`/`self.label_pts` in place.
         """
         out_ax = self.pin_out_axis.get(p_pt)
         is_ext_pin = any(c.type == "ext_port" for c in self.comp_by_pin.get(p_pt, ()))
@@ -307,7 +361,12 @@ class _ElbowStraightener:
         len_pk: int,
         len_kq: int,
     ) -> bool:
-        """Pattern B: Z-dogleg P -> K1 (<=48u) -> K2 (<=32u sideways) -> F (parallel to P->K1)."""
+        """Attempt to collapse a pin-attached Z-dogleg `P -> K1 (<=48u) -> K2 (<=32u) -> F` into a direct lead `P -> F'`.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Cleanup)
+        Inputs: `adj`, `net_nm`, initial vertices `p_pt`, `k_pt`, `q_pt` (`SchPt` in `schematic_grid` 16u), axes `ax_pk`, `ax_kq`, and Manhattan lengths `len_pk`, `len_kq`.
+        Outputs: `bool` (`True` if collapsed without conflict); mutates `adj` and `self.wire_idx` in place.
+        """
         if not (len_pk <= 48 and len_kq <= 32 and q_pt not in self.all_pin_pts and q_pt not in self.label_pts):
             return False
         q_nbrs = adj.get(q_pt, set())
@@ -334,7 +393,12 @@ class _ElbowStraightener:
         return True
 
     def collapse_pin_elbows(self) -> bool:
-        """Pass 2: collapse pin-attached micro L-elbows & Z-doglegs (up to 2 sweeps per net)."""
+        """Run up to two per-net passes collapsing pin-attached micro L-elbows and Z-doglegs.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Cleanup)
+        Inputs: `None` (operates on `self.net_adjs`, `self.all_pin_pts`, and `self.wire_idx` in `schematic_grid` 16u).
+        Outputs: `bool` (`True` if any elbow or Z-dogleg was collapsed); mutates `self.net_adjs`, `self.wire_idx`, and label state in place.
+        """
         changed = False
         for net_nm, adj in self.net_adjs.items():
             for _iter in range(2):
@@ -366,7 +430,12 @@ class _ElbowStraightener:
         return changed
 
     def rebuild_wires(self) -> List[Tuple[int, int, int, int, str]]:
-        """Maximal collinear wires per net, re-planarized at any newly created T-intersections."""
+        """Reconstruct maximally coalesced collinear wire segments per net, re-planarizing any new T-intersections.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Cleanup)
+        Inputs: `None` (reads `self.net_adjs`, `self.special_by_y`, and `self.special_by_x` in `schematic_grid` 16u).
+        Outputs: `List[Tuple[int, int, int, int, str]]` of cleaned `(x1, y1, x2, y2, net_name)` wires in `schematic_grid` (16u).
+        """
         rebuilt: List[Tuple[int, int, int, int, str]] = []
         for net_nm, adj in self.net_adjs.items():
             raw_segs = _reconstruct_maximal_wires(adj, net_nm)

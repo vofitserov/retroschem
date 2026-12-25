@@ -1,6 +1,9 @@
-"""Candidate wire-path verifier enforcing the 4 anti-false-short invariants.
+"""Stage 5 candidate wire-path verifier enforcing the four anti-false-short invariants.
 
-Layer 1a/2 of ``backend.recognition.wires``: depends strictly on ``schema`` + numpy/math.
+Checks seam continuity (1a), bounded white fade gaps (1b), collinear raw-gray-backed OCR
+bridges (2), foreign-body/blocked exclusions (4a/4b), and bare-crossing armpit guards (4c)
+across ``wire_lattice`` paths sampled in ``work_px``. Layer 1a/2 of
+``backend.recognition.wires``: depends strictly on ``schema`` + numpy/math.
 """
 
 from __future__ import annotations
@@ -16,7 +19,7 @@ from .schema import WireCostField, _TraceEnv, lat_to_px, px_to_lat
 
 @dataclass(frozen=True)
 class _VerifyCtx:
-    """Immutable per-path verification parameters & precomputed scale tolerances."""
+    """Immutable per-path verification parameters and scale-derived tolerances in ``work_px``."""
 
     cf: WireCostField
     comp_owner: np.ndarray
@@ -34,10 +37,22 @@ class _VerifyCtx:
 
     @property
     def origin_hw(self) -> Tuple[int, int]:
+        """Return the full-resolution working image dimensions ``(H, W)``.
+
+        Algorithm stage: Stage 5 (Wire Tracing — Path Verifier).
+        Inputs: ``self`` (``_VerifyCtx``).
+        Outputs: ``Tuple[int, int]`` ``(height, width)`` in ``work_px`` from ``self.cf.origin_hw``.
+        """
         return self.cf.origin_hw
 
     @property
     def stride(self) -> int:
+        """Return the pixel-to-lattice downsampling stride.
+
+        Algorithm stage: Stage 5 (Wire Tracing — Path Verifier).
+        Inputs: ``self`` (``_VerifyCtx``).
+        Outputs: ``int`` stride in ``work_px`` per ``wire_lattice`` cell from ``self.cf.stride``.
+        """
         return self.cf.stride
 
 
@@ -54,7 +69,15 @@ def _orig_gray_line_continuity(
     y2: int,
     perp_pad: int,
 ) -> Tuple[float, int]:
-    """Measure ``(dark_coverage, max_white_run)`` along ``(x1, y1) -> (x2, y2)`` in ``orig_gray``."""
+    """Measure dark-pixel coverage and longest white gap along a line segment in raw grayscale.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Path Verifier).
+    Inputs: ``raw_dark_px`` (``np.ndarray`` ``(H, W)`` normalized darkness in ``work_px``),
+        ``x1``/``y1``/``x2``/``y2`` (``int`` endpoints in ``work_px``), ``perp_pad`` (``int``
+        transverse max-pool half-width in ``work_px``).
+    Outputs: Tuple ``(dark_coverage, max_white_run)`` giving the fraction of samples with
+        darkness ``>= 0.25`` and the maximum consecutive count of samples below ``0.25``.
+    """
     h, w = raw_dark_px.shape[:2]
     is_h = abs(x2 - x1) >= abs(y2 - y1)
     n_st = max(2, int(round(math.hypot(x2 - x1, y2 - y1))) + 1)
@@ -91,7 +114,16 @@ def _has_collinear_wire_support(
     w: int,
     min_val: float = 0.25,
 ) -> bool:
-    """Return True if solid/faint wire ink extends along ``(dx, dy)`` for ``span_px`` from ``(x, y)``."""
+    """Check whether wire ink extends collinearly along a cardinal ray from a gap endpoint.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Path Verifier).
+    Inputs: ``ink_px`` (``Optional[np.ndarray]`` ``(H, W)`` ink map in ``work_px``), ``x``/``y``
+        (``int`` start point in ``work_px``), ``dx``/``dy`` (``int`` cardinal step), ``span_px``
+        and ``perp_pad`` (``int`` ray span and transverse pad in ``work_px``), ``h``/``w``
+        (``int`` image bounds), ``min_val`` (``float`` ink threshold).
+    Outputs: ``True`` if at least ``max(3, span_px // 2)`` in-bounds steps are sampled and
+        ``>= 62%`` reach ``min_val``; otherwise ``False``.
+    """
     if ink_px is None or span_px <= 0:
         return False
     hits = 0
@@ -119,7 +151,15 @@ def _has_collinear_wire_support(
 def _seam_has_blank_raw_gap(
     raw_dark_px: np.ndarray, r0: int, c0: int, r1: int, c1: int, stride: int, h: int, w: int
 ) -> bool:
-    """Return True if at least 2 adjacent columns/rows at the lattice boundary are blank white."""
+    """Test whether a lattice cell boundary crosses at least two blank white pixel columns or rows.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Path Verifier).
+    Inputs: ``raw_dark_px`` (``np.ndarray`` ``(H, W)`` normalized darkness in ``work_px``),
+        ``r0``/``c0``/``r1``/``c1`` (``int`` adjacent cells in ``wire_lattice``), ``stride``,
+        ``h``, ``w`` (``int`` in ``work_px``).
+    Outputs: ``True`` if at least 2 transverse pixel lines across the seam have maximum
+        darkness ``< 0.14``; otherwise ``False``.
+    """
     if r0 == r1:
         xb_s = min(c0, c1) * stride + stride
         yb0, yb1 = max(0, r0 * stride - 1), min(h, (r0 + 1) * stride + 1)
@@ -147,7 +187,16 @@ def _seam_has_corner_support(
     seam_span: int,
     seam_perp: int,
 ) -> bool:
-    """Check whether a one-sided seam pinch sits on a genuine 90-degree L-corner."""
+    """Check whether a one-sided lattice seam pinch sits on a genuine 90-degree L-corner.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Path Verifier).
+    Inputs: ``cells`` (``Sequence[(r, c, layer)]`` in ``wire_lattice``), ``cell_px``
+        (``Sequence[(x, y)]`` in ``work_px``), ``k_s`` (``int`` seam step index), ``dx_s``/``dy_s``
+        (``int`` seam direction), ``ok_s0``/``ok_s1`` (``bool`` collinear anchor flags), ``ctx``
+        (``_VerifyCtx``), ``seam_span``/``seam_perp`` (``int`` in ``work_px``).
+    Outputs: ``True`` if an orthogonal leg within 2 cells of the unanchored side has collinear
+        wire support (``>= 0.70``); otherwise ``False``.
+    """
     h, w = ctx.origin_hw
     ink_px = ctx.cf.ink_px
     if ok_s1 and not ok_s0:
@@ -190,8 +239,13 @@ def _check_seam_continuity(
     cell_px: Sequence[Tuple[float, float]],
     ctx: _VerifyCtx,
 ) -> bool:
-    """Invariant 1a: block stepping across >=1px white lattice seams unless collinearly
-    anchored (or a 1px anti-alias pinch at a genuine 90-degree L-corner).
+    """Enforce Invariant 1a by blocking high-cost white lattice seams lacking collinear or corner support.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Path Verifier).
+    Inputs: ``cells`` (``Sequence[(r, c, layer)]`` in ``wire_lattice``), ``cell_px``
+        (``Sequence[(x, y)]`` centers in ``work_px``), ``ctx`` (``_VerifyCtx``).
+    Outputs: ``True`` if all non-text penalized seam transitions pass raw-gap and
+        collinear/L-corner anchor verification; otherwise ``False``.
     """
     cf = ctx.cf
     if len(cells) < 2 or (cf.seam_h_cost is None and cf.seam_v_cost is None):
@@ -251,7 +305,14 @@ def _check_crossing_armpit_guard(
     cell_px: Sequence[Tuple[float, float]],
     ctx: _VerifyCtx,
 ) -> bool:
-    """Invariant 4c: prevent bare-crossing-zone armpit corner-cutting."""
+    """Enforce Invariant 4c by rejecting paths that corner-cut through a bare crossing zone.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Path Verifier).
+    Inputs: ``cells`` (``Sequence[(r, c, layer)]`` in ``wire_lattice``), ``cell_px``
+        (``Sequence[(x, y)]`` centers in ``work_px``), ``ctx`` (``_VerifyCtx``).
+    Outputs: ``True`` if no crossing zone exhibits an H/V axis change accompanied by halo
+        cutting (``ink_support < 0.75``) or an in-core bend; otherwise ``False``.
+    """
     cf = ctx.cf
     if not cf.crossing_zones or len(cells) < 3:
         return True
@@ -302,7 +363,15 @@ def _sample_path_pixels(
     ctx: _VerifyCtx,
     own_comps: Set[int],
 ) -> Optional[Tuple[List[Tuple[int, int, int]], List[bool], List[float], List[bool]]]:
-    """Sample the polyline at ~1px spacing while enforcing Invariants 4a (foreign body) and 4b (blocked)."""
+    """Sample a lattice polyline at ~1 px resolution while enforcing foreign-body and blocked-pixel exclusions.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Path Verifier).
+    Inputs: ``cells`` (``Sequence[(r, c, layer)]`` in ``wire_lattice``), ``cell_px``
+        (``Sequence[(x, y)]`` centers in ``work_px``), ``ctx`` (``_VerifyCtx``), ``own_comps``
+        (``Set[int]`` component indices permitted at endpoints).
+    Outputs: Tuple ``(samples, samp_ink, samp_val, samp_ocr)`` with ``work_px`` ``(x, y, axis)``
+        samples and per-sample ink/OCR flags, or ``None`` if Invariant 4a or 4b fails.
+    """
     cf = ctx.cf
     h, w = ctx.origin_hw
     stride = ctx.stride
@@ -378,7 +447,15 @@ def _has_both_collinear_anchors(
     is_horiz: bool,
     span_px: int,
 ) -> bool:
-    """Return True if both entry and exit of a straight H/V gap have collinear wire or pin support."""
+    """Verify that both entry and exit ends of a straight gap have collinear wire or aligned-pin support.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Path Verifier).
+    Inputs: ``ctx`` (``_VerifyCtx``), ``x_s``/``y_s``/``x_e``/``y_e`` (``int`` bracket coords in
+        ``work_px``), ``g0``/``g1``/``n_samp`` (``int`` sample indices/total), ``is_horiz``
+        (``bool``), ``span_px`` (``int`` collinear probe span in ``work_px``).
+    Outputs: ``True`` if both entry and exit anchors pass collinear ink or pin-side checks;
+        otherwise ``False``.
+    """
     h, w = ctx.origin_hw
     if is_horiz:
         dx = 1 if (x_e - x_s) > 0 else -1
@@ -403,7 +480,15 @@ def _verify_ocr_gap_run(
     max_w_sub: int,
     samples: Sequence[Tuple[int, int, int]],
 ) -> bool:
-    """Invariant 2: straight, bounded, collinear-anchored OCR text-box bridge with orig_gray proof."""
+    """Enforce Invariant 2 on an OCR text-box gap run using straightness, anchors, and raw-gray proof.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Path Verifier).
+    Inputs: ``ctx`` (``_VerifyCtx``), ``g0``/``g1`` (``int`` inclusive sample indices),
+        ``n_ocr_in_run`` (``int`` OCR-masked sample count), ``max_w_sub`` (``int`` longest
+        non-OCR white sub-run), ``samples`` (``Sequence[(x, y, axis)]`` in ``work_px``).
+    Outputs: ``True`` if the OCR bridge satisfies length, axis consistency, lateral drift,
+        collinear anchor, and ``raw_dark_px`` continuity criteria; otherwise ``False``.
+    """
     n_samp = len(samples)
     stride = ctx.stride
     raw_dark_px = ctx.cf.raw_dark_px
@@ -462,7 +547,15 @@ def _verify_white_fade_run(
     g1: int,
     samples: Sequence[Tuple[int, int, int]],
 ) -> bool:
-    """Invariant 1b: bounded straight white fade gap outside OCR boxes."""
+    """Enforce Invariant 1b on a non-OCR white fade gap using length, straightness, and raw darkness.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Path Verifier).
+    Inputs: ``ctx`` (``_VerifyCtx``), ``g0``/``g1`` (``int`` inclusive sample indices),
+        ``samples`` (``Sequence[(x, y, axis)]`` in ``work_px``).
+    Outputs: ``True`` if the fade gap stays within ``ctx.max_fade_gap``, passes collinear anchor
+        checks when ``>= 3`` px, and passes ``raw_dark_px`` checks when lattice cells are empty;
+        otherwise ``False``.
+    """
     cf = ctx.cf
     n_samp = len(samples)
     stride = ctx.stride
@@ -506,7 +599,14 @@ def _verify_all_gap_runs(
     samp_ink: Sequence[bool],
     samp_ocr: Sequence[bool],
 ) -> bool:
-    """Walk all contiguous non-ink runs along sampled path pixels and enforce Invariants 1b & 2."""
+    """Walk every contiguous non-ink run along sampled path pixels and enforce Invariants 1b and 2.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Path Verifier).
+    Inputs: ``ctx`` (``_VerifyCtx``), ``samples`` (``Sequence[(x, y, axis)]`` in ``work_px``),
+        ``samp_ink`` and ``samp_ocr`` (``Sequence[bool]`` per-sample ink and OCR masks).
+    Outputs: ``True`` if all non-endpoint non-ink runs satisfy sub-gap, single-axis linearity,
+        gap-count, OCR-bridge, and white-fade checks; otherwise ``False``.
+    """
     n_samp = len(samples)
     n_white_gaps = 0
     i = 0
@@ -575,7 +675,16 @@ def _verify_candidate_path(
     endpoint_is_pin: Tuple[bool, bool] = (False, False),
     endpoint_sides: Tuple[Optional[str], Optional[str]] = (None, None),
 ) -> bool:
-    """Enforce the 4 strict anti-false-short invariants on a reconstructed candidate path."""
+    """Validate a candidate lattice wire path against all four anti-false-short invariants.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Path Verifier).
+    Inputs: ``rcl_path`` (``Sequence[(r, c, layer)]`` in ``wire_lattice``), ``env`` (``_TraceEnv``),
+        ``own_comps`` (``Set[int]`` endpoint component indices), ``allow_ocr_bridge`` (``bool``),
+        ``max_fade_gap`` (``int`` in ``work_px``), ``min_support`` (``float`` mean ink floor),
+        ``endpoint_is_pin`` (``Tuple[bool, bool]``), ``endpoint_sides`` (``Tuple[Optional[str], Optional[str]]``).
+    Outputs: ``True`` if the path passes endpoint-switch, seam, crossing-armpit, foreign-body/blocked,
+        gap-run, mean-support, and total white-gap checks; otherwise ``False``.
+    """
     if len(rcl_path) < 2:
         return True
 

@@ -1,7 +1,9 @@
-"""Stage-1 analytical wire cost-field builder at lattice resolution.
+"""Analytical wire cost-field builder at lattice resolution (zero-ML baseline).
 
-Layer 1b of ``backend.recognition.wires``: depends strictly on ``schema``,
-``body_masks``, and ``hv_graph`` (zero ML / ONNX dependencies).
+Algorithm stage: Stage 5 (Wire Tracing — Analytical Cost).
+Layer 1b of ``backend.recognition.wires``: converts ``work_px`` binary/grayscale ink,
+body/blocked masks, OCR boxes, and H/V crossing/junction detections into a
+``wire_lattice`` ``WireCostField`` without ML or ONNX dependencies.
 """
 
 from __future__ import annotations
@@ -40,6 +42,13 @@ from .schema import (
 
 
 def _pad_to_stride(arr: np.ndarray, stride: int, pad_val: Any = 0) -> np.ndarray:
+    """Pad a 2D array on the bottom and right so its dimensions are multiples of ``stride``.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Analytical Cost).
+    Inputs: `arr` (2D ``(H, W)`` array in ``work_px``), `stride` (integer lattice stride),
+        `pad_val` (constant fill value for added border pixels).
+    Outputs: Padded 2D array (or the original `arr` view if already divisible by `stride`).
+    """
     h, w = arr.shape[:2]
     ph = (stride - (h % stride)) % stride
     pw = (stride - (w % stride)) % stride
@@ -49,7 +58,12 @@ def _pad_to_stride(arr: np.ndarray, stride: int, pad_val: Any = 0) -> np.ndarray
 
 
 def _block_max_2d(arr: np.ndarray, stride: int) -> np.ndarray:
-    """Fast vectorized ``(lh, lw)`` block-max downsampling by ``stride``."""
+    """Downsample a 2D ``work_px`` array to ``wire_lattice`` resolution via block-wise maximum.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Analytical Cost).
+    Inputs: `arr` (2D ``(H, W)`` numeric/bool array in ``work_px``), `stride` (integer lattice stride).
+    Outputs: Downsampled 2D array of shape ``(ceil(H/stride), ceil(W/stride))`` in ``wire_lattice``.
+    """
     padded = _pad_to_stride(arr, stride, pad_val=0)
     lh = padded.shape[0] // stride
     lw = padded.shape[1] // stride
@@ -62,12 +76,13 @@ def _ink_to_cost_and_support(
     strong_thr: float = 0.72,
     faint_thr: float = 0.24,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """Map neutral ink darkness in ``[0, 1]`` -> ``(cost, support)`` arrays.
+    """Convert normalized neutral ink darkness in ``[0, 1]`` into traversal cost and ink support arrays.
 
-    - Strong dark ink (``>= strong_thr``): ``cost = 1.0``, ``support = 1.0``
-    - Faint / anti-aliased ink (``faint_thr .. strong_thr``): smooth ramp
-      ``cost = 8.0 .. 1.0``, ``support = 0.25 .. 0.95``
-    - Background (``< faint_thr``): ``cost = _INF_COST``, ``support = 0.0``
+    Algorithm stage: Stage 5 (Wire Tracing — Analytical Cost).
+    Inputs: `ink` (2D float array in ``[0, 1]`` on ``wire_lattice`` or seam grid),
+        `strong_thr` (full-ink threshold -> cost 1.0, support 1.0), `faint_thr` (min faint threshold).
+    Outputs: ``(cost, support)`` pair of ``float32`` arrays matching `ink.shape`, ramping cost
+        from 8.0 to 1.0 across faint ink and assigning ``_INF_COST`` below `faint_thr`.
     """
     cost = np.full(ink.shape, _INF_COST, dtype=np.float32)
     support = np.zeros(ink.shape, dtype=np.float32)
@@ -89,10 +104,13 @@ def _compute_seam_costs(
     text_mask_lat: np.ndarray,
     stride: int,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """Pixel-level seam continuity across adjacent lattice cell boundaries.
+    """Compute pixel-level continuity costs across horizontal and vertical lattice cell seams.
 
-    Prevents closely spaced parallel wires (separated by >= 1 white pixel right
-    on a lattice boundary) from leaking across the seam at ``cost = 1.0``.
+    Algorithm stage: Stage 5 (Wire Tracing — Analytical Cost).
+    Inputs: `ink_px` (2D ``float32`` neutral ink map in ``work_px``), `text_mask_lat`
+        (2D bool OCR box mask in ``wire_lattice``), `stride` (integer lattice stride).
+    Outputs: ``(seam_h_cost, seam_v_cost)`` ``float32`` arrays of shapes ``(lh, lw-1)`` and
+        ``(lh-1, lw)`` preventing closely spaced parallel wires from leaking across cell boundaries.
     """
     padded = _pad_to_stride(ink_px, stride, pad_val=0.0)
     lh = padded.shape[0] // stride
@@ -146,7 +164,13 @@ def _despeckle_wire_mask(
     comp_body_mask: np.ndarray,
     stroke_w: float,
 ) -> np.ndarray:
-    """Remove isolated floating text/polarity/halftone specks not touching any component body."""
+    """Remove small isolated floating specks not touching the dilated component body guard.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Analytical Cost).
+    Inputs: `solid_wire` (2D bool wire mask in ``work_px``), `comp_body_mask` (2D ``uint8``
+        component body mask in ``work_px``), `stroke_w` (wire stroke width in ``work_px``).
+    Outputs: Filtered 2D bool mask in ``work_px`` with isolated small specks cleared.
+    """
     if not np.any(solid_wire):
         return solid_wire
     max_speck_dim = max(14, int(round(stroke_w * 5.0)))
@@ -176,8 +200,13 @@ def _thin_ocr_glyph_remnants(
     ocr_tokens: Optional[Sequence[AnnotatedTextToken]],
     stroke_w: float,
 ) -> np.ndarray:
-    """Deprioritize short un-erased glyph fragments inside RefDes/Value/PN OCR boxes
-    while preserving genuine straight wire runs (>= prot_k).
+    """Suppress short un-erased glyph fragments inside RefDes/Value/PN OCR boxes while keeping straight wires.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Analytical Cost).
+    Inputs: `solid_wire` (2D bool wire mask in ``work_px``), `comp_body_mask` (2D ``uint8``
+        component body mask in ``work_px``), `ocr_tokens` (optional Stage 2 OCR tokens in ``work_px``),
+        `stroke_w` (wire stroke width in ``work_px``).
+    Outputs: Filtered 2D bool mask in ``work_px`` preserving straight wire runs >= ``prot_k`` px.
     """
     if not (ocr_tokens and np.any(solid_wire)):
         return solid_wire
@@ -225,7 +254,15 @@ def _recover_grayscale_wire_ink(
     gray: Optional[np.ndarray],
     bgr: Optional[np.ndarray],
 ) -> Tuple[np.ndarray, Optional[np.ndarray]]:
-    """Build continuous neutral grayscale ink map ``ink_px`` and optional ``raw_dark_px``."""
+    """Build a continuous neutral grayscale wire-ink map recovering faint anti-aliased strokes.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Analytical Cost).
+    Inputs: `solid_bin` (2D ``uint8`` pinhole-filled binary ink), `solid_wire` (2D bool cleaned wire
+        mask), `blocked_px` (2D bool blocked-ink mask), `text_box_px` (2D bool OCR mask),
+        optional `gray` ``(H, W)`` and `bgr` ``(H, W, 3)`` images — all in ``work_px``.
+    Outputs: ``(ink_px, raw_dark_px)`` where `ink_px` is ``float32`` in ``[0, 1]`` and `raw_dark_px`
+        is the normalized neutral darkness image (or ``None`` if `gray` is unavailable).
+    """
     h, w = solid_bin.shape[:2]
     ink_px = solid_wire.astype(np.float32)
     if gray is None or gray.shape[:2] != (h, w):
@@ -277,7 +314,14 @@ def _suppress_crossing_armpit_halos(
     stroke_w: float,
     stride: int,
 ) -> None:
-    """Suppress white halo in the 4 armpits of every bare crossing to block halo corner-cutting."""
+    """Clear low-ink white halo cells around bare crossing armpits to prevent diagonal corner-cutting.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Analytical Cost).
+    Inputs: `cost_h`, `cost_v`, `ink_support`, `text_mask_lat` (``(lh, lw)`` ``wire_lattice`` arrays),
+        `crossing_zones` (sequence of ``(cx, cy, rx, ry)`` boxes in ``work_px``), `stroke_w` (``work_px``),
+        `stride` (px per lattice cell).
+    Outputs: None; mutates `cost_h` and `cost_v` in-place to ``_INF_COST`` on crossing armpit halos.
+    """
     if not crossing_zones:
         return
     lh, lw = cost_h.shape[:2]
@@ -299,7 +343,13 @@ def _build_blocked_pixel_mask(
     core_bar_mask: Optional[np.ndarray],
     stroke_w: float,
 ) -> np.ndarray:
-    """Combine dotted outlines, core bars, and heavy mechanical bezels."""
+    """Combine non-wire outline masks, magnetic core bars, and thick mechanical bezels into one mask.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Analytical Cost).
+    Inputs: `h`, `w` (image size in ``work_px``), `solid_bin`, `comp_body_mask`, optional `dotted_mask`
+        and `core_bar_mask` (2D ``work_px`` masks), and `stroke_w` (stroke width in ``work_px``).
+    Outputs: 2D bool ``(h, w)`` blocked-pixel mask in ``work_px``.
+    """
     blocked_px = np.zeros((h, w), dtype=np.bool_)
     if dotted_mask is not None and dotted_mask.shape[:2] == (h, w):
         blocked_px |= dotted_mask > 0
@@ -321,7 +371,13 @@ def _apply_ocr_and_halo_costs(
     stroke_w: float,
     stride: int,
 ) -> None:
-    """Apply OCR-box axis-aligned bridge costs and narrow white scan-gap halo costs."""
+    """Assign soft bridge costs across OCR-erased regions and narrow white scan-gap halos around ink.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Analytical Cost).
+    Inputs: `cost_h`, `cost_v`, `ink_lat`, `text_mask_lat`, `comp_body_lat`, `blocked_lat`
+        (``(lh, lw)`` ``wire_lattice`` arrays), `stroke_w` (``work_px``), `stride` (px per cell).
+    Outputs: None; lowers `cost_h` and `cost_v` in-place to ``_OCR_BRIDGE_COST`` or ``_HALO_COST``.
+    """
     ocr_erased = text_mask_lat & (ink_lat < 0.40) & (~comp_body_lat) & (~blocked_lat)
     cost_h[ocr_erased] = np.minimum(cost_h[ocr_erased], _OCR_BRIDGE_COST)
     cost_v[ocr_erased] = np.minimum(cost_v[ocr_erased], _OCR_BRIDGE_COST)
@@ -348,7 +404,13 @@ def _apply_hard_barriers(
     blocked_lat: np.ndarray,
     comp_body_lat: np.ndarray,
 ) -> None:
-    """Enforce impassable lattice barriers on blocked cells and component interior bodies."""
+    """Stamp impassable traversal costs and zero ink support onto blocked and component-body cells.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Analytical Cost).
+    Inputs: `cost_h`, `cost_v`, `cost_d`, `ink_support` (``float32`` ``wire_lattice`` arrays) and
+        `blocked_lat`, `comp_body_lat` (bool ``wire_lattice`` masks).
+    Outputs: None; mutates cost arrays in-place (``_INF_COST`` / ``_BODY_COST``) and zeroes `ink_support`.
+    """
     for mask, val in ((blocked_lat, _INF_COST), (comp_body_lat, _BODY_COST)):
         cost_h[mask] = val
         cost_v[mask] = val
@@ -376,7 +438,16 @@ def build_analytical_wire_cost_field(
     dotted_mask: Optional[np.ndarray] = None,
     solid_bin: Optional[np.ndarray] = None,
 ) -> WireCostField:
-    """Build Stage 1's zero-ML analytical ``WireCostField`` at lattice resolution ``(lh, lw)``."""
+    """Build the zero-ML analytical ``WireCostField`` at downsampled ``wire_lattice`` resolution.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Analytical Cost).
+    Inputs: `no_text_bin` (2D ``uint8`` text-removed ink in ``work_px``), `stroke_w` (``work_px``),
+        `comp_elements` (Stage 3 elements), `comp_body_mask` (2D ``uint8`` in ``work_px``), plus
+        optional `gray`/`bgr`, `ocr_tokens`, `yolo_junctions`/`yolo_crossings`, `core_bar_mask`,
+        `dotted_mask`, and precomputed `solid_bin` (all in ``work_px``).
+    Outputs: Populated ``WireCostField`` with ``wire_lattice`` directional costs, crossing/junction
+        priors, seam costs, diagonal zones, and cached ``work_px`` auxiliary masks.
+    """
     h, w = no_text_bin.shape[:2]
     stride = compute_lattice_stride(stroke_w)
     lh = (h + stride - 1) // stride

@@ -1,7 +1,9 @@
-"""Sparse 2-layer CSR graph builder, two-pass Voronoi Dijkstra, path-verified Kruskal MST,
-boundary pinch bridge, and degree-0 pin rescue.
+"""Stage 5 sparse 2-layer CSR graph builder, Voronoi-Kruskal MST solver, and pin rescue.
 
-Layer 2 of ``backend.recognition.wires``: depends strictly on ``schema``, ``profiles``, and ``path_verifier``.
+Builds the ``(H, V)`` plus local-diagonal CSR lattice graphs over ``wire_lattice``, runs
+two-pass Voronoi Dijkstra with path-verified Kruskal unions, bridges pixel-connected
+component-body pinches (Pass 2b), and rescues degree-0 pins (Passes 3 and 3b). Layer 2 of
+``backend.recognition.wires``: depends strictly on ``schema``, ``profiles``, and ``path_verifier``.
 """
 
 from __future__ import annotations
@@ -45,7 +47,15 @@ def _collect_hv_edges(
     w_parts: List[np.ndarray],
     ink_parts: List[np.ndarray],
 ) -> None:
-    """Append horizontal (H-layer) and vertical (V-layer) grid edges."""
+    """Append horizontal (H-layer) and vertical (V-layer) grid edges with seam-cost floors.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Voronoi-Kruskal).
+    Inputs: ``cell_id`` (``np.ndarray`` ``(lh, lw)`` int32 active IDs in ``wire_lattice``),
+        ``n_cells`` (``int``), ``cf`` (``WireCostField``), ``u_parts``/``v_parts``/``w_parts``/``ink_parts``
+        (mutable lists of edge-array chunks).
+    Outputs: ``None``; appends H-layer (``0..n_cells-1``) and V-layer (``n_cells..2*n_cells-1``)
+        edges with weight ``< 100.0`` and pure-ink flags into the four accumulator lists.
+    """
     lh, lw = cf.shape
 
     if lw >= 2:
@@ -102,7 +112,15 @@ def _collect_layer_switch_edges(
     w_parts: List[np.ndarray],
     ink_parts: List[np.ndarray],
 ) -> None:
-    """Append ``(H <-> V)`` layer-switch edges everywhere outside bare 4-way crossing zones."""
+    """Append ``(H <-> V)`` layer-switch edges at active cells outside bare crossing zones.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Voronoi-Kruskal).
+    Inputs: ``cell_r``/``cell_c`` (``np.ndarray`` ``(n_cells,)`` coords in ``wire_lattice``),
+        ``n_cells`` (``int``), ``no_switch_lat`` (``np.ndarray`` ``(lh, lw)`` bool), ``cf``
+        (``WireCostField``), ``u_parts``/``v_parts``/``w_parts``/``ink_parts`` (edge accumulators).
+    Outputs: ``None``; appends ``(i, i + n_cells)`` edges weighted at ``0.5`` (junction),
+        ``3.0`` (standard bend), or ``14.0`` (low ink support) into the accumulator lists.
+    """
     sw_ok = ~no_switch_lat[cell_r, cell_c]
     if not np.any(sw_ok):
         return
@@ -134,7 +152,15 @@ def _collect_diagonal_edges(
     w_parts: List[np.ndarray],
     ink_parts: List[np.ndarray],
 ) -> None:
-    """Append local 45-degree diagonal edges near BJT/FET & tilted-diode rims."""
+    """Append pixel-verified 45-degree diagonal edges on both H and V layers near diagonal rims.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Voronoi-Kruskal).
+    Inputs: ``cell_id`` (``np.ndarray`` ``(lh, lw)`` int32 in ``wire_lattice``), ``n_cells``
+        (``int``), ``no_switch_lat`` (``np.ndarray`` ``(lh, lw)`` bool), ``cf`` (``WireCostField``),
+        ``u_parts``/``v_parts``/``w_parts``/``ink_parts`` (edge accumulator lists).
+    Outputs: ``None``; appends verified diagonal edges (``cost_d < 4.0``, outside crossings and
+        text masks, with ``ink_px >= 0.70`` at cell corners when available) for both layers.
+    """
     lh, lw = cf.shape
     if lh < 2 or lw < 2:
         return
@@ -203,11 +229,16 @@ def _build_two_layer_csr_graphs(
     cf: WireCostField,
     terminals: Sequence[_Terminal],
 ) -> _LatticeGraph:
-    """Build sparse 2-layer ``(H, V)`` + local diagonal CSR graphs (``g_ink`` and ``g_full``).
+    """Build sparse 2-layer ``(H, V)`` plus local-diagonal CSR graphs (``g_ink`` and ``g_full``).
 
-    - Nodes ``0..N-1`` = H-layer; ``N..2N-1`` = V-layer.
-    - Layer-switch edges ``(i, N+i)`` are OMITTED inside bare 4-way crossing zones
-      (``cf.no_switch_lat``) so crossing wires physically cannot short.
+    Nodes ``0..N-1`` represent the H-layer and ``N..2N-1`` represent the V-layer; layer-switch
+    edges are omitted inside ``cf.no_switch_lat`` so bare 4-way crossings cannot short.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Voronoi-Kruskal).
+    Inputs: ``cf`` (``WireCostField`` in ``wire_lattice``), ``terminals`` (``Sequence[_Terminal]``
+        whose valid ``seed_cells`` are force-activated).
+    Outputs: ``_LatticeGraph`` containing ``cell_id``, ``cell_r``, ``cell_c``, symmetric CSR
+        matrices ``g_ink`` and ``g_full`` of shape ``(2*n_cells, 2*n_cells)``, and ``no_switch_lat``.
     """
     lh, lw = cf.shape
     blocked_lat = cf.blocked_lat if cf.blocked_lat is not None else np.zeros((lh, lw), dtype=np.bool_)
@@ -281,7 +312,15 @@ def _extract_voronoi_boundary_edges(
     dist: np.ndarray,
     owner: np.ndarray,
 ) -> List[Tuple[float, int, int, int, int]]:
-    """Vectorized extraction of cross-owner edges ``(total_cost, u, v, owner_u, owner_v)``."""
+    """Extract undirected cross-owner Voronoi boundary edges sorted by ascending total path cost.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Voronoi-Kruskal).
+    Inputs: ``g`` (``csr_matrix`` ``(2*n_cells, 2*n_cells)``), ``dist`` (``np.ndarray``
+        ``(2*n_cells,)`` Dijkstra distances), ``owner`` (``np.ndarray`` ``(2*n_cells,)`` int32
+        Voronoi owner IDs, ``-1`` if unreached).
+    Outputs: Cost-sorted ``List[Tuple[float, int, int, int, int]]`` of
+        ``(total_cost, u, v, owner_u, owner_v)`` finite-cost bridge candidates.
+    """
     n_nodes = g.shape[0]
     if n_nodes == 0 or g.nnz == 0:
         return []
@@ -330,7 +369,14 @@ def _walk_predecessors(
     max_hops: int = 20000,
     fail_on_limit: bool = True,
 ) -> Optional[List[int]]:
-    """Follow ``pred[]`` backwards from ``start`` to its Dijkstra seed with cycle & hop guards."""
+    """Follow a Dijkstra predecessor array backwards from a node to its seed with cycle and hop guards.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Voronoi-Kruskal).
+    Inputs: ``start`` (``int`` 2-layer graph node ID), ``pred`` (``np.ndarray`` int predecessor
+        array), ``max_hops`` (``int`` step cap), ``fail_on_limit`` (``bool``).
+    Outputs: Node chain ``[start, ..., seed]`` (``List[int]``), or ``None`` if ``max_hops`` is
+        exceeded while ``fail_on_limit`` is ``True``.
+    """
     chain: List[int] = []
     seen: Set[int] = set()
     cur = start
@@ -354,7 +400,14 @@ def _reconstruct_node_path(
     pred: np.ndarray,
     max_hops: int = 20000,
 ) -> Optional[List[int]]:
-    """Reconstruct ``seed(u) -> ... -> u -> v -> ... -> seed(v)`` via ``pred[]``."""
+    """Reconstruct the full 2-layer graph node path linking two Voronoi boundary endpoints to their seeds.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Voronoi-Kruskal).
+    Inputs: ``u``/``v`` (``int`` boundary edge node IDs), ``pred`` (``np.ndarray`` Dijkstra
+        predecessor array), ``max_hops`` (``int`` per-side hop cap).
+    Outputs: Ordered ``List[int]`` ``[seed(u), ..., u, v, ..., seed(v)]``, or ``None`` if either
+        predecessor walk exceeds ``max_hops``.
+    """
     left = _walk_predecessors(u, pred, max_hops=max_hops, fail_on_limit=True)
     if left is None:
         return None
@@ -366,7 +419,13 @@ def _reconstruct_node_path(
 
 
 def _nodes_to_rcl(nodes: Sequence[int], lg: _LatticeGraph) -> List[Tuple[int, int, int]]:
-    """Convert graph node IDs to ``(r, c, layer)`` tuples."""
+    """Convert flat 2-layer CSR graph node IDs into ``(r, c, layer)`` lattice tuples.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Voronoi-Kruskal).
+    Inputs: ``nodes`` (``Sequence[int]`` graph node IDs in ``0..2*n_cells-1``), ``lg`` (``_LatticeGraph``).
+    Outputs: ``List[Tuple[int, int, int]]`` of ``(r, c, layer)`` coords in ``wire_lattice``
+        (``layer=0`` for H, ``1`` for V).
+    """
     n = lg.n_cells
     cr = lg.cell_r
     cc = lg.cell_c
@@ -386,6 +445,13 @@ def _nodes_to_rcl(nodes: Sequence[int], lg: _LatticeGraph) -> List[Tuple[int, in
 
 
 def _term_graph_nodes(t: _Terminal, lg: _LatticeGraph) -> List[int]:
+    """Map a terminal's active lattice seed cells to 2-layer graph node IDs respecting ``seed_layer``.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Voronoi-Kruskal).
+    Inputs: ``t`` (``_Terminal`` with ``seed_cells`` in ``wire_lattice`` and optional ``seed_layer``),
+        ``lg`` (``_LatticeGraph``).
+    Outputs: ``List[int]`` of active graph node IDs (H layer, V layer, or both if ``seed_layer is None``).
+    """
     out_n: List[int] = []
     n_cells = lg.n_cells
     for r, c in t.seed_cells:
@@ -403,6 +469,13 @@ def _term_graph_nodes(t: _Terminal, lg: _LatticeGraph) -> List[int]:
 
 
 def _pair_allowed(ta: _Terminal, tb: _Terminal, dup_pin_r: float) -> bool:
+    """Check whether two terminals may be united without merging duplicate seeds of the same pin.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Voronoi-Kruskal).
+    Inputs: ``ta``/``tb`` (``_Terminal`` records in ``work_px``), ``dup_pin_r`` (``float`` px).
+    Outputs: ``False`` when both terminals share a component within ``dup_pin_r`` without
+        distinct ``port_name`` values; otherwise ``True``.
+    """
     if ta.comp_idx >= 0 and ta.comp_idx == tb.comp_idx:
         if math.hypot(ta.x - tb.x, ta.y - tb.y) <= dup_pin_r:
             if not (ta.port_name and tb.port_name and ta.port_name != tb.port_name):
@@ -420,7 +493,15 @@ def _resolve_direct_bridge_target(
     env: _TraceEnv,
     state: _SolveState,
 ) -> Optional[_Terminal]:
-    """Select or synthesize the best target terminal on ``other_ci`` for a direct bridge."""
+    """Select or synthesize the best target terminal on an abutting component for a direct bridge.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Voronoi-Kruskal).
+    Inputs: ``ta_b`` (source ``_Terminal``), ``other_ci`` (``int`` target component index),
+        ``other_x``/``other_y`` (contact point in ``work_px``), ``d_steps`` (``int`` ray steps in
+        ``work_px``), ``lg`` (``_LatticeGraph``), ``env`` (``_TraceEnv``), ``state`` (``_SolveState``).
+    Outputs: Best matching existing or newly registered ``_Terminal`` on ``other_ci`` (appending
+        to ``state.terminals`` and ``state.uf`` when synthesized), or ``None`` if ineligible.
+    """
     lh, lw = env.shape
     el_b = env.comp_elements[other_ci] if 0 <= other_ci < len(env.comp_elements) else None
     b_is_2pin = other_ci in env.two_pin_is_horiz
@@ -506,7 +587,15 @@ def _apply_direct_bridge(
     env: _TraceEnv,
     state: _SolveState,
 ) -> bool:
-    """Snap a verified direct inter-component touch onto the nearest compatible terminal/port."""
+    """Snap a verified direct inter-component touch onto the nearest compatible terminal and union them.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Voronoi-Kruskal).
+    Inputs: ``ta_b`` (source ``_Terminal``), ``other_ci`` (``int``), ``other_x``/``other_y``
+        (hit point in ``work_px``), ``d_steps`` (``int``), ``lg`` (``_LatticeGraph``), ``env``
+        (``_TraceEnv``), ``state`` (``_SolveState``).
+    Outputs: ``True`` if a new union was recorded (mutating ``state.uf``, ``state.term_connected``,
+        ``state.accepted_paths``, and ``state.stats["direct_bridges"]``); otherwise ``False``.
+    """
     best_tb = _resolve_direct_bridge_target(ta_b, other_ci, other_x, other_y, d_steps, lg, env, state)
     if best_tb is None or state.uf.find(ta_b.tid) == state.uf.find(best_tb.tid):
         return False
@@ -526,7 +615,14 @@ def _merge_same_cell_seeds(
     env: _TraceEnv,
     state: _SolveState,
 ) -> Dict[int, int]:
-    """Index terminal graph nodes and union physically close same-cell seed collisions."""
+    """Index terminal graph nodes and union physically close terminals colliding on the same cell.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Voronoi-Kruskal).
+    Inputs: ``lg`` (``_LatticeGraph``), ``env`` (``_TraceEnv``), ``state`` (``_SolveState``).
+    Outputs: ``Dict[int, int]`` mapping each seeded 2-layer graph node ID to its first ``tid``;
+        mutates ``state.pin_seed_nodes``, ``state.pin_seed_side``, ``state.uf``,
+        ``state.term_connected``, and ``state.accepted_paths`` in place.
+    """
     n_cells = lg.n_cells
     seed_to_tid: Dict[int, int] = {}
     same_cell_pairs: List[Tuple[int, int, int]] = []
@@ -564,7 +660,13 @@ def _collect_pass2_seed_map(
     lg: _LatticeGraph,
     state: _SolveState,
 ) -> Tuple[Dict[int, int], Dict[int, int], Dict[int, Set[int]]]:
-    """Collect net-root seed map, representative terminal IDs, and component sets for Pass 2."""
+    """Build the Pass-2 seed map assigning terminal seeds and Pass-1 path nodes to current net roots.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Voronoi-Kruskal).
+    Inputs: ``lg`` (``_LatticeGraph``), ``state`` (``_SolveState``).
+    Outputs: 3-tuple ``(seed_to_root2, root_to_rep_tid, root_to_comps)`` mapping graph node IDs
+        to net roots, net roots to representative ``tid`` values, and net roots to component sets.
+    """
     n_cells = lg.n_cells
     seed_to_root2: Dict[int, int] = {}
     root_to_rep_tid: Dict[int, int] = {}
@@ -607,7 +709,17 @@ def _run_voronoi_kruskal_pass(
     root_to_rep_tid: Optional[Dict[int, int]] = None,
     root_to_comps: Optional[Dict[int, Set[int]]] = None,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """Unified multi-source Voronoi Dijkstra + path-verified Kruskal MST pass (Pass 1 & Pass 2)."""
+    """Run one multi-source Voronoi Dijkstra expansion and accept path-verified Kruskal MST edges.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Voronoi-Kruskal).
+    Inputs: ``graph`` (``csr_matrix``), ``seed_to_owner`` (``Dict[int, int]``), ``lg``
+        (``_LatticeGraph``), ``env`` (``_TraceEnv``), ``state`` (``_SolveState``), ``cost_limit``
+        (``float``), ``allow_ocr_bridge`` (``bool``), ``max_fade_gap`` (``int`` in ``work_px``),
+        ``min_support`` (``float``), ``stat_key`` (``str``), optional ``root_to_rep_tid`` and
+        ``root_to_comps`` enabling Pass-2 net-root mode.
+    Outputs: Tuple ``(pred, owner)`` (``np.ndarray`` ``(2*n_cells,)`` Dijkstra predecessor and
+        owner arrays); mutates ``state`` with accepted unions, paths, and edge counts.
+    """
     n_cells = lg.n_cells
     n_nodes = 2 * n_cells
     seed_nodes = np.array(sorted(seed_to_owner.keys()), dtype=np.int32)
@@ -684,7 +796,14 @@ def _build_pass1_pure_root_grids(
     env: _TraceEnv,
     uf: _IntUnionFind,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """Map Pass-1 active cells to single-net root IDs and representative graph nodes."""
+    """Project Pass-1 Voronoi ownership onto lattice grids of unambiguous single-net roots and nodes.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Voronoi-Kruskal).
+    Inputs: ``owner1`` (``np.ndarray`` ``(2*n_cells,)`` Pass-1 terminal owner array), ``lg``
+        (``_LatticeGraph``), ``env`` (``_TraceEnv``), ``uf`` (``_IntUnionFind``).
+    Outputs: Tuple ``(pure_root, pure_node)`` of ``(lh, lw)`` ``int32`` arrays in ``wire_lattice``
+        (``-1`` outside inked non-crossing cells or where H and V layers disagree on net root).
+    """
     lh, lw = env.shape
     n_cells = lg.n_cells
     pure_root = np.full((lh, lw), -1, dtype=np.int32)
@@ -729,7 +848,14 @@ def _pinch_cells_connected_in_pixels(
     c2_c: int,
     env: _TraceEnv,
 ) -> bool:
-    """Verify exact pixel-level 8-connectivity strictly outside component bodies across a pinched cell."""
+    """Verify exact pixel-level 8-connectivity outside component bodies across a pinched lattice cell.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Voronoi-Kruskal).
+    Inputs: ``rb_i``/``cb_i`` (pinched body cell in ``wire_lattice``), ``r1_c``/``c1_c`` and
+        ``r2_c``/``c2_c`` (two neighboring cells in ``wire_lattice``), ``env`` (``_TraceEnv``).
+    Outputs: ``True`` if non-body, non-blocked wire ink (``>= 0.45``) in the two neighbor cells
+        shares an 8-connected component within the ``work_px`` patch; otherwise ``False``.
+    """
     cf = env.cf
     assert cf.ink_px is not None and cf.blocked_px is not None
     h, w = env.origin_hw
@@ -774,7 +900,14 @@ def _run_pass2b_pinch_bridge(
     env: _TraceEnv,
     state: _SolveState,
 ) -> None:
-    """Pass 2b: pixel-verified boundary-grazed ``comp_body_lat`` pinch bridge."""
+    """Run Pass 2b to bridge nets separated by a single component-body-grazed lattice cell.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Voronoi-Kruskal).
+    Inputs: ``pred1``/``owner1`` (``np.ndarray`` Pass-1 Dijkstra arrays), ``lg``
+        (``_LatticeGraph``), ``env`` (``_TraceEnv``), ``state`` (``_SolveState``).
+    Outputs: ``None``; unions pixel-verified pinched net pairs and appends reconstructed
+        ``wire_lattice`` paths to ``state.accepted_paths`` (incrementing ``state.stats["pass1_edges"]``).
+    """
     cf = env.cf
     if not (cf.ink_px is not None and cf.blocked_px is not None and cf.stride >= 2):
         return
@@ -844,7 +977,12 @@ def _build_traced_node_owner(
     lg: _LatticeGraph,
     state: _SolveState,
 ) -> Dict[int, int]:
-    """Map every traced path and terminal graph node to its current net root."""
+    """Map every traced path and terminal graph node to its current union-find net root.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Voronoi-Kruskal).
+    Inputs: ``lg`` (``_LatticeGraph``), ``state`` (``_SolveState``).
+    Outputs: ``Dict[int, int]`` mapping 2-layer graph node IDs to current net root IDs.
+    """
     n_cells = lg.n_cells
     traced_node_owner: Dict[int, int] = {}
     for ta_id, _, rcl_p in state.accepted_paths:
@@ -873,7 +1011,15 @@ def _rescue_single_unconnected_pin(
     state: _SolveState,
     max_gap_p2: int,
 ) -> None:
-    """Run bounded local Dijkstra from one degree-0 pin and accept the best verified bridge."""
+    """Run bounded local Dijkstra from one degree-0 pin and accept the best verified bridge.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Voronoi-Kruskal).
+    Inputs: ``t_pin`` (``_Terminal``), ``r_pin`` (``int`` current root), ``traced_node_owner``,
+        ``root_members``, ``root_to_rep_tid``, ``root_to_comps``, ``lg`` (``_LatticeGraph``),
+        ``env`` (``_TraceEnv``), ``state`` (``_SolveState``), ``max_gap_p2`` (``int`` in ``work_px``).
+    Outputs: ``None``; mutates ``state``, ``root_members``, and ``traced_node_owner`` in place
+        on the first verified target root (testing up to 8 distinct roots within cost ``260.0``).
+    """
     p_nodes = _term_graph_nodes(t_pin, lg)
     if not p_nodes:
         return
@@ -945,7 +1091,14 @@ def _run_pass3_pin_rescue(
     state: _SolveState,
     max_gap_p2: int,
 ) -> None:
-    """Pass 3: bounded targeted Dijkstra rescue for still-degree-0 interior pins."""
+    """Run Pass 3 bounded targeted Dijkstra rescue for up to 48 still-unconnected pins.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Voronoi-Kruskal).
+    Inputs: ``unconn_pins`` (``Sequence[_Terminal]``), ``root_members``, ``root_to_rep_tid``,
+        ``root_to_comps``, ``lg`` (``_LatticeGraph``), ``env`` (``_TraceEnv``), ``state``
+        (``_SolveState``), ``max_gap_p2`` (``int`` in ``work_px``).
+    Outputs: ``None``; mutates ``state`` and ``root_members`` in place for each rescued pin.
+    """
     traced_node_owner = _build_traced_node_owner(lg, state)
     for t_pin in unconn_pins[:48]:
         r_pin = state.uf.find(t_pin.tid)
@@ -964,7 +1117,14 @@ def _run_pass3b_pocket_bridge(
     env: _TraceEnv,
     state: _SolveState,
 ) -> None:
-    """Pass 3b: trapped-pocket direct-bridge rescue for still-degree-0 pins."""
+    """Run Pass 3b outward ink-ray probing to bridge still-unconnected pins trapped in narrow pockets.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Voronoi-Kruskal).
+    Inputs: ``unconn_pins`` (``Sequence[_Terminal]``), ``root_members`` (``Dict[int, List[int]]``),
+        ``lg`` (``_LatticeGraph``), ``env`` (``_TraceEnv``), ``state`` (``_SolveState``).
+    Outputs: ``None``; mutates ``state`` and ``root_members`` via ``_apply_direct_bridge`` when
+        a continuous ``work_px`` ink ray hits a neighboring component body.
+    """
     cf = env.cf
     ink_px_r = cf.ink_px
     solid_r = cf.solid_bin
@@ -1028,8 +1188,17 @@ def _run_voronoi_kruskal_and_rescue(
     lg: _LatticeGraph,
     env: _TraceEnv,
 ) -> _SolveState:
-    """Run Pass 1 (Pure-Ink Voronoi), Pass 2 (Net-Seeded Soft-Bridge Voronoi),
-    Pass 2b (boundary-grazed pinch bridge), and Pass 3/3b (Targeted Degree-0 Pin Rescue).
+    """Orchestrate multi-pass Voronoi-Kruskal connectivity solving, pinch bridging, and pin rescue.
+
+    Runs direct inter-component bridges, same-cell seed merges, Pass 1 (pure-ink Voronoi),
+    Pass 2 (net-seeded soft-bridge Voronoi), Pass 2b (boundary-grazed pinch bridge), and
+    Passes 3/3b (targeted degree-0 pin rescue).
+
+    Algorithm stage: Stage 5 (Wire Tracing — Voronoi-Kruskal).
+    Inputs: ``terminals`` (``List[_Terminal]``), ``direct_bridges`` (``Sequence[_DirectBridge]``),
+        ``lg`` (``_LatticeGraph``), ``env`` (``_TraceEnv``).
+    Outputs: Populated ``_SolveState`` containing union-find net groups, accepted
+        ``wire_lattice`` paths, connected terminal IDs, and pass statistics.
     """
     n_cells = lg.n_cells
     uf = _IntUnionFind()

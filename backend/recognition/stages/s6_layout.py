@@ -66,6 +66,12 @@ class LineLayer:
     px_to_sch: Callable[[float, float], Tuple[int, int]]
 
     def to_summary_dict(self) -> Dict[str, Any]:
+        """Summarize routed wire, junction, crossing, net, and trace-repair counts for this layer.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Stage Orchestrator)
+        Inputs: `None` (reads `self.wires`, `self.junctions`, and `self.trace_result`).
+        Outputs: `Dict[str, Any]` of integer telemetry counts.
+        """
         rep = getattr(self.trace_result, "repair_stats", None) or {}
         return {
             "wire_count": len(self.wires),
@@ -80,7 +86,12 @@ class LineLayer:
 
 
 def _place_component_for_center(comp_type: str, rotation: str, cx: float, cy: float) -> Tuple[int, int]:
-    """Compute grid-snapped LTspice (x, y) origin so the component's pins center on (cx, cy)."""
+    """Compute the grid-snapped LTspice `(x, y)` origin so the symbol's pins center on `(cx, cy)`.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Stage Orchestrator)
+    Inputs: `comp_type` (str symbol key), `rotation` (str orientation), and target pin-center `cx`, `cy` (float in `schematic_grid` 16u).
+    Outputs: Snapped `(x, y)` origin tuple in `schematic_grid` (16u).
+    """
     pins = get_world_pins(comp_type, 0, 0, rotation)
     if not pins:
         return snap_to_grid(cx), snap_to_grid(cy)
@@ -92,7 +103,12 @@ def _place_component_for_center(comp_type: str, rotation: str, cx: float, cy: fl
 
 
 def merge_element_annotations(el: Element) -> Dict[str, Any]:
-    """Build clean component annotations combining typed `Element` metadata and `vector_evidence` fields."""
+    """Build a component annotations dictionary merging typed `Element` metadata and `vector_evidence` fields.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Stage Orchestrator)
+    Inputs: `el` (`Element` detection from Stage 3 in `work_px`).
+    Outputs: `Dict[str, Any]` for `ComponentModel.annotations`.
+    """
     return el.to_component_annotations(include_vector_evidence=True)
 
 
@@ -106,10 +122,14 @@ def build_line_layer_components(
     offset_y: float,
     resize_scale: float = 1.0,
 ) -> Tuple[List[ComponentModel], List[Element], int]:
-    """Place Layer-3 `Element`s and `ExternalPort`s onto the schematic grid.
+    """Place Stage 3 `Element`s and `ExternalPort`s onto the 16-unit schematic grid with 1:1 index alignment.
 
-    Returns `(components, comp_elements, ext_port_start_idx)` with 1:1 index alignment
-    ready for wire tracing (`s5_wires.trace_wires`) and CAD routing (`route_schematic_grid`).
+    Also initializes custom pin geometry for 3-pin crystals, tapped coils, and grid-aligned ICs
+    so outputs are ready for Stage 5 wire tracing and Stage 6 CAD routing.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Stage Orchestrator)
+    Inputs: `elements`, `external_ports` (`work_px`), `px_to_sch` (`work_px -> schematic_grid` 16u), `grid_scale`, `offset_x`, `offset_y`, and `resize_scale` (`work_px / orig_px`).
+    Outputs: Tuple `(components, comp_elements, ext_port_start_idx)` with `components` in `schematic_grid` (16u).
     """
     ordered_elements = sorted(elements, key=lambda e: (int(e.cy // 40), int(e.cx)))
     components: List[ComponentModel] = []
@@ -249,8 +269,12 @@ def route_schematic_grid(
     ext_port_start_idx: Optional[int] = None,
     seam_sch_bounds: Optional[Tuple[Optional[int], Optional[int], Optional[int], Optional[int]]] = None,
 ) -> Tuple[List[ComponentModel], List[Element], List[WireModel], List[JunctionModel], List[NetLabelModel]]:
-    """Place components onto the 16-unit schematic CAD grid, run corridor-guided orthogonal
-    Steiner A* routing, prune orphan `ext_port`s, and bind IC pin nets."""
+    """Run grid placement and corridor-guided orthogonal Steiner A* routing, prune orphan `ext_port`s, and bind IC pin nets.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Stage Orchestrator)
+    Inputs: `trace`, `comp_elements` (`work_px`), `components` (`schematic_grid` 16u), `net_flags`, `ocr_tokens`, `px_to_sch`, optional `ext_port_start_idx`, and optional `seam_sch_bounds`.
+    Outputs: Tuple `(components, comp_elements, wires, junctions, labels)` in `schematic_grid` (16u); mutates component placement and IC pin net annotations in place.
+    """
     wires, junctions, labels = project_trace_to_schematic_grid(
         trace=trace,
         comp_elements=comp_elements,
@@ -269,7 +293,12 @@ def route_schematic_grid(
 
 
 def sync_ic_pin_nets(components: Sequence[ComponentModel], topo: Any) -> None:
-    """Propagate final traced net names onto each IC/op-amp's `annotations['ic_pins']`."""
+    """Propagate final extracted topology net names onto each IC or op-amp's `annotations["ic_pins"]` entries.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Stage Orchestrator)
+    Inputs: `components` (`Sequence[ComponentModel]`) and `topo` (topology result exposing `component_pin_nets: Dict[str, Dict[str, str]]`).
+    Outputs: `None`; updates `ip["net"]` entries inside `c.annotations["ic_pins"]` in place.
+    """
     for c in components:
         ann = c.annotations or {}
         ic_pins = ann.get("ic_pins")
@@ -296,8 +325,11 @@ def extract_line_layer(
     grid_phase_offset: Tuple[float, float] = (0.0, 0.0),
     ctx: Optional[StageContext] = None,
 ) -> LineLayer:
-    """
-    Execute Stage 5 (wire tracing) + Stage 6 (CAD grid placement & A* routing) for a single-tile sheet.
+    """Execute Stage 5 wire tracing and Stage 6 CAD grid placement and A* routing for a single-tile sheet.
+
+    Algorithm stage: Stage 5+6 (Wire Tracing & Schematic Grid Layout — Single-Tile Orchestrator)
+    Inputs: `bg_layer` (`BackgroundLayer`), `text_layer` (`TextLayer`), `comp_layer` (`ComponentsLayer`) in `work_px`, `resize_scale`, `grid_scale_mult`, optional `seam_margins_px` (`work_px`), `grid_phase_offset` (`schematic_grid` units), and optional `ctx` (`StageContext`).
+    Outputs: `LineLayer` containing routed schematic models in `schematic_grid` (16u), `trace_result`, and the `px_to_sch` transform.
     """
     h, w = text_layer.no_text_binary.shape[:2]
 
@@ -307,6 +339,12 @@ def extract_line_layer(
     offset_y = 48.0 + float(grid_phase_offset[1])
 
     def px_to_sch(px: float, py: float) -> Tuple[int, int]:
+        """Map a working-image pixel coordinate to a 16-unit snapped schematic grid point.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Stage Orchestrator)
+        Inputs: `px`, `py` (float coordinates in `work_px`).
+        Outputs: Snapped `(x, y)` integer tuple in `schematic_grid` (16u).
+        """
         return snap_to_grid(px * grid_scale + offset_x), snap_to_grid(py * grid_scale + offset_y)
 
     components, comp_elements, ext_port_start_idx = build_line_layer_components(
@@ -330,6 +368,12 @@ def extract_line_layer(
         )
 
     def _run_s5() -> Tuple[List[Dict[str, Any]], GraphTraceResult]:
+        """Run Stage 5 wire preprocessing (flags, red-ink strip, magnetic grouping, neural cost field) and wire tracing.
+
+        Algorithm stage: Stage 5 (Wire Tracing — Stage Orchestrator)
+        Inputs: `None` (closes over `bg_layer`, `text_layer`, `comp_layer`, `components`, `comp_elements`, `seam_margins_px`, and `ctx`).
+        Outputs: Tuple `(layer4_net_flags, trace_res)`; updates magnetic-group component annotations and tap pins in place.
+        """
         layer4_net_flags = build_rail_and_port_flags(text_layer.tokens, comp_layer.external_ports)
         wire_no_text_bin = strip_red_annotation_ink(
             text_layer.no_text_binary, bg_layer.orig_bgr, bg_layer.stroke_width
@@ -401,6 +445,12 @@ def extract_line_layer(
         layer4_net_flags, trace_result = _run_s5()
 
     def _run_s6() -> Tuple[List[ComponentModel], List[Element], List[WireModel], List[JunctionModel], List[NetLabelModel]]:
+        """Run Stage 6 schematic grid routing and merge Stage 4/Stage 5 dotted-line counts onto `trace_result`.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Stage Orchestrator)
+        Inputs: `None` (closes over `trace_result`, `comp_elements`, `components`, `layer4_net_flags`, `text_layer`, `px_to_sch`, `ext_port_start_idx`, `seam_sch_bounds`, and `bg_layer`).
+        Outputs: Tuple `(comps_out, els_out, wires_out, juncs_out, labels_out)` in `schematic_grid` (16u); updates `trace_result.dotted_counts` in place.
+        """
         comps_out, els_out, wires_out, juncs_out, labels_out = route_schematic_grid(
             trace=trace_result,
             comp_elements=comp_elements,

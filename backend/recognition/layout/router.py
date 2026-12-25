@@ -107,8 +107,19 @@ def _nudge_anchor_off_obstacles(
     *,
     step: int = GRID_SIZE,
 ) -> Optional[SchPt]:
-    """Ensure a non-pin anchor (GND / flag / seam) is not inside an IC box or on a foreign pin."""
+    """Shift a non-pin anchor (GND, flag, or seam) off IC interiors and foreign pins onto a nearby clear point.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Router)
+    Inputs: `pt` (`SchPt`), `net_name` (str), `pin_coord_to_tnet`, `ic_world_boxes`, `corridor_segs`, and `step` (int, default `GRID_SIZE=16`), all in `schematic_grid` (16u).
+    Outputs: Obstacle-free `SchPt` in `schematic_grid` (16u), or `None` if no clear candidate exists within `2 * step`.
+    """
     def _is_clear(cand: SchPt) -> bool:
+        """Check whether a candidate schematic grid point lies outside IC interiors and off foreign-net pins.
+
+        Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Router)
+        Inputs: `cand` (`SchPt` in `schematic_grid` 16u).
+        Outputs: `bool` (`True` if `cand` is clear for `net_name`, else `False`).
+        """
         if _pt_in_ic_interior(cand[0], cand[1], ic_world_boxes):
             return False
         own = pin_coord_to_tnet.get(cand)
@@ -141,6 +152,12 @@ def _nudge_anchor_off_obstacles(
 
 
 def _pt_to_orth_seg_dist(px: int, py: int, seg: Tuple[int, int, int, int]) -> float:
+    """Compute the Euclidean distance from a point to an orthogonal segment's axis-aligned span.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Router)
+    Inputs: `px`, `py` (int coordinates) and `seg` (`(x1, y1, x2, y2)` tuple) in `schematic_grid` (16u).
+    Outputs: Float Euclidean distance in `schematic_grid` units (`0.0` when `(px, py)` lies on `seg`).
+    """
     x1, y1, x2, y2 = seg
     lo_x, hi_x = (x1, x2) if x1 <= x2 else (x2, x1)
     lo_y, hi_y = (y1, y2) if y1 <= y2 else (y2, y1)
@@ -154,7 +171,12 @@ def _build_global_rail_clusters_uf(
     anchor_set: Set[SchPt],
     corridor_segs: Sequence[Tuple[int, int, int, int]],
 ) -> UnionFind[int]:
-    """Union-Find grouping touching corridor segments and nearby pins/anchors of a global rail."""
+    """Build a Union-Find grouping touching corridor segments and nearby pins/anchors of a global rail.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Router)
+    Inputs: `all_pts` (`Sequence[SchPt]`), `anchor_set` (`Set[SchPt]`), and `corridor_segs` (`Sequence[Tuple[int, int, int, int]]`) in `schematic_grid` (16u).
+    Outputs: `UnionFind[int]` over segment indices `0..len(corridor_segs)-1` and point indices `len(corridor_segs)..`.
+    """
     n_s, n_p = len(corridor_segs), len(all_pts)
     uf: UnionFind[int] = UnionFind(prefer_min=True)
     for k in range(n_s + n_p):
@@ -202,7 +224,12 @@ def _merge_lone_comp_pin_clusters(
     comp_pin_set: Set[SchPt],
     anchor_set: Set[SchPt],
 ) -> None:
-    """Merge lone anchorless 1-pin clusters within <= 160u of another cluster for a physical wire."""
+    """Fold lone anchorless 1-pin global-rail clusters into the nearest cluster within `160u` Manhattan distance.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Router)
+    Inputs: `cl_pts` (`Dict[int, List[SchPt]]`), `cl_segs` (`Dict[int, List[Tuple[int, int, int, int]]]`), `comp_pin_set` (`Set[SchPt]`), and `anchor_set` (`Set[SchPt]`) in `schematic_grid` (16u).
+    Outputs: `None`; mutates `cl_pts` and `cl_segs` in place.
+    """
     roots = [r for r in cl_pts if cl_pts[r]]
     if len(roots) < 2:
         return
@@ -232,10 +259,14 @@ def _split_global_rail_into_spatial_clusters(
     pin_sides: Dict[SchPt, str],
     ic_pin_pts: Set[SchPt],
 ) -> List[NetRouteSpec]:
-    """
-    Partition a global rail (`"0"` / GND or multi-flag power rail) into natural local
-    wire-connected clusters so separate local GND symbols never spawn spider-web cross-sheet
-    wires, while every physically connected GND bus or nearby grounded pin routes cleanly.
+    """Partition a global rail (`"0"` or multi-flag power rail) into local spatially connected `NetRouteSpec` clusters.
+
+    Prevents isolated local ground/power symbols from spawning cross-sheet spider-web wires while
+    keeping every physically connected local rail bus routed cleanly.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Router)
+    Inputs: `net_name` (str), `comp_pins`, `anchors`, `corridor_segs`, `pin_sides`, and `ic_pin_pts` in `schematic_grid` (16u).
+    Outputs: `List[NetRouteSpec]` with `is_global_rail=True`, one per routable local cluster.
     """
     all_pts = list(dict.fromkeys(list(comp_pins) + list(anchors)))
     if not all_pts:
@@ -285,9 +316,11 @@ def _collect_pin_outward_sides_and_soft_interiors(
     *,
     step: int = GRID_SIZE,
 ) -> Tuple[Dict[SchPt, str], Set[SchPt], Set[SchPt]]:
-    """
-    Return `(pin_sides, ic_pin_pts, soft_interiors)` precomputed once in
-    `placement._index_projected_pins` (falling back to indexing only if `pins` is empty).
+    """Return pin outward directions, IC pin points, and soft component interior points from `pins` (re-indexing only if empty).
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Router)
+    Inputs: `components` (`Sequence[ComponentModel]`), `pins` (`_ProjectedPinIndex`), and `step` (int, default `GRID_SIZE=16`) in `schematic_grid` (16u).
+    Outputs: Tuple `(pin_sides, ic_pin_pts, soft_interiors)` in `schematic_grid` (16u).
     """
     if components and not pins.comp_by_pin:
         pins = _index_projected_pins(components, {}, step=step)
@@ -297,6 +330,12 @@ def _collect_pin_outward_sides_and_soft_interiors(
 def _nearest_corridor_endpoint(
     lx: int, ly: int, net_corr: Sequence[Tuple[int, int, int, int]]
 ) -> Tuple[SchPt, float]:
+    """Find the corridor segment endpoint closest to `(lx, ly)` and its Euclidean distance.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Router)
+    Inputs: `lx`, `ly` (int coordinates) and `net_corr` (non-empty sequence of `(x1, y1, x2, y2)` segments) in `schematic_grid` (16u).
+    Outputs: Tuple `(best_ep, distance)` with `best_ep` as `SchPt` and Euclidean `distance` in `schematic_grid` units.
+    """
     best_ep = min(
         (ep for x1, y1, x2, y2 in net_corr for ep in ((x1, y1), (x2, y2))),
         key=lambda p: math.hypot(p[0] - lx, p[1] - ly),
@@ -314,7 +353,12 @@ def _collect_corridors_and_seam_anchors(
     valid_proj_nets: Set[str],
     seam_sch_bounds: Optional[Tuple[Optional[int], Optional[int], Optional[int], Optional[int]]],
 ) -> Tuple[Dict[str, List[Tuple[int, int, int, int]]], Dict[str, Set[SchPt]], Set[SchPt]]:
-    """Group projected corridor segments by net and collect obstacle-free tile-seam anchors."""
+    """Group projected traced wire segments into per-net corridors and collect obstacle-free tile-seam anchors.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Router)
+    Inputs: `trace`, `components`, `seg_grid_map` (`schematic_grid` 16u), `px_to_sch` (`work_px -> schematic_grid`), `pins`, `ic_world_boxes`, `valid_proj_nets`, and optional `seam_sch_bounds` (`(sx_lo, sy_lo, sx_hi, sy_hi)` in `schematic_grid` 16u).
+    Outputs: Tuple `(corridor_by_net, seam_anchors_by_net, all_seam_anchors)` in `schematic_grid` (16u).
+    """
     corridor_by_net: Dict[str, List[Tuple[int, int, int, int]]] = defaultdict(list)
     seam_anchors_by_net: Dict[str, Set[SchPt]] = defaultdict(set)
     all_seam_anchors: Set[SchPt] = set()
@@ -354,7 +398,12 @@ def _collect_gnd_anchors(
     valid_proj_nets: Set[str],
     corridor_by_net: Dict[str, List[Tuple[int, int, int, int]]],
 ) -> List[SchPt]:
-    """Collect obstacle-free GND ('0') symbol anchor coordinates."""
+    """Collect obstacle-free schematic-grid anchor coordinates for all traced ground (`"0"`) symbols.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Router)
+    Inputs: `trace` (`valid_gnd_elements` in `work_px`), `components`, `px_to_sch` (`work_px -> schematic_grid` 16u), `pins`, `ic_world_boxes`, `valid_proj_nets`, and `corridor_by_net` (`schematic_grid` 16u).
+    Outputs: `List[SchPt]` of obstacle-free GND anchor points in `schematic_grid` (16u).
+    """
     gnd_anchors: List[SchPt] = []
     if components and "0" not in valid_proj_nets:
         return gnd_anchors
@@ -385,7 +434,12 @@ def _collect_flag_anchors(
     valid_proj_nets: Set[str],
     corridor_by_net: Dict[str, List[Tuple[int, int, int, int]]],
 ) -> Tuple[Dict[str, List[SchPt]], Set[str]]:
-    """Collect external-port & flag anchors while avoiding spurs to floating OCR centroids."""
+    """Collect obstacle-free routing anchors for external-port and rail/single-pin flags without spurring to floating text.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Router)
+    Inputs: `trace`, `components`, `all_net_flags` (`work_px` centroids), `comp_pin_tnet`, `px_to_sch`, `pins`, `ic_world_boxes`, `valid_proj_nets`, and `corridor_by_net` (`schematic_grid` 16u).
+    Outputs: Tuple `(flag_anchors_by_net, global_flag_nets)` mapping net names to `List[SchPt]` anchors in `schematic_grid` (16u) and identifying global rail nets.
+    """
     ext_port_pin_locs = _collect_ext_port_pin_locs(components, comp_pin_tnet)
     flag_anchors_by_net: Dict[str, List[SchPt]] = defaultdict(list)
     global_flag_nets: Set[str] = {"0"}
@@ -454,10 +508,11 @@ def _build_net_route_specs(
     *,
     seam_sch_bounds: Optional[Tuple[Optional[int], Optional[int], Optional[int], Optional[int]]] = None,
 ) -> Tuple[List[NetRouteSpec], Set[SchPt]]:
-    """
-    Assemble `NetRouteSpec`s for all routable nets from component pins, GND symbols,
-    external-port / flag anchors, and tile-seam boundary anchors.
-    Returns `(specs, seam_anchor_pts)`.
+    """Assemble `NetRouteSpec` entries for all routable nets from pins, GND symbols, flags, and tile-seam anchors.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Router)
+    Inputs: `trace`, `components`, `all_net_flags`, `comp_pin_tnet`, `seg_grid_map`, `px_to_sch`, `pins`, `ic_world_boxes`, `valid_proj_nets`, `pin_sides`, `ic_pin_pts`, and optional `seam_sch_bounds` (`schematic_grid` 16u).
+    Outputs: Tuple `(specs, all_seam_anchors)` containing `List[NetRouteSpec]` and `Set[SchPt]` in `schematic_grid` (16u).
     """
     corridor_by_net, seam_anchors_by_net, all_seam_anchors = _collect_corridors_and_seam_anchors(
         trace, components, seg_grid_map, px_to_sch, pins, ic_world_boxes, valid_proj_nets, seam_sch_bounds
@@ -515,10 +570,11 @@ def _verify_zero_cross_net_shorts(
     labels: Sequence[NetLabelModel],
     pins: _ProjectedPinIndex,
 ) -> Dict[str, Set[str]]:
-    """
-    Verify the zero-cross-net-short invariant via `extract_point_to_net`.
-    Returns `{topo_net: {tnet_1, tnet_2, ...}}` for any topology net merging >1 distinct
-    traced nets (empty dict when zero shorts exist!).
+    """Verify the zero-cross-net-short invariant via `extract_point_to_net` across all connected component pins.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Router)
+    Inputs: `components`, `sch_wires`, `sch_junctions`, `labels`, and `pins` (`_ProjectedPinIndex`) in `schematic_grid` (16u).
+    Outputs: `Dict[str, Set[str]]` mapping each offending topology net to its merged traced nets (empty dict when zero shorts exist).
     """
     p2n = extract_point_to_net(components, sch_wires, sch_junctions, labels, include_nc_pins=False)
     topo_to_tnets: Dict[str, Set[str]] = defaultdict(set)
@@ -537,7 +593,12 @@ def _project_wire_only_fallback(
     all_net_flags: Sequence[Dict[str, Any]],
     ocr_tokens: List[AnnotatedTextToken],
 ) -> Tuple[List[WireModel], List[JunctionModel], List[NetLabelModel]]:
-    """Clean fallback when `components` is empty (wire-only trace projection)."""
+    """Project traced wire segments, ground/flag labels, and same-net junctions when `components` is empty.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Router)
+    Inputs: `trace`, `seg_grid_map` (`schematic_grid` 16u), `px_to_sch` (`work_px -> schematic_grid`), `all_net_flags`, and `ocr_tokens`.
+    Outputs: Tuple `(sch_wires, sch_junctions, labels)` in `schematic_grid` (16u); may set `assigned_element_id` on `ocr_tokens` in place.
+    """
     pins = _ProjectedPinIndex()
     wire_idx = _GridWireIndex()
     for s in sorted(trace.traced_segments, key=lambda seg: -math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1)):
@@ -573,7 +634,12 @@ def _cleanup_and_coalesce_routed_wires(
     ic_world_boxes: Sequence[IcObstacle],
     seam_anchors: Set[SchPt],
 ) -> Tuple[List[Tuple[int, int, int, int, str]], List[NetLabelModel]]:
-    """Prune floating wires, collapse micro-elbows, and keep maximally coalesced net segments."""
+    """Prune floating wires, snap `ext_port` stubs and collapse micro-elbows, and keep maximally coalesced net wires.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Router)
+    Inputs: `accepted_wires`, `labels`, `components`, `comp_pin_tnet`, `pins`, `ic_world_boxes`, and `seam_anchors` in `schematic_grid` (16u).
+    Outputs: Cleaned `(accepted_wires, labels)` in `schematic_grid` (16u); may update `ext_port`/label coordinates and `pins` maps in place.
+    """
     real_comp_pins: Set[SchPt] = {
         pt for pt, tn in pins.pin_coord_to_tnet.items() if not tn.startswith("__NC_")
     }
@@ -619,7 +685,12 @@ def _finalize_routed_labels_and_verify(
     pins: _ProjectedPinIndex,
     emitter: _LabelEmitter,
 ) -> None:
-    """Drop shorting labels, label split/floating net clusters, and re-verify zero cross-net shorts."""
+    """Drop shorting labels, label split net clusters and floating custom pins, and re-verify zero cross-net shorts.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Router)
+    Inputs: `components`, `accepted_wires`, `sch_wires`, `sch_junctions`, `pins` (`_ProjectedPinIndex`), and `emitter` (`_LabelEmitter`) in `schematic_grid` (16u).
+    Outputs: `None`; mutates `emitter.labels` in place.
+    """
     point_to_net = _drop_net_merging_labels(components, sch_wires, sch_junctions, pins, emitter)
     tnet_to_emit_name, safe_idx = _choose_emit_net_names(
         pins.tnet_to_pin_coords, emitter.labels, point_to_net
@@ -641,9 +712,11 @@ def route_placed_components(
     px_to_sch: Callable[[float, float], Tuple[int, int]],
     seam_sch_bounds: Optional[Tuple[Optional[int], Optional[int], Optional[int], Optional[int]]] = None,
 ) -> Tuple[List[WireModel], List[JunctionModel], List[NetLabelModel]]:
-    """
-    Pure CAD routing, wire cleanup, junction dot emission, and net label emission operating on
-    already-placed components (`placement = place_components_on_grid(...)`).
+    """Run Steiner A* routing, wire cleanup, junction dot emission, and verified net labeling on placed components.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Router)
+    Inputs: `trace`, `components` (`schematic_grid` 16u), `placement` (`GridPlacementResult`), `net_flags`, `ocr_tokens`, `px_to_sch` (`work_px -> schematic_grid` 16u), and optional `seam_sch_bounds`.
+    Outputs: Tuple `(sch_wires, sch_junctions, labels)` in `schematic_grid` (16u); may snap `ext_port` positions and update `ocr_tokens` assignments in place.
     """
     comp_pin_tnet = placement.comp_pin_tnet
     seg_grid_map = placement.seg_grid_map
@@ -711,19 +784,16 @@ def project_trace_to_schematic_grid(
     seam_sch_bounds: Optional[Tuple[Optional[int], Optional[int], Optional[int], Optional[int]]] = None,
     bind_transistor_fn: Optional[Callable[..., Any]] = None,
 ) -> Tuple[List[WireModel], List[JunctionModel], List[NetLabelModel]]:
-    """
-    Topology-Preserving Corridor-Guided Orthogonal A* CAD Layout & Router.
+    """Orchestrate the two-phase Stage 6 schematic pipeline: grid placement followed by corridor-guided A* routing.
 
-    Orchestrates the strictly separated two-phase layout pipeline:
-      1. Placement phase (`place_components_on_grid`): grid-aligned IC/op-amp geometry,
-         rare 5+ pin coil spine taps, 2-pin axis + 8-way transistor chirality, wire-track
-         snapping preserving magnetic-group alignment, border-component reconciliation,
-         pin collision resolution, and overlapping 2-pin body separation.
-      2. Pure routing phase (`route_placed_components`): corridor distance field + 2-layer
-         (H/V) obstacle-aware orthogonal Steiner A* routing with bounded PathFinder
-         rip-up-and-reroute, micro-elbow cleanup, maximal collinear wire coalescing, clean
-         same-net degree >= 3 junction dots, GND / external-port / flag label emission, and
-         zero-short topology verification.
+    Phase 1 (`place_components_on_grid`) snaps components, orientations, magnetic groups, and pin
+    clearances onto the 16-unit grid; Phase 2 (`route_placed_components`) runs 2-layer orthogonal
+    Steiner A* routing, PathFinder rip-up, micro-elbow cleanup, junction emission, and zero-short
+    label verification.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Router)
+    Inputs: `trace`, `comp_elements` (`work_px`), `components` (`schematic_grid` 16u), `net_flags`, `ocr_tokens`, `px_to_sch`, optional `seam_sch_bounds`, and optional `bind_transistor_fn`.
+    Outputs: Tuple `(sch_wires, sch_junctions, labels)` in `schematic_grid` (16u); mutates `components` placement/geometry and `ocr_tokens` assignments in place.
     """
     placement = place_components_on_grid(
         trace=trace,
