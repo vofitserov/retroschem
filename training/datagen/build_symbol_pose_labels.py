@@ -9,6 +9,7 @@ from __future__ import annotations
 import math
 from pathlib import Path
 import random
+import re
 import sys
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
@@ -29,7 +30,161 @@ from backend.vision_model.schema import (
     KPT_VIS_UNUSED,
     KPT_VIS_VISIBLE,
     NUM_KEYPOINTS,
+    SWITCH_PIN_CLASS_ID,
 )
+
+# Real switch & socket RefDes filters for extracting wired `switch_pin` (class 26)
+# terminals from `tile_labels/labels/*.json` `"other"` entries while excluding
+# pilot lamps (`PL`), fuses (`F`/`FU`/`FUSE`), meters (`M`), coils (`L`/`T`), and relays.
+_SWITCH_SOCKET_POS_RE = re.compile(
+    r"^(S\d|S$|S-|S |SW|J\d|J$|JK|PJ|DIN|CN|CON|OUTLET|JACK|PLUG|REC|PHONO|PHONES|SP[\s-]SW|SELECTOR)",
+    re.IGNORECASE,
+)
+_SWITCH_SOCKET_NEG_RE = re.compile(
+    r"^(PL|F\d|F$|FU|FUSE|M\d|M$|L\d|T\d|RY|RL|R\d|C\d|Q\d|D\d|IC|U\d|VR|TP)",
+    re.IGNORECASE,
+)
+
+
+def _find_local_hollow_circle(
+    gray: np.ndarray, px: float, py: float
+) -> Optional[Tuple[float, float, float]]:
+    """Snap a candidate switch/socket pin to a nearby hollow circle center & radius."""
+    h, w = gray.shape[:2]
+    bg = float(np.median(gray))
+    thr = min(200, max(100, int(bg - 35)))
+    bin_u8 = (gray < thr).astype(np.uint8) * 255
+    x0, y0 = max(0, int(px) - 56), max(0, int(py) - 56)
+    x1, y1 = min(w, int(px) + 56), min(h, int(py) + 56)
+    if x1 - x0 < 12 or y1 - y0 < 12:
+        return None
+    white = (bin_u8[y0:y1, x0:x1] == 0).astype(np.uint8) * 255
+    n, _, stats, cents = cv2.connectedComponentsWithStats(white, connectivity=4)
+    best: Optional[Tuple[float, float, float, float]] = None
+    for i in range(1, n):
+        bw = int(stats[i, cv2.CC_STAT_WIDTH])
+        bh = int(stats[i, cv2.CC_STAT_HEIGHT])
+        area = int(stats[i, cv2.CC_STAT_AREA])
+        if bw < 6 or bh < 6 or bw > 95 or bh > 95:
+            continue
+        if not (0.65 <= bw / float(max(1, bh)) <= 1.55):
+            continue
+        r_est = 0.25 * (bw + bh)
+        if not (0.45 <= area / max(1.0, math.pi * r_est * r_est) <= 1.15):
+            continue
+        cx = x0 + float(cents[i][0])
+        cy = y0 + float(cents[i][1])
+        dist = math.hypot(cx - px, cy - py)
+        if dist > max(18.0, r_est * 0.9):
+            continue
+        hits = 0
+        for k in range(16):
+            ang = 2.0 * math.pi * k / 16.0
+            rx = int(round(cx + (r_est + 2.0) * math.cos(ang)))
+            ry = int(round(cy + (r_est + 2.0) * math.sin(ang)))
+            if 0 <= rx < w and 0 <= ry < h and np.any(
+                bin_u8[max(0, ry - 2) : min(h, ry + 3), max(0, rx - 2) : min(w, rx + 3)] > 0
+            ):
+                hits += 1
+        if hits >= 12 and (best is None or dist < best[0]):
+            best = (dist, cx, cy, r_est + 2.0)
+    return (best[1], best[2], best[3]) if best is not None else None
+
+
+def _extract_switch_pins_from_other(
+    comp: Dict[str, Any],
+    W: int,
+    H: int,
+    gray: Optional[np.ndarray],
+    wire_field: Optional[np.ndarray],
+    objs: List[Dict[str, Any]],
+    meta: Dict[str, Any],
+) -> None:
+    """Convert wired switch/socket pins on an `'other'` GT annotation into `switch_pin` (class 26) objects."""
+    if gray is None or wire_field is None:
+        return
+    rd = str(comp.get("refdes") or "").strip()
+    val = str(comp.get("value") or "").strip()
+    if "TOP VIEW" in val.upper() or "TOP VIEW" in rd.upper():
+        return
+    if rd:
+        if _SWITCH_SOCKET_NEG_RE.match(rd):
+            return
+        if not _SWITCH_SOCKET_POS_RE.match(rd):
+            return
+    pins = comp.get("pins") or []
+    if not pins or (not rd and len(pins) < 2):
+        return
+    bn = comp.get("bbox_norm")
+    if not bn or len(bn) != 4:
+        return
+    bx0, by0, bx1, by1 = float(bn[0]) * W, float(bn[1]) * H, float(bn[2]) * W, float(bn[3]) * H
+    bcx, bcy = 0.5 * (bx0 + bx1), 0.5 * (by0 + by1)
+
+    _, wfh, wfw = wire_field.shape
+    sx, sy = wfw / float(W), wfh / float(H)
+
+    for pin in pins:
+        px = float(pin.get("x_norm", 0.0)) * W
+        py = float(pin.get("y_norm", 0.0)) * H
+        if not (2.0 <= px <= W - 2.0 and 2.0 <= py <= H - 2.0):
+            continue
+        circ = _find_local_hollow_circle(gray, px, py)
+        if circ is not None:
+            px, py, rad = circ
+            found_c = True
+        else:
+            if not rd:
+                continue  # Unnamed `other` requires verified hollow-circle terminal!
+            rad = 15.0
+            found_c = False
+
+        # Probe wire_field (ch 0=wire_h, ch 1=wire_v) strictly outward from the contact
+        start_d = max(10, int(round(rad)) + 2)
+        end_d = start_d + max(26, int(round(rad * 1.4)))
+        best: Optional[Tuple[float, float, float]] = None
+        for dx, dy in ((-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)):
+            vals: List[float] = []
+            for d in range(start_d, end_d + 1, 2):
+                xx = int(round((px + dx * d) * sx))
+                yy = int(round((py + dy * d) * sy))
+                if 0 <= xx < wfw and 0 <= yy < wfh:
+                    ch = wire_field[0] if dx != 0 else wire_field[1]
+                    vals.append(float(np.max(ch[max(0, yy - 2) : min(wfh, yy + 3), max(0, xx - 2) : min(wfw, xx + 3)])))
+            if len(vals) < 4:
+                continue
+            mean_v = float(np.mean(vals))
+            near_v = float(np.mean(vals[:4]))
+            if mean_v >= 100.0 and near_v >= 60.0:
+                out_dot = (px - bcx) * dx + (py - bcy) * dy
+                score = mean_v + (40.0 if out_dot > -2.0 else -40.0)
+                if best is None or score > best[0]:
+                    best = (score, dx, dy)
+        if best is None:
+            continue
+        _, dx, dy = best
+        half = max(13.0, min(52.0, rad + 5.0))
+        exit_d = max(12.0, min(32.0, rad + 10.0))
+        x0 = max(0.0, px - half)
+        y0 = max(0.0, py - half)
+        x1 = min(float(W), px + half)
+        y1 = min(float(H), py + half)
+        ex = max(2.0, min(float(W - 2), px + dx * exit_d))
+        ey = max(2.0, min(float(H - 2), py + dy * exit_d))
+        # Deduplicate against already-emitted switch_pins / ext_ports at this exact coordinate
+        if any(
+            o["cid"] == SWITCH_PIN_CLASS_ID
+            and math.hypot(o["kpts"][0][0] - px, o["kpts"][0][1] - py) < 12.0
+            for o in objs
+        ):
+            continue
+        objs.append({
+            "cid": SWITCH_PIN_CLASS_ID,
+            "xyxy": (x0, y0, x1, y1),
+            "kpts": [(px, py, 2), (ex, ey, 2), (0.0, 0.0, 0), (0.0, 0.0, 0)],
+        })
+        meta["classes"].add(SWITCH_PIN_CLASS_ID)
+        meta["switch_pins"].append((x0, y0, x1, y1))
 
 
 # NOTE: `ind` is intentionally EXCLUDED from padding so tightly spaced adjacent
@@ -562,8 +717,9 @@ def convert_gt_label_to_objects(
     *,
     drop_low_conf_bjt: bool = True,
     gray: Optional[np.ndarray] = None,
+    wire_field: Optional[np.ndarray] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    """Convert one `tiles_1000_gt/labels/*.json` into clean pixel-space 26-class objects."""
+    """Convert one `tiles_1000_gt/labels/*.json` into clean pixel-space 27-class objects."""
     W, H = int(label["image_w"]), int(label["image_h"])
     objs: List[Dict[str, Any]] = []
     meta: Dict[str, Any] = {
@@ -571,6 +727,7 @@ def convert_gt_label_to_objects(
         "diag_diodes": [],
         "ic_boxes": [],
         "ext_ports": [],
+        "switch_pins": [],
         "bjts": [],
         "inds": [],
         "ind_tapped": [],
@@ -578,10 +735,40 @@ def convert_gt_label_to_objects(
         "classes": set(),
     }
 
-    for c in label.get("components", []):
+    comps = label.get("components", [])
+    # Lazily run wire_field ONLY when the tile contains a qualifying switch/socket `other` component
+    wf_cached = wire_field
+    if wf_cached is None and gray is not None:
+        has_candidate_other = any(
+            str(c.get("type") or "").strip().lower() == "other"
+            and (c.get("pins") or [])
+            and (
+                (not (c.get("refdes") or "").strip() and len(c.get("pins") or []) >= 2)
+                or (
+                    bool((c.get("refdes") or "").strip())
+                    and not _SWITCH_SOCKET_NEG_RE.match(str(c.get("refdes") or "").strip())
+                    and bool(_SWITCH_SOCKET_POS_RE.match(str(c.get("refdes") or "").strip()))
+                )
+            )
+            for c in comps
+        )
+        if has_candidate_other:
+            try:
+                from backend.vision_model.wire_field_infer import get_wire_field_predictor
+
+                wf_pred = get_wire_field_predictor()
+                if wf_pred.is_available:
+                    wf_cached = wf_pred.predict_full_image(gray)
+            except Exception:
+                wf_cached = None
+
+    for c in comps:
         t = str(c.get("type") or "").strip().lower()
+        if t == "other":
+            _extract_switch_pins_from_other(c, W, H, gray, wf_cached, objs, meta)
+            continue
         # Retire class 4 (`transformer`): every coil wire is labeled independently as `ind` (ID 3)
-        if t in ("other", "transformer") or t not in CLASS_TO_ID:
+        if t == "transformer" or t not in CLASS_TO_ID:
             continue
         if not _should_keep_partial(c, W, H):
             continue

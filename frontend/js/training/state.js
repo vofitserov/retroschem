@@ -40,6 +40,7 @@ export const CLASS_COLORS = Object.freeze({
   cap_plus: "#f59e0b",
   ext_port: "#f5a623",
   ic_pin: "#818cf8",
+  switch_pin: "#fbbf24",
   potentiometer: "#0ea5e9",
   trimmer: "#2dd4bf",
   switch: "#fbbf24",
@@ -99,6 +100,7 @@ export const YOLO_CLASSES = [
   "ext_port",
   "ic_pin",
   "crystal",
+  "switch_pin",
 ];
 
 export const YOLO_PIN_NAMES = {
@@ -106,6 +108,7 @@ export const YOLO_PIN_NAMES = {
   antenna: ["p0"],
   ext_port: ["pin"],
   ic_pin: ["pin", "exit"],
+  switch_pin: ["pin", "exit"],
   junction: ["center"],
   crossing: ["center"],
   cap_plus: ["center"],

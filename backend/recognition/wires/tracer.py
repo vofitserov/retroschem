@@ -476,7 +476,7 @@ def _resolve_active_roots_and_promote_ports(
         el = comp_elements[c_idx]
         if not get_component_wire_profile(el.comp_type).is_ext_port:
             return True
-        return str(el.extras.get("port_kind") or "") in ("terminal_post", "square_pad")
+        return str(el.extras.get("port_kind") or "") in ("terminal_post", "square_pad", "switch_pin")
 
     root_terms: Dict[int, List[_Terminal]] = defaultdict(list)
     for t in state.terminals:

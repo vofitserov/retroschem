@@ -706,6 +706,38 @@ def _deduplicate_cap_plus_marks(
     ]
 
 
+def _deduplicate_pin_tower_candidates(
+    pin_candidates: List[_TileDetectionCandidate],
+    *,
+    min_dist_px: float,
+    iou_thr: float,
+) -> List[VisionDetection]:
+    """Deduplicate global 2-keypoint pin detections (`ic_pin` or `switch_pin`) by pin distance and IoU.
+
+    Stage: Stage 0/3 (Adaptive Tiling — Keep-Core Tile Stitcher).
+    Inputs: ``pin_candidates`` in global sheet px (sorted in place by weight), ``min_dist_px``,
+        and ``iou_thr`` box overlap cutoff.
+    Outputs: Deduplicated list of ``VisionDetection`` objects in global sheet px.
+    """
+    if not pin_candidates:
+        return []
+    pin_candidates.sort(key=lambda c: c.weight, reverse=True)
+    accepted_pts: List[Tuple[float, float]] = []
+    min_d2 = float(min_dist_px) ** 2
+    stitched: List[VisionDetection] = []
+    for cand in pin_candidates:
+        d = cand.det
+        pin_kp = next((kp for kp in d.keypoints if kp.name == "pin" and kp.conf >= 0.25), None)
+        px_r, py_r = (pin_kp.x, pin_kp.y) if pin_kp is not None else (d.cx, d.cy)
+        if any((px_r - ax) ** 2 + (py_r - ay) ** 2 < min_d2 for ax, ay in accepted_pts):
+            continue
+        if any(iou_xyxy(d.bbox_xyxy, prev.bbox_xyxy) > iou_thr for prev in stitched):
+            continue
+        accepted_pts.append((px_r, py_r))
+        stitched.append(d)
+    return stitched
+
+
 def _deduplicate_ic_pin_candidates(
     ic_pin_candidates: List[_TileDetectionCandidate],
     detector: DetectorLike,
@@ -717,24 +749,29 @@ def _deduplicate_ic_pin_candidates(
         ``detector`` supplying ``ic_pin_min_dist_px`` and ``ic_pin_iou_threshold``.
     Outputs: Deduplicated list of ``ic_pin`` ``VisionDetection`` objects in global sheet px.
     """
-    if not ic_pin_candidates:
-        return []
-    ic_pin_candidates.sort(key=lambda c: c.weight, reverse=True)
-    accepted_pts: List[Tuple[float, float]] = []
-    ip_min_d2 = float(getattr(detector, "ic_pin_min_dist_px", 6.0)) ** 2
-    ip_iou_thr = float(getattr(detector, "ic_pin_iou_threshold", 0.35))
-    stitched: List[VisionDetection] = []
-    for cand in ic_pin_candidates:
-        d = cand.det
-        pin_kp = next((kp for kp in d.keypoints if kp.name == "pin" and kp.conf >= 0.25), None)
-        px_r, py_r = (pin_kp.x, pin_kp.y) if pin_kp is not None else (d.cx, d.cy)
-        if any((px_r - ax) ** 2 + (py_r - ay) ** 2 < ip_min_d2 for ax, ay in accepted_pts):
-            continue
-        if any(iou_xyxy(d.bbox_xyxy, prev.bbox_xyxy) > ip_iou_thr for prev in stitched):
-            continue
-        accepted_pts.append((px_r, py_r))
-        stitched.append(d)
-    return stitched
+    return _deduplicate_pin_tower_candidates(
+        ic_pin_candidates,
+        min_dist_px=float(getattr(detector, "ic_pin_min_dist_px", 6.0)),
+        iou_thr=float(getattr(detector, "ic_pin_iou_threshold", 0.35)),
+    )
+
+
+def _deduplicate_switch_pin_candidates(
+    switch_pin_candidates: List[_TileDetectionCandidate],
+    detector: DetectorLike,
+) -> List[VisionDetection]:
+    """Deduplicate global switch/socket pin detections by pin-keypoint distance and box IoU.
+
+    Stage: Stage 0/3 (Adaptive Tiling — Keep-Core Tile Stitcher).
+    Inputs: ``switch_pin_candidates`` in global sheet px (sorted in place by weight) and
+        ``detector`` supplying ``switch_pin_min_dist_px`` and ``switch_pin_iou_threshold``.
+    Outputs: Deduplicated list of ``switch_pin`` ``VisionDetection`` objects in global sheet px.
+    """
+    return _deduplicate_pin_tower_candidates(
+        switch_pin_candidates,
+        min_dist_px=float(getattr(detector, "switch_pin_min_dist_px", 10.0)),
+        iou_thr=float(getattr(detector, "switch_pin_iou_threshold", 0.35)),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -755,6 +792,7 @@ def _empty_tiled_result(model_name: str, elapsed_ms: float, img_w: int, img_h: i
         crossings=[],
         cap_plus_marks=[],
         ic_pins=[],
+        switch_pins=[],
         model_name=model_name,
         inference_ms=elapsed_ms,
         image_width=img_w,
@@ -775,6 +813,7 @@ def _run_detector_on_tiles(
     crossing_conf_threshold: Optional[float],
     cap_plus_conf_threshold: Optional[float],
     ic_pin_conf_threshold: Optional[float] = None,
+    switch_pin_conf_threshold: Optional[float] = None,
     iou_threshold: Optional[float] = None,
     jc_iou_threshold: Optional[float] = None,
 ) -> Optional[List[Optional[VisionResult]]]:
@@ -797,6 +836,8 @@ def _run_detector_on_tiles(
         kwargs["cap_plus_conf_threshold"] = cap_plus_conf_threshold
     if ic_pin_conf_threshold is not None:
         kwargs["ic_pin_conf_threshold"] = ic_pin_conf_threshold
+    if switch_pin_conf_threshold is not None:
+        kwargs["switch_pin_conf_threshold"] = switch_pin_conf_threshold
     return _call_detector_crops(detector, crops, batch_size=batch_size, **kwargs)
 
 
@@ -895,12 +936,14 @@ def _collect_tile_aux_candidates(
     ic_pin_candidates: List[_TileDetectionCandidate],
     point_candidates: List[_TilePointCandidate],
     cap_plus_candidates: List[_TilePointCandidate],
+    switch_pin_candidates: Optional[List[_TileDetectionCandidate]] = None,
 ) -> None:
-    """Keep-Core filter and translate tile junctions, crossings, cap_plus marks, and IC pins.
+    """Keep-Core filter and translate tile junctions, crossings, cap_plus marks, IC pins, and switch pins.
 
     Stage: Stage 0/3 (Adaptive Tiling — Keep-Core Tile Stitcher).
     Inputs: ``win`` (``TileWindow``), tile-local ``res``, sheet dims ``(img_w, img_h)``, and
-        mutable target lists ``ic_pin_candidates``, ``point_candidates``, and ``cap_plus_candidates``.
+        mutable target lists ``ic_pin_candidates``, ``point_candidates``, ``cap_plus_candidates``,
+        and optional ``switch_pin_candidates``.
     Outputs: ``None``; appends global Keep-Core auxiliary candidates into the target lists in place.
     """
     ox, oy = win.x0, win.y0
@@ -934,6 +977,15 @@ def _collect_tile_aux_candidates(
         centered = _tile_centeredness(gcx, gcy, win, img_w, img_h)
         ic_pin_candidates.append(_TileDetectionCandidate(global_ip, win.tile_id, centered, ip_det.confidence * (0.5 + 0.5 * centered)))
 
+    if switch_pin_candidates is not None:
+        for sp_det in getattr(res, "switch_pins", None) or ():
+            gcx, gcy = sp_det.cx + ox, sp_det.cy + oy
+            if not win.contains_core(gcx, gcy):
+                continue
+            global_sp = _translate_detection(sp_det, ox, oy, img_w, img_h, include_keypoints=True)
+            centered = _tile_centeredness(gcx, gcy, win, img_w, img_h)
+            switch_pin_candidates.append(_TileDetectionCandidate(global_sp, win.tile_id, centered, sp_det.confidence * (0.5 + 0.5 * centered)))
+
 
 def _stitch_tile_results(
     active_windows: Sequence[TileWindow],
@@ -960,6 +1012,7 @@ def _stitch_tile_results(
     comp_candidates: List[_TileDetectionCandidate] = []
     margin_fallback_candidates: List[_TileDetectionCandidate] = []
     ic_pin_candidates: List[_TileDetectionCandidate] = []
+    switch_pin_candidates: List[_TileDetectionCandidate] = []
     point_candidates: List[_TilePointCandidate] = []
     cap_plus_candidates: List[_TilePointCandidate] = []
 
@@ -973,7 +1026,8 @@ def _stitch_tile_results(
         )
         if not coarse_only:
             _collect_tile_aux_candidates(
-                win, res, img_w, img_h, ic_pin_candidates, point_candidates, cap_plus_candidates
+                win, res, img_w, img_h, ic_pin_candidates, point_candidates, cap_plus_candidates,
+                switch_pin_candidates=switch_pin_candidates,
             )
 
     stitched_detections = _stitch_component_candidates(
@@ -992,6 +1046,7 @@ def _stitch_tile_results(
         stitched_crossings: List[VisionCrossing] = []
         stitched_cap_plus: List[VisionCapPlus] = []
         stitched_ic_pins: List[VisionDetection] = []
+        stitched_switch_pins: List[VisionDetection] = []
     else:
         stitched_junctions, stitched_crossings = _deduplicate_junctions_and_crossings(
             point_candidates, radius_px=jc_dedup_radius
@@ -999,6 +1054,7 @@ def _stitch_tile_results(
         cp_radius = float(jc_dedup_radius if cap_plus_dedup_radius is None else cap_plus_dedup_radius)
         stitched_cap_plus = _deduplicate_cap_plus_marks(cap_plus_candidates, radius_px=cp_radius)
         stitched_ic_pins = _deduplicate_ic_pin_candidates(ic_pin_candidates, detector)
+        stitched_switch_pins = _deduplicate_switch_pin_candidates(switch_pin_candidates, detector)
 
     return VisionResult(
         detections=stitched_detections,
@@ -1006,6 +1062,7 @@ def _stitch_tile_results(
         crossings=stitched_crossings,
         cap_plus_marks=stitched_cap_plus,
         ic_pins=stitched_ic_pins,
+        switch_pins=stitched_switch_pins,
         model_name=model_name,
         inference_ms=elapsed_ms,
         image_width=img_w,

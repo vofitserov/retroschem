@@ -46,7 +46,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_schema_ind_4_keypoints_and_reserved_transformer_slot():
-    assert NUM_CLASSES == 26
+    assert NUM_CLASSES == 27
     assert CLASS_NAMES[3] == "ind"
     assert CLASS_NAMES[4] == "transformer"
     assert TRANSFORMER_CLASS_ID == 4

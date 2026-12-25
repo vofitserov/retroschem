@@ -60,6 +60,7 @@ from backend.vision_model.schema import (
     KPT_DIMS,
     NUM_CLASSES,
     NUM_KEYPOINTS,
+    SWITCH_PIN_CLASS_ID,
     TRANSFORMER_CLASS_ID,
 )
 from training.pipeline.onnx_utils import (
@@ -145,7 +146,12 @@ def build_warmstart_v8_26cls(
     dst_m.nc = NUM_CLASSES
     dst_sd = dst_m.state_dict()
 
-    warm_parent = {EXT_PORT_CLASS_ID: 18, IC_PIN_CLASS_ID: 18, CRYSTAL_CLASS_ID: 2}
+    warm_parent = {
+        EXT_PORT_CLASS_ID: 18,
+        IC_PIN_CLASS_ID: 18,
+        CRYSTAL_CLASS_ID: 2,
+        SWITCH_PIN_CLASS_ID: IC_PIN_CLASS_ID if src_nc > IC_PIN_CLASS_ID else 18,
+    }
     matched = expanded = from_v65 = from_v7 = 0
     skipped: List[str] = []
 
@@ -442,6 +448,7 @@ def main() -> None:
     ap.add_argument("--save-period", type=int, default=-1)
     ap.add_argument("--seed", type=int, default=808)
     ap.add_argument("--resume-from-pt", type=Path, default=None)
+    ap.add_argument("--expand-from-pt", type=Path, default=None, help="Warm-start from an existing N-class PoseModel checkpoint (e.g. 26-class v8_coils) expanding to NUM_CLASSES (27).")
     ap.add_argument("--export-only", action="store_true")
     ap.add_argument("--soup-only", action="store_true")
     ap.add_argument("--soup-same-basin", type=Path, nargs="+", default=None)
@@ -503,9 +510,16 @@ def main() -> None:
         if not args.resume_from_pt.is_file():
             raise FileNotFoundError(f"--resume-from-pt not found: {args.resume_from_pt}")
         warm_pt = args.resume_from_pt
-        warm_info = {"mode": "resume_26cls", "source": str(warm_pt)}
+        warm_info = {"mode": f"resume_{NUM_CLASSES}cls", "source": str(warm_pt)}
+    elif args.expand_from_pt is not None:
+        if not args.expand_from_pt.is_file():
+            raise FileNotFoundError(f"--expand-from-pt not found: {args.expand_from_pt}")
+        warm_pt = run_dir / f"warmstart_expand_{NUM_CLASSES}cls.pt"
+        warm_info = build_warmstart_v8_26cls(
+            args.expand_from_pt, None, None, warm_pt, seed=args.seed,
+        )
     else:
-        warm_pt = run_dir / "warmstart_v8_26cls.pt"
+        warm_pt = run_dir / f"warmstart_v8_{NUM_CLASSES}cls.pt"
         warm_info = build_warmstart_v8_26cls(
             args.v64_weights, args.v65_weights, args.v7_weights, warm_pt, seed=args.seed,
         )

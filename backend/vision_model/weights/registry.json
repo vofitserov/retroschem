@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "initialized_at": "2026-12-14T23:38:03Z",
-  "updated_at": "2026-12-23T05:32:19Z",
+  "updated_at": "2026-12-25T09:32:52Z",
   "promotion_gates": {
     "min_connection_f1": 0.945,
     "max_connection_f1_drop": 0.005,
@@ -15,7 +15,7 @@
   "models": {
     "yolo_pose": {
       "active_filename": "yolov11n_pose_circuit.onnx",
-      "active_version": "v8_02_coils",
+      "active_version": "v9_01_switches",
       "baseline_version": "v5_baseline",
       "versions": {
         "v5_baseline": {
@@ -916,29 +916,29 @@
         },
         "v8_02_coils": {
           "version": "v8_02_coils",
-          "status": "active",
+          "status": "archived",
           "created_at": "2026-12-22T10:29:03Z",
           "snapshot_relpath": "versions/yolo_pose_v8_02_coils.onnx",
           "sidecar_relpath": null,
           "sha256": "c521e05fe7942a83756c14252aa941bc2eeb7abe79487141c78175ce01fe1f1d",
           "size_bytes": 5736098,
           "eval_metrics": {
-            "component_f1": 0.9798,
-            "component_precision": 0.9719,
-            "component_recall": 0.9878,
+            "component_f1": 0.9818,
+            "component_precision": 0.972,
+            "component_recall": 0.9918,
             "rare_class_f1": 0.9254,
-            "connection_f1": 0.9819,
-            "connection_f1_micro": 0.9847,
-            "refdes_recall": 0.9034,
-            "refdes_exact_match": 0.8824,
-            "value_accuracy": 0.956,
+            "connection_f1": 0.9877,
+            "connection_f1_micro": 0.9933,
+            "refdes_recall": 0.9202,
+            "refdes_exact_match": 0.9034,
+            "value_accuracy": 0.967,
             "cap_plus_detected": 0,
             "false_junction_on_plus_count": 0,
             "false_junction_on_plus_rate": 0.0,
             "hard_negative_fps": 0,
             "auto_number_violations": 0,
-            "mean_latency_ms": 1818.51,
-            "total_wall_ms": 27630.14,
+            "mean_latency_ms": 1487.72,
+            "total_wall_ms": 22852.08,
             "tiles_evaluated": 15,
             "circuit_tiles_evaluated": 12,
             "hard_negative_tiles_evaluated": 3,
@@ -988,44 +988,44 @@
               }
             },
             "routing_quality": {
-              "total_wired_pins": 565,
-              "micro_elbow_pins": 49,
-              "micro_elbow_rate": 0.0867,
-              "off_axis_elbow_pins": 24,
-              "off_axis_elbow_rate": 0.0425,
+              "total_wired_pins": 570,
+              "micro_elbow_pins": 46,
+              "micro_elbow_rate": 0.0807,
+              "off_axis_elbow_pins": 23,
+              "off_axis_elbow_rate": 0.0404,
               "wired_pins_by_family": {
-                "transistor": 44,
+                "transistor": 45,
                 "ic": 48,
-                "ext_port": 26,
-                "passive": 447,
+                "ext_port": 15,
+                "passive": 462,
                 "other": 0
               },
               "micro_elbows_by_family": {
-                "transistor": 3,
-                "ic": 1,
-                "ext_port": 3,
+                "transistor": 2,
+                "ic": 2,
+                "ext_port": 0,
                 "passive": 42,
                 "other": 0
               },
               "off_axis_elbows_by_family": {
                 "transistor": 1,
                 "ic": 0,
-                "ext_port": 3,
-                "passive": 20,
+                "ext_port": 0,
+                "passive": 22,
                 "other": 0
               },
-              "ext_port_total": 26,
-              "ext_port_straight": 23,
-              "ext_port_straight_rate": 0.8846,
+              "ext_port_total": 15,
+              "ext_port_straight": 15,
+              "ext_port_straight_rate": 1.0,
               "transistor_total": 16,
-              "transistor_3pin_wired": 13,
-              "transistor_distinct_3net": 13,
-              "transistor_pin_wired_rate": 0.9167,
+              "transistor_3pin_wired": 14,
+              "transistor_distinct_3net": 14,
+              "transistor_pin_wired_rate": 0.9375,
               "ic_total": 5,
-              "ic_pins_total": 55,
+              "ic_pins_total": 51,
               "ic_pins_expected_wired": 51,
               "ic_pins_wired": 48,
-              "ic_pins_numbered": 55,
+              "ic_pins_numbered": 51,
               "ic_pin_wired_rate": 0.9412,
               "ic_pin_numbered_rate": 1.0
             },
@@ -1033,34 +1033,34 @@
               "pioneer": {
                 "circuit_tiles": 6,
                 "hard_negative_tiles": 1,
-                "component_f1": 0.9825,
-                "refdes_exact_match": 0.9554,
+                "component_f1": 0.9869,
+                "refdes_exact_match": 0.9643,
                 "hard_negative_fps": 0
               },
               "yamaha": {
                 "circuit_tiles": 3,
                 "hard_negative_tiles": 1,
                 "component_f1": 0.975,
-                "refdes_exact_match": 0.8333,
+                "refdes_exact_match": 0.859,
                 "hard_negative_fps": 0
               },
               "toshiba": {
                 "circuit_tiles": 3,
                 "hard_negative_tiles": 1,
                 "component_f1": 0.9811,
-                "refdes_exact_match": 0.7917,
+                "refdes_exact_match": 0.8333,
                 "hard_negative_fps": 0
               }
             },
             "weights": {
-              "yolo_override": null,
+              "yolo_override": "/Users/vofitserov/CircutConverter/backend/vision_model/weights/yolov11n_pose_circuit.onnx",
               "ocr_override": null,
               "yolo_text_override": null,
               "ocr_module_available": false,
               "yolo_text_module_available": false
             },
             "manifest_version": "1.0.0",
-            "composite_score": 0.9491
+            "composite_score": 0.9569
           },
           "metadata": {
             "source": "training/train_yolo_v8_tiles1000.py",
@@ -1121,6 +1121,165 @@
             },
             "golden_note": "Class 4 (transformer) is intentionally retired in favor of independent per-winding ind (0/4 monolithic transformer GT matches on 3 frozen golden tiles; 8/9 non-transformer circuit tiles score 1.0000 F1, hard_negative_fps=0)."
           }
+        },
+        "v9_01_switches": {
+          "version": "v9_01_switches",
+          "status": "active",
+          "created_at": "2026-12-25T09:32:52Z",
+          "snapshot_relpath": "versions/yolo_pose_v9_01_switches.onnx",
+          "sidecar_relpath": null,
+          "sha256": "4327e162d7fdc72f643560b0699b0582a964ae479b9752220d60533335a85d48",
+          "size_bytes": 11448202,
+          "eval_metrics": {
+            "component_f1": 0.9818,
+            "component_precision": 0.972,
+            "component_recall": 0.9918,
+            "rare_class_f1": 0.9254,
+            "connection_f1": 0.9877,
+            "connection_f1_micro": 0.9933,
+            "refdes_recall": 0.9202,
+            "refdes_exact_match": 0.9034,
+            "value_accuracy": 0.967,
+            "cap_plus_detected": 0,
+            "false_junction_on_plus_count": 0,
+            "false_junction_on_plus_rate": 0.0,
+            "hard_negative_fps": 0,
+            "auto_number_violations": 0,
+            "mean_latency_ms": 1544.62,
+            "total_wall_ms": 23191.69,
+            "tiles_evaluated": 15,
+            "circuit_tiles_evaluated": 12,
+            "hard_negative_tiles_evaluated": 3,
+            "connection_tiles_evaluated": 6,
+            "rare_class_breakdown": {
+              "varres": {
+                "tp": 3,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "varcap": {
+                "tp": 5,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "diode": {
+                "tp": 15,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "zener": {
+                "tp": 4,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "ic": {
+                "tp": 1,
+                "fp": 0,
+                "fn": 1,
+                "f1": 0.6667
+              },
+              "opamp": {
+                "tp": 3,
+                "fp": 0,
+                "fn": 0,
+                "f1": 1.0
+              },
+              "transformer": {
+                "tp": 0,
+                "fp": 0,
+                "fn": 4,
+                "f1": 0.0
+              }
+            },
+            "routing_quality": {
+              "total_wired_pins": 579,
+              "micro_elbow_pins": 46,
+              "micro_elbow_rate": 0.0794,
+              "off_axis_elbow_pins": 23,
+              "off_axis_elbow_rate": 0.0397,
+              "wired_pins_by_family": {
+                "transistor": 45,
+                "ic": 48,
+                "ext_port": 24,
+                "passive": 462,
+                "other": 0
+              },
+              "micro_elbows_by_family": {
+                "transistor": 2,
+                "ic": 2,
+                "ext_port": 0,
+                "passive": 42,
+                "other": 0
+              },
+              "off_axis_elbows_by_family": {
+                "transistor": 1,
+                "ic": 0,
+                "ext_port": 0,
+                "passive": 22,
+                "other": 0
+              },
+              "ext_port_total": 24,
+              "ext_port_straight": 24,
+              "ext_port_straight_rate": 1.0,
+              "transistor_total": 16,
+              "transistor_3pin_wired": 14,
+              "transistor_distinct_3net": 14,
+              "transistor_pin_wired_rate": 0.9375,
+              "ic_total": 5,
+              "ic_pins_total": 51,
+              "ic_pins_expected_wired": 51,
+              "ic_pins_wired": 48,
+              "ic_pins_numbered": 51,
+              "ic_pin_wired_rate": 0.9412,
+              "ic_pin_numbered_rate": 1.0
+            },
+            "by_brand": {
+              "pioneer": {
+                "circuit_tiles": 6,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9869,
+                "refdes_exact_match": 0.9643,
+                "hard_negative_fps": 0
+              },
+              "yamaha": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.975,
+                "refdes_exact_match": 0.859,
+                "hard_negative_fps": 0
+              },
+              "toshiba": {
+                "circuit_tiles": 3,
+                "hard_negative_tiles": 1,
+                "component_f1": 0.9811,
+                "refdes_exact_match": 0.8333,
+                "hard_negative_fps": 0
+              }
+            },
+            "weights": {
+              "yolo_override": "/Users/vofitserov/CircutConverter/training/staging/candidates/yolov11n_pose_v9_zerodrift_dual.onnx",
+              "ocr_override": null,
+              "yolo_text_override": null,
+              "ocr_module_available": false,
+              "yolo_text_module_available": false
+            },
+            "manifest_version": "1.0.0",
+            "composite_score": 0.9569
+          },
+          "metadata": {
+            "version": "v9_01_switches",
+            "architecture": "zero_drift_dual_branch_27cls_v8_coils_plus_v9_switches",
+            "switch_bench_e2e": "39/58 (67.2%) wired & routed, 0/17 unwired FP, 20/24 (83.3%) iso",
+            "eval20": "c_f1=0.9886 n_f1=0.8108 (+1.00pp) ext_lbl=0.9412",
+            "port_bench": "42/50",
+            "coil_bench": "0.9821",
+            "wire_audit": "96.92% / IntUnw 72 / Shift 4/4 PASS",
+            "transistor_bench_full": "88.1% orient / 97.1% netOK / 94.8% net3OK"
+          }
         }
       },
       "active_trail": [
@@ -1135,7 +1294,8 @@
         "v6_07_20261219_050342",
         "v6_08_20261219_062840",
         "v8_01_tiles1000",
-        "v8_02_coils"
+        "v8_02_coils",
+        "v9_01_switches"
       ]
     },
     "electronics_ocr": {
@@ -9370,6 +9530,370 @@
       "metadata": {
         "version": "v1_01_mobilenetv3_fp16",
         "notes": "Stage 3 MobileNetV3-Small FPN FP16 (3.87MB, real_val=0.8358, synth_val=0.9215, 0% leakage)"
+      }
+    },
+    {
+      "timestamp": "2026-12-25T09:32:52Z",
+      "action": "promote",
+      "status": "promoted",
+      "model_kind": "yolo_pose",
+      "version": "v9_01_switches",
+      "previous_version": "v8_02_coils",
+      "candidate_path": "/Users/vofitserov/CircutConverter/training/staging/candidates/yolov11n_pose_v9_zerodrift_dual.onnx",
+      "snapshot_relpath": "versions/yolo_pose_v9_01_switches.onnx",
+      "sha256": "4327e162d7fdc72f643560b0699b0582a964ae479b9752220d60533335a85d48",
+      "failed_gates": [],
+      "gate_checks": {
+        "min_connection_f1": {
+          "passed": true,
+          "candidate": 0.9877,
+          "threshold": 0.945
+        },
+        "max_connection_f1_drop": {
+          "passed": true,
+          "candidate": 0.9877,
+          "baseline": 0.9877,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_component_f1_drop": {
+          "passed": true,
+          "candidate": 0.9818,
+          "baseline": 0.9818,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_refdes_drop": {
+          "passed": true,
+          "candidate": 0.9034,
+          "baseline": 0.9034,
+          "drop": 0.0,
+          "max_drop": 0.005
+        },
+        "max_false_junction_on_plus_rate": {
+          "passed": true,
+          "candidate": 0.0,
+          "threshold": 0.02
+        },
+        "max_hard_neg_fp_increase": {
+          "passed": true,
+          "candidate": 0,
+          "baseline": 0,
+          "increase": 0,
+          "max_increase": 2
+        },
+        "max_latency_ratio": {
+          "passed": true,
+          "candidate_ms": 1544.62,
+          "baseline_ms": 1487.72,
+          "ratio": 1.038,
+          "max_ratio": 1.25
+        },
+        "zero_auto_number_violations": {
+          "passed": true,
+          "candidate": 0,
+          "max_allowed": 0
+        },
+        "composite_or_target_improvement": {
+          "passed": true,
+          "candidate_composite": 0.9569,
+          "baseline_composite": 0.9569,
+          "target_metric": "rare_class_f1",
+          "candidate_target": 0.9254,
+          "baseline_target": 0.9254,
+          "composite_ok": true,
+          "target_strictly_improved": false
+        }
+      },
+      "candidate_metrics": {
+        "component_f1": 0.9818,
+        "component_precision": 0.972,
+        "component_recall": 0.9918,
+        "rare_class_f1": 0.9254,
+        "connection_f1": 0.9877,
+        "connection_f1_micro": 0.9933,
+        "refdes_recall": 0.9202,
+        "refdes_exact_match": 0.9034,
+        "value_accuracy": 0.967,
+        "cap_plus_detected": 0,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 0,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 1544.62,
+        "total_wall_ms": 23191.69,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "varcap": {
+            "tp": 5,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "diode": {
+            "tp": 15,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 1,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.6667
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "transformer": {
+            "tp": 0,
+            "fp": 0,
+            "fn": 4,
+            "f1": 0.0
+          }
+        },
+        "routing_quality": {
+          "total_wired_pins": 579,
+          "micro_elbow_pins": 46,
+          "micro_elbow_rate": 0.0794,
+          "off_axis_elbow_pins": 23,
+          "off_axis_elbow_rate": 0.0397,
+          "wired_pins_by_family": {
+            "transistor": 45,
+            "ic": 48,
+            "ext_port": 24,
+            "passive": 462,
+            "other": 0
+          },
+          "micro_elbows_by_family": {
+            "transistor": 2,
+            "ic": 2,
+            "ext_port": 0,
+            "passive": 42,
+            "other": 0
+          },
+          "off_axis_elbows_by_family": {
+            "transistor": 1,
+            "ic": 0,
+            "ext_port": 0,
+            "passive": 22,
+            "other": 0
+          },
+          "ext_port_total": 24,
+          "ext_port_straight": 24,
+          "ext_port_straight_rate": 1.0,
+          "transistor_total": 16,
+          "transistor_3pin_wired": 14,
+          "transistor_distinct_3net": 14,
+          "transistor_pin_wired_rate": 0.9375,
+          "ic_total": 5,
+          "ic_pins_total": 51,
+          "ic_pins_expected_wired": 51,
+          "ic_pins_wired": 48,
+          "ic_pins_numbered": 51,
+          "ic_pin_wired_rate": 0.9412,
+          "ic_pin_numbered_rate": 1.0
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9869,
+            "refdes_exact_match": 0.9643,
+            "hard_negative_fps": 0
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.975,
+            "refdes_exact_match": 0.859,
+            "hard_negative_fps": 0
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9811,
+            "refdes_exact_match": 0.8333,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": "/Users/vofitserov/CircutConverter/training/staging/candidates/yolov11n_pose_v9_zerodrift_dual.onnx",
+          "ocr_override": null,
+          "yolo_text_override": null,
+          "ocr_module_available": false,
+          "yolo_text_module_available": false
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.9569
+      },
+      "baseline_metrics": {
+        "component_f1": 0.9818,
+        "component_precision": 0.972,
+        "component_recall": 0.9918,
+        "rare_class_f1": 0.9254,
+        "connection_f1": 0.9877,
+        "connection_f1_micro": 0.9933,
+        "refdes_recall": 0.9202,
+        "refdes_exact_match": 0.9034,
+        "value_accuracy": 0.967,
+        "cap_plus_detected": 0,
+        "false_junction_on_plus_count": 0,
+        "false_junction_on_plus_rate": 0.0,
+        "hard_negative_fps": 0,
+        "auto_number_violations": 0,
+        "mean_latency_ms": 1487.72,
+        "total_wall_ms": 22852.08,
+        "tiles_evaluated": 15,
+        "circuit_tiles_evaluated": 12,
+        "hard_negative_tiles_evaluated": 3,
+        "connection_tiles_evaluated": 6,
+        "rare_class_breakdown": {
+          "varres": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "varcap": {
+            "tp": 5,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "diode": {
+            "tp": 15,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "zener": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "ic": {
+            "tp": 1,
+            "fp": 0,
+            "fn": 1,
+            "f1": 0.6667
+          },
+          "opamp": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "f1": 1.0
+          },
+          "transformer": {
+            "tp": 0,
+            "fp": 0,
+            "fn": 4,
+            "f1": 0.0
+          }
+        },
+        "routing_quality": {
+          "total_wired_pins": 570,
+          "micro_elbow_pins": 46,
+          "micro_elbow_rate": 0.0807,
+          "off_axis_elbow_pins": 23,
+          "off_axis_elbow_rate": 0.0404,
+          "wired_pins_by_family": {
+            "transistor": 45,
+            "ic": 48,
+            "ext_port": 15,
+            "passive": 462,
+            "other": 0
+          },
+          "micro_elbows_by_family": {
+            "transistor": 2,
+            "ic": 2,
+            "ext_port": 0,
+            "passive": 42,
+            "other": 0
+          },
+          "off_axis_elbows_by_family": {
+            "transistor": 1,
+            "ic": 0,
+            "ext_port": 0,
+            "passive": 22,
+            "other": 0
+          },
+          "ext_port_total": 15,
+          "ext_port_straight": 15,
+          "ext_port_straight_rate": 1.0,
+          "transistor_total": 16,
+          "transistor_3pin_wired": 14,
+          "transistor_distinct_3net": 14,
+          "transistor_pin_wired_rate": 0.9375,
+          "ic_total": 5,
+          "ic_pins_total": 51,
+          "ic_pins_expected_wired": 51,
+          "ic_pins_wired": 48,
+          "ic_pins_numbered": 51,
+          "ic_pin_wired_rate": 0.9412,
+          "ic_pin_numbered_rate": 1.0
+        },
+        "by_brand": {
+          "pioneer": {
+            "circuit_tiles": 6,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9869,
+            "refdes_exact_match": 0.9643,
+            "hard_negative_fps": 0
+          },
+          "yamaha": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.975,
+            "refdes_exact_match": 0.859,
+            "hard_negative_fps": 0
+          },
+          "toshiba": {
+            "circuit_tiles": 3,
+            "hard_negative_tiles": 1,
+            "component_f1": 0.9811,
+            "refdes_exact_match": 0.8333,
+            "hard_negative_fps": 0
+          }
+        },
+        "weights": {
+          "yolo_override": "/Users/vofitserov/CircutConverter/backend/vision_model/weights/yolov11n_pose_circuit.onnx",
+          "ocr_override": null,
+          "yolo_text_override": null,
+          "ocr_module_available": false,
+          "yolo_text_module_available": false
+        },
+        "manifest_version": "1.0.0",
+        "composite_score": 0.9569
+      },
+      "metadata": {
+        "version": "v9_01_switches",
+        "architecture": "zero_drift_dual_branch_27cls_v8_coils_plus_v9_switches",
+        "switch_bench_e2e": "39/58 (67.2%) wired & routed, 0/17 unwired FP, 20/24 (83.3%) iso",
+        "eval20": "c_f1=0.9886 n_f1=0.8108 (+1.00pp) ext_lbl=0.9412",
+        "port_bench": "42/50",
+        "coil_bench": "0.9821",
+        "wire_audit": "96.92% / IntUnw 72 / Shift 4/4 PASS",
+        "transistor_bench_full": "88.1% orient / 97.1% netOK / 94.8% net3OK"
       }
     }
   ]

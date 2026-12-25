@@ -218,7 +218,7 @@ def test_pass_through_and_edge_ext_port_line_layout_wiring():
 
 def test_vision_ext_port_fusion_and_schema_24_classes():
     """Verify 26-class schema (preserving 0..23), VisionDetection(ext_port) fusion, and active ONNX."""
-    assert NUM_CLASSES == 26
+    assert NUM_CLASSES == 27
     assert EXT_PORT_CLASS_ID == 23
     assert CLASS_NAMES[23] == "ext_port"
     assert CLASS_PIN_NAMES["ext_port"] == ("pin",)
@@ -302,7 +302,7 @@ def test_training_explorer_unified_ext_port_color_and_api():
     r = client.get("/api/training-data/summary")
     assert r.status_code == 200
     classes = r.json()["classes"]
-    assert len(classes) == 26
+    assert len(classes) == 27
     assert classes[23]["id"] == 23
     assert classes[23]["name"] == "ext_port"
     assert classes[23]["pin_names"] == ["pin"]

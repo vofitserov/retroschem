@@ -65,6 +65,7 @@ def test_ports_package_acyclic_dag_and_forbidden_imports() -> None:
     """Verify strict rank order ``port_labels < legacy_ports < nn_ports < __init__`` and clean boundaries."""
     rank = {
         "port_labels": 1,
+        "switch_pins": 1,
         "legacy_ports": 2,
         "nn_ports": 3,
         "__init__": 4,
@@ -104,8 +105,9 @@ def test_ports_package_acyclic_dag_and_forbidden_imports() -> None:
                     )
 
     assert deps["port_labels"] == set()
+    assert deps["switch_pins"] == set()
     assert deps["legacy_ports"] == {"port_labels"}
-    assert deps["nn_ports"] == {"legacy_ports", "port_labels"}
+    assert deps["nn_ports"] == {"legacy_ports", "port_labels", "switch_pins"}
 
     # Deferred in-function imports strictly limited to lazy OCR / neural-outline ML boundaries
     allowed_deferred = {

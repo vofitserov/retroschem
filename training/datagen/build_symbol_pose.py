@@ -154,12 +154,15 @@ def _filter_leak_free_tiles(
             continue
         train_tiles.append(t)
 
-    # Also filter val tiles overlapping frozen coil_bench so checkpoint selection stays 100% blind to coil_bench!
+    # Also filter val tiles overlapping frozen coil_bench OR switch_bench so checkpoint selection stays 100% blind!
     val_tiles: List[Dict[str, Any]] = []
     excluded_val_cb_ids: List[str] = []
-    cb_ids = guards["coil_bench_tile_ids"]
-    cb_shas = guards["coil_bench_shas"]
-    cb_rects = guards["coil_bench_rects"]
+    cb_ids = guards["coil_bench_tile_ids"] | guards.get("switch_bench_tile_ids", set())
+    cb_shas = guards["coil_bench_shas"] | guards.get("switch_bench_shas", set())
+    cb_rects: Dict[str, List[Tuple[int, int, int, int]]] = {}
+    for src_rects in (guards["coil_bench_rects"], guards.get("switch_bench_rects", {})):
+        for sid, rlist in src_rects.items():
+            cb_rects.setdefault(sid, []).extend(rlist)
     for t in raw_val_tiles:
         tid = str(t["tile_id"])
         sha = str(t.get("image_sha256") or "")
@@ -197,6 +200,7 @@ def _build_specialist_tasks(
     n_spec_bridge: int,
     n_spec_extport: int,
     n_spec_circled_ic: int,
+    n_spec_switch: int,
     n_spec_hn: int,
     n_synth_val: int,
 ) -> List[Tuple[int, str, str, str]]:
@@ -209,12 +213,17 @@ def _build_specialist_tasks(
         spec_tasks.append((seed + 30000 + i, "extport_var", str(out_dir / "images/train" / f"spec_extvar_{i:04d}.png"), str(out_dir / "labels/train" / f"spec_extvar_{i:04d}.txt")))
     for i in range(n_spec_circled_ic):
         spec_tasks.append((seed + 35000 + i, "circled_ic", str(out_dir / "images/train" / f"spec_cic_{i:04d}.png"), str(out_dir / "labels/train" / f"spec_cic_{i:04d}.txt")))
+    for i in range(n_spec_switch):
+        spec_tasks.append((seed + 37000 + i, "switch_socket", str(out_dir / "images/train" / f"spec_sw_{i:04d}.png"), str(out_dir / "labels/train" / f"spec_sw_{i:04d}.txt")))
     for i in range(n_spec_hn):
         spec_tasks.append((seed + 40000 + i, "hard_neg", str(out_dir / "images/train" / f"spec_hn_{i:04d}.png"), str(out_dir / "labels/train" / f"spec_hn_{i:04d}.txt")))
-    # Small specialist val slice (Z101 stipple crystals + bridges + ext_ports + circled pink ICs + hard negs)
+    # Small specialist val slice (crystals, bridges, ext_ports, circled ICs, switches/sockets, hard negs)
     for i in range(n_synth_val // 2):
-        kind = ["crystal", "bridge_polar", "extport_var", "circled_ic", "hard_neg"][i % 5]
+        kind = ["crystal", "bridge_polar", "extport_var", "circled_ic", "switch_socket", "hard_neg"][i % 6]
         spec_tasks.append((seed + 50000 + i, kind, str(out_dir / "images/val" / f"spec_val_{i:04d}.png"), str(out_dir / "labels/val" / f"spec_val_{i:04d}.txt")))
+    # Dedicated switch/socket val slice for reliable val-mAP tracking on class 26
+    for i in range(16):
+        spec_tasks.append((seed + 55000 + i, "switch_socket", str(out_dir / "images/val" / f"spec_val_sw_{i:04d}.png"), str(out_dir / "labels/val" / f"spec_val_sw_{i:04d}.txt")))
     return spec_tasks
 
 
@@ -228,6 +237,7 @@ def _run_synthetic_generation_stages(
     n_spec_bridge: int,
     n_spec_extport: int,
     n_spec_circled_ic: int,
+    n_spec_switch: int,
     n_spec_hn: int,
     n_spec_coil: int,
     n_spec_coil_val: int,
@@ -237,7 +247,7 @@ def _run_synthetic_generation_stages(
     n_synth_val: int,
 ) -> None:
     """Run Steps 3-5: specialist scenes, patched rare-class synth, and coil/long-coil specialist scenes."""
-    # 3. Specialist 100%-labeled 26-class scenes
+    # 3. Specialist 100%-labeled 27-class scenes
     print("[Build v8] Step 3/4: Generating 100%-labeled specialist scenes...")
     spec_tasks = _build_specialist_tasks(
         out_dir,
@@ -246,6 +256,7 @@ def _run_synthetic_generation_stages(
         n_spec_bridge=n_spec_bridge,
         n_spec_extport=n_spec_extport,
         n_spec_circled_ic=n_spec_circled_ic,
+        n_spec_switch=n_spec_switch,
         n_spec_hn=n_spec_hn,
         n_synth_val=n_synth_val,
     )
@@ -256,6 +267,7 @@ def _run_synthetic_generation_stages(
     source_counts["spec_bridge_polar"] = n_spec_bridge
     source_counts["spec_extport_var"] = n_spec_extport
     source_counts["spec_circled_ic"] = n_spec_circled_ic
+    source_counts["spec_switch_socket"] = n_spec_switch
     source_counts["spec_erased_badge_hn"] = n_spec_hn
 
     # 4. Patched `synth_dataset` scenes for rare classes absent in tiles_1000_gt (`pjf`, `pmos`, `voltage`, `antenna`)
@@ -321,6 +333,7 @@ def build_dataset_v8(
     n_spec_bridge: int = 80,
     n_spec_extport: int = 120,
     n_spec_circled_ic: int = 160,
+    n_spec_switch: int = 420,
     n_spec_hn: int = 110,
     n_spec_coil: int = 200,
     n_spec_coil_val: int = 16,
@@ -375,6 +388,7 @@ def build_dataset_v8(
         n_spec_bridge=n_spec_bridge,
         n_spec_extport=n_spec_extport,
         n_spec_circled_ic=n_spec_circled_ic,
+        n_spec_switch=n_spec_switch,
         n_spec_hn=n_spec_hn,
         n_spec_coil=n_spec_coil,
         n_spec_coil_val=n_spec_coil_val,
@@ -408,6 +422,7 @@ def main() -> None:
     ap.add_argument("--spec-bridge", type=int, default=80)
     ap.add_argument("--spec-extport", type=int, default=120)
     ap.add_argument("--spec-circled-ic", type=int, default=160)
+    ap.add_argument("--spec-switch", type=int, default=420)
     ap.add_argument("--spec-hn", type=int, default=110)
     ap.add_argument("--spec-coil", type=int, default=200)
     ap.add_argument("--spec-coil-val", type=int, default=16)
@@ -424,6 +439,7 @@ def main() -> None:
         n_spec_bridge=args.spec_bridge,
         n_spec_extport=args.spec_extport,
         n_spec_circled_ic=args.spec_circled_ic,
+        n_spec_switch=args.spec_switch,
         n_spec_hn=args.spec_hn,
         n_spec_coil=args.spec_coil,
         n_spec_coil_val=args.spec_coil_val,

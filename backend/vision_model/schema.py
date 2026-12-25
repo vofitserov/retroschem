@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Tuple
 
 
 # ---------------------------------------------------------------------------
-# Class definitions (26 classes: IDs 0..23 preserved bit-for-bit; 24..25 appended)
+# Class definitions (27 classes: IDs 0..25 preserved bit-for-bit; 26 appended)
 # ---------------------------------------------------------------------------
 
 CLASS_NAMES: Tuple[str, ...] = (
@@ -22,7 +22,7 @@ CLASS_NAMES: Tuple[str, ...] = (
     "cap",          # 1
     "polcap",       # 2
     "ind",          # 3 (2-to-4-pin independent coil winding: p0, p1, tap1, tap2)
-    "transformer",  # 4 (retired reserved slot so IDs 5..25 never shift; windings use `ind`)
+    "transformer",  # 4 (retired reserved slot so IDs 5..26 never shift; windings use `ind`)
     "antenna",      # 5
     "diode",        # 6
     "zener",        # 7
@@ -44,6 +44,7 @@ CLASS_NAMES: Tuple[str, ...] = (
     "ext_port",     # 23
     "ic_pin",       # 24
     "crystal",      # 25
+    "switch_pin",   # 26 (wired switch/socket terminal pin: center `pin` + outward wire `exit`)
 )
 
 NUM_CLASSES: int = len(CLASS_NAMES)
@@ -57,6 +58,7 @@ CAP_PLUS_CLASS_ID: int = 22
 EXT_PORT_CLASS_ID: int = 23
 IC_PIN_CLASS_ID: int = 24
 CRYSTAL_CLASS_ID: int = 25
+SWITCH_PIN_CLASS_ID: int = 26
 
 COMPONENT_CLASS_IDS: Tuple[int, ...] = tuple(range(18)) + (20, 21, 23, 25)
 COMPONENT_CLASS_NAMES: Tuple[str, ...] = tuple(CLASS_NAMES[i] for i in COMPONENT_CLASS_IDS)
@@ -91,6 +93,7 @@ CLASS_PIN_NAMES: Dict[str, Tuple[str, ...]] = {
     "zener": ("anode", "cathode"),
     "voltage": ("pos", "neg"),
     "ic_pin": ("pin", "exit"),
+    "switch_pin": ("pin", "exit"),
     # 2-to-4-pin independent coil winding (end leads p0->p1 encode 4-way R0/R90/R180/R270;
     # tap1 visible on 3+ pin coils closest to p0, tap2 visible on 4-pin coils closer to p1)
     "ind": ("p0", "p1", "tap1", "tap2"),
@@ -238,6 +241,7 @@ class VisionResult:
     crossings: List[VisionCrossing] = field(default_factory=list)
     cap_plus_marks: List[VisionCapPlus] = field(default_factory=list)
     ic_pins: List[VisionDetection] = field(default_factory=list)
+    switch_pins: List[VisionDetection] = field(default_factory=list)
     model_name: str = ""
     inference_ms: float = 0.0
     image_width: int = 0
@@ -268,6 +272,7 @@ class VisionResult:
             "detections": len(self.detections),
             "ext_ports": len(self.ext_ports),
             "ic_pins": len(self.ic_pins),
+            "switch_pins": len(self.switch_pins),
             "junctions": len(self.junctions),
             "crossings": len(self.crossings),
             "cap_plus_marks": len(self.cap_plus_marks),

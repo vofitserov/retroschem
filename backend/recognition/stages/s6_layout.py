@@ -223,7 +223,7 @@ def build_line_layer_components(
 
     ext_port_start_idx = len(components)
     n_terminal_posts = sum(
-        1 for ep in external_ports if ep.kind in ("terminal_post", "square_pad")
+        1 for ep in external_ports if ep.kind in ("terminal_post", "square_pad", "switch_pin")
     )
     if ext_port_start_idx > 0 or n_terminal_posts >= 2:
         for ep_idx, ep in enumerate(external_ports, start=1):

@@ -1,0 +1,971 @@
+{
+  "version": 1,
+  "description": "Frozen real-data switch & socket pin benchmark across Pioneer, Toshiba, and Yamaha (slide, toggle, rotary wafer, DIN, phone jacks, rectangular connectors).",
+  "tiles": [
+    {
+      "tile_id": "pioneer_sx550_tr_007",
+      "family": "slide_switch",
+      "brand": "pioneer",
+      "image_path": "training/sources/tiles/images/pioneer_sx550_tr_007.png",
+      "switches": [
+        {
+          "refdes": "S3",
+          "kind": "slide_dpdt",
+          "wired_pins": [
+            {
+              "name": "t2",
+              "x": 365,
+              "y": 436,
+              "exit_dir": "L"
+            },
+            {
+              "name": "t3",
+              "x": 377,
+              "y": 495,
+              "exit_dir": "B"
+            },
+            {
+              "name": "t4",
+              "x": 450,
+              "y": 381,
+              "exit_dir": "R"
+            },
+            {
+              "name": "t5",
+              "x": 450,
+              "y": 436,
+              "exit_dir": "R"
+            },
+            {
+              "name": "t6",
+              "x": 438,
+              "y": 495,
+              "exit_dir": "B"
+            }
+          ],
+          "unwired_pins": [
+            {
+              "name": "t1",
+              "x": 371,
+              "y": 381
+            }
+          ],
+          "isolated_pairs": [
+            [
+              "t4",
+              "t5"
+            ],
+            [
+              "t2",
+              "t3"
+            ],
+            [
+              "t5",
+              "t6"
+            ]
+          ]
+        }
+      ],
+      "image_sha256": "fbeab3fb8eb7c67b663491e0e90dff4c9d81d1201efc9bc03b8118a2abb5c8f1",
+      "schematic_id": "pioneer_sx550",
+      "native_xyxy": [
+        5488,
+        3430,
+        6512,
+        4454
+      ]
+    },
+    {
+      "tile_id": "pioneer_sx550_tr_011",
+      "family": "din_socket",
+      "brand": "pioneer",
+      "image_path": "training/sources/tiles/images/pioneer_sx550_tr_011.png",
+      "switches": [
+        {
+          "refdes": "DIN",
+          "kind": "din_5pin",
+          "wired_pins": [
+            {
+              "name": "1",
+              "x": 754,
+              "y": 284,
+              "exit_dir": "R"
+            },
+            {
+              "name": "2",
+              "x": 684,
+              "y": 389,
+              "exit_dir": "B"
+            },
+            {
+              "name": "3",
+              "x": 617,
+              "y": 284,
+              "exit_dir": "L"
+            },
+            {
+              "name": "4",
+              "x": 754,
+              "y": 341,
+              "exit_dir": "R"
+            },
+            {
+              "name": "5",
+              "x": 619,
+              "y": 341,
+              "exit_dir": "L"
+            }
+          ],
+          "unwired_pins": [],
+          "isolated_pairs": [
+            [
+              "1",
+              "4"
+            ],
+            [
+              "1",
+              "3"
+            ],
+            [
+              "3",
+              "5"
+            ],
+            [
+              "2",
+              "4"
+            ],
+            [
+              "2",
+              "5"
+            ]
+          ]
+        }
+      ],
+      "image_sha256": "8c4b2291780f1b235996c36fe20805f9dc8458dbfa3966484bf7493dfa4f7b7b",
+      "schematic_id": "pioneer_sx550",
+      "native_xyxy": [
+        2744,
+        4802,
+        3768,
+        5826
+      ]
+    },
+    {
+      "tile_id": "pioneer_sx727_val_003",
+      "family": "rotary_and_din",
+      "brand": "pioneer",
+      "image_path": "training/sources/tiles/images/pioneer_sx727_val_003.png",
+      "switches": [
+        {
+          "refdes": "S1-4/5F",
+          "kind": "rotary_wafer",
+          "wired_pins": [
+            {
+              "name": "2",
+              "x": 722,
+              "y": 296,
+              "exit_dir": "L"
+            },
+            {
+              "name": "3",
+              "x": 778,
+              "y": 231,
+              "exit_dir": "L"
+            },
+            {
+              "name": "4",
+              "x": 884,
+              "y": 190,
+              "exit_dir": "T"
+            }
+          ],
+          "unwired_pins": [
+            {
+              "name": "1",
+              "x": 711,
+              "y": 385
+            },
+            {
+              "name": "9",
+              "x": 986,
+              "y": 516
+            },
+            {
+              "name": "10",
+              "x": 891,
+              "y": 550
+            },
+            {
+              "name": "11",
+              "x": 791,
+              "y": 520
+            },
+            {
+              "name": "12",
+              "x": 731,
+              "y": 461
+            }
+          ],
+          "isolated_pairs": [
+            [
+              "2",
+              "3"
+            ],
+            [
+              "3",
+              "4"
+            ]
+          ]
+        },
+        {
+          "refdes": "DIN",
+          "kind": "din_5pin",
+          "wired_pins": [
+            {
+              "name": "1",
+              "x": 343,
+              "y": 822,
+              "exit_dir": "T"
+            },
+            {
+              "name": "2",
+              "x": 418,
+              "y": 990,
+              "exit_dir": "B"
+            },
+            {
+              "name": "3",
+              "x": 483,
+              "y": 817,
+              "exit_dir": "T"
+            },
+            {
+              "name": "4",
+              "x": 317,
+              "y": 935,
+              "exit_dir": "L"
+            },
+            {
+              "name": "5",
+              "x": 501,
+              "y": 947,
+              "exit_dir": "B"
+            }
+          ],
+          "unwired_pins": [],
+          "isolated_pairs": [
+            [
+              "1",
+              "3"
+            ],
+            [
+              "1",
+              "4"
+            ],
+            [
+              "3",
+              "5"
+            ],
+            [
+              "4",
+              "2"
+            ]
+          ]
+        }
+      ],
+      "image_sha256": "6ca4a5892d08c36c35985efb9dcd1606c00030aa6fc96ae246c65399698346e0",
+      "schematic_id": "pioneer_sx727",
+      "native_xyxy": [
+        3957,
+        6596,
+        5927,
+        8566
+      ]
+    },
+    {
+      "tile_id": "pioneer_sx727_val_001_ic",
+      "family": "rotary_wafer",
+      "brand": "pioneer",
+      "image_path": "training/sources/tiles/images/pioneer_sx727_val_001_ic.png",
+      "switches": [
+        {
+          "refdes": "S1-5/5R",
+          "kind": "rotary_wafer",
+          "wired_pins": [
+            {
+              "name": "6",
+              "x": 751,
+              "y": 1486,
+              "exit_dir": "R"
+            },
+            {
+              "name": "7",
+              "x": 774,
+              "y": 1574,
+              "exit_dir": "R"
+            },
+            {
+              "name": "12",
+              "x": 398,
+              "y": 1655,
+              "exit_dir": "L"
+            }
+          ],
+          "unwired_pins": [
+            {
+              "name": "1",
+              "x": 379,
+              "y": 1574
+            },
+            {
+              "name": "2",
+              "x": 415,
+              "y": 1479
+            },
+            {
+              "name": "3",
+              "x": 486,
+              "y": 1416
+            },
+            {
+              "name": "4",
+              "x": 569,
+              "y": 1381
+            },
+            {
+              "name": "5",
+              "x": 666,
+              "y": 1413
+            },
+            {
+              "name": "8",
+              "x": 750,
+              "y": 1657
+            },
+            {
+              "name": "9",
+              "x": 660,
+              "y": 1739
+            },
+            {
+              "name": "11",
+              "x": 481,
+              "y": 1739
+            }
+          ],
+          "isolated_pairs": [
+            [
+              "6",
+              "7"
+            ],
+            [
+              "6",
+              "12"
+            ]
+          ]
+        }
+      ],
+      "image_sha256": "18362b76e9e90e90df9bfa7cf2a782cdf81125980aa363602aa89b2161a3f5d9",
+      "schematic_id": "pioneer_sx727",
+      "native_xyxy": [
+        5607,
+        6505,
+        7577,
+        9885
+      ]
+    },
+    {
+      "tile_id": "toshiba_sa304_tr_021",
+      "family": "toggle_and_connector",
+      "brand": "toshiba",
+      "image_path": "training/sources/tiles/images/toshiba_sa304_tr_021.png",
+      "switches": [
+        {
+          "refdes": "S901",
+          "kind": "toggle_spst",
+          "wired_pins": [
+            {
+              "name": "1",
+              "x": 340,
+              "y": 660,
+              "exit_dir": "L"
+            },
+            {
+              "name": "2",
+              "x": 404,
+              "y": 659,
+              "exit_dir": "R"
+            }
+          ],
+          "unwired_pins": [],
+          "isolated_pairs": [
+            [
+              "1",
+              "2"
+            ]
+          ]
+        },
+        {
+          "refdes": "S902",
+          "kind": "toggle_spst",
+          "wired_pins": [
+            {
+              "name": "1",
+              "x": 323,
+              "y": 837,
+              "exit_dir": "L"
+            },
+            {
+              "name": "2",
+              "x": 381,
+              "y": 835,
+              "exit_dir": "R"
+            }
+          ],
+          "unwired_pins": [],
+          "isolated_pairs": [
+            [
+              "1",
+              "2"
+            ]
+          ]
+        },
+        {
+          "refdes": "J901",
+          "kind": "rect_connector",
+          "wired_pins": [
+            {
+              "name": "3",
+              "x": 161,
+              "y": 658,
+              "exit_dir": "L"
+            },
+            {
+              "name": "2",
+              "x": 161,
+              "y": 710,
+              "exit_dir": "L"
+            },
+            {
+              "name": "1",
+              "x": 161,
+              "y": 786,
+              "exit_dir": "L"
+            },
+            {
+              "name": "6",
+              "x": 161,
+              "y": 839,
+              "exit_dir": "L"
+            },
+            {
+              "name": "5",
+              "x": 161,
+              "y": 898,
+              "exit_dir": "L"
+            },
+            {
+              "name": "a",
+              "x": 219,
+              "y": 660,
+              "exit_dir": "R"
+            },
+            {
+              "name": "b",
+              "x": 219,
+              "y": 837,
+              "exit_dir": "R"
+            }
+          ],
+          "unwired_pins": [],
+          "isolated_pairs": [
+            [
+              "3",
+              "a"
+            ],
+            [
+              "6",
+              "b"
+            ],
+            [
+              "3",
+              "2"
+            ]
+          ]
+        },
+        {
+          "refdes": "J902",
+          "kind": "ac_outlet",
+          "wired_pins": [
+            {
+              "name": "1",
+              "x": 498,
+              "y": 684,
+              "exit_dir": "T"
+            },
+            {
+              "name": "2",
+              "x": 498,
+              "y": 806,
+              "exit_dir": "B"
+            }
+          ],
+          "unwired_pins": [],
+          "isolated_pairs": [
+            [
+              "1",
+              "2"
+            ]
+          ]
+        }
+      ],
+      "image_sha256": "5e8e1f6bac5e3cb8e61108ec3515410417d73c522e081a5366a953f079d4e3e9",
+      "schematic_id": "toshiba_sa304",
+      "native_xyxy": [
+        15924,
+        1225,
+        17754,
+        3054
+      ]
+    },
+    {
+      "tile_id": "toshiba_sa304_val_006",
+      "family": "slide_switch",
+      "brand": "toshiba",
+      "image_path": "training/sources/tiles/images/toshiba_sa304_val_006.png",
+      "switches": [
+        {
+          "refdes": "S402",
+          "kind": "slide_spdt",
+          "wired_pins": [
+            {
+              "name": "1",
+              "x": 141,
+              "y": 334,
+              "exit_dir": "T"
+            },
+            {
+              "name": "2",
+              "x": 183,
+              "y": 390,
+              "exit_dir": "R"
+            },
+            {
+              "name": "3",
+              "x": 133,
+              "y": 448,
+              "exit_dir": "L"
+            }
+          ],
+          "unwired_pins": [],
+          "isolated_pairs": [
+            [
+              "2",
+              "3"
+            ],
+            [
+              "1",
+              "2"
+            ]
+          ]
+        }
+      ],
+      "image_sha256": "8d535afaee1ac075b2c1f29b312aa4ce91b261d19e0175dfc903ed74d923a4f5",
+      "schematic_id": "toshiba_sa304",
+      "native_xyxy": [
+        13474,
+        11025,
+        15304,
+        12854
+      ]
+    },
+    {
+      "tile_id": "toshiba_sa725_val_009_opamp",
+      "family": "din_socket",
+      "brand": "toshiba",
+      "image_path": "training/sources/tiles/images/toshiba_sa725_val_009_opamp.png",
+      "switches": [
+        {
+          "refdes": "DIN",
+          "kind": "din_5pin",
+          "wired_pins": [
+            {
+              "name": "1",
+              "x": 679,
+              "y": 458,
+              "exit_dir": "L"
+            },
+            {
+              "name": "2",
+              "x": 771,
+              "y": 243,
+              "exit_dir": "T"
+            },
+            {
+              "name": "3",
+              "x": 988,
+              "y": 152,
+              "exit_dir": "B"
+            },
+            {
+              "name": "4",
+              "x": 1212,
+              "y": 245,
+              "exit_dir": "T"
+            }
+          ],
+          "unwired_pins": [
+            {
+              "name": "5",
+              "x": 1304,
+              "y": 453
+            }
+          ],
+          "isolated_pairs": [
+            [
+              "1",
+              "2"
+            ],
+            [
+              "2",
+              "3"
+            ],
+            [
+              "3",
+              "4"
+            ]
+          ]
+        }
+      ],
+      "image_sha256": "3a4cfee1e47258aebc82c591d67083328f8a500de0900af6d45e75168641f14f",
+      "schematic_id": "toshiba_sa725",
+      "native_xyxy": [
+        2700,
+        7925,
+        4044,
+        9269
+      ]
+    },
+    {
+      "tile_id": "yamaha_cr620_tr_018",
+      "family": "slide_switch",
+      "brand": "yamaha",
+      "image_path": "training/sources/tiles/images/yamaha_cr620_tr_018.png",
+      "switches": [
+        {
+          "refdes": "SW101-2",
+          "kind": "slide_dpdt",
+          "wired_pins": [
+            {
+              "name": "1",
+              "x": 222,
+              "y": 620,
+              "exit_dir": "T"
+            },
+            {
+              "name": "2",
+              "x": 207,
+              "y": 709,
+              "exit_dir": "L"
+            },
+            {
+              "name": "3",
+              "x": 221,
+              "y": 797,
+              "exit_dir": "B"
+            },
+            {
+              "name": "4",
+              "x": 331,
+              "y": 620,
+              "exit_dir": "T"
+            },
+            {
+              "name": "5",
+              "x": 344,
+              "y": 709,
+              "exit_dir": "R"
+            }
+          ],
+          "unwired_pins": [
+            {
+              "name": "6",
+              "x": 331,
+              "y": 784
+            }
+          ],
+          "isolated_pairs": [
+            [
+              "2",
+              "3"
+            ],
+            [
+              "1",
+              "2"
+            ],
+            [
+              "4",
+              "5"
+            ]
+          ]
+        },
+        {
+          "refdes": "SW101-3",
+          "kind": "slide_spdt",
+          "wired_pins": [
+            {
+              "name": "2",
+              "x": 647,
+              "y": 709,
+              "exit_dir": "R"
+            },
+            {
+              "name": "3",
+              "x": 647,
+              "y": 783,
+              "exit_dir": "R"
+            }
+          ],
+          "unwired_pins": [
+            {
+              "name": "1",
+              "x": 647,
+              "y": 620
+            }
+          ],
+          "isolated_pairs": [
+            [
+              "2",
+              "3"
+            ]
+          ]
+        }
+      ],
+      "image_sha256": "1c09b25b91b024f8f60e2b8450e15bf67f26e496bbc0f389191d6c2c47e89950",
+      "schematic_id": "yamaha_cr620",
+      "native_xyxy": [
+        7546,
+        3430,
+        8570,
+        4454
+      ]
+    },
+    {
+      "tile_id": "yamaha_cr620_tr_031",
+      "family": "jacks_and_toggle",
+      "brand": "yamaha",
+      "image_path": "training/sources/tiles/images/yamaha_cr620_tr_031.png",
+      "switches": [
+        {
+          "refdes": "JK701",
+          "kind": "phone_jack",
+          "wired_pins": [
+            {
+              "name": "L",
+              "x": 819,
+              "y": 498,
+              "exit_dir": "L"
+            },
+            {
+              "name": "R",
+              "x": 819,
+              "y": 563,
+              "exit_dir": "L"
+            },
+            {
+              "name": "G",
+              "x": 819,
+              "y": 627,
+              "exit_dir": "L"
+            }
+          ],
+          "unwired_pins": [],
+          "isolated_pairs": [
+            [
+              "L",
+              "R"
+            ],
+            [
+              "R",
+              "G"
+            ]
+          ]
+        },
+        {
+          "refdes": "JK702",
+          "kind": "phone_jack",
+          "wired_pins": [
+            {
+              "name": "L",
+              "x": 819,
+              "y": 726,
+              "exit_dir": "L"
+            },
+            {
+              "name": "R",
+              "x": 819,
+              "y": 790,
+              "exit_dir": "L"
+            },
+            {
+              "name": "G",
+              "x": 819,
+              "y": 855,
+              "exit_dir": "L"
+            }
+          ],
+          "unwired_pins": [],
+          "isolated_pairs": [
+            [
+              "L",
+              "R"
+            ],
+            [
+              "R",
+              "G"
+            ]
+          ]
+        },
+        {
+          "refdes": "SW_DPDT",
+          "kind": "toggle_dpdt",
+          "wired_pins": [
+            {
+              "name": "1",
+              "x": 144,
+              "y": 180,
+              "exit_dir": "L"
+            },
+            {
+              "name": "2",
+              "x": 231,
+              "y": 180,
+              "exit_dir": "R"
+            },
+            {
+              "name": "3",
+              "x": 144,
+              "y": 253,
+              "exit_dir": "L"
+            },
+            {
+              "name": "4",
+              "x": 231,
+              "y": 253,
+              "exit_dir": "R"
+            }
+          ],
+          "unwired_pins": [],
+          "isolated_pairs": [
+            [
+              "1",
+              "2"
+            ],
+            [
+              "3",
+              "4"
+            ]
+          ]
+        }
+      ],
+      "image_sha256": "13fb5431829c8fc61fcf53e508341a43c3a682534900e7699ce23abd98689d04",
+      "schematic_id": "yamaha_cr620",
+      "native_xyxy": [
+        8918,
+        6174,
+        9942,
+        7198
+      ]
+    }
+  ],
+  "exclusions": {
+    "all_excluded_tile_ids": [
+      "pioneer_sx550_tr_007",
+      "pioneer_sx550_tr_011",
+      "pioneer_sx727_val_003",
+      "pioneer_sx727_val_001_ic",
+      "toshiba_sa304_tr_021",
+      "toshiba_sa304_val_006",
+      "toshiba_sa725_val_009_opamp",
+      "yamaha_cr620_tr_018",
+      "yamaha_cr620_tr_031"
+    ],
+    "excluded_image_sha256s": {
+      "fbeab3fb8eb7c67b663491e0e90dff4c9d81d1201efc9bc03b8118a2abb5c8f1": "pioneer_sx550_tr_007",
+      "8c4b2291780f1b235996c36fe20805f9dc8458dbfa3966484bf7493dfa4f7b7b": "pioneer_sx550_tr_011",
+      "6ca4a5892d08c36c35985efb9dcd1606c00030aa6fc96ae246c65399698346e0": "pioneer_sx727_val_003",
+      "18362b76e9e90e90df9bfa7cf2a782cdf81125980aa363602aa89b2161a3f5d9": "pioneer_sx727_val_001_ic",
+      "5e8e1f6bac5e3cb8e61108ec3515410417d73c522e081a5366a953f079d4e3e9": "toshiba_sa304_tr_021",
+      "8d535afaee1ac075b2c1f29b312aa4ce91b261d19e0175dfc903ed74d923a4f5": "toshiba_sa304_val_006",
+      "3a4cfee1e47258aebc82c591d67083328f8a500de0900af6d45e75168641f14f": "toshiba_sa725_val_009_opamp",
+      "1c09b25b91b024f8f60e2b8450e15bf67f26e496bbc0f389191d6c2c47e89950": "yamaha_cr620_tr_018",
+      "13fb5431829c8fc61fcf53e508341a43c3a682534900e7699ce23abd98689d04": "yamaha_cr620_tr_031"
+    },
+    "exclusion_rects_by_schematic": {
+      "pioneer_sx550": [
+        [
+          5488,
+          3430,
+          1024,
+          1024
+        ],
+        [
+          2744,
+          4802,
+          1024,
+          1024
+        ]
+      ],
+      "pioneer_sx727": [
+        [
+          3957,
+          6596,
+          1970,
+          1970
+        ],
+        [
+          5607,
+          6505,
+          1970,
+          3380
+        ]
+      ],
+      "toshiba_sa304": [
+        [
+          15924,
+          1225,
+          1830,
+          1829
+        ],
+        [
+          13474,
+          11025,
+          1830,
+          1829
+        ]
+      ],
+      "toshiba_sa725": [
+        [
+          2700,
+          7925,
+          1344,
+          1344
+        ]
+      ],
+      "yamaha_cr620": [
+        [
+          7546,
+          3430,
+          1024,
+          1024
+        ],
+        [
+          8918,
+          6174,
+          1024,
+          1024
+        ]
+      ]
+    }
+  }
+}

@@ -43,6 +43,7 @@ from .port_labels import (
     _is_tp_token_text,
     _match_label_for_terminal,
 )
+from .switch_pins import extract_nn_switch_pins, label_switch_pin_clusters
 
 _log = logging.getLogger(__name__)
 
@@ -120,6 +121,7 @@ class ExternalPort:
                 "pin_number": self.pin_number,
                 "port_kind": self.kind,
                 "edge_side": self.edge_side,
+                "wire_dir": self.wire_dir,
                 "raw_text": self.raw_text,
                 "radius": float(self.radius),
                 "source": self.source,
@@ -1123,6 +1125,8 @@ def detect_external_edge_ports(
     border_tracks: Optional[Sequence[Tuple[str, float, float, float]]] = None,
     traced_segments: Optional[Sequence[Any]] = None,
     vision_ext_ports: Optional[Sequence[Any]] = None,
+    vision_switch_pins: Optional[Sequence[Any]] = None,
+    neural_probs_u8: Optional[np.ndarray] = None,
     enable_local_ocr: bool = True,
     max_local_ocr_crops: int = 32,
     seam_edges: Optional[Tuple[bool, bool, bool, bool]] = None,
@@ -1198,4 +1202,40 @@ def detect_external_edge_ports(
         if ep is not None:
             ports.append(ep)
 
-    return _dedup_and_disambiguate_ports(ports, sym_px)
+    board_ports = _dedup_and_disambiguate_ports(ports, sym_px)
+    if vision_switch_pins:
+        sw_ports, replaced_board_idxs = extract_nn_switch_pins(
+            vision_switch_pins,
+            gray,
+            bin_u8,
+            wire_bin,
+            sw,
+            comp_boxes,
+            mag_boxes,
+            ic_boxes,
+            ic_badges,
+            gnd_boxes,
+            board_ports,
+            sym_px=sym_px,
+            tracks_list=tracks_list,
+            neural_probs_u8=neural_probs_u8,
+            external_port_cls=ExternalPort,
+            is_solid_dot_fn=_is_solid_dot_not_hollow_post,
+            point_in_boxes_fn=_point_in_boxes,
+            point_near_gnd_fn=_point_near_gnd_box,
+            near_ic_fn=_near_ic_perimeter_or_badge,
+            probe_wires_fn=_probe_terminal_wires,
+            dist_to_border_fn=_dist_to_border_tracks,
+        )
+        if replaced_board_idxs:
+            board_ports = [p for i, p in enumerate(board_ports) if i not in replaced_board_idxs]
+        if sw_ports:
+            label_switch_pin_clusters(
+                sw_ports,
+                clean_ocr_tokens,
+                sym_px=sym_px,
+                existing_labels={p.label_name for p in board_ports},
+            )
+            board_ports.extend(sw_ports)
+            board_ports.sort(key=lambda p: (int(p.y // 32), int(p.x)))
+    return board_ports

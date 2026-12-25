@@ -206,7 +206,7 @@ def test_summary_endpoint_schema_and_counts(client: TestClient):
 
     # Canonical 26 classes & pin names from backend.vision_model.schema
     classes = data["classes"]
-    assert len(classes) == len(CLASS_NAMES) == 26
+    assert len(classes) == len(CLASS_NAMES) == 27
     for idx, cls_entry in enumerate(classes):
         assert cls_entry["id"] == idx
         assert cls_entry["name"] == CLASS_NAMES[idx]

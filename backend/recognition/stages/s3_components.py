@@ -319,6 +319,11 @@ def _run_post_fusion_enrichment(
         if (vision_res is not None and hasattr(vision_res, "ext_ports"))
         else []
     )
+    vision_switch_pins = (
+        list(vision_res.switch_pins)
+        if (vision_res is not None and hasattr(vision_res, "switch_pins") and vision_res.switch_pins)
+        else []
+    )
     return detect_external_edge_ports(
         bg_layer.orig_gray,
         bg_layer.orig_binary,
@@ -328,6 +333,8 @@ def _run_post_fusion_enrichment(
         dotted_mask=bg_layer.dotted_mask,
         border_tracks=bg_layer.dotted_tracks,
         vision_ext_ports=vision_ext_ports,
+        vision_switch_pins=vision_switch_pins,
+        neural_probs_u8=bg_layer.neural_probs_u8,
         enable_local_ocr=enable_local_ocr,
         seam_edges=seam_edges,
     )

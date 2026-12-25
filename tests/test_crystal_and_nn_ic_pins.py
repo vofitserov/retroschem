@@ -81,7 +81,7 @@ SYMBOLS_JS = REPO_ROOT / "frontend" / "js" / "symbols.js"
 # ---------------------------------------------------------------------------
 
 def test_schema_26_classes_preserves_0_to_23_bit_for_bit():
-    assert NUM_CLASSES == 26
+    assert NUM_CLASSES == 27
     expected_prefix = (
         "res", "cap", "polcap", "ind", "transformer", "antenna",
         "diode", "zener", "npn", "pnp", "njf", "pjf", "nmos", "pmos",
@@ -91,6 +91,7 @@ def test_schema_26_classes_preserves_0_to_23_bit_for_bit():
     assert CLASS_NAMES[:24] == expected_prefix
     assert CLASS_NAMES[24] == "ic_pin"
     assert CLASS_NAMES[25] == "crystal"
+    assert CLASS_NAMES[26] == "switch_pin"
     assert IC_PIN_CLASS_ID == 24
     assert CRYSTAL_CLASS_ID == 25
     assert CLASS_TO_ID["ic_pin"] == 24

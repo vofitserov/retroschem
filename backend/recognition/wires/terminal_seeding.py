@@ -513,9 +513,11 @@ def _seed_ext_port_terminal(
         return False
 
     port_kind_ep = str(el.extras.get("port_kind") or "")
+    is_switch_pin = port_kind_ep == "switch_pin"
+    switch_wire_dir = str(el.extras.get("wire_dir") or "").upper() if is_switch_pin else ""
     cxi_ep = max(0, min(w - 1, int(round(el.cx))))
     cyi_ep = max(0, min(h - 1, int(round(el.cy))))
-    center_is_hollow = (
+    center_is_hollow = is_switch_pin or (
         port_kind_ep in ("terminal_post", "square_pad")
         and rad_ep >= 6.0
         and not np.any(
@@ -538,19 +540,33 @@ def _seed_ext_port_terminal(
                 if (r0, c0) not in ep_seen:
                     ep_seen.add((r0, c0))
                     ep_cells.append((r0, c0))
-    for ox, oy in _DIR_VECS.values():
+
+    # For switch/socket pins, seed STRICTLY outward along the predicted external wire direction
+    # just outside the circular exclusion disk so internal shorting bars / toggle blades never bridge!
+    if is_switch_pin and switch_wire_dir in _DIR_VECS:
+        probe_dirs = (_DIR_VECS[switch_wire_dir],)
+        step_out = max(step_out, int(math.ceil(rad_ep)) + max(14, int(round(stroke_w * 4.5))))
+    else:
+        probe_dirs = tuple(_DIR_VECS.values())
+
+    for ox, oy in probe_dirs:
         eff_step = step_out
         for ox_e, oy_e, or_e in other_eps:
             proj = (ox_e - el.cx) * ox + (oy_e - el.cy) * oy
             perp = abs(-(ox_e - el.cx) * oy + (oy_e - el.cy) * ox)
             if proj > 0.0 and perp <= max(rad_ep, or_e) + 12.0:
                 eff_step = min(eff_step, max(4, int(math.floor(proj - or_e - 4.0))))
-        rim_off = max(0.0, min(rad_ep - max(2.0, stroke_w), float(eff_step - 4))) if center_is_hollow else 0.0
+        if is_switch_pin:
+            rim_off = max(0.0, min(rad_ep + max(2.0, stroke_w * 0.9), float(eff_step - 4)))
+        elif center_is_hollow:
+            rim_off = max(0.0, min(rad_ep - max(2.0, stroke_w), float(eff_step - 4)))
+        else:
+            rim_off = 0.0
         sx_ep = el.cx + ox * rim_off
         sy_ep = el.cy + oy * rim_off
         rem_step = max(4, eff_step - int(math.floor(rim_off)))
         cells_d, _, _, _ = _probe_port_exit_cells(sx_ep, sy_ep, ox, oy, rem_step, perp_ep, c_idx, env, min_hv)
-        if not cells_d and math.hypot(px_f - el.cx, py_f - el.cy) >= 2.0:
+        if not cells_d and (not is_switch_pin) and math.hypot(px_f - el.cx, py_f - el.cy) >= 2.0:
             cells_d, _, _, _ = _probe_port_exit_cells(px_f, py_f, ox, oy, eff_step, perp_ep, c_idx, env, min_hv)
         for rc in cells_d:
             if rc not in ep_seen and not env.no_sw[rc[0], rc[1]] and not _cell_too_close_to_other_ep(rc):

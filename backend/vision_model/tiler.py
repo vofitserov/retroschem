@@ -53,6 +53,7 @@ def detect_large_schematic_tiled(
     crossing_conf_threshold: Optional[float] = None,
     cap_plus_conf_threshold: Optional[float] = None,
     ic_pin_conf_threshold: Optional[float] = None,
+    switch_pin_conf_threshold: Optional[float] = None,
     iou_threshold: Optional[float] = None,
     jc_iou_threshold: Optional[float] = None,
     jc_dedup_radius: float = 14.0,
@@ -90,6 +91,7 @@ def detect_large_schematic_tiled(
         crossing_conf_threshold=aux_default if crossing_conf_threshold is None else crossing_conf_threshold,
         cap_plus_conf_threshold=aux_default if cap_plus_conf_threshold is None else cap_plus_conf_threshold,
         ic_pin_conf_threshold=aux_default if ic_pin_conf_threshold is None else ic_pin_conf_threshold,
+        switch_pin_conf_threshold=aux_default if switch_pin_conf_threshold is None else switch_pin_conf_threshold,
         iou_threshold=iou_threshold,
         jc_iou_threshold=jc_iou_threshold,
     )

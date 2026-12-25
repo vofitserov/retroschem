@@ -46,10 +46,10 @@ HIRES_CACHE = BENCH_DIR / "oracle_cache_hires"
 
 
 def test_onnx_model_exists_is_lightweight_and_runs_offline():
-    """Verify ONNX weights exist, are lightweight (<= 9 MB), and run offline in onnxruntime."""
+    """Verify ONNX weights exist, are lightweight (<= 12 MB FP16), and run offline in onnxruntime."""
     assert DEFAULT_WEIGHTS_PATH.is_file(), f"Missing ONNX weights at {DEFAULT_WEIGHTS_PATH}"
     size_mb = DEFAULT_WEIGHTS_PATH.stat().st_size / (1024.0 * 1024.0)
-    assert 1.0 <= size_mb <= 9.5, f"Expected lightweight ONNX (~5-8 MB), got {size_mb:.2f} MB"
+    assert 1.0 <= size_mb <= 12.0, f"Expected lightweight FP16 ONNX (~5-11 MB), got {size_mb:.2f} MB"
 
     detector = get_detector()
     assert isinstance(detector, VisionDetector)

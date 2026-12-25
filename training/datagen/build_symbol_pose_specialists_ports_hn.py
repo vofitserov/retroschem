@@ -24,6 +24,7 @@ from backend.vision_model.schema import (
     CROSSING_CLASS_ID,
     EXT_PORT_CLASS_ID,
     JUNCTION_CLASS_ID,
+    SWITCH_PIN_CLASS_ID,
 )
 from training.datagen.build_symbol_pose_labels import _objs_to_yolo_lines
 from training.datagen.build_symbol_pose_specialists import (
@@ -257,6 +258,17 @@ def _draw_hn_ac_outlet(
             cv2.rectangle(img, (sx_r - slot_w // 2, cy - slot_h // 2), (sx_r + slot_w // 2, cy + slot_h // 2), ink, max(2, sw))
             cv2.line(img, (lx, cy), (sx_l - slot_w // 2, cy), ink, sw)
             cv2.line(img, (sx_r + slot_w // 2, cy), (rx, cy), ink, sw)
+            # Label AC outlet wire-entry contacts as `switch_pin` (still negative for crystal/ic/res!)
+            objs.append({
+                "cid": SWITCH_PIN_CLASS_ID,
+                "xyxy": (float(x0 - 13), float(cy - 13), float(x0 + 13), float(cy + 13)),
+                "kpts": [(float(x0), float(cy), 2), (float(max(4, x0 - 16)), float(cy), 2), (0, 0, 0), (0, 0, 0)],
+            })
+            objs.append({
+                "cid": SWITCH_PIN_CLASS_ID,
+                "xyxy": (float(x1 - 13), float(cy - 13), float(x1 + 13), float(cy + 13)),
+                "kpts": [(float(x1), float(cy), 2), (float(min(w - 4, x1 + 16)), float(cy), 2), (0, 0, 0), (0, 0, 0)],
+            })
             cv2.putText(img, rng.choice(["J901", "J902", "AC OUTLET", "UNSWITCHED", "SWITCHED"]), (cx - 60, max(35, y0 - 16)), cv2.FONT_HERSHEY_SIMPLEX, 0.85, ink, sw, cv2.LINE_AA)
 
 

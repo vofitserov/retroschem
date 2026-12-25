@@ -957,6 +957,22 @@ def _build_component_body_masks(
             )
         elif shape == "ic_box":
             m = _paint_ic_box_body(el, solid_bin, stroke_w, pad_stroke)
+        elif prof.is_ext_port and str(el.extras.get("port_kind") or "") == "switch_pin":
+            # Mask switch/socket contact circles so wires stop cleanly at each pin without
+            # shorting across drawn slide-switch shorting bars, toggle blades, or DIN shells.
+            rad_sw = max(6.0, float(el.extras.get("radius") or 0.5 * max(bw, bh)))
+            r_mask = max(7, int(round(rad_sw + max(2.0, stroke_w * 0.9))))
+            cxi, cyi = int(round(el.cx)), int(round(el.cy))
+            x0 = max(0, cxi - r_mask)
+            y0 = max(0, cyi - r_mask)
+            x1 = min(w, cxi + r_mask + 1)
+            y1 = min(h, cyi + r_mask + 1)
+            if x1 > x0 and y1 > y0:
+                crop = np.zeros((y1 - y0, x1 - x0), dtype=np.uint8)
+                cv2.circle(crop, (cxi - x0, cyi - y0), r_mask, 255, -1)
+                m = _CroppedMask(h, w, x0, y0, crop)
+            else:
+                m = _CroppedMask.empty(h, w)
         else:
             m = _CroppedMask.empty(h, w)
         el_masks.append(m)

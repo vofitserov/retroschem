@@ -41,6 +41,7 @@ from backend.vision_model.schema import (
     KPT_DIMS,
     NUM_CLASSES,
     NUM_KEYPOINTS,
+    SWITCH_PIN_CLASS_ID,
     TRANSFORMER_CLASS_ID,
     VisionCapPlus,
     VisionCrossing,
@@ -258,9 +259,11 @@ class _DetectThresholds:
     cross_thr: float
     cp_thr: float
     ip_thr: float
+    sp_thr: float
     comp_iou: float
     jc_iou: float
     ip_iou: float
+    sp_iou: float
 
     @property
     def min_any_conf(self) -> float:
@@ -268,9 +271,9 @@ class _DetectThresholds:
 
         Stage: Stage 3 (Pure ONNX Symbol Detector — Threshold Resolution).
         Inputs: ``self`` resolved per-class confidence thresholds.
-        Outputs: Minimum float threshold across component, junction, crossing, cap_plus, and ic_pin.
+        Outputs: Minimum float threshold across component, junction, crossing, cap_plus, ic_pin, and switch_pin.
         """
-        return min(self.comp_thr, self.junc_thr, self.cross_thr, self.cp_thr, self.ip_thr)
+        return min(self.comp_thr, self.junc_thr, self.cross_thr, self.cp_thr, self.ip_thr, self.sp_thr)
 
 
 def _extract_point_box_and_center(
@@ -321,12 +324,15 @@ class VisionDetector:
         crossing_conf_threshold: float = 0.25,
         cap_plus_conf_threshold: float = 0.25,
         ic_pin_conf_threshold: float = 0.25,
+        switch_pin_conf_threshold: float = 0.25,
         iou_threshold: float = 0.45,
         jc_iou_threshold: float = 0.30,
         ic_pin_iou_threshold: float = 0.35,
+        switch_pin_iou_threshold: float = 0.35,
         cross_class_iou_threshold: float = 0.72,
         jc_min_dist_px: float = 12.0,
         ic_pin_min_dist_px: float = 6.0,
+        switch_pin_min_dist_px: float = 10.0,
         tile_trigger_px: int = 1100,
         tile_size: int = 896,
         tile_overlap: float = 0.28,
@@ -346,12 +352,15 @@ class VisionDetector:
         self.crossing_conf_threshold = float(crossing_conf_threshold)
         self.cap_plus_conf_threshold = float(cap_plus_conf_threshold)
         self.ic_pin_conf_threshold = float(ic_pin_conf_threshold)
+        self.switch_pin_conf_threshold = float(switch_pin_conf_threshold)
         self.iou_threshold = float(iou_threshold)
         self.jc_iou_threshold = float(jc_iou_threshold)
         self.ic_pin_iou_threshold = float(ic_pin_iou_threshold)
+        self.switch_pin_iou_threshold = float(switch_pin_iou_threshold)
         self.cross_class_iou_threshold = float(cross_class_iou_threshold)
         self.jc_min_dist_px = float(jc_min_dist_px)
         self.ic_pin_min_dist_px = float(ic_pin_min_dist_px)
+        self.switch_pin_min_dist_px = float(switch_pin_min_dist_px)
         self.tile_trigger_px = int(tile_trigger_px)
         self.tile_size = int(tile_size)
         self.tile_overlap = float(tile_overlap)
@@ -445,6 +454,7 @@ class VisionDetector:
         else:
             known_cs = {
                 4 + NUM_CLASSES + kpt_channels,
+                4 + 26 + kpt_channels,
                 4 + 24 + kpt_channels,
                 4 + 23 + kpt_channels,
             }
@@ -500,6 +510,14 @@ class VisionDetector:
             ic_pin_scores = cls_scores[:, IC_PIN_CLASS_ID] if has_ic_pin else None
             ic_pin_mask = (ic_pin_scores >= min_any_conf) if ic_pin_scores is not None else None
 
+            has_switch_pin = nc > SWITCH_PIN_CLASS_ID
+            switch_pin_scores = cls_scores[:, SWITCH_PIN_CLASS_ID] if has_switch_pin else None
+            switch_pin_mask = (
+                (switch_pin_scores >= min_any_conf) & (core_best < 0.45)
+                if switch_pin_scores is not None
+                else None
+            )
+
             sel_preds_list = []
             sel_scores_list = []
             sel_cids_list = []
@@ -518,6 +536,12 @@ class VisionDetector:
                 sel_scores_list.append(ic_pin_scores[ic_pin_mask])
                 sel_cids_list.append(
                     np.full(int(np.sum(ic_pin_mask)), IC_PIN_CLASS_ID, dtype=np.int64)
+                )
+            if switch_pin_mask is not None and switch_pin_scores is not None and np.any(switch_pin_mask):
+                sel_preds_list.append(preds[switch_pin_mask])
+                sel_scores_list.append(switch_pin_scores[switch_pin_mask])
+                sel_cids_list.append(
+                    np.full(int(np.sum(switch_pin_mask)), SWITCH_PIN_CLASS_ID, dtype=np.int64)
                 )
             if not sel_preds_list:
                 return (
@@ -852,6 +876,75 @@ class VisionDetector:
             cap_plus_marks.append(VisionCapPlus(x=px, y=py, confidence=sc, bbox=bbox))
         return cap_plus_marks
 
+    def _postprocess_pin_tower(
+        self,
+        boxes: np.ndarray,
+        scores: np.ndarray,
+        cids: np.ndarray,
+        kpts: np.ndarray,
+        *,
+        class_id: int,
+        comp_type: str,
+        thr: float,
+        iou_thr: float,
+        min_dist_px: float,
+    ) -> List[VisionDetection]:
+        """Run tight NMS and pin-keypoint distance dedup for 2-keypoint pin towers (`ic_pin` / `switch_pin`).
+
+    Stage: Stage 3 (Pure ONNX Symbol Detector — Postprocessing).
+    Inputs: Clipped ``boxes``, ``scores``, ``cids``, ``kpts`` in image px, target ``class_id``
+        and ``comp_type``, ``thr``, ``iou_thr``, and ``min_dist_px`` pin-center spacing floor.
+    Outputs: List of ``VisionDetection`` objects with ``pin`` and ``exit`` keypoints.
+    """
+        pool = np.flatnonzero((cids == class_id) & (scores >= thr))
+        if pool.size == 0:
+            return []
+        kept = _nms_single(boxes[pool], scores[pool], iou_thr)
+        cands = [(int(pool[k]), float(scores[pool[k]])) for k in kept]
+        cands.sort(key=lambda item: item[1], reverse=True)
+        accepted_pts: List[Tuple[float, float]] = []
+        min_d2 = min_dist_px * min_dist_px
+        pin_names = CLASS_PIN_NAMES.get(comp_type, ("pin", "exit"))
+        out: List[VisionDetection] = []
+        for gi, sc in cands:
+            x1, y1, x2, y2 = boxes[gi]
+            bbox = (
+                int(round(float(x1))),
+                int(round(float(y1))),
+                max(1, int(round(float(x2 - x1)))),
+                max(1, int(round(float(y2 - y1)))),
+            )
+            cx = 0.5 * float(x1 + x2)
+            cy = 0.5 * float(y1 + y2)
+            det_kpts = [
+                VisionKeypoint(
+                    name=pin_names[p_idx],
+                    x=float(kpts[gi, p_idx, 0]),
+                    y=float(kpts[gi, p_idx, 1]),
+                    conf=float(kpts[gi, p_idx, 2]),
+                )
+                for p_idx in range(min(len(pin_names), NUM_KEYPOINTS))
+            ]
+            pin_kp = det_kpts[0] if det_kpts else None
+            px_ref = pin_kp.x if (pin_kp is not None and pin_kp.conf >= 0.25) else cx
+            py_ref = pin_kp.y if (pin_kp is not None and pin_kp.conf >= 0.25) else cy
+            if any((px_ref - ax) ** 2 + (py_ref - ay) ** 2 < min_d2 for ax, ay in accepted_pts):
+                continue
+            accepted_pts.append((px_ref, py_ref))
+            out.append(
+                VisionDetection(
+                    class_id=class_id,
+                    comp_type=comp_type,
+                    bbox=bbox,
+                    cx=cx,
+                    cy=cy,
+                    confidence=sc,
+                    rotation=infer_rotation_from_keypoints(comp_type, det_kpts, bbox),
+                    keypoints=det_kpts,
+                )
+            )
+        return out
+
     def _postprocess_ic_pins(
         self,
         boxes: np.ndarray,
@@ -868,54 +961,39 @@ class VisionDetector:
         and ``ip_iou`` (deduplicated within ``self.ic_pin_min_dist_px``).
     Outputs: List of ``ic_pin`` ``VisionDetection`` objects with ``pin``/``exit`` keypoints.
     """
-        ip_pool = np.flatnonzero((cids == IC_PIN_CLASS_ID) & (scores >= ip_thr))
-        if ip_pool.size == 0:
-            return []
-        kept_ip = _nms_single(boxes[ip_pool], scores[ip_pool], ip_iou)
-        ip_cands = [(int(ip_pool[k]), float(scores[ip_pool[k]])) for k in kept_ip]
-        ip_cands.sort(key=lambda item: item[1], reverse=True)
-        accepted_pts: List[Tuple[float, float]] = []
-        ip_min_d2 = self.ic_pin_min_dist_px * self.ic_pin_min_dist_px
-        ip_pin_names = CLASS_PIN_NAMES.get("ic_pin", ("pin", "exit"))
-        ic_pins: List[VisionDetection] = []
-        for gi, sc in ip_cands:
-            x1, y1, x2, y2 = boxes[gi]
-            bbox = (
-                int(round(float(x1))),
-                int(round(float(y1))),
-                max(1, int(round(float(x2 - x1)))),
-                max(1, int(round(float(y2 - y1)))),
-            )
-            cx = 0.5 * float(x1 + x2)
-            cy = 0.5 * float(y1 + y2)
-            det_kpts = [
-                VisionKeypoint(
-                    name=ip_pin_names[p_idx],
-                    x=float(kpts[gi, p_idx, 0]),
-                    y=float(kpts[gi, p_idx, 1]),
-                    conf=float(kpts[gi, p_idx, 2]),
-                )
-                for p_idx in range(min(len(ip_pin_names), NUM_KEYPOINTS))
-            ]
-            pin_kp = det_kpts[0] if det_kpts else None
-            px_ref = pin_kp.x if (pin_kp is not None and pin_kp.conf >= 0.25) else cx
-            py_ref = pin_kp.y if (pin_kp is not None and pin_kp.conf >= 0.25) else cy
-            if any((px_ref - ax) ** 2 + (py_ref - ay) ** 2 < ip_min_d2 for ax, ay in accepted_pts):
-                continue
-            accepted_pts.append((px_ref, py_ref))
-            ic_pins.append(
-                VisionDetection(
-                    class_id=IC_PIN_CLASS_ID,
-                    comp_type="ic_pin",
-                    bbox=bbox,
-                    cx=cx,
-                    cy=cy,
-                    confidence=sc,
-                    rotation=infer_rotation_from_keypoints("ic_pin", det_kpts, bbox),
-                    keypoints=det_kpts,
-                )
-            )
-        return ic_pins
+        return self._postprocess_pin_tower(
+            boxes, scores, cids, kpts,
+            class_id=IC_PIN_CLASS_ID,
+            comp_type="ic_pin",
+            thr=ip_thr,
+            iou_thr=ip_iou,
+            min_dist_px=self.ic_pin_min_dist_px,
+        )
+
+    def _postprocess_switch_pins(
+        self,
+        boxes: np.ndarray,
+        scores: np.ndarray,
+        cids: np.ndarray,
+        kpts: np.ndarray,
+        sp_thr: float,
+        sp_iou: float,
+    ) -> List[VisionDetection]:
+        """Run tight NMS and pin-keypoint distance dedup for switch/socket terminal pins (class 26).
+
+    Stage: Stage 3 (Pure ONNX Symbol Detector — Postprocessing).
+    Inputs: Clipped ``boxes``, ``scores``, ``cids``, ``kpts`` in image px, ``sp_thr``,
+        and ``sp_iou`` (deduplicated within ``self.switch_pin_min_dist_px``).
+    Outputs: List of ``switch_pin`` ``VisionDetection`` objects with ``pin``/``exit`` keypoints.
+    """
+        return self._postprocess_pin_tower(
+            boxes, scores, cids, kpts,
+            class_id=SWITCH_PIN_CLASS_ID,
+            comp_type="switch_pin",
+            thr=sp_thr,
+            iou_thr=sp_iou,
+            min_dist_px=self.switch_pin_min_dist_px,
+        )
 
     def _postprocess_raw(
         self,
@@ -937,6 +1015,8 @@ class VisionDetector:
         cap_plus_thr: Optional[float] = None,
         ic_pin_thr: Optional[float] = None,
         ic_pin_iou: Optional[float] = None,
+        switch_pin_thr: Optional[float] = None,
+        switch_pin_iou: Optional[float] = None,
     ) -> VisionResult:
         """Clip raw decoded arrays and assemble a complete postprocessed ``VisionResult``.
 
@@ -944,11 +1024,13 @@ class VisionDetector:
     Inputs: Decoded ``(boxes, scores, cids, kpts)`` in image px, image dims ``(img_w, img_h)``,
         per-head confidence/IoU thresholds, ``model_name``, ``elapsed_ms``, and ``tiled`` flag.
     Outputs: Postprocessed ``VisionResult`` with collinear-merged components, junctions,
-        crossings, ``cap_plus_marks``, and ``ic_pins``.
+        crossings, ``cap_plus_marks``, ``ic_pins``, and ``switch_pins``.
     """
         cp_thr = self.cap_plus_conf_threshold if cap_plus_thr is None else float(cap_plus_thr)
         ip_thr = self.ic_pin_conf_threshold if ic_pin_thr is None else float(ic_pin_thr)
         ip_iou = self.ic_pin_iou_threshold if ic_pin_iou is None else float(ic_pin_iou)
+        sp_thr = self.switch_pin_conf_threshold if switch_pin_thr is None else float(switch_pin_thr)
+        sp_iou = self.switch_pin_iou_threshold if switch_pin_iou is None else float(switch_pin_iou)
         if len(scores) == 0:
             return VisionResult(
                 detections=[],
@@ -956,6 +1038,7 @@ class VisionDetector:
                 crossings=[],
                 cap_plus_marks=[],
                 ic_pins=[],
+                switch_pins=[],
                 model_name=model_name,
                 inference_ms=elapsed_ms,
                 image_width=img_w,
@@ -980,6 +1063,7 @@ class VisionDetector:
         )
         cap_plus_marks = self._postprocess_cap_plus(boxes, scores, cids, kpts, cp_thr, jc_iou)
         ic_pins = self._postprocess_ic_pins(boxes, scores, cids, kpts, ip_thr, ip_iou)
+        switch_pins = self._postprocess_switch_pins(boxes, scores, cids, kpts, sp_thr, sp_iou)
 
         return VisionResult(
             detections=detections,
@@ -987,6 +1071,7 @@ class VisionDetector:
             crossings=crossings,
             cap_plus_marks=cap_plus_marks,
             ic_pins=ic_pins,
+            switch_pins=switch_pins,
             model_name=model_name,
             inference_ms=elapsed_ms,
             image_width=img_w,
@@ -1003,9 +1088,11 @@ class VisionDetector:
         crossing_conf_threshold: Optional[float],
         cap_plus_conf_threshold: Optional[float],
         ic_pin_conf_threshold: Optional[float],
+        switch_pin_conf_threshold: Optional[float] = None,
         iou_threshold: Optional[float],
         jc_iou_threshold: Optional[float],
         ic_pin_iou_threshold: Optional[float],
+        switch_pin_iou_threshold: Optional[float] = None,
     ) -> _DetectThresholds:
         """Resolve optional per-call threshold overrides against instance defaults.
 
@@ -1035,12 +1122,22 @@ class VisionDetector:
                 if ic_pin_conf_threshold is None
                 else float(ic_pin_conf_threshold)
             ),
+            sp_thr=(
+                self.switch_pin_conf_threshold
+                if switch_pin_conf_threshold is None
+                else float(switch_pin_conf_threshold)
+            ),
             comp_iou=self.iou_threshold if iou_threshold is None else float(iou_threshold),
             jc_iou=self.jc_iou_threshold if jc_iou_threshold is None else float(jc_iou_threshold),
             ip_iou=(
                 self.ic_pin_iou_threshold
                 if ic_pin_iou_threshold is None
                 else float(ic_pin_iou_threshold)
+            ),
+            sp_iou=(
+                self.switch_pin_iou_threshold
+                if switch_pin_iou_threshold is None
+                else float(switch_pin_iou_threshold)
             ),
         )
 
@@ -1116,6 +1213,8 @@ class VisionDetector:
                     cap_plus_thr=thr.cp_thr,
                     ic_pin_thr=thr.ip_thr,
                     ic_pin_iou=thr.ip_iou,
+                    switch_pin_thr=thr.sp_thr,
+                    switch_pin_iou=thr.sp_iou,
                 )
         return results
 
@@ -1129,9 +1228,11 @@ class VisionDetector:
         crossing_conf_threshold: Optional[float] = None,
         cap_plus_conf_threshold: Optional[float] = None,
         ic_pin_conf_threshold: Optional[float] = None,
+        switch_pin_conf_threshold: Optional[float] = None,
         iou_threshold: Optional[float] = None,
         jc_iou_threshold: Optional[float] = None,
         ic_pin_iou_threshold: Optional[float] = None,
+        switch_pin_iou_threshold: Optional[float] = None,
     ) -> Optional[List[VisionResult]]:
         """Run ONNX inference over a sequence of schematic crops (batched or thread-pooled).
 
@@ -1156,9 +1257,11 @@ class VisionDetector:
             crossing_conf_threshold=crossing_conf_threshold,
             cap_plus_conf_threshold=cap_plus_conf_threshold,
             ic_pin_conf_threshold=ic_pin_conf_threshold,
+            switch_pin_conf_threshold=switch_pin_conf_threshold,
             iou_threshold=iou_threshold,
             jc_iou_threshold=jc_iou_threshold,
             ic_pin_iou_threshold=ic_pin_iou_threshold,
+            switch_pin_iou_threshold=switch_pin_iou_threshold,
         )
         eff_batch = max(1, int(batch_size))
         model_name = str(meta["model_name"])
@@ -1199,6 +1302,8 @@ class VisionDetector:
                 cap_plus_thr=thr.cp_thr,
                 ic_pin_thr=thr.ip_thr,
                 ic_pin_iou=thr.ip_iou,
+                switch_pin_thr=thr.sp_thr,
+                switch_pin_iou=thr.sp_iou,
             )
 
         if n_crops == 1 or eff_batch == 1:
@@ -1358,9 +1463,11 @@ class VisionDetector:
         crossing_conf_threshold: Optional[float] = None,
         cap_plus_conf_threshold: Optional[float] = None,
         ic_pin_conf_threshold: Optional[float] = None,
+        switch_pin_conf_threshold: Optional[float] = None,
         iou_threshold: Optional[float] = None,
         jc_iou_threshold: Optional[float] = None,
         ic_pin_iou_threshold: Optional[float] = None,
+        switch_pin_iou_threshold: Optional[float] = None,
         tile_trigger_px: Optional[int] = None,
         tile_size: Optional[int] = None,
         tile_overlap: Optional[float] = None,
@@ -1431,6 +1538,7 @@ class VisionDetector:
                 crossing_conf_threshold=crossing_conf_threshold,
                 cap_plus_conf_threshold=cap_plus_conf_threshold,
                 ic_pin_conf_threshold=ic_pin_conf_threshold,
+                switch_pin_conf_threshold=switch_pin_conf_threshold,
                 iou_threshold=iou_threshold,
                 jc_iou_threshold=jc_iou_threshold,
             )
@@ -1445,15 +1553,17 @@ class VisionDetector:
             crossing_conf_threshold=crossing_conf_threshold,
             cap_plus_conf_threshold=cap_plus_conf_threshold,
             ic_pin_conf_threshold=ic_pin_conf_threshold,
+            switch_pin_conf_threshold=switch_pin_conf_threshold,
             iou_threshold=iou_threshold,
             jc_iou_threshold=jc_iou_threshold,
             ic_pin_iou_threshold=ic_pin_iou_threshold,
+            switch_pin_iou_threshold=switch_pin_iou_threshold,
         )
         boxes, scores, cids, kpts = self._run_raw_crop(session, meta, rgb, 0.0, 0.0, thr.min_any_conf)
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
         if len(scores) == 0:
             return VisionResult(
-                detections=[], junctions=[], crossings=[], cap_plus_marks=[],
+                detections=[], junctions=[], crossings=[], cap_plus_marks=[], ic_pins=[], switch_pins=[],
                 model_name=meta["model_name"], inference_ms=elapsed_ms,
                 image_width=img_w, image_height=img_h, tiled=False, postprocessed=True,
             )
@@ -1464,6 +1574,7 @@ class VisionDetector:
             cross_thr=thr.cross_thr, comp_iou=thr.comp_iou, jc_iou=thr.jc_iou,
             model_name=meta["model_name"], elapsed_ms=elapsed_ms, tiled=False,
             cap_plus_thr=thr.cp_thr, ic_pin_thr=thr.ip_thr, ic_pin_iou=thr.ip_iou,
+            switch_pin_thr=thr.sp_thr, switch_pin_iou=thr.sp_iou,
         )
 
 

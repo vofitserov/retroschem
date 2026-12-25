@@ -370,14 +370,14 @@ def test_active_promoted_yolo_23cls_and_electronics_ocr_runtime():
         subscript crops accurately with zero CJK/lowercase characters.
       - Production `registry.json` records all 3 promoted versions with matching SHA-256s.
     """
-    assert NUM_CLASSES == 26
-    assert CLASS_NAMES[20:] == ("varres", "varcap", "cap_plus", "ext_port", "ic_pin", "crystal")
+    assert NUM_CLASSES == 27
+    assert CLASS_NAMES[20:] == ("varres", "varcap", "cap_plus", "ext_port", "ic_pin", "crystal", "switch_pin")
 
     # (a) Active 24-class or 26-class YOLO ONNX runtime verification
     assert DEFAULT_YOLO_WEIGHTS_PATH.is_file()
     yolo_sess = ort.InferenceSession(str(DEFAULT_YOLO_WEIGHTS_PATH), providers=["CPUExecutionProvider"])
     out_shape = yolo_sess.get_outputs()[0].shape
-    assert list(out_shape) in ([1, 40, 8400], [1, 42, 8400]), f"Expected 24/26-class pose output, got {out_shape}"
+    assert list(out_shape) in ([1, 40, 8400], [1, 42, 8400], [1, 43, 8400]), f"Expected 24/26/27-class pose output, got {out_shape}"
 
     detector = VisionDetector(weights_path=DEFAULT_YOLO_WEIGHTS_PATH)
     assert detector.is_available is True

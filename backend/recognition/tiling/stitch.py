@@ -33,6 +33,7 @@ from backend.recognition.core import (
     TileSpec,
 )
 from backend.recognition.ports import ExternalPort
+from backend.recognition.ports.switch_pins import label_switch_pin_clusters
 from backend.recognition.stages import s3_components, s5_wires
 from backend.recognition.stages.fusion import TYPE_FAMILY
 from backend.recognition.core.vector_graph import AnnotatedTextToken, VectorGraph
@@ -1174,6 +1175,16 @@ def _assemble_multi_tile_sheet_state(inputs: SheetAssemblyInputs) -> SheetState:
     W_work, H_work = plan.work_w, plan.work_h
 
     global_tokens_work = _scale_tokens_to_work(sheet_tokens, R_eff)
+    sym_px_sheet = median_symbol_span(global_elements) or (plan.estimated_symbol_px * R_eff)
+    sw_ports_global = [p for p in global_external_ports if p.kind == "switch_pin"]
+    if sw_ports_global:
+        non_sw_labels = {p.label_name for p in global_external_ports if p.kind != "switch_pin"}
+        label_switch_pin_clusters(
+            sw_ports_global,
+            global_tokens_work,
+            sym_px=float(sym_px_sheet or 68.0),
+            existing_labels=non_sw_labels,
+        )
     global_net_flags = s5_wires.build_rail_and_port_flags(global_tokens_work, global_external_ports)
     global_vg = VectorGraph(
         width=W_work,
@@ -1183,7 +1194,7 @@ def _assemble_multi_tile_sheet_state(inputs: SheetAssemblyInputs) -> SheetState:
     )
     update_scale(
         stroke_w=median_vg_stroke_w,
-        symbol_px=median_symbol_span(global_elements) or (plan.estimated_symbol_px * R_eff),
+        symbol_px=sym_px_sheet,
         text_h=median_text_height(global_tokens_work),
     )
 

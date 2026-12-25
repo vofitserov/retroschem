@@ -29,6 +29,7 @@ from backend.vision_model.schema import (
     KPT_DIMS,
     NUM_CLASSES,
     NUM_KEYPOINTS,
+    SWITCH_PIN_CLASS_ID,
 )
 from training.pipeline.config import load_all_exclusions, resolve_data_path as _resolve_data_path
 from training.pipeline.golden_eval import load_golden_exclusions
@@ -53,6 +54,9 @@ from training.datagen.build_symbol_pose_specialists_ic_coil import (
 from training.datagen.build_symbol_pose_specialists_ports_hn import (
     _draw_erased_badge_and_hard_neg_scene,
     _draw_specialist_extport_var_scene,
+)
+from training.datagen.build_symbol_pose_specialists_switches import (
+    _draw_specialist_switch_socket_scene,
 )
 
 
@@ -196,6 +200,60 @@ def _load_coil_bench_guards(
     return coil_bench_tile_ids, coil_bench_shas, coil_bench_rects
 
 
+def _load_switch_bench_guards(
+    blocked_shas: Set[str],
+    blocked_tile_ids: Set[str],
+    blocked_rects: Dict[str, List[Tuple[int, int, int, int]]],
+) -> Tuple[Set[str], Set[str], Dict[str, List[Tuple[int, int, int, int]]]]:
+    """Load frozen `switch_bench` tile IDs, SHAs, and native rects so BOTH train and val stay 100% blind."""
+    sw_tile_ids: Set[str] = set()
+    sw_shas: Set[str] = set()
+    sw_rects: Dict[str, List[Tuple[int, int, int, int]]] = {}
+    sb_man_p = _resolve_data_path("training/benchmarks/switches/manifest.json")
+    if not sb_man_p.is_file():
+        return sw_tile_ids, sw_shas, sw_rects
+
+    sb_man = json.loads(sb_man_p.read_text(encoding="utf-8"))
+    sb_excl = sb_man.get("exclusions") or {}
+    for tid in sb_excl.get("all_excluded_tile_ids") or ():
+        if tid:
+            sw_tile_ids.add(str(tid))
+            blocked_tile_ids.add(str(tid))
+    sb_shas = sb_excl.get("excluded_image_sha256s") or {}
+    sha_iter = sb_shas.keys() if isinstance(sb_shas, dict) else (sb_shas if isinstance(sb_shas, list) else ())
+    for sha in sha_iter:
+        if sha:
+            sw_shas.add(str(sha))
+            blocked_shas.add(str(sha))
+    for sid, rects in (sb_excl.get("exclusion_rects_by_schematic") or {}).items():
+        for bx, by, bw, bh in rects or ():
+            r_xyxy = (int(bx), int(by), int(bx + bw), int(by + bh))
+            sw_rects.setdefault(str(sid), []).append(r_xyxy)
+            blocked_rects.setdefault(str(sid), []).append(r_xyxy)
+    for t in sb_man.get("tiles") or ():
+        tid = str(t.get("tile_id") or "").strip()
+        if tid:
+            sw_tile_ids.add(tid)
+            blocked_tile_ids.add(tid)
+        if t.get("image_sha256"):
+            sw_shas.add(str(t["image_sha256"]))
+            blocked_shas.add(str(t["image_sha256"]))
+        ip = t.get("image_path")
+        if ip:
+            rp = _resolve_data_path(ip)
+            if rp.is_file():
+                h_sb = _sha256_file(rp)
+                sw_shas.add(h_sb)
+                blocked_shas.add(h_sb)
+        xyxy = t.get("native_xyxy")
+        sid = str(t.get("schematic_id") or "").strip()
+        if sid and isinstance(xyxy, list) and len(xyxy) == 4:
+            r_xyxy = tuple(int(v) for v in xyxy)
+            sw_rects.setdefault(sid, []).append(r_xyxy)
+            blocked_rects.setdefault(sid, []).append(r_xyxy)
+    return sw_tile_ids, sw_shas, sw_rects
+
+
 def load_strict_leakage_guards() -> Dict[str, Any]:
     blocked_shas: Set[str] = set()
     blocked_tile_ids: Set[str] = set()
@@ -217,6 +275,9 @@ def load_strict_leakage_guards() -> Dict[str, Any]:
     coil_bench_tile_ids, coil_bench_shas, coil_bench_rects = _load_coil_bench_guards(
         blocked_shas, blocked_tile_ids, blocked_rects
     )
+    switch_bench_tile_ids, switch_bench_shas, switch_bench_rects = _load_switch_bench_guards(
+        blocked_shas, blocked_tile_ids, blocked_rects
+    )
 
     return {
         "blocked_shas": blocked_shas,
@@ -229,6 +290,9 @@ def load_strict_leakage_guards() -> Dict[str, Any]:
         "coil_bench_tile_ids": coil_bench_tile_ids,
         "coil_bench_shas": coil_bench_shas,
         "coil_bench_rects": coil_bench_rects,
+        "switch_bench_tile_ids": switch_bench_tile_ids,
+        "switch_bench_shas": switch_bench_shas,
+        "switch_bench_rects": switch_bench_rects,
         "gt_manifest": gt_man,
     }
 
@@ -247,6 +311,8 @@ def _worker_specialist(task: Tuple[int, str, str, str]) -> Tuple[str, List[int]]
         img, lines, cids = _draw_specialist_extport_var_scene(seed)
     elif kind == "circled_ic":
         img, lines, cids = _draw_specialist_circled_ic_scene(seed)
+    elif kind == "switch_socket":
+        img, lines, cids = _draw_specialist_switch_socket_scene(seed)
     else:
         img, lines, cids = _draw_erased_badge_and_hard_neg_scene(seed)
     cv2.imwrite(img_out, img, [int(cv2.IMWRITE_PNG_COMPRESSION), 3])
@@ -389,6 +455,8 @@ def _emit_rare_oversamples_and_rot_coils(
         extra_copies = max(extra_copies, 3)
     if 7 in cls_set or 14 in cls_set or len(meta["diag_diodes"]) >= 2:  # zener, opamp, bridge
         extra_copies = max(extra_copies, 2)
+    if SWITCH_PIN_CLASS_ID in cls_set:
+        extra_copies = max(extra_copies, 2)
     if 21 in cls_set or 20 in cls_set or 9 in cls_set:  # varcap, varres, pnp
         extra_copies = max(extra_copies, 1)
 
@@ -475,6 +543,22 @@ def _emit_symbol_zoom_crops(
             cH, cW = c_im.shape[:2]
             c_lines = _objs_to_yolo_lines(c_objs, cW, cH)
             emitter.emit_img(f"gt_zport_{tid}", c_im, "\n".join(c_lines) + "\n", [o["cid"] for o in c_objs], "gt_zoom_port")
+
+    # Zoomed `switch_pin` crops (1-2 multi-scale crops per real switch/socket tile, raw + no_text_gray!)
+    if meta.get("switch_pins"):
+        sw_boxes = meta["switch_pins"]
+        sx0 = min(b[0] for b in sw_boxes)
+        sy0 = min(b[1] for b in sw_boxes)
+        sx1 = max(b[2] for b in sw_boxes)
+        sy1 = max(b[3] for b in sw_boxes)
+        for zi, cs in enumerate((512, 672)):
+            src_im = bgr if (zi == 0) else no_txt
+            res = extract_zoom_crop(src_im, objs, (sx0, sy0, sx1, sy1), cs, rng)
+            if res is not None:
+                c_im, c_objs = res
+                cH, cW = c_im.shape[:2]
+                c_lines = _objs_to_yolo_lines(c_objs, cW, cH)
+                emitter.emit_img(f"gt_zsw_{tid}_{zi}", c_im, "\n".join(c_lines) + "\n", [o["cid"] for o in c_objs], "gt_zoom_switch")
 
     # Large-scale zoomed BJT crops (~40% of BJT tiles -> teaches large ~220px transistors like Toshiba Q901!)
     if meta["bjts"] and rng.random() < 0.40:
@@ -845,7 +929,8 @@ def verify_dataset_v8(out_dir: Path, guards: Dict[str, Any]) -> Dict[str, Any]:
     blocked_shas = guards["blocked_shas"]
     eval_shas = guards["eval_shas"]
     coil_bench_shas = guards.get("coil_bench_shas") or set()
-    val_blocked_shas = eval_shas | coil_bench_shas
+    switch_bench_shas = guards.get("switch_bench_shas") or set()
+    val_blocked_shas = eval_shas | coil_bench_shas | switch_bench_shas
 
     errors: List[str] = []
     train_leak_hits = 0
