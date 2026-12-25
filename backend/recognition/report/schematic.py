@@ -1,5 +1,6 @@
 """Pure read-only `SchematicModel` assembly and detected-module clustering wrapper.
 
+Stage: Stage 8 (Reporting/Previews — Schematic Model Assembly).
 Extracted from `cv_pipeline.py` and `tiled_layered.py`.
 Zero imports from `cv_pipeline`, `layers`, `tiled_layered`, or `stages`.
 """
@@ -25,7 +26,12 @@ _DEFAULT_GRID_OFFSET = 48.0
 
 
 def format_schematic_title(filename: str, default: str = "Vintage Circuit Diagram") -> str:
-    """Derive a clean human-readable schematic title from an uploaded filename."""
+    """Derive a clean human-readable schematic title from an uploaded filename.
+
+    Stage: Stage 8 (Reporting/Previews — Schematic Model Assembly).
+    Inputs: Uploaded `filename` string and `default` fallback title.
+    Outputs: Extension-stripped, title-cased display name (or `default` if blank).
+    """
     clean = re.sub(r"\.[^.]+$", "", filename or "").replace("_", " ").replace("-", " ").strip().title()
     return clean or default
 
@@ -36,7 +42,12 @@ def build_detected_modules(
     img_h: int,
     est_sym_px: float,
 ) -> List[Dict[str, Any]]:
-    """Cluster routed components (or `Element`s) into named subcircuit modules."""
+    """Adapt routed `ComponentModel` or `Element` records and cluster them into named subcircuit modules.
+
+    Stage: Stage 8 (Reporting/Previews — Subcircuit Module Clustering).
+    Inputs: `comps` (`Element` or `ComponentModel` sequence), image `(img_w, img_h)` matching bbox coords, and `est_sym_px`.
+    Outputs: List of normalized module summary dicts from `cluster_detected_modules`.
+    """
     els: List[Element] = []
     for c in comps:
         if isinstance(c, Element):
@@ -85,11 +96,15 @@ def build_schematic_model(
     min_sheet_height: int = 680,
     margin: float = 80.0,
 ) -> SchematicModel:
-    """Assemble a `SchematicModel` from routed components, wires, junctions, labels, and notes.
+    """Assemble a grid-snapped `SchematicModel` from routed components, wires, junctions, labels, and notes.
 
-    Computes 16-unit grid-snapped sheet bounds and `image_transform` identically for both
-    single-tile (`canvas_width=w_work, grid_scale=S, resize_scale=R`) and multi-tile
-    (`canvas_width=W_native, grid_scale=RS, resize_scale=1.0`) callers.
+    Stage: Stage 8 (Reporting/Previews — Schematic Model Assembly).
+    Inputs:
+        filename, title: Source filename and optional explicit title override.
+        components, wires, junctions, labels, notes: Stage 6/7 `schematic_grid` models.
+        canvas_width, canvas_height, grid_scale, resize_scale, offset_x, offset_y, orig_width, orig_height, min_sheet_width, min_sheet_height, margin: Coordinate-transform and sheet-bound parameters.
+    Outputs:
+        Populated `SchematicModel` with 16u-snapped sheet bounds and `image_transform` metadata.
     """
     sheet_w = max(int(min_sheet_width), snap_to_grid(canvas_width * grid_scale + offset_x * 2 + margin))
     sheet_h = max(int(min_sheet_height), snap_to_grid(canvas_height * grid_scale + offset_y * 2 + margin))

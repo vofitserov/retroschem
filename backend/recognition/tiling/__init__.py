@@ -1,5 +1,6 @@
 """Unified 1-tile / N-tile planning, per-tile perception, and sheet stitching.
 
+Stage: Stage 0 (Tiling/Planning — Package Re-exports).
 Strictly layered acyclic intra-package DAG:
   - ``planner`` (Layer 0): ``TilePlan``, ``plan_tiles``, ``_plan_dedicated_ic_cores``,
     ``_sheet_resize``, ``_partition``, ``_merge_disjoint_rects``

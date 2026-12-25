@@ -1,5 +1,6 @@
 """Stage 1 — Scan Decode, ROI Crop, 90-deg Page Orientation, Symbol Norm, and Preprocessing.
 
+Stage: Stage 1 (Scan Conditioning & Orientation).
 Canonical home for image decoding (`decode_gif_bytes`), normalized ROI cropping,
 90/180/270 page orientation detection (`detect_page_orientation_90`, `rotate_image_ccw`),
 optional symbol-size normalization, and vintage scan binarization / deskew
@@ -42,7 +43,12 @@ class ScanPrepResult:
 
 
 def _sniff_image_format(image_bytes: bytes) -> str:
-    """Fast O(1) magic-byte image format detector."""
+    """Identify raster image container format from leading magic bytes in O(1) time.
+
+    Stage: Stage 1 (Scan Conditioning — Image Decoding).
+    Inputs: `image_bytes` raw encoded file payload.
+    Outputs: Format string (`"PNG"`, `"JPEG"`, `"GIF"`, `"WEBP"`, `"BMP"`, or `"UNKNOWN"`).
+    """
     if image_bytes[:8] == b"\x89PNG\r\n\x1a\n":
         return "PNG"
     if image_bytes[:3] == b"\xff\xd8\xff":
@@ -57,14 +63,11 @@ def _sniff_image_format(image_bytes: bytes) -> str:
 
 
 def decode_gif_bytes(image_bytes: bytes) -> Tuple[np.ndarray, Dict[str, Any]]:
-    """
-    Decode GIF (including palette-indexed, transparent, or multi-frame GIFs)
-    or PNG/JPG/BMP/WEBP fallback into an OpenCV BGR array flattened onto white.
+    """Decode GIF/PNG/JPEG/BMP/WEBP bytes into a white-flattened OpenCV BGR array and metadata.
 
-    Uses a fast native OpenCV path for single-frame PNG/JPEG/WEBP/BMP scans so
-    100+ MP service manual JPEGs decode in <0.5s with minimal RAM (avoiding
-    3+ GB RGBA alpha-composite buffers), while preserving full multi-frame
-    transparency flattening via PIL for GIFs and exotic formats.
+    Stage: Stage 1 (Scan Conditioning — Image Decoding).
+    Inputs: `image_bytes` raw encoded schematic scan bytes.
+    Outputs: Tuple `(bgr, meta)` where `bgr` is `(H, W, 3)` uint8 in `orig_px` and `meta` holds format, frame selection, and native dimensions.
     """
     sniffed = _sniff_image_format(image_bytes)
     if sniffed in ("JPEG", "PNG", "WEBP", "BMP"):
@@ -134,7 +137,12 @@ def decode_gif_bytes(image_bytes: bytes) -> Tuple[np.ndarray, Dict[str, Any]]:
 
 
 def rotate_image_ccw(img: np.ndarray, deg: int) -> np.ndarray:
-    """Rotate an image counter-clockwise by a multiple of 90 degrees (0, 90, 180, 270)."""
+    """Rotate an image counter-clockwise by a right-angle multiple (0, 90, 180, or 270 deg).
+
+    Stage: Stage 1 (Scan Conditioning — Page Orientation).
+    Inputs: `img` 2D or 3D raster array and integer `deg` angle in degrees.
+    Outputs: Rotated image array (or original `img` when `deg % 360 == 0`).
+    """
     d = int(deg) % 360
     if d == 90:
         return cv2.rotate(img, cv2.ROTATE_90_COUNTERCLOCKWISE)
@@ -172,7 +180,12 @@ def _collect_orientation_axis_boxes(
     *,
     ctx: Optional[StageContext] = None,
 ) -> Tuple[float, float, List[_OrientBox], List[_OrientBox]]:
-    """Run text-box detection on the downscaled page overview and partition weighted H vs V lines."""
+    """Detect text boxes on a downscaled page overview and accumulate horizontal vs vertical weights.
+
+    Stage: Stage 1 (Scan Conditioning — Page Orientation).
+    Inputs: Downscaled `small` BGR array, `ocr` detector with `detect_boxes`, and optional `ctx` (`StageContext`).
+    Outputs: 4-tuple `(h_weight, v_weight, h_boxes, v_boxes)` of weighted line boxes in overview pixel coords.
+    """
     sh, sw = small.shape[:2]
     h_weight = 0.0
     v_weight = 0.0
@@ -224,7 +237,12 @@ def _extract_orientation_crops(
     scale: float,
     need_90: bool,
 ) -> List[np.ndarray]:
-    """Extract padded native-resolution line crops (rotated 90 deg CCW when `need_90` is set)."""
+    """Crop padded native-resolution text lines for upright-vs-inverted OCR voting.
+
+    Stage: Stage 1 (Scan Conditioning — Page Orientation).
+    Inputs: Native `bgr` `(H, W, 3)` in `orig_px`, `chosen` overview boxes, overview `scale`, and `need_90` flag rotating crops 90 deg CCW.
+    Outputs: List of padded BGR crop arrays ready for batched CRNN recognition.
+    """
     h, w = bgr.shape[:2]
     inv_s = 1.0 / scale
     crops: List[np.ndarray] = []
@@ -247,7 +265,12 @@ def _score_upright_text(
     conf: float,
     quick_domain_bonus_fn: Callable[[str], float],
 ) -> float:
-    """Score OCR readability of a single candidate text line to distinguish upright vs 180-deg inverted text."""
+    """Score OCR readability of one candidate line to distinguish upright vs 180-deg inverted text.
+
+    Stage: Stage 1 (Scan Conditioning — Page Orientation).
+    Inputs: Decoded `txt` string, CRNN `conf` score, and `quick_domain_bonus_fn` domain scorer.
+    Outputs: Non-negative float readability score rewarding schematic words/refdes and penalizing gibberish transitions.
+    """
     s = (
         (txt or "")
         .strip()
@@ -287,7 +310,12 @@ def _tally_orientation_votes(
     need_90: bool,
     quick_domain_bonus_fn: Callable[[str], float],
 ) -> int:
-    """Compare 0-deg vs 180-deg OCR readability votes and return conservative CCW rotation (0/90/180/270)."""
+    """Tally 0-deg vs 180-deg crop readability votes into a conservative CCW page rotation.
+
+    Stage: Stage 1 (Scan Conditioning — Page Orientation).
+    Inputs: Concatenated `preds` (`n` upright + `n` rotated-180 `(text, conf)` pairs), `n`, `need_90` axis flag, and `quick_domain_bonus_fn`.
+    Outputs: Conservative CCW rotation angle in `{0, 90, 180, 270}` (returns `0` unless vote margin is decisive).
+    """
     v0 = 0.0
     v180 = 0.0
     c0 = 0
@@ -316,7 +344,12 @@ def _tally_orientation_votes(
 def _load_orientation_ocr_deps(
     ctx: Optional[StageContext],
 ) -> Optional[Tuple[Any, Callable[..., Any], Callable[[str], float]]]:
-    """Lazily resolve OCR engine, crop recognizer, and domain-bonus helper for page orientation."""
+    """Lazily resolve the OCR box detector, crop recognizer, and domain-bonus helper.
+
+    Stage: Stage 1 (Scan Conditioning — Page Orientation).
+    Inputs: Optional `ctx` (`StageContext`) used to record degradation if OCR imports/models fail.
+    Outputs: Tuple `(ocr, recognize_general_ocr_crops, electronics_domain_bonus)`, or `None` when unavailable.
+    """
     try:
         from backend.ocr.classify import electronics_domain_bonus
         from backend.ocr.electronics_ocr import (
@@ -341,7 +374,12 @@ def _select_orientation_boxes(
     h_boxes: List[_OrientBox],
     v_boxes: List[_OrientBox],
 ) -> Tuple[bool, List[_OrientBox]]:
-    """Choose dominant text axis (90/270 vs 0/180) and top 32 line boxes filtered by median height."""
+    """Select dominant text axis and top 32 median-height-filtered line boxes for orientation voting.
+
+    Stage: Stage 1 (Scan Conditioning — Page Orientation).
+    Inputs: Accumulated `h_weight`/`v_weight` and candidate `h_boxes`/`v_boxes` in overview px.
+    Outputs: Tuple `(need_90, top_boxes)` where `need_90` is `True` if vertical text dominates by >=1.15x.
+    """
     # Rotate 90°/270° when vertical text clearly outweighs horizontal (>= 1.15x;
     # upright schematics sit at 0.02-0.20x, while sideways pages sit >= 1.4x) and
     # the upright OCR readability vote confirms 90° vs 270°.
@@ -358,16 +396,11 @@ def detect_page_orientation_90(
     *,
     ctx: Optional[StageContext] = None,
 ) -> int:
-    """
-    Fast (<250ms), high-confidence 90°/180°/270° page orientation detector for large
-    scanned schematics (e.g. sideways service-manual foldouts scanned in portrait).
+    """Detect whether a scanned sheet needs 90/180/270 deg CCW rotation via batched OCR readability voting.
 
-    Uses the native ONNX schematic text detector (`SchematicOCREngine.detect_boxes`)
-    on a compact whole-page overview to measure the dominant text axis (horizontal vs
-    vertical), then evaluates native full-resolution text-line crops at 0° vs 180°
-    in ONE batched `electronics_ocr` call (zero RapidOCR `text_cls`).
-    Returns CCW degrees needed to make the page upright (0, 90, 180, or 270).
-    Conservatively returns 0 whenever evidence is not overwhelming.
+    Stage: Stage 1 (Scan Conditioning — Page Orientation).
+    Inputs: Native `bgr` `(H, W, 3)` uint8 scan in `orig_px` and optional `ctx` (`StageContext`).
+    Outputs: CCW rotation angle in `{0, 90, 180, 270}` (conservatively `0` when evidence is weak or OCR is unavailable).
     """
     deps = _load_orientation_ocr_deps(ctx)
     if deps is None:
@@ -419,11 +452,11 @@ def detect_page_orientation_90(
 def remove_halftone_stipple_bands(
     gray_norm: np.ndarray, binary: np.ndarray
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """
-    Detect and strip periodic 2D halftone stipple shading bands (common in vintage
-    service manuals like Pioneer SX-550) from both ``binary`` and ``gray_norm``
-    without damaging crisp 1px lines, isolated decimal points, transformer polarity
-    dots, or 1D dashed lines.
+    """Detect and strip periodic 2D halftone stipple shading dots while preserving thin strokes and dashes.
+
+    Stage: Stage 1 (Scan Conditioning — Halftone Cleanup).
+    Inputs: Normalized `gray_norm` and inverted `binary` `(H, W)` uint8 arrays in `work_px`.
+    Outputs: Tuple `(gray_clean, binary_clean)` with 2D stipple dot clusters and safe halos whitened.
     """
     cand_bin = ((binary > 0) | (gray_norm < 222)).astype(np.uint8) * 255
     n_lbl, labels, stats, centroids = cv2.connectedComponentsWithStats(cand_bin, connectivity=8)
@@ -480,7 +513,12 @@ def probe_symbol_span_from_image(
     get_detector_fn: Optional[Callable[[], Any]] = None,
     ctx: Optional[StageContext] = None,
 ) -> Optional[float]:
-    """Median 2-pin symbol span (px) from ONE untiled detector pass."""
+    """Estimate median 2-pin symbol span in pixels via one untiled ONNX detector pass.
+
+    Stage: Stage 1 (Scan Conditioning — Symbol Scale Normalization).
+    Inputs: `bgr` `(H, W, 3)` uint8 image in `orig_px`, optional `get_detector_fn`, and optional `ctx`.
+    Outputs: Median symbol span float in `orig_px`, or `None` if detector is unavailable or fails.
+    """
     try:
         if get_detector_fn is not None:
             detector = get_detector_fn()
@@ -513,10 +551,11 @@ def compute_symbol_normalization(
     get_detector_fn: Optional[Callable[[], Any]] = None,
     ctx: Optional[StageContext] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Symbol-size-driven working-resolution factor (None when the feature is disabled).
+    """Compute a symbol-size-driven working rescale factor when symbol normalization is enabled.
 
-    factor = clamp(symbol_norm_target_px / probed_span, [min, max]); applied only when
-    |factor - 1| > symbol_norm_deadband, and then REPLACES the image-size resize policy.
+    Stage: Stage 1 (Scan Conditioning — Symbol Scale Normalization).
+    Inputs: `bgr` `(H, W, 3)` in `orig_px`, `opts` (`CVOptions` or `PipelineConfig`), optional `get_detector_fn`, and `ctx`.
+    Outputs: Dict `{probe_span_px, factor, applied}` replacing the default resize policy when outside deadband, or `None` if disabled.
     """
     enabled = opts.normalize_symbol_scale
     if enabled is None:
@@ -545,12 +584,16 @@ def preprocess_vintage_image(
     scale_override: Optional[float] = None,
     info_out: Optional[Dict[str, Any]] = None,
 ) -> Tuple[np.ndarray, np.ndarray, float, float, bool]:
-    """
-    Resize to optimal working resolution (up to 3.5x on small subcircuit crops),
-    normalize uneven scan creases/folds, invert dark blueprints, binarize cleanly,
-    despeckle, and deskew. `scale_override` (symbol-size normalization) replaces the
-    image-size resize policy.
-    Returns: (work_gray, binary_inv, resize_scale, skew_deg, is_dense_sheet)
+    """Rescale, illumination-normalize, invert blueprints, binarize, despeckle, and Hough-deskew a scan.
+
+    Stage: Stage 1 (Scan Conditioning — Binarization & Deskew).
+    Inputs:
+        bgr: Input `(H, W, 3)` uint8 scan or tile crop in `orig_px`.
+        opts: `CVOptions` or `PipelineConfig` controlling threshold, denoise, and `auto_deskew`.
+        scale_override: Optional explicit working scale overriding the size/density policy.
+        info_out: Optional dict populated in place with `policy_scale`.
+    Outputs:
+        5-tuple `(gray_norm, binary, scale, skew_deg, is_dense_sheet)` in `work_px`.
     """
     h, w = bgr.shape[:2]
 
@@ -695,7 +738,12 @@ def align_bgr_work(
     resize_scale: float,
     skew_deg: float,
 ) -> Optional[np.ndarray]:
-    """Align BGR image onto the working binary grid when unskewed (for chromatic annotation stripping)."""
+    """Resize BGR image onto the working binary grid when scan skew is negligible (<0.05 deg).
+
+    Stage: Stage 1 (Scan Conditioning — Chromatic Alignment).
+    Inputs: `bgr` in `orig_px`, working `target_hw` `(h, w)`, `resize_scale`, and `skew_deg`.
+    Outputs: Aligned `(h, w, 3)` uint8 BGR image in `work_px`, or `None` when deskew rotated the canvas.
+    """
     if abs(skew_deg) >= 0.05:
         return None
     h, w = int(target_hw[0]), int(target_hw[1])
@@ -711,7 +759,12 @@ def prepare_scan(
     *,
     ctx: Optional[StageContext] = None,
 ) -> ScanPrepResult:
-    """Decode raw image bytes, apply optional normalized ROI crop, and correct 90-deg page orientation."""
+    """Decode raw image bytes, apply optional normalized ROI crop, and correct 90-deg page orientation.
+
+    Stage: Stage 1 (Scan Conditioning — Full-Sheet Entrypoint).
+    Inputs: Raw `image_bytes`, frozen `config` (`PipelineConfig`), and optional `ctx` (`StageContext`).
+    Outputs: `ScanPrepResult` holding upright `(H, W, 3)` `bgr` in `orig_px`, updated `img_meta`, `cropped`, and `page_rotation_deg`.
+    """
     bgr, img_meta = decode_gif_bytes(image_bytes)
 
     cropped = False

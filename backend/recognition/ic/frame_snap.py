@@ -1,5 +1,6 @@
 """IC frame wall measurement, snapping, and triangle/perimeter geometry helpers.
 
+Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
 Rank-0 leaf module in ``backend.recognition.ic`` (zero intra-package imports;
 depends only on ``cv2``, ``numpy``, and ``backend.common``).
 """
@@ -33,7 +34,12 @@ _ROTATION_TO_APEX_DIR: Dict[str, str] = {"M0": "L", "R180": "L", "R90": "D", "R2
 
 @dataclass
 class _IcGeomCache:
-    """Per-image memoization cache for IC frame snapping and op-amp triangle fitting."""
+    """Per-image memoization cache for IC frame snapping and op-amp triangle fitting.
+
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Attributes: `snaps` maps `(x, y, w, h)` `work_px` bboxes to `(snapped_bbox, is_valid)`;
+    `tri_fits` maps `(x, y, w, h)` `work_px` bboxes to `_TriFitResult` tuples.
+    """
 
     snaps: Dict[Tuple[int, int, int, int], Tuple[Tuple[int, int, int, int], bool]] = field(default_factory=dict)
     tri_fits: Dict[Tuple[int, int, int, int], _TriFitResult] = field(default_factory=dict)
@@ -46,10 +52,11 @@ def _strip_chromatic_red_pink(
     binary: np.ndarray,
     bgr: Optional[np.ndarray],
 ) -> np.ndarray:
-    """
-    Remove distinctly chromatic red/pink pixels (Toshiba pink IC halftone shading,
-    red boxed DC voltage callouts/arrows, Yamaha red voltage numbers/rails) from
-    `binary` while keeping 100% of neutral black/dark-gray schematic ink untouched.
+    """Strip distinctly chromatic red/pink pixels from a binary schematic ink mask.
+
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: `binary` foreground mask `(H, W)` and optional `bgr` color image `(H, W, 3)` in `work_px`.
+    Outputs: Binary mask `(H, W)` with red/pink halftone shading and voltage callouts zeroed (or original `binary` if none).
     """
     if bgr is None or bgr.ndim != 3 or bgr.shape[:2] != binary.shape[:2]:
         return binary
@@ -74,7 +81,9 @@ def _sample_circular_ring_coverage(
 ) -> Tuple[float, float, int]:
     """Sample circular rim ink coverage around `(cx, cy)` at radius `r`.
 
-    Returns `(ring_cov, min_quadrant_cov, n_valid)`.
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: `bin_u8` binary image `(H, W)`, center `(cx, cy)` and radius `r` in `work_px`, radial `band`, sample count `n_ang`, `min_valid`, and `mean_over_valid`.
+    Outputs: `(ring_cov, min_quadrant_cov, n_valid)` tuple (`0.0, 0.0, n_valid` if fewer than `min_valid` samples lie in-bounds).
     """
     h, w = bin_u8.shape[:2]
     n = int(n_ang) if n_ang is not None else max(32, min(72, int(round(2.0 * math.pi * r))))
@@ -107,7 +116,12 @@ def measure_ic_frame_walls(
     binary: np.ndarray,
     frame: Tuple[int, int, int, int],
 ) -> Tuple[float, float, float, float]:
-    """Return `(top_cov, bot_cov, left_cov, right_cov)` ink coverage along the 4 edges of `frame`."""
+    """Measure foreground ink coverage along all four walls of an IC bounding box.
+
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: `binary` ink mask `(H, W)` and `frame` `(x, y, w, h)` in `work_px`.
+    Outputs: `(top_cov, bot_cov, left_cov, right_cov)` ink-coverage ratios in `[0.0, 1.0]` (zeros if `frame` is too small).
+    """
     ih, iw = binary.shape[:2]
     x0, y0, bw, bh = [int(v) for v in frame]
     if bw < 20 or bh < 20:
@@ -131,12 +145,11 @@ def has_valid_ic_frame(
     binary: np.ndarray,
     frame: Tuple[int, int, int, int],
 ) -> bool:
-    """
-    Verify that a snapped `ic` box actually encloses a drawn rectangular IC package:
-      - Complete interior DIP/SIP ICs must have all 4 walls drawn (`>= 0.52`).
-      - An IC clipped by an image border may have 3 drawn walls (with both opposing
-        unclipped walls `>= 0.55`).
-      - Rejects ultra-thin wire strips and open 2- or 3-sided wire loops.
+    """Verify that a snapped IC bounding box encloses a genuine drawn rectangular package.
+
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: `binary` ink mask `(H, W)` and snapped `frame` `(x, y, w, h)` in `work_px`.
+    Outputs: `True` when aspect/size and wall-coverage gates pass (4 solid walls interior, or `>= 3` on image border with opposing walls), else `False`.
     """
     ih, iw = binary.shape[:2]
     x0, y0, bw, bh = frame
@@ -163,7 +176,12 @@ def _snap_row_band_peak(
     mid_x1: int,
     default_y: int,
 ) -> Tuple[int, bool]:
-    """Find the strongest horizontal IC wall row within `row_cov[band_start:band_end]`."""
+    """Locate and refine the strongest horizontal IC wall row inside a vertical scan band.
+
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: `ink` binary mask `(H, W)`, dilated `row_cov` profile, slice `[band_start, band_end)`, ROI origin `y0`, horizontal span `[mid_x0, mid_x1)`, and `default_y` in `work_px`.
+    Outputs: `(snapped_y, found)` tuple where `snapped_y` is refined on raw ink if peak coverage `>= 0.55`, else `(default_y, False)`.
+    """
     if band_end <= band_start:
         return default_y, False
     band = row_cov[band_start:band_end]
@@ -186,7 +204,12 @@ def _trim_ic_wing(
     from_right: bool,
     span_x: int,
 ) -> Optional[int]:
-    """Return relative x offset of an inner vertical closing wall when an outer wing is open."""
+    """Detect an inner vertical closing wall when an outer horizontal IC wing is open.
+
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: Per-column interior ink `col_full`, top/bottom border bands `top_3`/`bot_3`, scan range `[scan_lo, scan_hi]`, `from_right` direction flag, and `span_x` in `work_px`.
+    Outputs: Relative x offset of the inner closing wall if the wing's top/bottom coverage drops `< 0.78`, otherwise `None`.
+    """
     if scan_hi <= scan_lo:
         return None
     inner = np.where(col_full[scan_lo : scan_hi + 1] >= 0.88)[0]
@@ -212,7 +235,12 @@ def _snap_ic_lr_walls(
     top_found: bool,
     bot_found: bool,
 ) -> Tuple[int, int]:
-    """Trace left/right IC walls along contiguous top+bottom ink (or fall back to side bands)."""
+    """Locate left and right IC walls by tracing contiguous top+bottom ink or scanning side bands.
+
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: `ink` mask `(H, W)`, original `(bx, bw)`, padded search bounds `(x0, x1)`, snapped rows `(snapped_y0, snapped_y1)` in `work_px`, and `(top_found, bot_found)` flags.
+    Outputs: `(snapped_x0, snapped_x1)` left/right wall x coordinates in `work_px`.
+    """
     ih, iw = ink.shape[:2]
     wall_top = ink[max(0, snapped_y0 - 2) : min(ih, snapped_y0 + 3), x0 : x1 + 1].max(axis=0)
     wall_bot = ink[max(0, snapped_y1 - 2) : min(ih, snapped_y1 + 3), x0 : x1 + 1].max(axis=0)
@@ -275,10 +303,11 @@ def snap_ic_bbox_to_frame(
     binary: np.ndarray,
     bbox: Tuple[int, int, int, int],
 ) -> Tuple[int, int, int, int]:
-    """
-    Snap a rectangular DIP/SIP IC bounding box directly onto its exact drawn black ink
-    border lines, tracing the contiguous top/bottom (or left/right) ink walls outward
-    so even a partially clipped wide DIP-16 prediction snaps to the complete physical IC package.
+    """Snap a rectangular DIP/SIP IC bounding box directly onto its drawn black ink walls.
+
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: `binary` ink mask `(H, W)` and initial `bbox` `(x, y, w, h)` in `work_px`.
+    Outputs: Snapped `(x, y, w, h)` bounding box in `work_px`, reverted per axis if expansion violates size sanity bounds.
     """
     ih, iw = binary.shape[:2]
     bx, by, bw, bh = [int(v) for v in bbox]
@@ -323,7 +352,12 @@ def _snap_ic_frame_cached(
     bbox: Tuple[int, int, int, int],
     snap_cache: Optional[_SnapCache] = None,
 ) -> Tuple[Tuple[int, int, int, int], bool]:
-    """Return `(snapped_bbox, is_valid_frame)` with optional per-call memoization."""
+    """Snap an IC frame and validate its walls with optional per-image memoization.
+
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: `clean_bin` ink mask `(H, W)`, `bbox` `(x, y, w, h)` in `work_px`, and optional `snap_cache` (`_IcGeomCache` or dict).
+    Outputs: `(snapped_bbox, is_valid_frame)` tuple in `work_px`; stores the result in `snap_cache` when provided.
+    """
     key = (int(bbox[0]), int(bbox[1]), int(bbox[2]), int(bbox[3]))
     store = snap_cache.snaps if isinstance(snap_cache, _IcGeomCache) else snap_cache
     if store is not None and key in store:
@@ -341,7 +375,12 @@ def _fit_opamp_triangle_geom_cached(
     bbox: Tuple[int, int, int, int],
     geom_cache: Optional[_SnapCache] = None,
 ) -> _TriFitResult:
-    """Return `_fit_opamp_triangle_geom(clean_bin, bbox)` memoized per unique bbox."""
+    """Fit op-amp triangle geometry for `bbox` with optional `_IcGeomCache` memoization.
+
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: `clean_bin` ink mask `(H, W)`, `bbox` `(x, y, w, h)` in `work_px`, and optional `geom_cache`.
+    Outputs: `_TriFitResult` `(va, vb, vapex, apex_dir, fill_ratio, wall_covs, fitted_ok)` in `work_px`; caches in `geom_cache.tri_fits` when `_IcGeomCache`.
+    """
     key = (int(bbox[0]), int(bbox[1]), int(bbox[2]), int(bbox[3]))
     if isinstance(geom_cache, _IcGeomCache) and key in geom_cache.tri_fits:
         return geom_cache.tri_fits[key]
@@ -358,7 +397,12 @@ def _measure_triangle_wall_coverage(
     v3: Tuple[float, float],
     tol: int = 2,
 ) -> Tuple[float, float, float]:
-    """Sample foreground ink coverage along all 3 triangle edges `(v1-v2, v2-v3, v3-v1)`."""
+    """Sample foreground ink coverage along all three edges of a candidate triangle.
+
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: `binary` ink mask `(H, W)`, triangle vertices `(v1, v2, v3)` in `work_px`, and search half-window `tol` in px.
+    Outputs: 3-tuple `(cov_v1_v2, cov_v2_v3, cov_v3_v1)` of edge ink-hit ratios in `[0.0, 1.0]`.
+    """
     ih, iw = binary.shape[:2]
     ink = (binary > 0).astype(np.uint8)
     covs: List[float] = []
@@ -390,7 +434,12 @@ def _measure_triangle_wall_coverage(
 def _classify_triangle_vertices(
     pts: Sequence[Tuple[float, float]],
 ) -> _TriInfo:
-    """Identify flat base `(v_base_a, v_base_b)`, opposite `v_apex`, and `apex_dir in ('R','L','U','D')`."""
+    """Classify three triangle vertices into ordered flat base pair, apex, and apex direction.
+
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: `pts` sequence of 3 `(x, y)` vertex coordinates in `work_px`.
+    Outputs: `_TriInfo` tuple `(v_base_a, v_base_b, v_apex, apex_dir)` with `apex_dir` in `("R", "L", "U", "D")`.
+    """
     best_pair: Optional[Tuple[int, int, int, str, float]] = None
     for i in range(3):
         for j in range(i + 1, 3):
@@ -439,7 +488,12 @@ def _is_isosceles_opamp_triangle(
     vapex: Tuple[float, float],
     apex_dir: str,
 ) -> bool:
-    """Verify genuine axis-aligned isosceles op-amp proportions for `(va, vb, vapex)`."""
+    """Verify that three triangle vertices match axis-aligned isosceles op-amp proportions.
+
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: Base vertices `(va, vb)`, apex `vapex` in `work_px`, and `apex_dir` (`"R"|"L"|"U"|"D"`).
+    Outputs: `True` if base alignment, size, base/altitude ratio, apex centering, and leg symmetry all pass, else `False`.
+    """
     base_dx = abs(vb[0] - va[0])
     base_dy = abs(vb[1] - va[1])
     base_len = math.hypot(base_dx, base_dy)
@@ -481,7 +535,12 @@ def _find_enclosed_triangle_interior(
     ry0: int,
     edge_inks: Tuple[int, int, int, int],
 ) -> Tuple[int, Optional[np.ndarray], int]:
-    """Locate the largest enclosed white connected component inside a candidate triangle ROI."""
+    """Locate the largest enclosed white connected component inside a candidate triangle ROI.
+
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: Binary `roi` `(rh, rw)`, element `bbox` `(bx, by, bw, bh)`, ROI origin `(rx0, ry0)` in `work_px`, and `edge_inks` 4-tuple.
+    Outputs: `(interior_lbl, label_map, pad_dilate)` where `interior_lbl == 0` and `label_map is None` if no enclosed interior was found.
+    """
     bx, by, bw, bh = bbox
     left_ink, right_ink, top_ink, bot_ink = edge_inks
     rh, rw = roi.shape[:2]
@@ -539,7 +598,12 @@ def _fit_triangle_contour(
     bw: int,
     bh: int,
 ) -> Tuple[Optional[List[Tuple[float, float]]], float]:
-    """Fit a 3-vertex polygon to the dilated interior triangle contour."""
+    """Fit a 3-vertex triangle polygon to a dilated enclosed interior contour.
+
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: Connected-component map `best_w_lbl`, `interior_lbl`, dilation kernel size `pad_dilate`, ROI origin `(rx0, ry0)`, and bbox size `(bw, bh)` in `work_px`.
+    Outputs: `(vertices, fill_ratio)` with 3 `(x, y)` vertices in `work_px` and hull-to-triangle area ratio, or `(None, 0.0)` on failure.
+    """
     inner_mask = (best_w_lbl == interior_lbl).astype(np.uint8) * 255
     inner_mask = cv2.dilate(inner_mask, np.ones((pad_dilate, pad_dilate), np.uint8))
     icnts, _ = cv2.findContours(inner_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
@@ -579,7 +643,12 @@ def _snap_edge_line(
     *,
     vertical_line: bool,
 ) -> float:
-    """Snap a candidate vertical (column) or horizontal (row) base wall onto its peak ink line."""
+    """Snap a candidate vertical or horizontal base edge onto its peak ink line.
+
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: `ink` binary mask `(H, W)`, scan span `[scan_lo, scan_hi)`, cross span `[cross_lo, cross_hi)`, `default_coord` in `work_px`, and `vertical_line` orientation flag.
+    Outputs: Snapped float coordinate in `work_px` if peak mean coverage `>= 0.45`, else `default_coord`.
+    """
     work = ink if vertical_line else ink.T
     h_w, w_w = work.shape[:2]
     a, b = max(0, scan_lo), min(w_w, scan_hi)
@@ -596,7 +665,12 @@ def _fallback_canonical_triangle(
     bbox: Tuple[int, int, int, int],
     edge_inks: Tuple[int, int, int, int],
 ) -> _TriFitResult:
-    """Score the 4 axis-aligned canonical triangles snapped to `bbox` walls when interior fit fails."""
+    """Select the best axis-aligned canonical triangle snapped to `bbox` walls when interior fit fails.
+
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: `binary` ink mask `(H, W)`, `bbox` `(x, y, w, h)` in `work_px`, and `edge_inks` `(left, right, top, bot)` sums.
+    Outputs: `_TriFitResult` `(va, vb, vapex, apex_dir, 0.0, wall_covs, False)` in `work_px` for the highest-scoring orientation.
+    """
     bx, by, bw, bh = bbox
     left_ink, right_ink, top_ink, bot_ink = edge_inks
     ink = (binary > 0).astype(np.uint8)
@@ -634,10 +708,11 @@ def _fit_opamp_triangle_geom(
     binary: np.ndarray,
     bbox: Tuple[int, int, int, int],
 ) -> _TriFitResult:
-    """
-    Fit an exact drawn triangle inside `bbox`, supporting ALL 4 apex directions (`R`, `L`, `U`, `D`).
+    """Fit an exact drawn op-amp triangle inside `bbox` across all four apex directions.
 
-    Returns `(v_base_a, v_base_b, v_apex, apex_dir, fill_ratio, wall_covs, fitted_ok)`.
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: `binary` ink mask `(H, W)` and `bbox` `(x, y, w, h)` in `work_px`.
+    Outputs: `_TriFitResult` `(v_base_a, v_base_b, v_apex, apex_dir, fill_ratio, wall_covs, fitted_ok)` in `work_px` (falling back to canonical walls if contour fit fails).
     """
     ih, iw = binary.shape[:2]
     bx, by, bw, bh = [int(v) for v in bbox]
@@ -686,11 +761,11 @@ def resolve_opamp_apex_dir(
     rotation: Optional[str] = None,
     default: str = "R",
 ) -> str:
-    """Resolve op-amp apex direction (`'R'|'L'|'U'|'D'`) in canonical priority order:
-    1. Confident pose keypoints (`out` vs `in_pos`/`in_neg`) when `keypoints` and `frame_size` are supplied,
-    2. Explicit `apex_dir` metadata,
-    3. Unique single-pin apex side from `side_counts`,
-    4. Rotation code fallback (`R0->R`, `M0/R180->L`, `R90->D`, `R270->U`), else `default`.
+    """Resolve canonical op-amp apex direction (`"R"|"L"|"U"|"D"`) in priority order.
+
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: Optional `explicit` apex string, pose `keypoints` (`out`/`in_pos`/`in_neg`) with `frame_size` `(w, h)` in `work_px`, per-side `side_counts`, `rotation` code, and `default`.
+    Outputs: Apex direction string `"R"`, `"L"`, `"U"`, or `"D"` (keypoints > explicit > single-pin side > rotation > `default`).
     """
     if keypoints and frame_size is not None:
         p_out = next(
@@ -748,7 +823,12 @@ def _canonical_opamp_triangle_for_bbox(
     apex_dir: Optional[str] = None,
     rotation: Optional[str] = None,
 ) -> _TriInfo:
-    """Build canonical triangle `(va, vb, vapex, apex_dir)` from bbox and orientation."""
+    """Build canonical isosceles triangle vertices spanning `bbox` for a given op-amp orientation.
+
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: `bbox` `(x, y, w, h)` in `work_px`, optional explicit `apex_dir`, and optional `rotation` code.
+    Outputs: `_TriInfo` tuple `(va, vb, vapex, apex_dir)` in `work_px`.
+    """
     bx, by, bw, bh = bbox
     x0f, y0f, x1f, y1f = float(bx), float(by), float(bx + bw), float(by + bh)
     ap_d = resolve_opamp_apex_dir(explicit=apex_dir, rotation=rotation or "R0")
@@ -762,7 +842,12 @@ def _canonical_opamp_triangle_for_bbox(
 
 
 def _round_tri_vertices(va: Any, vb: Any, vapex: Any) -> List[List[float]]:
-    """Triangle vertices rounded to 0.1px for annotations."""
+    """Round three triangle vertices to 0.1 px for annotation serialization.
+
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: Triangle vertex 2-sequences `(va, vb, vapex)` in `work_px`.
+    Outputs: List of three `[x, y]` float lists rounded to 1 decimal place in `work_px`.
+    """
     return [
         [round(float(va[0]), 1), round(float(va[1]), 1)],
         [round(float(vb[0]), 1), round(float(vb[1]), 1)],
@@ -771,7 +856,12 @@ def _round_tri_vertices(va: Any, vb: Any, vapex: Any) -> List[List[float]]:
 
 
 def _point_to_bbox_edge_dist(px: float, py: float, bbox: Tuple[int, int, int, int]) -> float:
-    """Return distance from `(px, py)` to the nearest point on the perimeter of `bbox`."""
+    """Compute Euclidean distance from a point to the nearest edge of a bounding box perimeter.
+
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: Point `(px, py)` and `bbox` `(x, y, w, h)` in `work_px`.
+    Outputs: Non-negative distance in `work_px` to the closest point on the rectangle perimeter.
+    """
     bx, by, bw, bh = bbox
     x0, y0, x1, y1 = float(bx), float(by), float(bx + bw), float(by + bh)
     if x0 <= px <= x1 and y0 <= py <= y1:
@@ -788,7 +878,12 @@ def _point_to_triangle_edge_dist(
     vb: Tuple[float, float],
     vapex: Tuple[float, float],
 ) -> float:
-    """Return distance from `(px, py)` to the nearest of the 3 edges of triangle `(va, vb, vapex)`."""
+    """Compute minimum distance from a point to the three edges of a triangle.
+
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: Point `(px, py)` and triangle vertices `(va, vb, vapex)` in `work_px`.
+    Outputs: Non-negative minimum Euclidean distance in `work_px` across edges `va-vb`, `va-vapex`, and `vb-vapex`.
+    """
     return min(
         _point_to_segment_dist(px, py, va[0], va[1], vb[0], vb[1]),
         _point_to_segment_dist(px, py, va[0], va[1], vapex[0], vapex[1]),
@@ -802,7 +897,12 @@ def _expand_frame_to_leads(
     iw: int,
     ih: int,
 ) -> Tuple[int, int, int, int]:
-    """Grow `frame` (x, y, w, h) to enclose every lead center with a 2px margin."""
+    """Expand an IC frame bounding box to enclose all extracted lead positions with a 2 px margin.
+
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: Non-empty `leads` dicts (`x, y` in `work_px`), `frame` `(x, y, w, h)` in `work_px`, and image bounds `(iw, ih)`.
+    Outputs: Image-clamped expanded `(x, y, w, h)` frame tuple in `work_px`.
+    """
     fx0, fy0, fw, fh = frame
     min_px = min(float(ld["x"]) for ld in leads)
     max_px = max(float(ld["x"]) for ld in leads)
@@ -823,7 +923,12 @@ def _median_pin_pitch(
     default: float = 0.0,
     already_sorted: bool = False,
 ) -> float:
-    """Return median consecutive spacing (`> min_diff`) along a 1D pin coordinate list."""
+    """Compute median consecutive spacing exceeding `min_diff` along a 1D pin coordinate list.
+
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: `coords` sequence in `work_px`, minimum gap `min_diff`, minimum valid gap count `min_diffs`, `default` fallback, and `already_sorted` flag.
+    Outputs: Median pitch in `work_px`, or `default` when fewer than `min_diffs` qualifying gaps exist.
+    """
     if len(coords) < 2:
         return default
     vals = coords if already_sorted else sorted(float(c) for c in coords)
@@ -837,7 +942,12 @@ def _estimate_side_pitches(
     default: float = 48.0,
     min_diff: float = 6.0,
 ) -> Dict[str, float]:
-    """Median lead pitch per side (`default` px fallback)."""
+    """Estimate median lead pitch independently for each of the four IC sides.
+
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: `leads` dicts (`side`, `x`, `y` in `work_px`), `default` pitch fallback, and `min_diff` floor in `work_px`.
+    Outputs: Dict mapping `"T"`, `"B"`, `"L"`, `"R"` to median pin pitch in `work_px`.
+    """
     return {
         s: _median_pin_pitch(
             [float(ld["x"] if s in ("T", "B") else ld["y"]) for ld in leads if ld["side"] == s],
@@ -853,7 +963,12 @@ def _side_min_separations(
     lo: float,
     hi: float,
 ) -> Dict[str, float]:
-    """Per-side minimum lead separation: `clamp(0.45 * median_pitch, lo, hi)`."""
+    """Compute per-side minimum lead separation thresholds clamped to `[lo, hi]`.
+
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: `leads` dicts (`side`, `x`, `y` in `work_px`) and clamp bounds `(lo, hi)` in `work_px`.
+    Outputs: Dict mapping `"T"`, `"B"`, `"L"`, `"R"` to `clamp(0.45 * median_pitch, lo, hi)` in `work_px`.
+    """
     pitches = _estimate_side_pitches(leads, default=32.0)
     return {sd: max(lo, min(hi, 0.45 * p)) for sd, p in pitches.items()}
 

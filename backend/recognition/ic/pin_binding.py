@@ -1,5 +1,6 @@
 """IC perimeter wire-port synthesis and traced-net pin binding.
 
+Stage: Stage 3 (IC Pins — Pin Binding).
 Rank-0 leaf module in ``backend.recognition.ic`` (zero intra-package imports;
 depends only on ``backend.common.geometry`` and ``backend.recognition.core.types``).
 """
@@ -20,7 +21,12 @@ def _resolve_ic_port_xy(
     iw_img: int,
     ih_img: int,
 ) -> Tuple[float, float]:
-    """Compute image-clamped `(port_x, port_y)` for one connected IC pin."""
+    """Compute image-clamped `(port_x, port_y)` for one connected IC pin.
+
+    Stage: Stage 3 (IC Pins — Pin Binding).
+    Inputs: `pin` (`Pin` in `work_px`), `side` (`"L"|"R"|"T"|"B"`), `out_off` outward px offset, and image bounds `(iw_img, ih_img)`.
+    Outputs: Clamped `(port_x, port_y)` tuple in `work_px`.
+    """
     if pin.port_x is not None and pin.port_y is not None:
         px_p = float(pin.port_x)
         py_p = float(pin.port_y)
@@ -42,7 +48,12 @@ def _build_ic_pin_ports(
     pins: Sequence[Pin],
     image_shape: Tuple[int, ...],
 ) -> List[Pin]:
-    """Build graph-tracer ports for every connected numbered IC pin."""
+    """Build graph-tracer port `Pin` entries for every connected IC pin.
+
+    Stage: Stage 3 (IC Pins — Pin Binding).
+    Inputs: `el` (`Element`), extracted `pins` sequence in `work_px`, and `image_shape` `(H, W, ...)`.
+    Outputs: List of graph-tracer `Pin` ports (`name="pin<num>"`, outward-offset `x, y` in `work_px`, and provenance `source`).
+    """
     ih_img, iw_img = image_shape[:2]
     out_off = 8.0 if el.comp_type == "ic" else 0.0
     ic_src = el.ic.ic_pin_source if el.ic is not None else None
@@ -73,7 +84,12 @@ def _apply_enriched_ic_pins_and_ports(
     pins: List[Pin],
     image_shape: Tuple[int, ...],
 ) -> None:
-    """Attach snapped frame, extracted IC pins, pin counts, and graph-tracer ports onto `el`."""
+    """Attach snapped frame, extracted IC pins, pin counts, and graph-tracer ports onto `el`.
+
+    Stage: Stage 3 (IC Pins — Pin Binding).
+    Inputs: `el` (`Element`), snapped `frame` `(x, y, w, h)` in `work_px`, extracted `pins`, and `image_shape` `(H, W, ...)`.
+    Outputs: Mutates `el` in-place (`bbox`, `cx`, `cy`, `ic.ic_pins`, `ic.pin_count`, `vector_evidence["pin_count"]`, and `el.pins`).
+    """
     ic = el.ensure_ic()
     if (
         el.comp_type == "ic"
@@ -102,7 +118,12 @@ def _match_pin_net_from_touches(
     *,
     max_dist: float = 28.0,
 ) -> Optional[str]:
-    """Return the net name of the nearest component touch within `max_dist` px."""
+    """Return the net name of the nearest component touch within `max_dist` px.
+
+    Stage: Stage 3 (IC Pins — Pin Binding).
+    Inputs: Pin port coordinates `(px, py)` in `work_px`, component `touches` sequence, and `max_dist` radius in `work_px`.
+    Outputs: Nearest touch `net_name` string if distance `<= max_dist`, otherwise `None`.
+    """
     if not touches:
         return None
     best_t = min(
@@ -128,7 +149,12 @@ def _match_pin_net_from_segments(
     *,
     max_dist: float = 22.0,
 ) -> Optional[str]:
-    """Return the net name of the closest traced wire segment strictly within `max_dist` px."""
+    """Return the net name of the closest traced wire segment strictly within `max_dist` px.
+
+    Stage: Stage 3 (IC Pins — Pin Binding).
+    Inputs: Pin port coordinates `(px, py)` in `work_px`, `traced_segs` wire segments in `work_px`, and `max_dist` threshold in `work_px`.
+    Outputs: Closest labeled segment `net_name` string if distance `< max_dist`, otherwise `None`.
+    """
     if not traced_segs:
         return None
     best_s = None
@@ -151,7 +177,12 @@ def _resolve_pin_traced_net(
     touches: Sequence[Any],
     traced_segs: Sequence[Any],
 ) -> Optional[str]:
-    """Resolve the traced electrical net name for one connected IC pin annotation dict."""
+    """Resolve the traced electrical net name for one connected IC pin annotation dict.
+
+    Stage: Stage 3 (IC Pins — Pin Binding).
+    Inputs: `pin_obj` annotation dict (`work_px`), `net_map` from tracer element-pin map, component `touches`, and `traced_segs`.
+    Outputs: Resolved net name string via direct pin lookup, touch proximity, or segment proximity, or `None` if unbound.
+    """
     pnum = str(pin_obj.get("pin", ""))
     net = net_map.get(f"pin{pnum}") or net_map.get(pnum)
     if net:
@@ -168,7 +199,12 @@ def _sync_element_ic_pin_nets(
     el: Element,
     ic_pins: Sequence[Dict[str, Any]],
 ) -> None:
-    """Propagate bound `"net"` names from component annotations back onto `el.ic.ic_pins`."""
+    """Propagate bound `"net"` names from component annotations back onto `el.ic.ic_pins`.
+
+    Stage: Stage 3 (IC Pins — Pin Binding).
+    Inputs: `el` (`Element`) and component annotation `ic_pins` sequence of pin dicts.
+    Outputs: Mutates `el.ic.ic_pins` in-place (updating `.net` per pin or rebuilding via `Pin.from_dict` on length mismatch).
+    """
     ic = el.ensure_ic()
     if ic.ic_pins is not None and len(ic.ic_pins) == len(ic_pins):
         for el_pin, pin_obj in zip(ic.ic_pins, ic_pins):
@@ -183,9 +219,11 @@ def bind_traced_nets_to_ic_pins(
     components: Sequence[Any],
     trace_result: Any,
 ) -> None:
-    """
-    Attach traced electrical net names (`"net"`) from `GraphTraceResult` onto each
-    numbered pin entry in `comp.annotations["ic_pins"]` (dicts) and `el.ic.ic_pins` (`Pin`).
+    """Attach traced electrical net names (`"net"`) from `GraphTraceResult` onto IC pins.
+
+    Stage: Stage 3 (IC Pins — Pin Binding).
+    Inputs: Paired `elements` (`Element`), `components` (with `annotations["ic_pins"]`), and `trace_result` (`GraphTraceResult`, `work_px`).
+    Outputs: Mutates `comp.annotations["ic_pins"]` and `el.ic.ic_pins` in-place, setting `"NC"` on disconnected pins and resolved net names on connected pins.
     """
     if trace_result is None:
         return

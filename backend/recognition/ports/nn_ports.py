@@ -1,5 +1,6 @@
-"""NN-primary external port detection, exclusion geometry, wire probing, and orchestration.
+"""Stage 3 NN-primary external port detection, exclusion geometry, wire probing, and orchestration.
 
+Stage: Stage 3 (Ports — NN External Port Detection & Fusion).
 Rank-3 module in the ``backend/recognition/ports/`` DAG:
   - Defines ``ExternalPort`` and all geometric exclusion / solid-dot / wire-probing primitives.
   - Runs YOLOv11n-Pose ``ext_port`` (class 23) detections as the primary source, fusing tight
@@ -71,7 +72,12 @@ class ExternalPort:
     base_label: str = ""  # Printed port label prior to unique SPICE suffix disambiguation (_1/_2)
 
     def to_element(self, idx: int = 1) -> Element:
-        """Convert this external port into a unified 1-pin ``Element`` (``comp_type="ext_port"``)."""
+        """Convert this external port into a unified 1-pin `Element` (`comp_type="ext_port"`).
+
+    Stage: Stage 3 (Ports — NN External Port Detection & Fusion).
+    Inputs: `self` `ExternalPort` in `work_px` and 1-based sequence index `idx`.
+    Outputs: 1-pin `Element` with `work_px` bbox/center/pin, OCR label metadata, and port extras.
+    """
         cx = float(self.center_x) if self.center_x > 0.0 else float(self.x)
         cy = float(self.center_y) if self.center_y > 0.0 else float(self.y)
         rad = max(6.0, float(self.radius) if self.radius > 0.0 else 10.0)
@@ -121,7 +127,12 @@ class ExternalPort:
         )
 
     def to_net_flag_dict(self) -> Dict[str, Any]:
-        """Convert into the ``net_flags`` dict format consumed by wire tracing."""
+        """Serialize this external port into the `net_flags` dict schema consumed by wire tracing.
+
+    Stage: Stage 3 (Ports — NN External Port Detection & Fusion).
+    Inputs: `self` `ExternalPort` in `work_px`.
+    Outputs: Dict with `name`, `cx`/`cy`, `is_ground`, `is_external_port`, direction, and confidence fields.
+    """
         return {
             "name": self.label_name,
             "cx": float(self.x),
@@ -144,7 +155,12 @@ class ExternalPort:
 
 
 def _resolve_symbol_px(elements: Sequence[Element]) -> float:
-    """Resolve current drawing symbol scale (``symbol_px``) from ScaleContext, elements, or default."""
+    """Resolve the drawing's nominal symbol scale (`symbol_px`) from context, elements, or default.
+
+    Stage: Stage 3 (Ports — NN External Port Detection & Fusion).
+    Inputs: `elements` sequence of `Element`s in `work_px`.
+    Outputs: Positive `symbol_px` scale in px (`ScaleContext`, median non-IC/GND span, or `param("ref_symbol_px")`).
+    """
     spx = current_scale().symbol_px
     if spx is not None and spx > 0.0:
         return float(spx)
@@ -169,7 +185,12 @@ def _element_exclusion_boxes(
     List[Tuple[int, int, int, int]],
     List[Tuple[float, float, float]],
 ]:
-    """Return ``(comp_boxes, mag_boxes, ic_boxes, ic_badges)`` for geometric exclusion."""
+    """Extract component, shielded magnetic, IC body, and IC pin-badge exclusion geometries.
+
+    Stage: Stage 3 (Ports — NN External Port Detection & Fusion).
+    Inputs: `elements` sequence (`work_px`) and `symbol_px` nominal symbol span in px.
+    Outputs: `(comp_boxes, mag_boxes, ic_boxes, ic_badges)` in `work_px` (excluding GND elements).
+    """
     comp_boxes: List[Tuple[int, int, int, int]] = []
     mag_boxes: List[Tuple[int, int, int, int]] = []
     ic_boxes: List[Tuple[int, int, int, int]] = []
@@ -203,6 +224,12 @@ def _near_ic_perimeter_or_badge(
     *,
     symbol_px: float = 67.5,
 ) -> bool:
+    """Check whether a point falls inside an IC pin-badge halo or scale-padded IC perimeter box.
+
+    Stage: Stage 3 (Ports — NN External Port Detection & Fusion).
+    Inputs: Coordinates `(x, y)`, `ic_boxes` `(x, y, w, h)`, `ic_badges` `(cx, cy, r)`, and `symbol_px` in `work_px`.
+    Outputs: `True` if `(x, y)` lies near any IC perimeter or pin badge, else `False`.
+    """
     badge_pad = max(12.0, 0.24 * symbol_px)
     for bcx, bcy, br in ic_badges:
         if math.hypot(x - bcx, y - bcy) <= max(0.40 * symbol_px, br + badge_pad):
@@ -224,10 +251,11 @@ def _is_solid_dot_not_hollow_post(
     cy: float,
     r: float,
 ) -> bool:
-    """Return True if ``(cx, cy, r)`` is a solid black wire junction dot rather than a hollow post.
+    """Reject solid black wire junction dots by checking grayscale core darkness directly.
 
-    Inspects ``gray`` directly because adaptive thresholding hollows out large 25-35px solid
-    black junction dots into fake white rings in ``bin_u8``.
+    Stage: Stage 3 (Ports — NN External Port Detection & Fusion).
+    Inputs: `gray` grayscale image, `bin_u8` binary mask, and circle `(cx, cy, r)` in `work_px`.
+    Outputs: `True` if the interior disk in `gray` is a solid dark dot rather than a hollow post, else `False`.
     """
     h, w = gray.shape[:2]
     r_core = max(2.0, min(8.0, r * 0.45))
@@ -256,7 +284,12 @@ def _is_solid_dot_not_hollow_post(
 
 
 def _gnd_exclusion_boxes(elements: Sequence[Element]) -> List[Tuple[int, int, int, int]]:
-    """Return bboxes of detected GND symbols for scale-relative geometric exclusion."""
+    """Collect positive-area bounding boxes of detected GND symbols for geometric exclusion.
+
+    Stage: Stage 3 (Ports — NN External Port Detection & Fusion).
+    Inputs: `elements` sequence of `Element`s in `work_px`.
+    Outputs: List of `(bx, by, bw, bh)` integer bboxes for all `gnd` elements.
+    """
     out: List[Tuple[int, int, int, int]] = []
     for el in elements:
         if el.comp_type == "gnd":
@@ -273,7 +306,12 @@ def _point_near_gnd_box(
     *,
     margin_frac: float = 0.30,
 ) -> bool:
-    """Return True if ``(x, y)`` lies on or within ``margin_frac * max(gw, gh)`` of a GND box."""
+    """Check whether a point lies on or within a scale-relative margin around any GND bounding box.
+
+    Stage: Stage 3 (Ports — NN External Port Detection & Fusion).
+    Inputs: Coordinates `(x, y)`, `gnd_boxes` `(x, y, w, h)` in `work_px`, and `margin_frac` fraction of max dim.
+    Outputs: `True` if `(x, y)` falls within `max(6.0, margin_frac * max(gw, gh))` of a GND box, else `False`.
+    """
     for gx, gy, gw, gh in gnd_boxes:
         pad = max(6.0, margin_frac * float(max(gw, gh)))
         if (gx - pad) <= x <= (gx + gw + pad) and (gy - pad) <= y <= (gy + gh + pad):
@@ -282,6 +320,12 @@ def _point_near_gnd_box(
 
 
 def _point_in_boxes(x: float, y: float, boxes: Sequence[Tuple[int, int, int, int]], pad: float = 2.0) -> bool:
+    """Check whether a point falls inside any axis-aligned bounding box inflated by `pad`.
+
+    Stage: Stage 3 (Ports — NN External Port Detection & Fusion).
+    Inputs: Coordinates `(x, y)`, `boxes` sequence of `(bx, by, bw, bh)`, and `pad` in `work_px`.
+    Outputs: `True` if `(x, y)` lies inside at least one padded box, else `False`.
+    """
     for bx, by, bw, bh in boxes:
         if (bx - pad) <= x <= (bx + bw + pad) and (by - pad) <= y <= (by + bh + pad):
             return True
@@ -295,9 +339,11 @@ def _probe_terminal_wires(
     r: float,
     stroke_w: float,
 ) -> List[Tuple[str, float, float, float]]:
-    """Probe cardinal directions (``L``, ``R``, ``T``, ``B``) outward from ``(cx, cy, r)`` on ``wire_bin``.
+    """Probe the four cardinal directions outward from a terminal rim for attached thin wires.
 
-    Returns list of ``(dir_name, attach_x, attach_y, wire_run_len)``.
+    Stage: Stage 3 (Ports — NN External Port Detection & Fusion).
+    Inputs: `wire_bin` binary wire mask, circle `(cx, cy, r)`, and `stroke_w` in `work_px`.
+    Outputs: List of `(dir_name, attach_x, attach_y, wire_run_len)` tuples for each valid cardinal wire (`L`/`R`/`T`/`B`).
     """
     h, w = wire_bin.shape[:2]
     min_run = max(10, int(round(max(r * 1.15, stroke_w * 3.5))))
@@ -366,7 +412,12 @@ def _probe_terminal_wires(
 def _dist_to_border_tracks(
     x: float, y: float, border_tracks: Sequence[Tuple[str, float, float, float]]
 ) -> Tuple[float, Optional[str]]:
-    """Return ``(min_dist, track_orient)`` from ``(x, y)`` to any dotted/dashed border track."""
+    """Compute minimum Euclidean distance from a point to any dotted or dashed border track.
+
+    Stage: Stage 3 (Ports — NN External Port Detection & Fusion).
+    Inputs: Coordinates `(x, y)` and `border_tracks` sequence of `(orient, coord, start, end)` in `work_px`.
+    Outputs: `(min_dist_px, best_orient_or_None)` where `best_orient` is `'H'`, `'V'`, or `None`.
+    """
     best_d = 1e9
     best_o: Optional[str] = None
     for bo, bc, ba, bb in border_tracks:
@@ -395,7 +446,12 @@ def _resolve_outline_tracks(
     dotted_mask: Optional[np.ndarray],
     border_tracks: Optional[Sequence[Tuple[str, float, float, float]]],
 ) -> Tuple[np.ndarray, List[Tuple[str, float, float, float]]]:
-    """Resolve dotted/dashed outline mask and border tracks (lazy neural fallback if omitted)."""
+    """Resolve dotted/dashed outline mask and border tracks, lazily invoking neural outlines if omitted.
+
+    Stage: Stage 3 (Ports — NN External Port Detection & Fusion).
+    Inputs: `gray`, `bin_u8`, `sw` stroke width in `work_px`, optional `vg`, `dotted_mask`, and `border_tracks`.
+    Outputs: `(dotted_mask, tracks_list)` merging neural outline tracks and `vg.border_segments` in `work_px`.
+    """
     h, w = bin_u8.shape[:2]
     tracks_list: List[Tuple[str, float, float, float]] = list(border_tracks) if border_tracks is not None else []
     if dotted_mask is None or border_tracks is None:
@@ -434,7 +490,12 @@ def _verify_unmatched_vision_post(
     tracks_list: Sequence[Tuple[str, float, float, float]],
     clean_ocr_tokens: Sequence[AnnotatedTextToken],
 ) -> Optional[Dict[str, Any]]:
-    """Verify an unmatched NN ``ext_port`` detection against solid-dot, wire, and ring guards."""
+    """Validate an unmatched NN `ext_port` detection against solid-dot, wire, ring, and circled-number guards.
+
+    Stage: Stage 3 (Ports — NN External Port Detection & Fusion).
+    Inputs: Vision center `(vcx, vcy)`, pin `(vpx, vpy)`, radius `vr`, `vconf`, `gray`/`bin_u8`/`wire_bin`, `sw`, `tracks_list`, and `clean_ocr_tokens` (`work_px`).
+    Outputs: Verified `'vision'` candidate dict (including `circled_num` when matched), or `None` if rejected.
+    """
     if _is_solid_dot_not_hollow_post(gray, bin_u8, vpx, vpy, vr) or _is_solid_dot_not_hollow_post(
         gray, bin_u8, vcx, vcy, vr
     ):
@@ -509,7 +570,12 @@ def _fuse_nn_ext_ports(
     *,
     sym_px: float,
 ) -> None:
-    """Fuse native YOLOv11n-Pose class-23 ``ext_port`` detections into ``cands`` in place."""
+    """Fuse native YOLOv11n-Pose class-23 `ext_port` detections into legacy port candidates in place.
+
+    Stage: Stage 3 (Ports — NN External Port Detection & Fusion).
+    Inputs: Mutable `cands` list, `vision_ext_ports`, `gray`/`bin_u8`/`wire_bin`, `sw`, `tracks_list`, `clean_ocr_tokens`, exclusion boxes/badges, and `sym_px` (`work_px`).
+    Outputs: None; upgrades matched candidates to `'fused'` and appends verified unmatched `'vision'` posts into `cands`.
+    """
     max_vis_r = max(28.0, 0.48 * sym_px)
     for vdet in vision_ext_ports:
         vconf = float(getattr(vdet, "confidence", 0.0) or 0.0)
@@ -569,16 +635,11 @@ def _prune_unconfirmed_legacy_in_nn_mode(
     *,
     sym_px: float,
 ) -> List[Dict[str, Any]]:
-    """Prune unconfirmed legacy contour candidates when NN ``vision_ext_ports`` is active.
+    """Prune unconfirmed legacy contour candidates when NN `vision_ext_ports` is active.
 
-    Retains:
-      - All NN-detected (``vision`` / ``fused``) candidates,
-      - Circled-number candidates (``circled_num``; proven essential by ``eval20`` ablation),
-      - Legacy hollow-ring posts sitting directly on a detected module border (``on_border``),
-      - Legacy 1-wire hollow-ring test points with a crisp ring and an adjacent ``TP`` OCR token.
-
-    Deletes all other unmatched deterministic candidates (rotary-switch columns, fuse rings,
-    un-bordered near-edge/interior circles, and square pads) before grouping and OCR.
+    Stage: Stage 3 (Ports — NN External Port Detection & Fusion).
+    Inputs: `cands` list, `bin_u8`, `sw`, `tracks_list`, `clean_ocr_tokens`, and `sym_px` in `work_px`.
+    Outputs: Filtered candidate list keeping `vision`/`fused` posts, `circled_num` posts, border posts, and crisp 1-wire `TP` rings.
     """
     tp_tokens = [
         tok for tok in clean_ocr_tokens if tok.assigned_element_id is None and _is_tp_token_text(tok.text)
@@ -608,7 +669,12 @@ def _prune_unconfirmed_legacy_in_nn_mode(
 def _find_single_wire_strip_indices(
     cands: Sequence[Dict[str, Any]], *, min_col_r: float
 ) -> Set[int]:
-    """Identify collinear 1-wire terminal strips (>=2 same-radius posts sharing one wire direction)."""
+    """Identify collinear 1-wire terminal strips sharing wire direction and matching post radii.
+
+    Stage: Stage 3 (Ports — NN External Port Detection & Fusion).
+    Inputs: `cands` sequence of candidate dicts and `min_col_r` minimum post radius in `work_px`.
+    Outputs: Set of candidate indices belonging to >= 2-post collinear 1-wire terminal strips.
+    """
     strip_indices: Set[int] = set()
     for i, ci in enumerate(cands):
         ri = float(ci["r"])
@@ -646,7 +712,12 @@ def _filter_clean_port_ocr_tokens(
     ocr_tokens: Sequence[AnnotatedTextToken],
     gnd_boxes: Sequence[Tuple[int, int, int, int]],
 ) -> List[AnnotatedTextToken]:
-    """Filter out GND-hatch, DC-voltage, and GND-overlapping OCR tokens before port labeling."""
+    """Filter out GND-hatch artifacts, DC-voltage notes, and GND-overlapping OCR tokens before port labeling.
+
+    Stage: Stage 3 (Ports — NN External Port Detection & Fusion).
+    Inputs: `ocr_tokens` `AnnotatedTextToken` sequence and `gnd_boxes` `(x, y, w, h)` in `work_px`.
+    Outputs: Filtered list of clean `AnnotatedTextToken`s eligible for terminal label matching.
+    """
     return [
         t
         for t in ocr_tokens
@@ -676,7 +747,12 @@ def _collect_legacy_port_candidates(
     sym_px: float,
     has_vision: bool,
 ) -> List[Dict[str, Any]]:
-    """Collect ablation-proven legacy hollow-ring and circled-number post candidates."""
+    """Collect ablation-proven legacy hollow-ring and circled-number port candidates outside exclusions.
+
+    Stage: Stage 3 (Ports — NN External Port Detection & Fusion).
+    Inputs: `gray`/`bin_u8`/`wire_bin`, `sw`, `clean_ocr_tokens`, component/magnetic/IC/GND exclusion regions, `sym_px` (`work_px`), and `has_vision` flag.
+    Outputs: List of legacy terminal-post and circled-number candidate dicts in `work_px`.
+    """
     cands = _detect_terminal_post_candidates(
         bin_u8,
         wire_bin,
@@ -704,6 +780,12 @@ def _collect_legacy_port_candidates(
     mag_pad = max(12.0, 0.24 * sym_px)
 
     def _is_circled_excluded(x: float, y: float) -> bool:
+        """Check whether a circled-number candidate center falls inside any component/IC/GND exclusion zone.
+
+        Stage: Stage 3 (Ports — NN External Port Detection & Fusion).
+        Inputs: Candidate center `(x, y)` in `work_px`.
+        Outputs: `True` if `(x, y)` is inside `comp_boxes`, `mag_boxes`, `gnd_boxes`, or IC perimeters/badges, else `False`.
+        """
         return (
             _point_in_boxes(x, y, comp_boxes, pad=4.0)
             or _point_in_boxes(x, y, mag_boxes, pad=mag_pad)
@@ -741,7 +823,12 @@ def _collect_plausible_port_centers(
     w: int,
     h: int,
 ) -> List[Tuple[float, float]]:
-    """Collect candidate centers eligible for Voronoi OCR label ownership."""
+    """Collect geometrically plausible terminal centers eligible for Voronoi OCR label ownership.
+
+    Stage: Stage 3 (Ports — NN External Port Detection & Fusion).
+    Inputs: `cands`, `tracks_list`, `strip_indices`, edge margins (`edge_margin_x`, `edge_margin_y`), and image size `(w, h)` in `work_px`.
+    Outputs: List of `(cx, cy)` centers in `work_px` for border, strip, edge, circled-number, and fused posts.
+    """
     centers: List[Tuple[float, float]] = []
     for idx, c in enumerate(cands):
         cx_i, cy_i, r_i = float(c["cx"]), float(c["cy"]), float(c["r"])
@@ -775,7 +862,12 @@ def _resolve_port_edge_and_wire_dir(
     near_t: bool,
     near_b: bool,
 ) -> Tuple[List[str], str, str]:
-    """Compute ``(elec_dirs, edge_side, wire_dir)`` for a port candidate."""
+    """Determine electrical wire directions, board edge side, and primary wire direction for a port candidate.
+
+    Stage: Stage 3 (Ports — NN External Port Detection & Fusion).
+    Inputs: Candidate `(cx, cy)`, image size `(w, h)` (`work_px`), `wire_dirs`, border/strip flags, `border_o`, and edge proximity flags.
+    Outputs: `(elec_dirs, edge_side, wire_dir)` tuple with `edge_side` in `('L', 'R', 'T', 'B', 'BOARD')`.
+    """
     if on_border and border_o == "H":
         elec_dirs = [d for d in wire_dirs if d in ("T", "B")] or list(wire_dirs)
     elif on_border and border_o == "V":
@@ -819,7 +911,12 @@ def _classify_port_candidate_geometry(
     w: int,
     h: int,
 ) -> Optional[Dict[str, Any]]:
-    """Validate candidate radius/ring plausibility and compute edge side & electrical wire dirs."""
+    """Validate candidate radius and ring plausibility and classify its border, strip, or interior geometry.
+
+    Stage: Stage 3 (Ports — NN External Port Detection & Fusion).
+    Inputs: Index `idx`, candidate dict `c`, `bin_u8`, `sw`, `tracks_list`, `strip_indices`, margins, radius thresholds, and `(w, h)` in `work_px`.
+    Outputs: Geometry metadata dict (`on_border`, `is_strip`, `elec_dirs`, `edge_side`, `wire_dir`, etc.), or `None` if rejected.
+    """
     cx, cy, r = float(c["cx"]), float(c["cy"]), float(c["r"])
     wires = c["wires"]
     wire_dirs = [w_item[0] for w_item in wires]
@@ -882,7 +979,12 @@ def _classify_port_candidate_geometry(
 def _is_valid_standalone_interior_label(
     lname: Optional[str], pnum: Optional[str], r: float
 ) -> bool:
-    """Return True if an unfused standalone interior port resolved to a strong non-ambiguous label."""
+    """Check whether an unfused standalone interior port resolved to a strong non-ambiguous label.
+
+    Stage: Stage 3 (Ports — NN External Port Detection & Fusion).
+    Inputs: Normalized `lname`, optional `pnum`, and terminal radius `r` in `work_px`.
+    Outputs: `True` if the label is strong enough for an unfused interior post, else `False`.
+    """
     if lname is None:
         return False
     is_bare_1digit = pnum is not None and len(pnum) == 1 and lname == f"PIN_{pnum}"
@@ -916,7 +1018,12 @@ def _emit_external_port_from_candidate(
     sym_px: float,
     unlabeled_counter: List[int],
 ) -> Optional[ExternalPort]:
-    """Label a geometrically verified candidate via Voronoi/local OCR and emit an ``ExternalPort``."""
+    """Label a geometrically verified port candidate via Voronoi/local OCR and emit an `ExternalPort`.
+
+    Stage: Stage 3 (Ports — NN External Port Detection & Fusion).
+    Inputs: Candidate `c`, geometry `meta`, `plausible_centers`, `clean_ocr_tokens`, mutable claim/budget/counter state, `gray`/`bin_u8`/`dotted_mask`, `sw`, `has_vision`, `enable_local_ocr`, and `sym_px` (`work_px`).
+    Outputs: Constructed `ExternalPort`, or `None` if filtered; mutates `claimed_tok_idxs`, `claimed_tok_pts`, `ocr_budget`, and `unlabeled_counter`.
+    """
     cx, cy, r = float(c["cx"]), float(c["cy"]), float(c["r"])
     wires = c["wires"]
     cand_source = str(c.get("source") or "deterministic")
@@ -970,7 +1077,12 @@ def _emit_external_port_from_candidate(
 
 
 def _dedup_and_disambiguate_ports(ports: List[ExternalPort], sym_px: float) -> List[ExternalPort]:
-    """Spatially deduplicate emitted ports and assign unique SPICE suffixes to non-global duplicates."""
+    """Spatially deduplicate emitted ports and assign unique SPICE suffixes to non-global duplicates.
+
+    Stage: Stage 3 (Ports — NN External Port Detection & Fusion).
+    Inputs: `ports` list of `ExternalPort`s and `sym_px` nominal symbol span in `work_px`.
+    Outputs: Reading-order deduplicated list of `ExternalPort`s; sets `base_label` and disambiguated `label_name` in place.
+    """
     ports.sort(key=lambda p: (int(p.y // 32), int(p.x)))
     dedup_r = max(16.0, 0.30 * sym_px)
     if len(ports) >= 2:
@@ -1015,7 +1127,12 @@ def detect_external_edge_ports(
     max_local_ocr_crops: int = 32,
     seam_edges: Optional[Tuple[bool, bool, bool, bool]] = None,
 ) -> List[ExternalPort]:
-    """Detect external edge-pin / board-terminal posts, OCR their labels, and return ``ExternalPort`` specs."""
+    """Detect external edge-pin and board-terminal posts, OCR their labels, and emit `ExternalPort` specs.
+
+    Stage: Stage 3 (Ports — NN External Port Detection & Fusion).
+    Inputs: `gray` and `binary` images (`work_px`), `elements`, `ocr_tokens`, optional `vg`, `dotted_mask`, `border_tracks`, `vision_ext_ports`, and local OCR settings.
+    Outputs: Spatially deduplicated, SPICE-disambiguated list of `ExternalPort` objects in `work_px`.
+    """
     _ = (traced_segments, seam_edges)
     if binary is None or binary.size == 0 or gray is None or gray.size == 0:
         return []

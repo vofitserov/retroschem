@@ -1,5 +1,7 @@
 """Modular NN-primary IC & multi-pin op-amp pin recognition and grid geometry package.
 
+Stage: Stage 3 (IC Pins — Package Facade).
+
 Acyclic intra-package DAG:
   - ``frame_snap`` (Rank 0): IC frame wall measurement, snapping, and triangle geometry
   - ``pin_binding`` (Rank 0): IC wire-port synthesis and traced-net pin binding
@@ -34,6 +36,12 @@ _LAZY_ATTRS = {
 
 
 def __getattr__(name: str) -> Any:
+    """Lazily load and cache an exported submodule or symbol on first attribute access.
+
+    Stage: Stage 3 (IC Pins — Package Facade).
+    Inputs: `name` attribute name requested from `backend.recognition.ic`.
+    Outputs: Resolved submodule or attribute object (also cached in module globals); raises `AttributeError` if unknown.
+    """
     if name in _LAZY_SUBMODULES:
         mod = importlib.import_module(f"{__name__}.{name}")
         globals()[name] = mod
@@ -48,6 +56,12 @@ def __getattr__(name: str) -> Any:
 
 
 def __dir__() -> List[str]:
+    """Return sorted public and loaded attribute names for package introspection.
+
+    Stage: Stage 3 (IC Pins — Package Facade).
+    Inputs: None (reads module `globals()` and `__all__`).
+    Outputs: Sorted list of exported and already-loaded attribute names.
+    """
     return sorted(set(globals()) | set(__all__))
 
 

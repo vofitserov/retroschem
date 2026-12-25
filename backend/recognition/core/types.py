@@ -1,4 +1,10 @@
-"""Typed data models and lossless legacy adapters for the recognition pipeline."""
+"""Typed data models and lossless legacy adapters for the recognition pipeline.
+
+Stage: Core Shared Types/Frames (Canonical Recognition Data Contracts).
+Defines `Pin`, `Junction`, `Element` (with structured `IcInfo`, `CoilInfo`,
+`PolarityInfo`, and `LabelInfo` sub-records), per-tile containers (`TileSpec`,
+`TileMasks`, `TileResult`), full-sheet `SheetState`, and `RecognitionResult`.
+"""
 
 from __future__ import annotations
 
@@ -192,7 +198,12 @@ class Pin:
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "Pin":
-        """Build a `Pin` from a legacy port or `ic_pins` dict without losing any keys."""
+        """Build a `Pin` from a legacy port or `ic_pins` dict without losing keys.
+
+        Stage: Core Shared Types/Frames (Canonical Data Contracts).
+        Inputs: `data` mapping of legacy pin attributes (coordinates typically in `work_px`).
+        Outputs: `Pin` instance preserving unknown or explicit-`None` keys in `extras`.
+        """
         kwargs: Dict[str, Any] = {}
         extras: Dict[str, Any] = {}
         known_set = set(_PIN_KNOWN_FIELDS)
@@ -209,7 +220,12 @@ class Pin:
         return cls(**kwargs)
 
     def to_dict(self) -> Dict[str, Any]:
-        """Serialize back into a legacy port / `ic_pins` dict."""
+        """Serialize this `Pin` back into a legacy port or `ic_pins` dictionary.
+
+        Stage: Core Shared Types/Frames (Canonical Data Contracts).
+        Inputs: `self` `Pin` instance.
+        Outputs: Deep-copied `Dict[str, Any]` containing populated known fields and `extras`.
+        """
         out: Dict[str, Any] = {}
         for k in _PIN_KNOWN_FIELDS:
             v = getattr(self, k)
@@ -243,11 +259,23 @@ class Junction:
         kind: str = "dot",
         source: str = "vision",
     ) -> "Junction":
+        """Construct a `Junction` from an `(x, y)` or `(x, y, conf)` sequence.
+
+        Stage: Core Shared Types/Frames (Canonical Data Contracts).
+        Inputs: `pt` coordinate sequence in `work_px`, junction `kind`, and `source` tag.
+        Outputs: Typed `Junction` instance with default confidence `1.0` if omitted.
+        """
         conf = float(pt[2]) if len(pt) >= 3 else 1.0
         return cls(x=float(pt[0]), y=float(pt[1]), kind=kind, confidence=conf, source=source)
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> "Junction":
+        """Construct a `Junction` from a serialized junction dictionary.
+
+        Stage: Core Shared Types/Frames (Canonical Data Contracts).
+        Inputs: `data` mapping containing `x`, `y`, and optional `kind`, `confidence`, `source`, `degree`, and net names.
+        Outputs: Typed `Junction` instance.
+        """
         return cls(
             x=float(data["x"]),
             y=float(data["y"]),
@@ -261,11 +289,23 @@ class Junction:
         )
 
     def to_tuple(self, *, rounded: bool = False) -> Tuple[float, float, float]:
+        """Convert this junction to a `(x, y, confidence)` 3-tuple.
+
+        Stage: Core Shared Types/Frames (Canonical Data Contracts).
+        Inputs: `self` `Junction` and `rounded` flag to round coordinates/confidence.
+        Outputs: `(x, y, confidence)` float tuple in `work_px`.
+        """
         if rounded:
             return (round(float(self.x), 2), round(float(self.y), 2), round(float(self.confidence), 4))
         return (float(self.x), float(self.y), float(self.confidence))
 
     def to_dict(self) -> Dict[str, Any]:
+        """Serialize this junction into a JSON-ready diagnostic dictionary.
+
+        Stage: Stage 8 (Reporting — Junction Serialization).
+        Inputs: `self` `Junction`.
+        Outputs: Dictionary with rounded `x`, `y`, `kind`, `confidence`, `source`, plus optional `degree`/net fields.
+        """
         out: Dict[str, Any] = {
             "x": round(float(self.x), 2),
             "y": round(float(self.y), 2),
@@ -303,6 +343,12 @@ class IcInfo:
     invert_polarity_flipped: Optional[bool] = None
 
     def is_empty(self) -> bool:
+        """Check whether all IC metadata fields on this sub-record are unset.
+
+        Stage: Core Shared Types/Frames (Canonical Data Contracts).
+        Inputs: `self` `IcInfo`.
+        Outputs: `True` iff every optional IC field is `None`.
+        """
         return all(
             v is None
             for v in (
@@ -335,6 +381,12 @@ class CoilInfo:
     has_shield_can: Optional[bool] = None
 
     def is_empty(self) -> bool:
+        """Check whether all coil and magnetic-group fields on this sub-record are unset.
+
+        Stage: Core Shared Types/Frames (Canonical Data Contracts).
+        Inputs: `self` `CoilInfo`.
+        Outputs: `True` iff every optional coil field is `None`.
+        """
         return all(
             v is None
             for v in (
@@ -376,6 +428,12 @@ class PolarityInfo:
     bjt_inline_e: Optional[bool] = None
 
     def is_empty(self) -> bool:
+        """Check whether all polarity and verifier fields on this sub-record are unset.
+
+        Stage: Core Shared Types/Frames (Canonical Data Contracts).
+        Inputs: `self` `PolarityInfo`.
+        Outputs: `True` iff every optional polarity/verifier field is `None`.
+        """
         return all(
             v is None
             for v in (
@@ -423,6 +481,12 @@ class LabelInfo:
     voltage_rating: Optional[Any] = None
 
     def is_empty(self) -> bool:
+        """Check whether all OCR label provenance fields on this sub-record are unset.
+
+        Stage: Core Shared Types/Frames (Canonical Data Contracts).
+        Inputs: `self` `LabelInfo`.
+        Outputs: `True` iff every optional label field is `None`.
+        """
         return all(
             v is None
             for v in (
@@ -481,31 +545,56 @@ class Element:
     extras: Dict[str, Any] = field(default_factory=dict)
 
     def ensure_ic(self) -> IcInfo:
-        """Return `self.ic`, creating an empty `IcInfo` if unset."""
+        """Return `self.ic`, lazily instantiating an empty `IcInfo` if unset.
+
+        Stage: Core Shared Types/Frames (Canonical Data Contracts).
+        Inputs: `self` `Element`.
+        Outputs: `self.ic` (`IcInfo`), mutating `self.ic` in place when previously `None`.
+        """
         if self.ic is None:
             self.ic = IcInfo()
         return self.ic
 
     def ensure_coil(self) -> CoilInfo:
-        """Return `self.coil`, creating an empty `CoilInfo` if unset."""
+        """Return `self.coil`, lazily instantiating an empty `CoilInfo` if unset.
+
+        Stage: Core Shared Types/Frames (Canonical Data Contracts).
+        Inputs: `self` `Element`.
+        Outputs: `self.coil` (`CoilInfo`), mutating `self.coil` in place when previously `None`.
+        """
         if self.coil is None:
             self.coil = CoilInfo()
         return self.coil
 
     def ensure_polarity(self) -> PolarityInfo:
-        """Return `self.polarity`, creating an empty `PolarityInfo` if unset."""
+        """Return `self.polarity`, lazily instantiating an empty `PolarityInfo` if unset.
+
+        Stage: Core Shared Types/Frames (Canonical Data Contracts).
+        Inputs: `self` `Element`.
+        Outputs: `self.polarity` (`PolarityInfo`), mutating `self.polarity` in place when previously `None`.
+        """
         if self.polarity is None:
             self.polarity = PolarityInfo()
         return self.polarity
 
     def ensure_labels(self) -> LabelInfo:
-        """Return `self.labels`, creating an empty `LabelInfo` if unset."""
+        """Return `self.labels`, lazily instantiating an empty `LabelInfo` if unset.
+
+        Stage: Core Shared Types/Frames (Canonical Data Contracts).
+        Inputs: `self` `Element`.
+        Outputs: `self.labels` (`LabelInfo`), mutating `self.labels` in place when previously `None`.
+        """
         if self.labels is None:
             self.labels = LabelInfo()
         return self.labels
 
     def to_component_annotations(self, *, include_vector_evidence: bool = True) -> Dict[str, Any]:
-        """Serialize typed `Element` metadata into the JSON-safe `ComponentModel.annotations` dict."""
+        """Serialize typed `Element` sub-records into a JSON-safe `ComponentModel.annotations` dict.
+
+        Stage: Stage 8 (Reporting — Component Serialization).
+        Inputs: `self` `Element` and `include_vector_evidence` flag to embed and promote `vector_evidence` keys.
+        Outputs: Deep-copied `Dict[str, Any]` flattening `extras`, vision, `ic`, `coil`, `polarity`, and `labels` fields.
+        """
         ann: Dict[str, Any] = {k: copy.deepcopy(v) for k, v in self.extras.items()}
 
         if self.crystal_terminals is not None:
@@ -578,26 +667,62 @@ class TileSpec:
 
     @property
     def x0(self) -> int:
+        """Return the tile left edge `x0` in sheet-native pixels.
+
+        Stage: Stage 0 (Tiling — Tile Specification).
+        Inputs: `self` `TileSpec`.
+        Outputs: Integer `self.frame.x0` in `orig_px`.
+        """
         return self.frame.x0
 
     @property
     def y0(self) -> int:
+        """Return the tile top edge `y0` in sheet-native pixels.
+
+        Stage: Stage 0 (Tiling — Tile Specification).
+        Inputs: `self` `TileSpec`.
+        Outputs: Integer `self.frame.y0` in `orig_px`.
+        """
         return self.frame.y0
 
     @property
     def x1(self) -> int:
+        """Return the tile exclusive right edge `x1` in sheet-native pixels.
+
+        Stage: Stage 0 (Tiling — Tile Specification).
+        Inputs: `self` `TileSpec`.
+        Outputs: Integer `self.frame.x1` in `orig_px`.
+        """
         return self.frame.x1
 
     @property
     def y1(self) -> int:
+        """Return the tile exclusive bottom edge `y1` in sheet-native pixels.
+
+        Stage: Stage 0 (Tiling — Tile Specification).
+        Inputs: `self` `TileSpec`.
+        Outputs: Integer `self.frame.y1` in `orig_px`.
+        """
         return self.frame.y1
 
     @property
     def w(self) -> int:
+        """Return the tile width in sheet-native pixels.
+
+        Stage: Stage 0 (Tiling — Tile Specification).
+        Inputs: `self` `TileSpec`.
+        Outputs: Integer `self.frame.w` in `orig_px`.
+        """
         return self.frame.w
 
     @property
     def h(self) -> int:
+        """Return the tile height in sheet-native pixels.
+
+        Stage: Stage 0 (Tiling — Tile Specification).
+        Inputs: `self` `TileSpec`.
+        Outputs: Integer `self.frame.h` in `orig_px`.
+        """
         return self.frame.h
 
 
@@ -612,7 +737,12 @@ class TileMasks:
     probs_core: Optional[np.ndarray] = None
 
     def release(self) -> None:
-        """Drop references to per-tile raster arrays once pasted onto the global canvas."""
+        """Drop references to per-tile raster arrays once pasted onto the global canvas.
+
+        Stage: Stage 0 (Tiling — Memory Lifecycle).
+        Inputs: `self` `TileMasks`.
+        Outputs: None; sets `no_text_core`, `dotted_core`, `core_bar_core`, and `probs_core` to `None` in place.
+        """
         self.no_text_core = None
         self.dotted_core = None
         self.core_bar_core = None
@@ -654,10 +784,22 @@ class TileResult:
 
     @property
     def junction_tuples(self) -> List[Tuple[float, float, float]]:
+        """Return all tile junctions as unrounded `(x, y, confidence)` tuples.
+
+        Stage: Stage 0 (Tiling — Tile Result Accessor).
+        Inputs: `self` `TileResult` in `tile_px`.
+        Outputs: List of `(x, y, confidence)` float 3-tuples.
+        """
         return [j.to_tuple(rounded=False) for j in self.junctions]
 
     @property
     def crossing_tuples(self) -> List[Tuple[float, float, float]]:
+        """Return all tile crossings as unrounded `(x, y, confidence)` tuples.
+
+        Stage: Stage 0 (Tiling — Tile Result Accessor).
+        Inputs: `self` `TileResult` in `tile_px`.
+        Outputs: List of `(x, y, confidence)` float 3-tuples.
+        """
         return [c.to_tuple(rounded=False) for c in self.crossings]
 
 
@@ -700,10 +842,21 @@ class SheetState:
 
     @property
     def all_elements(self) -> List[Element]:
+        """Return a combined list of regular circuit elements followed by ground elements.
+
+        Stage: Core Shared Types/Frames (Sheet State).
+        Inputs: `self` `SheetState`.
+        Outputs: Shallow-concatenated `List[Element]` (`elements + grounds`).
+        """
         return list(self.elements) + list(self.grounds)
 
     def release_rasters(self) -> None:
-        """Release large full-sheet pixel buffers once wire tracing completes."""
+        """Release large full-sheet pixel buffers once wire tracing completes.
+
+        Stage: Core Shared Types/Frames (Sheet State Memory Lifecycle).
+        Inputs: `self` `SheetState`.
+        Outputs: None; clears `no_text_bin`, `dotted_mask`, `core_bar_mask`, `work_bgr`, and `work_gray` in place.
+        """
         self.no_text_bin = None
         self.dotted_mask = None
         self.core_bar_mask = None

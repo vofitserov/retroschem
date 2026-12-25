@@ -1,5 +1,6 @@
 """Tile planning for 1-tile passthrough and adaptive IC-aware multi-tile sheets.
 
+Stage: Stage 0 (Tiling/Planning — Adaptive Window & IC-Core Planner).
 Layer 0 of ``backend/recognition/tiling/`` (zero intra-package imports):
   - ``TilePlan``
   - ``plan_tiles``
@@ -46,15 +47,32 @@ class TilePlan:
 
     @property
     def work_w(self) -> int:
+        """Return planned working-canvas width scaled from `native_w` by `resize_scale`.
+
+        Stage: Stage 0 (Tiling/Planning — Tile Plan).
+        Inputs: `self` `TilePlan` (`native_w`, `resize_scale`).
+        Outputs: Integer width in global `work_px`.
+        """
         return self.native_w if self.resize_scale == 1.0 else max(1, int(round(self.native_w * self.resize_scale)))
 
     @property
     def work_h(self) -> int:
+        """Return planned working-canvas height scaled from `native_h` by `resize_scale`.
+
+        Stage: Stage 0 (Tiling/Planning — Tile Plan).
+        Inputs: `self` `TilePlan` (`native_h`, `resize_scale`).
+        Outputs: Integer height in global `work_px`.
+        """
         return self.native_h if self.resize_scale == 1.0 else max(1, int(round(self.native_h * self.resize_scale)))
 
 
 def _partition(starts: Sequence[int], size: int, total: int) -> List[Tuple[int, int]]:
-    """Exact core partition [c0, c1) per start: cuts at the middle of each overlap band."""
+    """Compute disjoint half-open core intervals `[c0, c1)` bisecting each tile overlap band.
+
+    Stage: Stage 0 (Tiling/Planning — Core Partitioning).
+    Inputs: Sorted tile origin offsets `starts`, tile span `size`, and axis length `total` in `orig_px`.
+    Outputs: List of `(c0, c1)` half-open core intervals tiling `[0, total)`.
+    """
     out: List[Tuple[int, int]] = []
     for i, s in enumerate(starts):
         c0 = 0 if i == 0 else (min(total, starts[i - 1] + size) + s) // 2
@@ -69,7 +87,12 @@ def _compute_core_maps(
     W: int,
     H: int,
 ) -> Tuple[Dict[int, Tuple[int, int]], Dict[int, Tuple[int, int]]]:
-    """Compute exact per-origin X/Y core partitions for a grid of tile windows."""
+    """Compute per-origin X and Y core partition maps for a grid of tile windows.
+
+    Stage: Stage 0 (Tiling/Planning — Core Partitioning).
+    Inputs: `windows` sequence with `.x0`/`.y0` origins, `tile_size`, and sheet `(W, H)` in `orig_px`.
+    Outputs: Tuple `(core_x, core_y)` mapping each origin coordinate to its `(c0, c1)` core interval.
+    """
     xs = sorted({w.x0 for w in windows})
     ys = sorted({w.y0 for w in windows})
     return (
@@ -93,7 +116,12 @@ def _make_tile_spec(
     ink_density: float = 0.0,
     edge_density: float = 0.0,
 ) -> TileSpec:
-    """Build a `TileSpec` with matching `TileFrame` and interior `seam_edges` flags."""
+    """Build a `TileSpec` with its `TileFrame` and interior `seam_edges` boundary flags.
+
+    Stage: Stage 0 (Tiling/Planning — Tile Spec Builder).
+    Inputs: Tile `idx`, `tile_id`, outer `rect` `(x0, y0, x1, y1)` and `core_px` in `orig_px`, sheet `(W, H)`, scale, and density metadata.
+    Outputs: Active `TileSpec` instance ready for per-tile perception.
+    """
     x0, y0, x1, y1 = rect
     return TileSpec(
         idx=idx,
@@ -111,7 +139,12 @@ def _make_tile_spec(
 
 
 def _sheet_resize(bgr: np.ndarray, windows: Sequence[Any], tile: int, est_sym_px: float) -> Tuple[float, float]:
-    """Sheet-level working resize: keep native R=1.0 whenever symbols are already >=34px."""
+    """Choose sheet-level working upscale `R` based on symbol size and Canny edge density.
+
+    Stage: Stage 0 (Tiling/Planning — Scale Estimation).
+    Inputs: Sheet `bgr` `(H, W, 3)` uint8 image, active `windows`, `tile` size, and `est_sym_px` median symbol size in `orig_px`.
+    Outputs: Tuple `(R, dense_tile_frac)` where `R == 1.0` unless symbols are small and >50% of tiles are dense.
+    """
     if est_sym_px >= 34.0 or tile >= 1500:
         return 1.0, 0.0
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
@@ -131,7 +164,12 @@ def _merge_disjoint_rects(
     rects: Sequence[Tuple[int, int, int, int]],
     pad_merge: int = 24,
 ) -> List[Tuple[int, int, int, int]]:
-    """Iteratively merge overlapping or nearly touching (<= pad_merge) rects until pairwise disjoint."""
+    """Iteratively merge overlapping or near-touching rectangles until pairwise disjoint.
+
+    Stage: Stage 0 (Tiling/Planning — IC Core Consolidation).
+    Inputs: `rects` sequence of `(x0, y0, x1, y1)` boxes in `orig_px` and `pad_merge` proximity margin in px.
+    Outputs: List of pairwise-disjoint merged `(x0, y0, x1, y1)` rectangles.
+    """
     cur = list(rects)
     changed = True
     while changed and len(cur) > 1:
@@ -167,7 +205,17 @@ def _plan_dedicated_ic_cores(
     W: int,
     H: int,
 ) -> List[Tuple[int, int, int, int]]:
-    """Find merged IC/op-amp detections crossing a core seam or oversized (>= 45% tile_size)."""
+    """Select padded dedicated core boxes for ICs/op-amps crossing tile seams or oversized.
+
+    Stage: Stage 0 (Tiling/Planning — IC-Safe Tile Windowing).
+    Inputs:
+        coarse_vr: Coarse full-sheet vision result containing candidate detections in `orig_px`.
+        coarse_ncb: Non-circuit block boxes `(x0, y0, x1, y1)` to exclude.
+        inner_bx_px, inner_by_px: Internal vertical/horizontal tile core seam coordinates.
+        tile_size, est_sym, W, H: Planned tile span, estimated symbol px, and sheet bounds.
+    Outputs:
+        Disjoint list of padded `(x0, y0, x1, y1)` IC core boxes in `orig_px`.
+    """
     if coarse_vr is None:
         return []
     raw_ics: List[Any] = []
@@ -204,7 +252,12 @@ def _plan_dedicated_ic_cores(
 
 
 def _plan_single_tile(ctx: StageContext, W: int, H: int, t0: float) -> TilePlan:
-    """Build a zero-overlap 1-tile plan for sheets within `large_sheet_min_px`."""
+    """Build a zero-overlap 1-tile plan for sheets within `large_sheet_min_px`.
+
+    Stage: Stage 0 (Tiling/Planning — Single-Tile Fast Path).
+    Inputs: `ctx` (`StageContext`), sheet `(W, H)` in `orig_px`, and start timestamp `t0`.
+    Outputs: Single-tile `TilePlan`; also sets `ctx.frames` in place.
+    """
     cfg = ctx.config
     spec = _make_tile_spec(0, "tile_r00_c00", (0, 0, W, H), (0, 0, W, H), W, H)
     ctx.frames = CoordFrames.from_config(
@@ -220,7 +273,12 @@ def _plan_single_tile(ctx: StageContext, W: int, H: int, t0: float) -> TilePlan:
 
 
 def _plan_geometric_grid(ctx: StageContext, W: int, H: int, t0: float) -> TilePlan:
-    """Build a pure geometric multi-tile grid plan when no `bgr` pixels are supplied."""
+    """Build a pure geometric multi-tile grid plan when no `bgr` pixels are supplied.
+
+    Stage: Stage 0 (Tiling/Planning — Geometric Fallback).
+    Inputs: `ctx` (`StageContext`), sheet `(W, H)` in `orig_px`, and start timestamp `t0`.
+    Outputs: Multi-tile `TilePlan` with uniform overlap; sets `ctx.frames` in place.
+    """
     cfg = ctx.config
     ts = min(max(H, W), int(cfg.tile_max_px))
     rows, cols, windows = _tiler_mod.compute_tile_windows(
@@ -261,7 +319,12 @@ def _run_coarse_prescan(
     W: int,
     H: int,
 ) -> Tuple[Any, List[Tuple[int, int, int, int]], List[Tuple[int, int, int, int]]]:
-    """Run lightweight coarse sheet layout pre-scan for non-circuit blocks and dedicated IC cores."""
+    """Run coarse sheet pre-scan to locate non-circuit blocks and seam-crossing IC cores.
+
+    Stage: Stage 0 (Tiling/Planning — Coarse Layout Pre-Scan).
+    Inputs: `ctx`, sheet `bgr`, optional ONNX `detector`, initial tiler `plan`, `active` windows, seam lines, `est_sym`, and `(W, H)`.
+    Outputs: Tuple `(updated_plan, coarse_ncb, ic_cores_px)` in `orig_px`; degrades gracefully on exception.
+    """
     if detector is None or len(active) <= 1:
         return plan, [], []
     try:
@@ -286,7 +349,12 @@ def _build_adaptive_tile_specs(
     W: int,
     H: int,
 ) -> Tuple[List[TileSpec], int]:
-    """Construct regular active `TileSpec`s (pruning NCB/covered cores) plus dedicated IC tiles."""
+    """Construct regular active `TileSpec`s (pruning NCB and IC-covered tiles) plus dedicated IC tiles.
+
+    Stage: Stage 0 (Tiling/Planning — Tile Spec Assembly).
+    Inputs: `active` grid windows, `core_x`/`core_y` core maps, `coarse_ncb`, `ic_cores_px`, `est_sym`, working scale `R_eff`, and `(W, H)` in `orig_px`.
+    Outputs: Tuple `(tile_specs, skipped_ncb_count)`.
+    """
     tile_specs: List[TileSpec] = []
     skipped_ncb = 0
     for w in active:
@@ -329,13 +397,17 @@ def plan_tiles(
     detector: Optional[Any] = None,
     force_tiled: bool = False,
 ) -> TilePlan:
-    """Plan tile windows for an image of shape `(H, W[, C])`.
+    """Plan single-tile passthrough or adaptive IC-aware multi-tile windows for a sheet.
 
-    - When `max(H, W) <= ctx.config.large_sheet_min_px` (and `not force_tiled`): returns a
-      1-tile plan covering the full image with zero overlap.
-    - When `max(H, W) > ctx.config.large_sheet_min_px` (or `force_tiled`): builds the
-      adaptive IC-aware overlapping tile plan (or a pure geometric grid plan when `bgr` is
-      omitted, e.g. in unit tests).
+    Stage: Stage 0 (Tiling/Planning — Sheet Tile Planner Entrypoint).
+    Inputs:
+        ctx: `StageContext` carrying `PipelineConfig` and receiving updated `CoordFrames`.
+        img_shape: Sheet `(H, W[, C])` dimensions in `orig_px`.
+        bgr: Optional `(H, W, 3)` uint8 image (omitting falls back to pure geometric tiling).
+        detector: Optional ONNX detector for symbol-scale estimation and coarse IC/NCB pre-scan.
+        force_tiled: Force multi-tile planning even when `max(H, W) <= large_sheet_min_px`.
+    Outputs:
+        `TilePlan` with tile specs, scales, and coarse layout metadata; updates `ctx.frames` in place.
     """
     t0 = time.perf_counter()
     H, W = int(img_shape[0]), int(img_shape[1])

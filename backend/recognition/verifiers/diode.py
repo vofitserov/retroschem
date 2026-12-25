@@ -1,6 +1,6 @@
-"""
-Pixel-level Diode, Zener Diode, and Polarized Capacitor Geometry Verifier.
+"""Stage 3 pixel-level diode, Zener diode, and polarized capacitor geometry verifier.
 
+Stage: Stage 3 (Verifiers — Diode & Polcap Geometry).
 Provides calibrated axial pixel silhouette analysis for vintage analog schematics:
 1. Exact anode -> cathode polarity verification (`U`, `D`, `L`, `R`) using
    symmetric transverse width profiles `W_sym(s) = 2 * min(L_ext, R_ext)` that
@@ -52,12 +52,22 @@ _FLIP_180_MAP: Dict[str, str] = {
 
 
 def flip_rotation_180(rotation: str) -> str:
-    """Return the exact 180-degree rotated LTspice orientation code."""
+    """Return the exact 180-degree rotated LTspice orientation code.
+
+    Stage: Stage 3/7 (Verifiers — Diode & Polcap Geometry).
+    Inputs: `rotation` LTspice orientation string (`R0..R270` or `M0..M270`).
+    Outputs: 180-degree opposite LTspice rotation string (defaults to `'R180'`).
+    """
     return _FLIP_180_MAP.get(str(rotation or "R0").upper(), "R180")
 
 
 def cathode_dir_to_rotation(comp_type: str, cathode_dir: str) -> str:
-    """Map physical cathode pointing direction ('U','D','L','R') to LTspice rotation."""
+    """Map physical cathode pointing direction to the canonical LTspice rotation code.
+
+    Stage: Stage 3/7 (Verifiers — Diode & Polcap Geometry).
+    Inputs: `comp_type` (`'diode'` or `'zener'`) and `cathode_dir` (`'U'`, `'D'`, `'L'`, or `'R'`).
+    Outputs: Canonical LTspice rotation string (`'R0'`, `'R90'`, `'R180'`, or `'R270'`).
+    """
     d = str(cathode_dir or "D").upper()
     if comp_type == "zener":
         return ZENER_DIR_TO_ROT.get(d, "R0")
@@ -65,7 +75,12 @@ def cathode_dir_to_rotation(comp_type: str, cathode_dir: str) -> str:
 
 
 def rotation_to_cathode_dir(comp_type: str, rotation: str) -> Optional[str]:
-    """Map LTspice rotation of a diode/zener back to physical cathode direction."""
+    """Map a diode or Zener LTspice rotation code back to its physical cathode direction.
+
+    Stage: Stage 3/7 (Verifiers — Diode & Polcap Geometry).
+    Inputs: `comp_type` (`'diode'` or `'zener'`) and `rotation` LTspice rotation code (`R*`/`M*`).
+    Outputs: Physical cathode direction (`'U'`, `'D'`, `'L'`, or `'R'`), or `None` for other types.
+    """
     r = str(rotation or "R0").upper()
     if r.startswith("M"):
         r = "R" + r[1:]
@@ -77,9 +92,11 @@ def rotation_to_cathode_dir(comp_type: str, rotation: str) -> Optional[str]:
 
 
 def sync_diode_zener_rotation(el: Element, new_type: str) -> None:
-    """
-    Safely switch `el.comp_type` between 'diode' and 'zener' while keeping the
-    physical anode -> cathode direction invariant (180-degree LTspice rotation flip).
+    """Switch an element between `'diode'` and `'zener'` while preserving physical polarity direction.
+
+    Stage: Stage 3/7 (Verifiers — Diode & Polcap Geometry).
+    Inputs: `el` `Element` to mutate and target `new_type` string.
+    Outputs: None; updates `el.comp_type` and flips `el.rotation` by 180 degrees when toggling diode/zener.
     """
     old_type = el.comp_type
     if old_type == new_type:
@@ -97,11 +114,11 @@ def extract_clean_black_ink(
     binary: np.ndarray,
     bgr: Optional[np.ndarray] = None,
 ) -> np.ndarray:
-    """
-    Return a clean `{0, 1}` uint8 ink mask. When `bgr` is supplied (color scan
-    with red/pink/blue/green/orange highlighters or shading), delegates to
-    `backend.common.color.extract_clean_black_ink` to strip colored highlight
-    ink while preserving crisp dark neutral strokes.
+    """Extract a clean `{0, 1}` uint8 black-ink mask stripping colored highlight annotations.
+
+    Stage: Stage 3 (Verifiers — Diode & Polcap Geometry).
+    Inputs: `binary` foreground mask and optional `bgr` color image in `work_px`.
+    Outputs: `{0, 1}` uint8 black-ink array in `work_px` via loose chromatic highlight filtering.
     """
     return _extract_clean_black_ink(binary, bgr, sensitivity="loose")
 
@@ -112,6 +129,8 @@ def extract_clean_black_ink(
 
 @dataclass
 class DiodeAnalysis:
+    """Pixel-profile silhouette verdict and polarity fit metrics for a diode/polcap candidate."""
+
     verdict: str  # "diode", "polcap", "non_diode", "ambiguous"
     axis: str  # "V" or "H"
     cathode_dir: Optional[str]  # "U", "D", "L", "R", or None
@@ -121,7 +140,12 @@ class DiodeAnalysis:
 
 
 def _strip_wire_peaks(strip: np.ndarray, axis: int) -> List[Tuple[float, float, int]]:
-    """Find thin continuous wire peaks entering a bbox edge strip."""
+    """Find thin continuous wire peaks entering a bounding-box edge strip.
+
+    Stage: Stage 3 (Verifiers — Diode & Polcap Geometry).
+    Inputs: `strip` `{0, 1}` ink strip in `work_px` crop coords and projection `axis` (`0` or `1`).
+    Outputs: List of `(center_px, peak_occupancy, width_px)` tuples for valid wire-width peaks.
+    """
     if strip.size == 0:
         return []
     prof = strip.mean(axis=axis)
@@ -143,7 +167,12 @@ def _best_lead_pair(
     center: float,
     span: float,
 ) -> Tuple[float, float, float]:
-    """Return `(lead_score, wire_center_local, wire_width)` for a pair of opposing strips."""
+    """Select the best aligned entering-lead pair across opposing bbox edges.
+
+    Stage: Stage 3 (Verifiers — Diode & Polcap Geometry).
+    Inputs: `p1`/`p2` opposing edge peak lists, bbox transverse `center`, and transverse `span` in px.
+    Outputs: `(lead_score, wire_center_local, wire_width)` in crop px.
+    """
     best = (0.0, center, 2.5)
     tol = max(4.5, 0.26 * span)
     for c1, s1, w1 in p1:
@@ -167,7 +196,12 @@ def _isolate_axis_core_ink(
     s_hi_box: int,
     t_span_box: int,
 ) -> Optional[Tuple[np.ndarray, float, int, int, int, int, float]]:
-    """Keep CCs overlapping the inner wire core and refine the transverse wire centerline."""
+    """Isolate connected components overlapping the inner axial wire core and refine the wire centerline.
+
+    Stage: Stage 3 (Verifiers — Diode & Polcap Geometry).
+    Inputs: `work` `{0, 1}` canonical vertical crop, initial `c_wire`, axial bbox bounds `s_lo_box`/`s_hi_box`, and `t_span_box` in px.
+    Outputs: `(sym, c_wire, t0, t1, s_search0, s_search1, max_row_w)` in crop coords, or `None` if core is empty.
+    """
     wh, ww = work.shape
     _, lbl, _, _ = cv2.connectedComponentsWithStats(work, connectivity=8)
     sym = np.zeros_like(work)
@@ -219,7 +253,12 @@ def _extract_axis_width_profiles(
     s_search1: int,
     max_row_w: float,
 ) -> Optional[Tuple[int, int, float, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
-    """Compute symmetric/total transverse width profiles, fill ratios, and trimmed body rows."""
+    """Compute normalized symmetric/total transverse width profiles, fill ratios, and hollow-center flags.
+
+    Stage: Stage 3 (Verifiers — Diode & Polcap Geometry).
+    Inputs: `sym` isolated ink crop, `c_wire`/`w_wire`, bbox bounds, search window `(t0, t1, s_search0, s_search1)`, and `max_row_w` in px.
+    Outputs: `(s0_b, s1_b, w_max, u_sym, u_tot, f_arr, ce_arr)` over trimmed body rows, or `None` if body is too small.
+    """
     wh = sym.shape[0]
     w_sym = np.zeros(wh, dtype=np.float32)
     w_tot = np.zeros(wh, dtype=np.float32)
@@ -289,7 +328,12 @@ def _fit_triangle_ramp_one_direction(
     f_a: np.ndarray,
     ce_a: np.ndarray,
 ) -> Optional[Dict[str, Any]]:
-    """Fit a linear diode triangle taper + cathode bar profile in one axial direction."""
+    """Fit a linear diode triangle taper followed by a cathode bar along one axial direction.
+
+    Stage: Stage 3 (Verifiers — Diode & Polcap Geometry).
+    Inputs: Normalized 1D body profiles `u_s` (symmetric width), `u_t` (total width), `f_a` (fill), and `ce_a` (hollow-center mask).
+    Outputs: Best ramp fit metrics dict (`sc`, `corr`, `mae`, pinch/bar/hollow stats), or `None` if no valid pinch exists.
+    """
     n = len(u_s)
     best_cand: Optional[Dict[str, Any]] = None
     for k_pinch in range(max(3, int(0.42 * n)), n - 1):
@@ -372,7 +416,12 @@ def _fit_triangle_ramp_one_direction(
 
 
 def _classify_axis_verdict(best: Dict[str, Any], asym: float) -> str:
-    """Classify the best axial ramp fit into ``diode``, ``polcap``, ``non_diode``, or ``ambiguous``."""
+    """Classify the best axial triangle-ramp fit into a diode, polcap, non-diode, or ambiguous verdict.
+
+    Stage: Stage 3 (Verifiers — Diode & Polcap Geometry).
+    Inputs: `best` ramp fit metrics dict and `asym` forward-vs-reverse score margin.
+    Outputs: Verdict string (`'diode'`, `'polcap'`, `'non_diode'`, or `'ambiguous'`).
+    """
     is_solid_diode = (
         (not best["has_zero_gap"])
         and best["pinch_sym"] <= 0.54
@@ -411,7 +460,12 @@ def _select_best_ramp_direction(
     res_neg: Optional[Dict[str, Any]],
     axis_name: str,
 ) -> Tuple[Dict[str, Any], str, float]:
-    """Select the higher-scoring axial ramp direction."""
+    """Select the higher-scoring axial ramp direction and compute its physical cathode direction.
+
+    Stage: Stage 3 (Verifiers — Diode & Polcap Geometry).
+    Inputs: `res_pos` and `res_neg` directional fit dicts (at least one non-None) and `axis_name` (`'V'` or `'H'`).
+    Outputs: `(best_fit_dict, cathode_dir, score_asymmetry)` with `cathode_dir` in `('U', 'D', 'L', 'R')`.
+    """
     sc_pos = float(res_pos["sc"]) if res_pos is not None else -9.0
     sc_neg = float(res_neg["sc"]) if res_neg is not None else -9.0
     if sc_pos >= sc_neg and res_pos is not None:
@@ -429,7 +483,12 @@ def _score_single_axis(
     t_span_box: int,
     axis_name: str,
 ) -> Optional[DiodeAnalysis]:
-    """Evaluate diode/zener/polcap geometry along one canonical vertical work axis."""
+    """Evaluate diode, Zener, and polcap silhouette geometry along one canonical vertical work axis.
+
+    Stage: Stage 3 (Verifiers — Diode & Polcap Geometry).
+    Inputs: `work` `{0, 1}` vertical crop, `c_wire`/`w_wire`, bbox bounds `s_lo_box`/`s_hi_box`/`t_span_box` in px, and `axis_name` (`'V'`/`'H'`).
+    Outputs: `DiodeAnalysis` for `axis_name`, or `None` if crop/body is too small or empty.
+    """
     wh, ww = work.shape
     if wh < 8 or ww < 8:
         return None
@@ -471,9 +530,11 @@ def classify_diode_or_polcap(
     gray: Optional[np.ndarray] = None,
     bgr: Optional[np.ndarray] = None,
 ) -> DiodeAnalysis:
-    """
-    Analyze the local pixel geometry of a candidate `(diode, zener, polcap)` bbox.
-    Returns a `DiodeAnalysis` with verdict, verified axis, and exact cathode direction.
+    """Analyze local pixel silhouette geometry of a candidate diode, Zener, or polarized capacitor bbox.
+
+    Stage: Stage 3 (Verifiers — Diode & Polcap Geometry).
+    Inputs: `binary` `work_px` mask, `bbox` `(x, y, w, h)` in `work_px`, and optional `gray`/`bgr` images.
+    Outputs: Top-ranked `DiodeAnalysis` across vertical and horizontal axes with verdict and cathode direction.
     """
     _ = gray
     H, W = binary.shape[:2]
@@ -541,11 +602,11 @@ def reconcile_diodes_and_polcaps_pixel(
     gray: Optional[np.ndarray] = None,
     bgr: Optional[np.ndarray] = None,
 ) -> None:
-    """
-    Annotate pixel-level diode/polcap guards (`pixel_diode_verdict="polcap"` and
-    `pixel_verified_diode=True`) onto `polcap`, `diode`, and `zener` elements so
-    downstream OCR reconciliation preserves confirmed diodes/polcaps without
-    overriding NN class/polarity predictions.
+    """Annotate pixel-level diode and polcap verification guards onto recognized elements in place.
+
+    Stage: Stage 3 (Verifiers — Diode & Polcap Geometry).
+    Inputs: `binary` `work_px` mask, `elements` list of `Element`s, and optional `gray`/`bgr` images.
+    Outputs: None; sets `el.polarity.pixel_diode_verdict` (`'polcap'`) or `pixel_verified_diode` (`True`) in place.
     """
     if not elements:
         return

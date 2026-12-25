@@ -1,6 +1,6 @@
-"""
-Grid-Space Magnetic Alignment, Outward Tap Clearance & Core Obstacles.
+"""Stage 6 schematic-grid magnetic alignment, outward tap clearance, and core obstacles.
 
+Stage: Stage 6 (Coils — Schematic Grid Layout & Core Obstacles).
 Companion module to ``backend.recognition.coils.grouping`` owning schematic-grid
 layout stages for coupled & multi-tapped inductors:
   1. Shared-axis snapping & canonical lateral spacing (``align_magnetic_groups_on_grid``)
@@ -38,7 +38,12 @@ from .grouping import _ind_axis_and_bulge
 
 
 def _ind_end_pins_world(comp: ComponentModel) -> Tuple[Tuple[int, int], Tuple[int, int]]:
-    """Return `((p1_x, p1_y), (p2_x, p2_y))` for pins '1' and '2' of an `ind` component."""
+    """Fetch the schematic-grid world coordinates of end pins `'1'` and `'2'` for an inductor.
+
+    Stage: Stage 6 (Coils — Schematic Grid Layout & Core Obstacles).
+    Inputs: `comp` inductor `ComponentModel` in `schematic_grid` coordinates.
+    Outputs: `((p1_x, p1_y), (p2_x, p2_y))` integer pin coordinates in `schematic_grid`.
+    """
     wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins)
     p1 = next((p for p in wpins if str(p.get("name")) == "1"), wpins[0] if wpins else {"x": comp.x, "y": comp.y})
     p2 = next((p for p in wpins if str(p.get("name")) == "2"), wpins[1] if len(wpins) > 1 else p1)
@@ -51,10 +56,11 @@ def _origin_for_ind_coords(
     target_spine: int,
     target_ax0: int,
 ) -> Tuple[int, int]:
-    """
-    Compute grid-snapped `(comp.x, comp.y)` so an `ind` component's spine lies on
-    `target_spine` (`x` for V, `y` for H) and its axial minimum pin (`min(p1, p2)`)
-    lies at `target_ax0` (`y` for V, `x` for H).
+    """Compute the schematic-grid origin placing an inductor's spine and start pin at target coordinates.
+
+    Stage: Stage 6 (Coils — Schematic Grid Layout & Core Obstacles).
+    Inputs: `comp` inductor `ComponentModel`, `axis` (`'V'`/`'H'`), `target_spine`, and `target_ax0` in `schematic_grid`.
+    Outputs: `(new_x, new_y)` integer component origin in `schematic_grid`.
     """
     p1, p2 = _ind_end_pins_world(comp)
     if axis == "V":
@@ -67,7 +73,12 @@ def _origin_for_ind_coords(
 
 
 def _ind_has_tap_on_world_side(comp: ComponentModel, world_side: str) -> bool:
-    """Return True if `comp` has any middle tap pin exiting on `world_side` (`L|R|T|B`)."""
+    """Check whether an inductor has any middle tap pin exiting on the specified world side.
+
+    Stage: Stage 6 (Coils — Schematic Grid Layout & Core Obstacles).
+    Inputs: `comp` inductor `ComponentModel` and `world_side` (`'L'`, `'R'`, `'T'`, or `'B'`).
+    Outputs: `True` if any `TAP*` or `CT` world pin exits on `world_side`, else `False`.
+    """
     wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation, custom_pins=comp.custom_pins)
     for wp in wpins:
         nm = str(wp.get("name", "")).upper()
@@ -86,7 +97,12 @@ def _trace_segment_tap_direction(
     tap_y: float,
     outward_world_side: str,
 ) -> Tuple[bool, bool]:
-    """Check perpendicular traced segments on `tnet` near a tap to return `(goes_outward, goes_inward)`."""
+    """Inspect perpendicular traced segments on a tap net to test outward vs. inward exit direction.
+
+    Stage: Stage 6 (Coils — Schematic Grid Layout & Core Obstacles).
+    Inputs: `al` track aligner holding traced segments, `el` `Element` (`work_px`), `axis`, `tnet`, `(tap_x, tap_y)` in `work_px`, and `outward_world_side`.
+    Outputs: `(goes_outward, goes_inward)` booleans indicating observed wire exit sides.
+    """
     goes_outward = False
     goes_inward = False
     is_v = axis == "V"
@@ -123,7 +139,12 @@ def _rim_touch_tap_direction(
     tnet: str,
     outward_world_side: str,
 ) -> bool:
-    """Fallback rim-touch check indicating whether `tnet` exits on `outward_world_side`."""
+    """Check rim wire touches on a tap net as a fallback indicator of outward exit direction.
+
+    Stage: Stage 6 (Coils — Schematic Grid Layout & Core Obstacles).
+    Inputs: `touches` sequence (`work_px`), `el` `Element`, `axis` (`'V'`/`'H'`), `tnet`, and `outward_world_side`.
+    Outputs: `True` if any touch for `tnet` lies on `outward_world_side` of `(el.cx, el.cy)`, else `False`.
+    """
     goes_outward = False
     for t in touches:
         if t.net_name != tnet:
@@ -150,10 +171,11 @@ def _check_outward_tap_against_trace(
     inward_world_side: str,
     outward_world_side: str,
 ) -> None:
-    """
-    Verify whether a middle tap facing INTO the core gap actually has its traced wire
-    exiting outward; if so, flip its local exit side outward and rebuild `custom_pins`
-    so the tap wire never crosses through the core bar!
+    """Flip inward-facing middle taps outward when traced wires confirm an outward exit away from the core.
+
+    Stage: Stage 6 (Coils — Schematic Grid Layout & Core Obstacles).
+    Inputs: `al` aligner, `c_idx`, `el` `Element`, `comp` `ComponentModel`, `pa` pin-to-net map, `inward_world_side`, and `outward_world_side`.
+    Outputs: None; updates `tap['side']`/`world_side`, `comp.custom_pins`/`custom_bbox`/`annotations`, and `el.coil.coil_taps` in place.
     """
     taps = (comp.annotations or {}).get("coil_taps") or (
         el.coil.coil_taps if el.coil is not None else None
@@ -206,7 +228,12 @@ def _resolve_magnetic_group_axis(
     comp_elements: Optional[Sequence[Element]],
     member_idxs: Sequence[int],
 ) -> str:
-    """Resolve the shared primary axis (`'V'` or `'H'`) for a magnetic group."""
+    """Resolve the shared primary winding axis (`'V'` or `'H'`) for a coupled magnetic group.
+
+    Stage: Stage 6 (Coils — Schematic Grid Layout & Core Obstacles).
+    Inputs: `components` sequence, optional `comp_elements` sequence, and `member_idxs` of the group.
+    Outputs: `'V'` or `'H'` from annotations, element geometry, or majority component rotation.
+    """
     for idx in member_idxs:
         el_i = comp_elements[idx] if comp_elements is not None else None
         el_ax = el_i.coil.magnetic_axis if (el_i is not None and el_i.coil is not None) else None
@@ -229,7 +256,12 @@ def _build_img_magnetic_columns(
     member_idxs: Sequence[int],
     axis: str,
 ) -> Tuple[List[Dict[str, Any]], List[List[Dict[str, Any]]]]:
-    """Build image-space member items and laterally clustered coaxial columns."""
+    """Build image-space winding records and cluster group members laterally into coaxial columns.
+
+    Stage: Stage 6 (Coils — Schematic Grid Layout & Core Obstacles).
+    Inputs: `components` (`schematic_grid`), `comp_elements` (`work_px`), `member_idxs`, and group `axis`.
+    Outputs: `(items, columns)` sorted laterally across columns and axially within each column.
+    """
     mean_lat_w = float(
         np.mean([
             comp_elements[i].bbox[2] if axis == "V" else comp_elements[i].bbox[3]
@@ -270,7 +302,12 @@ def _build_world_magnetic_columns(
     member_idxs: Sequence[int],
     axis: str,
 ) -> Tuple[List[Dict[str, Any]], List[List[Dict[str, Any]]]]:
-    """Build world-space winding bounds and laterally clustered columns for core obstacles."""
+    """Build schematic-grid winding bounds and cluster group members laterally into coaxial columns.
+
+    Stage: Stage 6 (Coils — Schematic Grid Layout & Core Obstacles).
+    Inputs: `components` (`schematic_grid`), `member_idxs`, and group `axis` (`'V'`/`'H'`).
+    Outputs: `(items, columns)` with perpendicular/axial bounds in `schematic_grid` units.
+    """
     items: List[Dict[str, Any]] = []
     for idx in member_idxs:
         c = components[idx]
@@ -303,9 +340,11 @@ def _group_magnetic_columns(
     components: Sequence[ComponentModel],
     comp_elements: Optional[Sequence[Element]] = None,
 ) -> List[Tuple[str, str, List[Dict[str, Any]], List[List[Dict[str, Any]]]]]:
-    """
-    Group coupled inductors by `magnetic_group_id`, resolve each group's shared axis
-    (`'V'` or `'H'`), and partition members into laterally sorted coaxial columns.
+    """Group coupled inductors by `magnetic_group_id` and partition each group into coaxial columns.
+
+    Stage: Stage 6 (Coils — Schematic Grid Layout & Core Obstacles).
+    Inputs: `components` sequence (`schematic_grid`) and optional `comp_elements` sequence (`work_px`).
+    Outputs: List of `(group_id, axis, member_items, columns)` tuples for all multi-winding groups.
     """
     groups: Dict[str, List[int]] = defaultdict(list)
     for c_idx, comp in enumerate(components):
@@ -336,7 +375,12 @@ def _apply_column_outward_tap_clearance(
     axis: str,
     comp_pin_tnet: Dict[str, Dict[str, str]],
 ) -> None:
-    """Flip outer-column taps facing into a core gap when their traced wire exits outward."""
+    """Verify and flip inward-facing middle taps on outer columns of a multi-column magnetic group.
+
+    Stage: Stage 6 (Coils — Schematic Grid Layout & Core Obstacles).
+    Inputs: `al` aligner, laterally ordered `columns`, `axis` (`'V'`/`'H'`), and `comp_pin_tnet` map.
+    Outputs: None; mutates outer-column components and elements in place when traced wires exit outward.
+    """
     if len(columns) < 2:
         return
     for ci, col in enumerate(columns):
@@ -356,7 +400,12 @@ def _apply_column_outward_tap_clearance(
 
 
 def _compute_column_target_ax0(columns: Sequence[Sequence[Dict[str, Any]]]) -> None:
-    """Assign `target_ax0` on each column item (shared axis or non-overlapping stacked layout)."""
+    """Assign grid-snapped axial target positions (`target_ax0`) onto every member of a magnetic group.
+
+    Stage: Stage 6 (Coils — Schematic Grid Layout & Core Obstacles).
+    Inputs: Laterally ordered `columns` of member item dicts containing `cur_ax0`, `img_ax0`, and `img_ax1`.
+    Outputs: None; writes `schematic_grid` `'target_ax0'` onto each item dict in place.
+    """
     if max(len(col) for col in columns) == 1:
         shared_ax0 = snap_to_grid(float(np.median([col[0]["cur_ax0"] for col in columns])))
         for col in columns:
@@ -401,7 +450,12 @@ def _compute_column_target_spines(
     columns: Sequence[Sequence[Dict[str, Any]]],
     axis: str,
 ) -> List[int]:
-    """Compute canonical grid-aligned lateral spine coordinates (`48u`/`64u`/`80u`) per column."""
+    """Compute canonical grid-aligned lateral spine coordinates (`48u`/`64u`/`80u`) for each column.
+
+    Stage: Stage 6 (Coils — Schematic Grid Layout & Core Obstacles).
+    Inputs: Laterally ordered `columns` of member dicts and group `axis` (`'V'`/`'H'`).
+    Outputs: List of `schematic_grid` integer spine coordinates centered on the group's natural midpoint.
+    """
     col_nat_spines = [snap_to_grid(float(np.median([it["cur_spine"] for it in col]))) for col in columns]
     col_target_spines: List[int] = [col_nat_spines[0]]
     in_a_side = "R" if axis == "V" else "B"
@@ -430,7 +484,12 @@ def _find_safe_rigid_group_shift(
     base_shifts: Dict[int, Tuple[int, int]],
     comp_pin_tnet: Dict[str, Dict[str, str]],
 ) -> Optional[Tuple[int, int]]:
-    """Find the smallest collision-free rigid `(dx, dy)` offset for a whole magnetic group."""
+    """Search small 16u-grid offsets for a collision-free rigid translation of an entire magnetic group.
+
+    Stage: Stage 6 (Coils — Schematic Grid Layout & Core Obstacles).
+    Inputs: `al` aligner, `member_items`, per-member `base_shifts` in `schematic_grid`, and `comp_pin_tnet`.
+    Outputs: First safe rigid `(g_dx, g_dy)` offset in `schematic_grid`, or `None` if all candidates collide.
+    """
     candidates = (
         (0, 0),
         (16, 0), (-16, 0), (0, 16), (0, -16),
@@ -470,12 +529,11 @@ def align_magnetic_groups_on_grid(
     components: Sequence[ComponentModel],
     comp_pin_tnet: Dict[str, Dict[str, str]],
 ) -> Set[int]:
-    """
-    Snap every coupled magnetic group (`magnetic_group_id`) onto a
-    shared H or V axis with canonical lateral spacing (`48u` or `64u`) BEFORE wire
-    projection, while respecting locked IC obstacles and foreign pins.
+    """Align every coupled magnetic group onto a shared axis with canonical spacing and lock its pins.
 
-    Returns the set of component indices aligned & locked as magnetic group members.
+    Stage: Stage 6 (Coils — Schematic Grid Layout & Core Obstacles).
+    Inputs: `al` aligner, `comp_elements` (`work_px`), `components` (`schematic_grid`), and `comp_pin_tnet`.
+    Outputs: Set of aligned & locked component indices; mutates `comp.x`/`comp.y`, tap sides, and `al` pin locks in place.
     """
     locked_indices: Set[int] = set()
 
@@ -515,13 +573,11 @@ def align_magnetic_groups_on_grid(
 def get_magnetic_core_obstacles(
     components: Sequence[ComponentModel],
 ) -> List[Tuple[int, int, int, int, Optional[str], Optional[int]]]:
-    """
-    Build rectangular obstacle boxes strictly inside the magnetic core gap between
-    coupled `ind` columns so orthogonal wire projection & reconnection route around
-    iron/ferrite/tuning_slug/air transformer cores with ZERO core wire crossings.
+    """Build schematic-grid obstacle boxes inside coupled magnetic core gaps to prevent core wire crossings.
 
-    Skips any gap rectangle that strictly contains a component pin (e.g. a rare
-    inward-facing tap pin) so no genuine pin is ever blocked.
+    Stage: Stage 6 (Coils — Schematic Grid Layout & Core Obstacles).
+    Inputs: `components` sequence in `schematic_grid` coordinates.
+    Outputs: List of `(ix0, iy0, ix1, iy1, None, None)` obstacle tuples in `schematic_grid`, skipping any gap containing a pin.
     """
     all_pin_pts: Set[Tuple[int, int]] = {
         (int(wp["x"]), int(wp["y"]))

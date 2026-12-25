@@ -1,5 +1,6 @@
-"""Pixel check of a BJT emitter arrowhead: which lead carries it and which way it points.
+"""Stage 3 pixel verification of BJT emitter arrowheads and transistor body circles.
 
+Stage: Stage 3 (Verifiers — BJT Arrowhead & Body Ring).
 For a detected npn/pnp symbol with collector/emitter anchor points (vision keypoints), each
 lead is located as the straightest ink ray from its anchor into the body (rays inside the
 fitted body circle only, so the circle itself never wins). Along each lead the ink width is
@@ -24,6 +25,8 @@ Pt = Tuple[float, float]
 
 @dataclass
 class ArrowVerdict:
+    """Pixel-level BJT emitter arrowhead classification result in stroke-width units."""
+
     polarity: Optional[str]  # "npn" | "pnp" | None (undecided)
     emitter: Optional[str]   # "C" | "E": which anchor carries the arrow (None if undecided)
     margin: float            # |drop - rise| of the arrow lead, in stroke widths
@@ -31,7 +34,12 @@ class ArrowVerdict:
 
 
 def _fit_ring(ink: np.ndarray, cx: float, cy: float, r: float) -> Optional[Tuple[float, float, float, float]]:
-    """(cx, cy, R, half-width) of the body circle maximizing ink coverage, or None if uncircled."""
+    """Fit a circular transistor body envelope maximizing perimeter ink coverage on a crop.
+
+    Stage: Stage 3 (Verifiers — BJT Arrowhead & Body Ring).
+    Inputs: `ink` boolean crop mask (`work_px` crop coords), initial center `(cx, cy)`, and nominal radius `r` in px.
+    Outputs: `(bx, by, br, half_width)` in crop px, or `None` if maximum coverage is below `0.6`.
+    """
     h, w = ink.shape
     ang = np.linspace(0, 2 * np.pi, 120, endpoint=False)
     ca, sa = np.cos(ang), np.sin(ang)
@@ -61,7 +69,12 @@ def _fit_ring(ink: np.ndarray, cx: float, cy: float, r: float) -> Optional[Tuple
 
 
 def _lead_direction(ink: np.ndarray, X: Pt, center: Pt, r: float, ring) -> Pt:
-    """Unit direction of the straightest ink ray from X into the body (interior samples only)."""
+    """Find the unit direction of the straightest interior ink ray from a lead anchor into the body.
+
+    Stage: Stage 3 (Verifiers — BJT Arrowhead & Body Ring).
+    Inputs: `ink` boolean crop mask, anchor `X`, fallback `center`, radius `r` in px, and optional fitted `ring`.
+    Outputs: Unit direction vector `(ux, uy)` pointing from `X` inward into the transistor body.
+    """
     h, w = ink.shape
     cx, cy = (ring[0], ring[1]) if ring else center
     base = math.atan2(cy - X[1], cx - X[0])
@@ -90,11 +103,23 @@ def _lead_direction(ink: np.ndarray, X: Pt, center: Pt, r: float, ring) -> Pt:
 
 
 def _width_profile(ink: np.ndarray, X: Pt, u: Pt, length: float, maxw: int) -> np.ndarray:
+    """Sample perpendicular ink stroke widths along a ray marching inward from a lead anchor.
+
+    Stage: Stage 3 (Verifiers — BJT Arrowhead & Body Ring).
+    Inputs: `ink` boolean crop mask, start point `X`, unit vector `u`, march `length` in px, and transverse half-limit `maxw`.
+    Outputs: 1D float `np.ndarray` of perpendicular ink widths in px for `s = 0..int(length)`.
+    """
     h, w = ink.shape
     ux, uy = u
     nx, ny = -uy, ux
 
     def on(x: float, y: float) -> bool:
+        """Test whether rounded crop pixel `(x, y)` lies in bounds and contains foreground ink.
+
+        Stage: Stage 3 (Verifiers — BJT Arrowhead & Body Ring).
+        Inputs: Floating-point crop coordinates `x` and `y` in px.
+        Outputs: `True` if `(round(x), round(y))` is inside `ink` and foreground, else `False`.
+        """
         xi, yi = int(round(x)), int(round(y))
         return 0 <= xi < w and 0 <= yi < h and bool(ink[yi, xi])
 
@@ -116,7 +141,12 @@ def _width_profile(ink: np.ndarray, X: Pt, u: Pt, length: float, maxw: int) -> n
 
 
 def _arrow_on_profile(p: np.ndarray, r: float, s_in: int, stroke: float) -> Tuple[int, float, float]:
-    """(+1 OUT / -1 IN / 0 none, excess mass, edge margin) for one lead profile (exit -> inward)."""
+    """Classify arrowhead presence, excess mass, and barb-asymmetry direction on one lead width profile.
+
+    Stage: Stage 3 (Verifiers — BJT Arrowhead & Body Ring).
+    Inputs: `p` 1D width profile (exit -> inward), radius `r` in px, interior start index `s_in`, and baseline `stroke` width in px.
+    Outputs: `(direction, mass, margin)` with `direction` in `(+1 OUT, -1 IN, 0 none)` and `mass`/`margin` in stroke widths.
+    """
     n = len(p)
     thick = p > 2.2 * stroke
     lim = max(3, int(0.22 * r))
@@ -148,7 +178,12 @@ def _arrow_on_profile(p: np.ndarray, r: float, s_in: int, stroke: float) -> Tupl
 
 
 def _crop_ink(gray: np.ndarray, bbox: Tuple[int, int, int, int]):
-    """(ink mask of the bbox + half a symbol of margin, crop x0, crop y0), Otsu-thresholded locally."""
+    """Extract a locally Otsu-binarized dark-ink crop padded around a transistor bounding box.
+
+    Stage: Stage 3 (Verifiers — BJT Arrowhead & Body Ring).
+    Inputs: `gray` grayscale/BGR image in `work_px` and `bbox` `(x, y, w, h)` in `work_px`.
+    Outputs: `(ink_mask_or_None, x0, y0)` where `ink_mask` is a boolean crop array and `(x0, y0)` is its `work_px` origin.
+    """
     bx, by, bw, bh = bbox
     pad = int(0.5 * max(bw, bh)) + 4
     H, W = gray.shape[:2]
@@ -164,6 +199,12 @@ def _crop_ink(gray: np.ndarray, bbox: Tuple[int, int, int, int]):
 
 
 def _crop_and_ring(gray: np.ndarray, bbox: Tuple[int, int, int, int]):
+    """Binarize a padded transistor crop and fit its circular body ring in crop coordinates.
+
+    Stage: Stage 3 (Verifiers — BJT Arrowhead & Body Ring).
+    Inputs: `gray` image in `work_px` and `bbox` `(x, y, w, h)` in `work_px`.
+    Outputs: `(ink_or_None, x0, y0, ring_local_or_None)` in crop coords with crop origin `(x0, y0)`.
+    """
     ink, x0, y0 = _crop_ink(gray, bbox)
     if ink is None:
         return None, x0, y0, None
@@ -173,7 +214,12 @@ def _crop_and_ring(gray: np.ndarray, bbox: Tuple[int, int, int, int]):
 
 
 def body_ring(gray: np.ndarray, bbox: Tuple[int, int, int, int]) -> Optional[Tuple[float, float, float, float]]:
-    """(cx, cy, R, half-width) of a transistor's body circle in image coordinates, None if uncircled."""
+    """Fit a transistor's circular body envelope and return it in global `work_px` coordinates.
+
+    Stage: Stage 3 (Verifiers — BJT Arrowhead & Body Ring).
+    Inputs: `gray` image in `work_px` and `bbox` `(x, y, w, h)` in `work_px`.
+    Outputs: `(cx, cy, R, half_width)` in `work_px`, or `None` if uncircled.
+    """
     _, x0, y0, ring = _crop_and_ring(gray, bbox)
     return None if ring is None else (ring[0] + x0, ring[1] + y0, ring[2], ring[3])
 
@@ -186,7 +232,12 @@ def bjt_arrow_verdict(
     *,
     _crop_ring: Optional[Tuple[Optional[np.ndarray], int, int, Optional[Tuple[float, float, float, float]]]] = None,
 ) -> ArrowVerdict:
-    """Arrow check for one BJT given the grayscale image (dark ink) and its C/E anchor points."""
+    """Verify BJT emitter identity and npn/pnp arrowhead polarity from collector and emitter anchors.
+
+    Stage: Stage 3 (Verifiers — BJT Arrowhead & Body Ring).
+    Inputs: `gray` `work_px` image, `bbox`, `c_pt`/`e_pt` `work_px` anchor coords, and optional cached `_crop_ring`.
+    Outputs: `ArrowVerdict` containing `polarity`, `emitter`, `margin`, and `(c_mass, e_mass)`.
+    """
     ink, x0, y0, ring = _crop_and_ring(gray, bbox) if _crop_ring is None else _crop_ring
     if ink is None:
         return ArrowVerdict(None, None, 0.0, (0.0, 0.0))
@@ -220,7 +271,12 @@ def bjt_arrow_verdict(
 
 
 def anchor_points(pins: Sequence[Pin], min_conf: float = 0.25) -> Tuple[Optional[Pt], Optional[Pt]]:
-    """(collector, emitter) anchor points from vision pins (C/E or D/S names)."""
+    """Extract collector/drain and emitter/source anchor coordinates from vision keypoints.
+
+    Stage: Stage 3 (Verifiers — BJT Arrowhead & Body Ring).
+    Inputs: `pins` `Pin` sequence in `work_px` and minimum keypoint confidence threshold `min_conf`.
+    Outputs: `(c_pt_or_None, e_pt_or_None)` in `work_px` matched from `C`/`D` and `E`/`S` pin names.
+    """
     c = e = None
     for p in pins:
         if p.x is None or p.y is None:
@@ -237,8 +293,12 @@ def anchor_points(pins: Sequence[Pin], min_conf: float = 0.25) -> Tuple[Optional
 
 
 def annotate_transistor_pixels(elements: Sequence[Element], gray: Optional[np.ndarray]) -> None:
-    """Record pixel evidence on transistor elements: the fitted body circle (`body_ring`, all
-    transistors) and, for npn/pnp with C and E anchors, the arrowhead verdict."""
+    """Annotate fitted body circles and BJT emitter arrowhead verdicts onto transistor elements in place.
+
+    Stage: Stage 3 (Verifiers — BJT Arrowhead & Body Ring).
+    Inputs: `elements` sequence of `Element`s and optional `gray` `work_px` image.
+    Outputs: None; populates `el.polarity.body_ring` on all transistors and arrow evidence/`vision_type` on `npn`/`pnp`.
+    """
     if gray is None:
         return
     for el in elements:

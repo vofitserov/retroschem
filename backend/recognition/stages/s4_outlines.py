@@ -1,5 +1,6 @@
 """Stage 4 — 6-Channel Neural Wire-Field Outlines & Post-Component Outline Refinement.
 
+Stage: Stage 4 (Outlines — Neural Non-Wire Outline Detection & Stitching).
 Single source of truth for:
   - `BackgroundLayer` container (scan + cached 6-ch `neural_probs_u8` + outline masks/tracks)
   - Per-tile 6-ch `wire_field` outline extraction (`extract_tile_outlines`) cached for `s5_wires`
@@ -59,6 +60,12 @@ class BackgroundLayer:
     neural_outlines_used: bool = False
 
     def __post_init__(self) -> None:
+        """Initialize an empty uint8 `dotted_mask` matching `orig_binary` if not supplied.
+
+        Stage: Stage 4 (Outlines — Background Layer Container).
+        Inputs: `self` `BackgroundLayer`.
+        Outputs: None; populates `self.dotted_mask` in place when `None`.
+        """
         if self.dotted_mask is None:
             h, w = self.orig_binary.shape[:2] if self.orig_binary is not None else (0, 0)
             self.dotted_mask = np.zeros((h, w), dtype=np.uint8)
@@ -72,12 +79,23 @@ class BackgroundLayer:
         bgr: Optional[np.ndarray] = None,
         stroke_w: Optional[float] = None,
     ) -> "BackgroundLayer":
-        """Wrap an untouched preprocessed scan with zero outline detection or image copies."""
+        """Wrap an untouched preprocessed scan with estimated stroke width and empty outline state.
+
+        Stage: Stage 4 (Outlines — Background Layer Constructor).
+        Inputs: `gray`, `binary` `(H, W)` arrays in `work_px`, optional `bgr`, and optional `stroke_w`.
+        Outputs: Initialized `BackgroundLayer` ready for downstream component/outline stages.
+        """
         bin_u8 = np.where(binary > 0, 255, 0).astype(np.uint8)
         sw = float(stroke_w) if (stroke_w is not None and stroke_w > 0.0) else estimate_wire_stroke_width(bin_u8)
         return cls(orig_gray=gray, orig_binary=bin_u8, orig_bgr=bgr, stroke_width=sw)
 
     def to_summary_dict(self) -> Dict[str, Any]:
+        """Summarize outline pixel counts, track counts, stroke width, and neural-outline usage.
+
+        Stage: Stage 8 (Reporting — Stage 4 Summary).
+        Inputs: `self` `BackgroundLayer`.
+        Outputs: JSON-serializable summary dict for stage reporting.
+        """
         return {
             "dotted_pixels_masked": int(np.count_nonzero(self.dotted_mask)),
             "dotted_tracks": len(self.dotted_tracks),
@@ -114,10 +132,11 @@ def _protect_crossing_wires_and_heal_outlines(
     stroke_w: float,
     exclude_mask: Optional[np.ndarray] = None,
 ) -> Tuple[np.ndarray, np.ndarray, int]:
-    """
-    Protect perpendicular crossing solid wires across `dd.tracks`, optionally clamp out
-    any `exclude_mask` pixels, remove the resulting outline ink from `bin_u8`, and
-    actively heal broken solid wire intersections.
+    """Protect perpendicular solid wires crossing outline tracks, subtract outlines, and heal wire breaks.
+
+    Stage: Stage 4 (Outlines — Wire-Safe Outline Refinement).
+    Inputs: `bin_u8` `(H, W)` binary ink in `work_px`, `dd` (`DottedDashedResult`), `stroke_w`, and optional `exclude_mask`.
+    Outputs: Tuple `(final_dotted_mask, clean_binary, healed_count)`.
     """
     h, w = bin_u8.shape[:2]
     sw = float(stroke_w)
@@ -174,7 +193,12 @@ def build_post_component_exclude_mask(
     text_mask: Optional[np.ndarray] = None,
     stroke_w: float = 2.0,
 ) -> np.ndarray:
-    """Build a uint8 (H, W) exclusion mask (255 = protected circuit symbol / GND / OCR text)."""
+    """Build a binary exclusion mask protecting detected components, grounds, and OCR text from outline erasure.
+
+    Stage: Stage 4 (Outlines — Post-Component Protection Mask).
+    Inputs: Canvas `shape` `(h, w)` in `work_px`, `elements`, `grounds`, `ocr_tokens`, optional `text_mask`, and `stroke_w`.
+    Outputs: `(h, w)` uint8 mask (`255` = protected symbol/GND/text pixels).
+    """
     h, w = int(shape[0]), int(shape[1])
     excl = np.zeros((h, w), dtype=np.uint8)
     if h <= 0 or w <= 0:
@@ -186,6 +210,12 @@ def build_post_component_exclude_mask(
     xfmr_inset = max(4, int(round(sw * 2.0)))
 
     def _fill_box(bx: int, by: int, bw: int, bh: int, pad_x: int = 0, pad_y: int = 0) -> None:
+        """Mark a padded rectangle `(bx, by, bw, bh)` as protected (`255`) inside `excl`.
+
+        Stage: Stage 4 (Outlines — Post-Component Protection Mask).
+        Inputs: Box `(bx, by, bw, bh)` and padding `(pad_x, pad_y)` in `work_px`.
+        Outputs: None; paints clamped region in closure mask `excl` in place.
+        """
         x0 = max(0, int(bx) - pad_x)
         y0 = max(0, int(by) - pad_y)
         x1 = min(w, int(bx + bw) + pad_x)
@@ -258,7 +288,12 @@ def refine_dotted_outlines_post_components(
     protect_crossing_wires: bool = True,
     detect_fn: Optional[Callable[..., DottedDashedResult]] = None,
 ) -> Tuple[DottedDashedResult, np.ndarray, int]:
-    """Post-Layer-3 / post-OCR non-wire outline detection & refinement (offline teacher hook)."""
+    """Run pluggable outline detection with post-component exclusion and optional crossing-wire healing.
+
+    Stage: Stage 4 (Outlines — Post-Component Teacher Refinement Hook).
+    Inputs: `orig_binary` in `work_px`, `elements`, `grounds`, `ocr_tokens`, optional `stroke_w`/`vg`/`text_mask`/`extra_exclude_mask`, `protect_crossing_wires`, and `detect_fn`.
+    Outputs: Tuple `(refined_dd, clean_binary, healed_count)` (empty result when `detect_fn` is `None`).
+    """
     if orig_binary is None or orig_binary.size == 0:
         empty = np.zeros((0, 0), dtype=np.uint8)
         return DottedDashedResult(mask=empty), empty, 0
@@ -310,14 +345,16 @@ def extract_tile_outlines(
     allow_neural: bool = True,
     ctx: Optional[StageContext] = None,
 ) -> None:
-    """
-    Populate `bg_layer` (and `vg.border_segments`) strictly AFTER YOLO component detection,
-    BEFORE external-port detection, wire tracing, and diagnostic preview rendering.
+    """Run 6-channel `wire_field` inference once per tile to extract neural outlines and cache probs for Stage 5.
 
-    When 6-channel `wire_field.onnx` is active, runs `wire_field` ONCE here, caches
-    `bg_layer.neural_probs_u8` so `s5_wires` reuses the exact same predictions with zero
-    redundant ONNX forward passes, and extracts wire-preserving neural `dotted_mask` /
-    `dotted_tracks` / `border_segments`.
+    Stage: Stage 4 (Outlines — Per-Tile Neural Outline Extraction).
+    Inputs:
+        bg_layer: Mutable `BackgroundLayer` holding tile scan rasters in `work_px`/`tile_px`.
+        text_layer: `TextLayer` supplying `no_text_binary` for component body mask construction.
+        detected_elements: Stage 3 `Element` sequence (regular + grounds).
+        vg, allow_neural, ctx: Optional `VectorGraph`, neural toggle, and `StageContext`.
+    Outputs:
+        None; populates `bg_layer` (`neural_probs_u8`, `dotted_mask`, `dotted_tracks`, `border_segments`) and `vg.border_segments` in place.
     """
     bin_u8 = bg_layer.orig_binary
     if bin_u8 is None or bin_u8.size == 0:
@@ -426,10 +463,22 @@ def extract_tile_outlines(
 
 
 def _tile_probs_core(item: Any) -> Optional[np.ndarray]:
+    """Read a tile result's core 6-channel probability slice from either a dict or `TileResult`.
+
+    Stage: Stage 4 (Outlines — Multi-Tile Adapter).
+    Inputs: `item` dict or `TileResult` object.
+    Outputs: `(C, H_l, W_l)` uint8 probability array or `None`.
+    """
     return item.get("probs_core") if isinstance(item, dict) else item.masks.probs_core
 
 
 def _clear_tile_probs_core(item: Any) -> None:
+    """Release a tile result's `probs_core` buffer to free RAM after stitching or fallback.
+
+    Stage: Stage 4 (Outlines — Multi-Tile Memory Lifecycle).
+    Inputs: `item` dict or `TileResult` object.
+    Outputs: None; sets `probs_core` to `None` in place.
+    """
     if isinstance(item, dict):
         item["probs_core"] = None
     else:
@@ -437,13 +486,24 @@ def _clear_tile_probs_core(item: Any) -> None:
 
 
 def _tile_paste_xywh(item: Any) -> Tuple[int, int, int, int]:
+    """Read the global `(gx0, gy0, cw, ch)` paste rectangle from a tile dict or `TileResult`.
+
+    Stage: Stage 4 (Outlines — Multi-Tile Adapter).
+    Inputs: `item` dict or `TileResult` object.
+    Outputs: 4-tuple `(gx0, gy0, cw, ch)` in global `work_px`.
+    """
     return item["core_paste_xywh"] if isinstance(item, dict) else item.masks.core_paste_xywh
 
 
 def _unpack_outline_prob_channels(
     probs_u8: np.ndarray,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Decode float32 `(p_h, p_v, p_wmax, p_out)` lattice probability channels from uint8 6-ch tensor."""
+    """Decode float32 `(p_h, p_v, p_wmax, p_out)` lattice probability channels from uint8 6-ch predictions.
+
+    Stage: Stage 4 (Outlines — Probability Unpacking).
+    Inputs: `probs_u8` `(6, H_l, W_l)` uint8 `wire_field` tensor on the `wire_lattice`.
+    Outputs: 4-tuple `(p_h, p_v, p_wmax, p_out)` of float32 arrays in `[0, 1]`.
+    """
     p_h = probs_u8[0].astype(np.float32) * (1.0 / 255.0)
     p_v = probs_u8[1].astype(np.float32) * (1.0 / 255.0)
     p_d = probs_u8[2].astype(np.float32) * (1.0 / 255.0)
@@ -458,7 +518,12 @@ def _should_use_sheet_neural_outlines(
     use_vision_model: bool,
     ctx: Optional[StageContext],
 ) -> bool:
-    """Return True if full-sheet 6-channel neural outline stitching should execute."""
+    """Check whether global 6-channel neural outline stitching should execute for the sheet.
+
+    Stage: Stage 4 (Outlines — Sheet Stitching Gate).
+    Inputs: `tile_results` sequence, `use_vision_model` flag, and optional `ctx` (`StageContext`).
+    Outputs: `True` iff config/model allow neural outlines and either tiles produced 6-ch probs or predictor is ready.
+    """
     if not (use_vision_model and (ctx is None or ctx.config.neural_outlines_enabled)):
         return False
     try:
@@ -496,7 +561,12 @@ def _stitch_tile_probs_to_lattice(
     cb_glob: np.ndarray,
     wf_mod: Any,
 ) -> Optional[np.ndarray]:
-    """Stitch per-tile 6-ch `probs_core` onto one global lattice, or run full-image fallback."""
+    """Stitch per-tile 6-ch `probs_core` onto a global wire lattice, or run full-image fallback inference.
+
+    Stage: Stage 4 (Outlines — Global Lattice Stitching).
+    Inputs: `paste_order` tile results, global `(h_work, w_work)` in `work_px`, `lat_stride_glob`, `work_bgr`, component body mask `cb_glob`, and `wf_mod`.
+    Outputs: Stitched `(6, lh_glob, lw_glob)` uint8 array on the global `wire_lattice`, or `None` if unavailable.
+    """
     lh_glob = (h_work + lat_stride_glob - 1) // lat_stride_glob
     lw_glob = (w_work + lat_stride_glob - 1) // lat_stride_glob
     nonempty_tiles = [o for o in paste_order if _tile_paste_xywh(o)[2] > 0 and _tile_paste_xywh(o)[3] > 0]
@@ -549,7 +619,12 @@ def _extract_sheet_neural_outlines(
     int,
     Dict[str, int],
 ]:
-    """Decode global 6-ch neural outline mask, tracks, and native-scale tracks; update `global_vg.border_segments`."""
+    """Decode full-sheet neural outline mask, work/native tracks, and counts from stitched 6-ch probs.
+
+    Stage: Stage 4 (Outlines — Global Track Extraction).
+    Inputs: `global_probs_u8` on `wire_lattice`, `global_no_text_bin` in `work_px`, `lat_stride_glob`, `median_stroke_w`, scale `R_eff`, `global_vg`, and `no_mod`.
+    Outputs: 6-tuple `(dotted_mask, has_mask, dotted_tracks, tracks_native, border_count, counts_override)`; updates `global_vg.border_segments` in place.
+    """
     p_h_g, p_v_g, p_wmax_g, p_out_g = _unpack_outline_prob_channels(global_probs_u8)
     dotted_mask, dotted_tracks, border_segments = no_mod.extract_neural_outline_tracks_and_mask(
         p_out_g,
@@ -587,6 +662,12 @@ def _build_dotted_preview_mask(
     has_dotted_mask: bool,
     native_hw: Tuple[int, int],
 ) -> Optional[np.ndarray]:
+    """Downscale the full-sheet outline mask to a compact preview resolution (max side 1600 px).
+
+    Stage: Stage 8 (Reporting — Stage 4 Outline Preview).
+    Inputs: `global_dotted_mask` in `work_px`, `has_dotted_mask` flag, and sheet `native_hw` `(h_nat, w_nat)` in `orig_px`.
+    Outputs: Nearest-neighbor resized uint8 preview mask, or `None` when `has_dotted_mask` is `False`.
+    """
     if not has_dotted_mask:
         return None
     h_nat, w_nat = int(native_hw[0]), int(native_hw[1])
@@ -612,7 +693,12 @@ def _assemble_sheet_neural_outlines(
     R_eff: float,
     native_hw: Tuple[int, int],
 ) -> SheetOutlinesResult:
-    """Stitch 6-ch neural predictions onto the full-sheet lattice, release tile buffers, and extract outlines."""
+    """Stitch per-tile 6-ch neural predictions onto the full-sheet lattice, free tile buffers, and extract outlines.
+
+    Stage: Stage 4 (Outlines — Full-Sheet Assembly).
+    Inputs: `paste_order`, `tile_results`, global `work_px` rasters (`global_no_text_bin`, `global_dotted_mask`, `work_bgr`), components/grounds, `global_vg`, stroke widths, `R_eff`, and `native_hw`.
+    Outputs: `SheetOutlinesResult` caching `probs_u8`, `comp_body_mask`, and `el_masks` for Stage 5; clears tile `probs_core` in place.
+    """
     from backend.recognition.wires import neural_outlines as _no
     from backend.vision_model import wire_field_infer as _wfi
 
@@ -690,13 +776,16 @@ def stitch_sheet_outlines(
     use_vision_model: bool = True,
     ctx: Optional[StageContext] = None,
 ) -> SheetOutlinesResult:
-    """
-    Seamless full-sheet 6-channel neural outline stitching & global track/shield-box extraction.
+    """Assemble full-sheet 6-channel neural outlines and cache lattice tensors for Stage 5 wire tracing.
 
-    Stitches per-tile `probs_core` onto ONE global lattice with ZERO extra ONNX calls when all
-    non-empty tiles produced 6-ch predictions, caching `probs_u8`, `comp_body_mask`, and
-    `el_masks` for `s5_wires.build_cached_neural_cost_field`. Always releases per-tile
-    `probs_core` buffers on completion.
+    Stage: Stage 4 (Outlines — Multi-Tile Stitching Entrypoint).
+    Inputs:
+        paste_order, tile_results: Ordered per-tile perception outputs with optional `probs_core`.
+        global_no_text_bin, global_dotted_mask, has_dotted_mask, work_bgr: Global `work_px` rasters.
+        comp_elements, global_grounds, global_vg: Stitched components and sheet `VectorGraph`.
+        median_stroke_w, median_vg_stroke_w, R_eff, native_hw, use_vision_model, ctx: Scale, vision toggle, and context.
+    Outputs:
+        `SheetOutlinesResult` (always clearing per-tile `probs_core` buffers and degrading cleanly on error).
     """
     if _should_use_sheet_neural_outlines(tile_results, use_vision_model=use_vision_model, ctx=ctx):
         try:

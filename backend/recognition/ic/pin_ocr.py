@@ -1,5 +1,6 @@
 """IC pin-number parsing, isolated crop/strip OCR, candidate matching, and DIP sequence fitting.
 
+Stage: Stage 3 (IC Pins — Pin OCR & DIP Sequence Fitting).
 Rank-1 module in ``backend.recognition.ic`` (depends only on ``.frame_snap``,
 ``backend.ocr.{electronics_ocr,engine}``, ``backend.recognition.core.vector_graph``, and
 ``scipy.optimize.linear_sum_assignment``).
@@ -55,7 +56,12 @@ _VOLTAGE_RE = re.compile(r"^[+-]?\d{1,2}(?:\.\d{1,2})?\s*V$", re.IGNORECASE)
 
 
 def _parse_pin_int(raw: str, max_pin: int = 40) -> Optional[int]:
-    """Parse a clean integer pin number from a short OCR token (rejecting voltages/RefDes)."""
+    """Parse a clean integer pin number from a short OCR token, rejecting voltages and RefDes.
+
+    Stage: Stage 3 (IC Pins — Pin OCR & DIP Sequence Fitting).
+    Inputs: `raw` OCR string and inclusive upper bound `max_pin` (default `40`).
+    Outputs: Integer pin number in `[1, max_pin]` (after `_DIGIT_REPAIR_TABLE` repair if needed), or `None`.
+    """
     s = unicodedata.normalize("NFKC", (raw or "").strip())
     if not s or len(s) > 4:
         return None
@@ -75,6 +81,12 @@ def _parse_pin_int(raw: str, max_pin: int = 40) -> Optional[int]:
 
 
 def _parse_voltage_callout(raw: str) -> Optional[str]:
+    """Parse a DC voltage callout token (e.g. `"+12.5V"`, `"-5V"`) from raw OCR text.
+
+    Stage: Stage 3 (IC Pins — Pin OCR & DIP Sequence Fitting).
+    Inputs: `raw` OCR token string.
+    Outputs: Normalized uppercase compact voltage string matching `_VOLTAGE_RE`, or `None`.
+    """
     s = re.sub(r"\s+", "", unicodedata.normalize("NFKC", (raw or "").strip())).upper()
     if _VOLTAGE_RE.match(s):
         return s
@@ -86,7 +98,12 @@ def _prepare_isolated_pin_crop(
     *,
     normalize_contrast: bool = False,
 ) -> Optional[np.ndarray]:
-    """Tight-crop dark glyph ink from a small pin-number patch with clean paper margins."""
+    """Tight-crop dark glyph ink from a small pin-number patch and add clean paper margins.
+
+    Stage: Stage 3 (IC Pins — Pin OCR & DIP Sequence Fitting).
+    Inputs: `gray_crop` grayscale or BGR patch in `work_px` and `normalize_contrast` stretch flag.
+    Outputs: Border-padded grayscale `uint8` crop ready for CRNN/OCR, or `None` if ink/dimensions are insufficient.
+    """
     if gray_crop is None or gray_crop.size == 0:
         return None
     if gray_crop.ndim == 3:
@@ -129,10 +146,11 @@ def _recognize_isolated_pin_crops(
     *,
     strip_borders: bool = True,
 ) -> List[Optional[int]]:
-    """
-    Batch-recognize isolated grayscale pin-digit crops directly via `electronics_ocr`
-    (`recognize_general_ocr_crops`), falling back to `_get_ocr_engine()` only when
-    electronics_ocr weights are absent.
+    """Batch-recognize isolated pin-digit image crops via electronics CRNN with OCR engine fallback.
+
+    Stage: Stage 3 (IC Pins — Pin OCR & DIP Sequence Fitting).
+    Inputs: `crops` sequence of grayscale/BGR patches in `work_px`, `max_pin` cap, and `strip_borders` CRNN flag.
+    Outputs: List of parsed `Optional[int]` pin numbers aligned with `crops` (retrying low-confidence hits after contrast normalization).
     """
     results: List[Optional[int]] = [None] * len(crops)
     valid_indices: List[int] = []
@@ -210,12 +228,11 @@ def _ocr_strip_pin_tokens(
     y1: int,
     max_pin: int = 40,
 ) -> List[Tuple[int, float, float]]:
-    """
-    Run upscaled native OCR (`_get_ocr_engine()`) on an interior/exterior pin strip
-    and return `[(pin_int, gx, gy), ...]`.
+    """Run 2x-upscaled native OCR on an interior or exterior IC perimeter strip to read pin digits.
 
-    Ablation-verified essential: disabling drops eval20 `ic_net_acc` by -0.0102
-    (0.7347 -> 0.7245, below 0.725 gate) and `ic_pos_r` by -0.0081.
+    Stage: Stage 3 (IC Pins — Pin OCR & DIP Sequence Fitting).
+    Inputs: Grayscale image `gray` `(H, W)`, strip crop bounds `(x0, y0, x1, y1)` in `work_px`, and `max_pin` cap.
+    Outputs: List of `(pin_int, gx, gy)` tuples in `work_px` (ablation-verified essential for eval20 `ic_net_acc` and `ic_pos_r`).
     """
     ih, iw = gray.shape[:2]
     xa, ya = max(0, x0), max(0, y0)
@@ -278,7 +295,12 @@ def _collect_pin_and_voltage_cands(
     n_leads: int,
     max_p_tok: int,
 ) -> Tuple[List[Tuple[int, float, float]], List[Tuple[str, float, float]]]:
-    """Gather pin-integer and DC-voltage OCR candidates around the IC frame."""
+    """Collect pin-integer and DC-voltage OCR candidates around an IC frame.
+
+    Stage: Stage 3 (IC Pins — Pin OCR & DIP Sequence Fitting).
+    Inputs: Grayscale `gray` `(H, W)`, OCR `tokens`, `frame` `(x, y, w, h)` in `work_px`, `n_leads` count, and `max_p_tok` cap.
+    Outputs: `(pin_cands, volt_cands)` lists of `(pin_int, cx, cy)` and `(voltage_str, cx, cy)` in `work_px` (re-cropping wall-straddling digits).
+    """
     ih, iw = gray.shape[:2]
     fx0, fy0, fbw, fbh = frame
     fx1, fy1 = fx0 + fbw, fy0 + fbh
@@ -321,7 +343,12 @@ def _match_rect_ic_pin_cands(
     side_pitches: Dict[str, float],
     frame: Tuple[int, int, int, int],
 ) -> None:
-    """Greedy nearest pin-digit assignment for each unlabeled rectangular-IC lead."""
+    """Greedily match nearest pin-digit candidates onto unlabeled rectangular-IC leads.
+
+    Stage: Stage 3 (IC Pins — Pin OCR & DIP Sequence Fitting).
+    Inputs: `leads` dicts, `pin_cands` `(pin_int, x, y)`, per-side `side_pitches`, and `frame` `(x, y, w, h)` all in `work_px`.
+    Outputs: Mutates matched leads in-place (`ocr_pin`, `pin`, `source="ocr"`), gating interior digits to their closest populated wall.
+    """
     fx0, fy0, fbw, fbh = frame
     fx1, fy1 = fx0 + fbw, fy0 + fbh
     populated_sides = {ld["side"] for ld in leads} or {"T", "B", "L", "R"}
@@ -375,7 +402,12 @@ def _cluster_pin_cands_by_value(
     pin_cands: Sequence[Tuple[int, float, float]],
     used_vals: Set[int],
 ) -> List[Tuple[int, float, float]]:
-    """Merge same-digit candidates within 24px into one centroid (skipping already-used values)."""
+    """Cluster same-digit pin candidates within 24 px into single centroid observations.
+
+    Stage: Stage 3 (IC Pins — Pin OCR & DIP Sequence Fitting).
+    Inputs: `pin_cands` `(pin_int, x, y)` in `work_px` and `used_vals` set of already-assigned pin integers.
+    Outputs: Deduplicated list of `(pin_int, mean_x, mean_y)` centroids in `work_px` excluding `used_vals`.
+    """
     clusters_by_val: Dict[int, List[List[Tuple[float, float]]]] = {}
     for pval, px, py in pin_cands:
         iv = int(pval)
@@ -405,7 +437,12 @@ def _match_opamp_pin_cands(
     pin_cands: Sequence[Tuple[int, float, float]],
     frame: Tuple[int, int, int, int],
 ) -> None:
-    """Global min-cost 1-to-1 (Hungarian) pin-digit assignment for plain triangular op-amps."""
+    """Assign unique pin digits to unlabeled triangular op-amp leads via global Hungarian matching.
+
+    Stage: Stage 3 (IC Pins — Pin OCR & DIP Sequence Fitting).
+    Inputs: `leads` dicts, `pin_cands` `(pin_int, x, y)`, and `frame` `(x, y, w, h)` all in `work_px`.
+    Outputs: Mutates matched leads in-place (`ocr_pin`, `pin`, `source="ocr"`), penalizing inward candidates and rejecting beyond `max_op_d`.
+    """
     _, _, fbw, fbh = frame
     used_vals = {int(ld["ocr_pin"]) for ld in leads if ld.get("ocr_pin") is not None}
     unlabeled_idxs = [li for li, ld in enumerate(leads) if ld.get("ocr_pin") is None]
@@ -463,7 +500,12 @@ def _attach_voltage_callouts(
     leads: List[Dict[str, Any]],
     volt_cands: Sequence[Tuple[str, float, float]],
 ) -> None:
-    """Attach the nearest DC voltage callout (within 48px, outside the pin) to each lead."""
+    """Attach the nearest exterior DC voltage callout within 48 px to each IC lead.
+
+    Stage: Stage 3 (IC Pins — Pin OCR & DIP Sequence Fitting).
+    Inputs: `leads` dicts and `volt_cands` `(voltage_str, vx, vy)` in `work_px`.
+    Outputs: Mutates `leads` in-place, setting `ld["voltage"]` when a valid exterior callout matches.
+    """
     for ld in leads:
         side = ld["side"]
         lx, ly = ld["x"], ld["y"]
@@ -486,7 +528,12 @@ def _best_pin_seq(
     side_leads: List[Dict[str, Any]],
     candidates: List[List[int]],
 ) -> Tuple[int, Optional[List[int]]]:
-    """Select the candidate pin sequence with maximum OCR-pin agreement."""
+    """Select the candidate pin-number sequence maximizing agreement with OCR-read pins.
+
+    Stage: Stage 3 (IC Pins — Pin OCR & DIP Sequence Fitting).
+    Inputs: Ordered `side_leads` dicts on one side and `candidates` list of integer pin sequences.
+    Outputs: `(best_hits, best_seq)` tuple with highest `ocr_pin` match count (`(-1, None)` if no candidate matches length).
+    """
     best_hits = -1
     best_seq: Optional[List[int]] = None
     for seq in candidates:
@@ -500,7 +547,12 @@ def _best_pin_seq(
 
 
 def _side_has_pitch_gap(side_leads: List[Dict[str, Any]], axis_k: str) -> Tuple[bool, float]:
-    """Check whether sorted leads along `axis_k` contain a missing-pin gap >= 1.65x median pitch."""
+    """Detect whether sorted leads along one IC side contain a missing-pin pitch gap.
+
+    Stage: Stage 3 (IC Pins — Pin OCR & DIP Sequence Fitting).
+    Inputs: Sorted `side_leads` dicts and axis key `axis_k` (`"x"` or `"y"` in `work_px`).
+    Outputs: `(has_gap, median_pitch)` where `has_gap` is `True` if max consecutive spacing `>= 1.65 * median_pitch`.
+    """
     if len(side_leads) < 3:
         return False, 0.0
     coords = [float(ld[axis_k]) for ld in side_leads]
@@ -516,7 +568,12 @@ def _prune_subpitch_stray_pins(
     side_b: List[Dict[str, Any]],
     axis_k: str,
 ) -> Set[int]:
-    """Return object ids of low-confidence unlabeled sub-pitch stray pins sandwiched between strong neighbors."""
+    """Identify low-confidence unlabeled sub-pitch stray pins sandwiched between strong neighbors.
+
+    Stage: Stage 3 (IC Pins — Pin OCR & DIP Sequence Fitting).
+    Inputs: Opposite-side sorted lead lists `(side_a, side_b)` and axis key `axis_k` (`"x"` or `"y"` in `work_px`).
+    Outputs: Set of Python object `id()`s for stray lead dicts to prune from `leads`.
+    """
     drop_ids: Set[int] = set()
     for s_list in (side_a, side_b):
         if len(s_list) < 4:
@@ -553,7 +610,12 @@ def _find_asymmetric_dip_stray_pin(
     side_b: List[Dict[str, Any]],
     axis_k: str,
 ) -> Optional[int]:
-    """When opposing DIP sides differ by 1 pin, find a single misaligned low-conf stray pin on the longer side."""
+    """Find a single misaligned low-confidence stray pin when opposing DIP sides differ by one pin.
+
+    Stage: Stage 3 (IC Pins — Pin OCR & DIP Sequence Fitting).
+    Inputs: Opposite-side sorted lead lists `(side_a, side_b)` and axis key `axis_k` (`"x"` or `"y"` in `work_px`).
+    Outputs: Object `id()` of the lowest-confidence unaligned sub-pitch stray lead on the longer side, or `None`.
+    """
     na, nb = len(side_a), len(side_b)
     if not (abs(na - nb) == 1 and min(na, nb) >= 2):
         return None
@@ -616,7 +678,12 @@ def _fit_paired_dip_sides(
     side_a: List[Dict[str, Any]],
     side_b: List[Dict[str, Any]],
 ) -> bool:
-    """Fit standard dual-in-line paired pin progressions across opposing gap-free sides."""
+    """Fit standard dual-in-line paired pin progressions across gap-free opposing IC sides.
+
+    Stage: Stage 3 (IC Pins — Pin OCR & DIP Sequence Fitting).
+    Inputs: Opposite-side sorted lead lists `(side_a, side_b)` with optional `ocr_pin` reads.
+    Outputs: Returns `True` and mutates `pin`/`source` (`"ocr"` or `"dip_seq"`) on both sides when agreement meets threshold, else `False`.
+    """
     na, nb = len(side_a), len(side_b)
     total = na + nb
     pair_candidates = [
@@ -656,7 +723,12 @@ def _fit_single_side_sequence(
     axis_k: str,
     fallback_pitch: float,
 ) -> None:
-    """Fit an arithmetic pin progression on one IC side (handling pitch gaps via slot rounding)."""
+    """Fit a monotonic `±1` pin progression along one IC side using OCR anchors and optional slot rounding.
+
+    Stage: Stage 3 (IC Pins — Pin OCR & DIP Sequence Fitting).
+    Inputs: Sorted `side_leads` dicts, axis key `axis_k` (`"x"` or `"y"` in `work_px`), and `fallback_pitch` in `work_px`.
+    Outputs: Mutates `side_leads` in-place (`pin`, `source`) when `>= 2` OCR'd pins support a valid progression in `1..40`.
+    """
     n = len(side_leads)
     if n < 2:
         return
@@ -696,14 +768,11 @@ def _fit_dip_pin_sequence(
     leads: List[Dict[str, Any]],
     frame: Tuple[int, int, int, int],
 ) -> None:
-    """
-    Complete and validate pin numbers along opposing parallel DIP IC sides
-    (or single-row SIP) using maximum-agreement arithmetic progression fitting
-    over OCR-read digits, including symmetric DIP sub-pitch stray-pin pruning.
+    """Prune DIP stray pins and fit arithmetic pin progressions across opposing DIP or single-row SIP sides.
 
-    Ablation-verified essential: disabling drops eval20 `ic_pos_r -0.0732`
-    (0.8943 -> 0.8211), `ic_net_acc -0.0408` (0.7347 -> 0.6939),
-    `wire_audit TOTAL -0.45%` (96.86% -> 96.41%), and shift consistency `4/4 -> 0/4`.
+    Stage: Stage 3 (IC Pins — Pin OCR & DIP Sequence Fitting).
+    Inputs: `leads` dicts (`side`, `x`, `y`, `ocr_pin`, `nn_conf` in `work_px`) and `frame` `(x, y, w, h)` (unused).
+    Outputs: Mutates `leads` in-place (pruning sub-pitch/asymmetric strays and writing `pin`/`source`; ablation-verified essential).
     """
     _ = frame
     t_leads = sorted([ld for ld in leads if ld["side"] == "T"], key=lambda d: d["x"])
@@ -747,9 +816,11 @@ def _dedup_pin_numbers(
     leads: List[Dict[str, Any]],
     is_wide_dip_box: bool,
 ) -> List[Dict[str, Any]]:
-    """
-    Resolve duplicate pin numbers: keep the highest-evidence lead, clear weaker duplicates
-    (or drop phantom end-wall duplicates on wide DIPs).
+    """Resolve duplicate pin numbers by keeping the highest-evidence lead per pin label.
+
+    Stage: Stage 3 (IC Pins — Pin OCR & DIP Sequence Fitting).
+    Inputs: `leads` dicts and `is_wide_dip_box` flag prioritizing top/bottom dominant sides.
+    Outputs: Filtered `leads` list (dropping phantom end-wall `L`/`R` duplicates on wide DIPs and clearing weaker duplicates for ordinal renumbering).
     """
     pin_groups: Dict[str, List[Dict[str, Any]]] = {}
     for ld in leads:
@@ -759,6 +830,12 @@ def _dedup_pin_numbers(
     drop_dup_ids: Set[int] = set()
 
     def _dup_rank(d: Dict[str, Any]) -> Tuple[int, int, int]:
+        """Rank duplicate-pin candidates by dominant side, source priority, and wire connectivity.
+
+        Stage: Stage 3 (IC Pins — Pin OCR & DIP Sequence Fitting).
+        Inputs: Lead dict `d` (`side`, `source`, `connected`).
+        Outputs: Sort-key tuple `(on_dominant_side, source_priority, is_connected)` for descending selection.
+        """
         on_dom = int((not is_wide_dip_box) or d.get("side") in ("T", "B"))
         src_prio = 2 if d.get("source") == "dip_seq" else (1 if d.get("source") == "ocr" else 0)
         conn_prio = int(bool(d.get("connected", True)))
@@ -780,7 +857,12 @@ def _dedup_pin_numbers(
 
 
 def _assign_ordinal_pins(leads: List[Dict[str, Any]]) -> None:
-    """Give remaining unlabeled leads the smallest free ordinal numbers; drop `ocr_pin`."""
+    """Assign smallest unused ordinal pin numbers to unlabeled leads and strip transient `ocr_pin` keys.
+
+    Stage: Stage 3 (IC Pins — Pin OCR & DIP Sequence Fitting).
+    Inputs: `leads` dicts with partial `"pin"` labels and optional `"ocr_pin"` scratch fields.
+    Outputs: Mutates `leads` in-place, filling missing `"pin"` with free positive integers (`source="ordinal"`) and removing `"ocr_pin"`.
+    """
     assigned = {str(ld["pin"]) for ld in leads if ld.get("pin")}
     next_num = 1
     for ld in leads:

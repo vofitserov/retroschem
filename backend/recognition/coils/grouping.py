@@ -1,6 +1,6 @@
-"""
-Coupled Magnetic Grouping & Core-Bar Pixel Detection.
+"""Stage 5 coupled magnetic grouping and inter-winding core-bar pixel detection.
 
+Stage: Stage 5 (Coils — Coupled Magnetic Grouping & Core Detection).
 Implements image-space coupled coil grouping and core-style classification:
   1. **Coupled Winding Clustering (`detect_and_annotate_magnetic_groups`)**:
      Clusters independent `ind` windings sharing primary axis (`"V"` or `"H"`),
@@ -45,10 +45,11 @@ _MAG_REFDES_RE = re.compile(r"^(?:T|IT|L|IF|XF|TR|F)\d+[A-Z]?$", re.IGNORECASE)
 
 
 def _ind_axis_and_bulge(el: Element) -> Tuple[str, int]:
-    """
-    Return `(axis, bulge_sign)` for an `ind` element:
-      - `"V"` (`R0`/`R180`): `bulge_sign = +1` (`R0`, +x right), `-1` (`R180`, -x left)
-      - `"H"` (`R90`/`R270`): `bulge_sign = +1` (`R90`, +y down), `-1` (`R270`, -y up)
+    """Resolve an inductor element's primary winding axis and arc bulge direction sign.
+
+    Stage: Stage 5/6 (Coils — Coupled Magnetic Grouping & Core Detection).
+    Inputs: `el` inductor `Element` with `rotation`, optional `coil.winding_axis`, and `work_px` `bbox`.
+    Outputs: `(axis, bulge_sign)` where `axis` is `'V'` or `'H'` and `bulge_sign` is `+1` or `-1`.
     """
     rot = str(el.rotation or "R0").upper()
     if rot in ("R90", "M90"):
@@ -73,10 +74,11 @@ def _ensure_outward_tap_clearance_px(
     info: Dict[int, Dict[str, Any]],
     axis: str,
 ) -> None:
-    """
-    If a grouped winding carries a middle tap whose NN keypoint was ambiguous (right on
-    the spine, `|lat_px| <= 3.5`) AND defaulted onto the side facing INTO the core gap
-    between adjacent coupled columns, flip its local exit side outward away from the core.
+    """Flip ambiguous spine-centered middle taps outward away from the inter-winding core gap.
+
+    Stage: Stage 5 (Coils — Coupled Magnetic Grouping & Core Detection).
+    Inputs: `elements` sequence, group `members` indices, precomputed `info` map (`work_px`), and group `axis`.
+    Outputs: None; updates `el.coil.coil_taps`, `el.pins`, and `el.vector_evidence` in place.
     """
     lat_mids = [info[i]["lat_mid"] for i in members]
     if max(lat_mids) - min(lat_mids) < 8.0:
@@ -149,7 +151,12 @@ class MagneticGroupingResult:
 
 
 def _winding_span(el: Element, axis: str) -> Tuple[float, float, float, float]:
-    """Return `(ax0, ax1, lat0, lat1)` in image pixel coords for `el` along `axis`."""
+    """Extract axial and lateral pixel intervals of an inductor's bounding box along `axis`.
+
+    Stage: Stage 5 (Coils — Coupled Magnetic Grouping & Core Detection).
+    Inputs: `el` `Element` (`work_px`) and `axis` (`'V'` or `'H'`).
+    Outputs: `(ax0, ax1, lat0, lat1)` floats in `work_px`.
+    """
     bx, by, bw, bh = el.bbox
     if axis == "V":
         return float(by), float(by + bh), float(bx), float(bx + bw)
@@ -165,7 +172,12 @@ def _pair_parallel_tracks(
     min_dim: float = 42.0,
     max_dim: float = 680.0,
 ) -> List[Tuple[float, float, float, float]]:
-    """Pair opposite parallel tracks linked by >= 1 perpendicular track into `(x0, y0, x1, y1)` boxes."""
+    """Pair opposite parallel dashed tracks bridged by a perpendicular end track into shield boxes.
+
+    Stage: Stage 5 (Coils — Coupled Magnetic Grouping & Core Detection).
+    Inputs: `primary_tracks` and `cross_tracks` `(coord, s0, s1)` in `work_px`, `primary_is_v`, `tol`, `min_dim`, and `max_dim`.
+    Outputs: List of `(x0, y0, x1, y1)` rectangular shield boxes in `work_px`.
+    """
     ordered = sorted(primary_tracks, key=lambda t: t[0])
     boxes: List[Tuple[float, float, float, float]] = []
     for i, (c0, s0_a, s1_a) in enumerate(ordered):
@@ -193,9 +205,11 @@ def _pair_parallel_tracks(
 def _extract_dashed_shield_boxes(
     dotted_tracks: Optional[Sequence[Tuple[str, float, float, float]]],
 ) -> List[Tuple[float, float, float, float]]:
-    """
-    Reconstruct rectangular dashed RF/IF shield boxes `(x0, y0, x1, y1)` from Layer-1
-    `dotted_tracks` `[(orient, coord, s0, s1), ...]`.
+    """Reconstruct rectangular dashed RF/IF shield boxes from Layer-1 dotted/dashed outline tracks.
+
+    Stage: Stage 5 (Coils — Coupled Magnetic Grouping & Core Detection).
+    Inputs: Optional `dotted_tracks` sequence of `(orient, coord, s0, s1)` in `work_px`.
+    Outputs: List of `(x0, y0, x1, y1)` shield box tuples in `work_px`.
     """
     if not dotted_tracks:
         return []
@@ -220,6 +234,12 @@ def _extract_dashed_shield_boxes(
 
 
 def _point_in_box(x: float, y: float, box: Tuple[float, float, float, float], pad: float = 6.0) -> bool:
+    """Check whether a point falls inside an `(x0, y0, x1, y1)` box inflated by `pad`.
+
+    Stage: Stage 5 (Coils — Coupled Magnetic Grouping & Core Detection).
+    Inputs: Point `(x, y)`, `box` `(x0, y0, x1, y1)`, and `pad` in `work_px`.
+    Outputs: `True` if `(x, y)` lies inside the padded box, else `False`.
+    """
     return (box[0] - pad) <= x <= (box[2] + pad) and (box[1] - pad) <= y <= (box[3] + pad)
 
 
@@ -228,6 +248,12 @@ def _share_shield_box(
     el_b: Element,
     shield_boxes: Sequence[Tuple[float, float, float, float]],
 ) -> bool:
+    """Check whether two inductor element centers lie inside the same reconstructed dashed shield box.
+
+    Stage: Stage 5 (Coils — Coupled Magnetic Grouping & Core Detection).
+    Inputs: `el_a`, `el_b` `Element`s and `shield_boxes` `(x0, y0, x1, y1)` in `work_px`.
+    Outputs: `True` if both centers fall inside at least one common shield box, else `False`.
+    """
     for sb in shield_boxes:
         if _point_in_box(el_a.cx, el_a.cy, sb) and _point_in_box(el_b.cx, el_b.cy, sb):
             return True
@@ -239,7 +265,12 @@ def _shared_magnetic_refdes(
     el_b: Element,
     ocr_tokens: Optional[Sequence[Any]],
 ) -> Optional[str]:
-    """Return a shared `T*`/`IT*`/`L*`/`F*` RefDes if both windings clearly share one."""
+    """Find a shared magnetic RefDes (`T*`/`IT*`/`L*`/`F*`) owned by or adjacent to a winding pair.
+
+    Stage: Stage 5 (Coils — Coupled Magnetic Grouping & Core Detection).
+    Inputs: `el_a`, `el_b` `Element`s and optional `ocr_tokens` in `work_px`.
+    Outputs: Shared uppercase magnetic RefDes string if matched, else `None`.
+    """
     ra = (el_a.refdes or "").strip().upper()
     rb = (el_b.refdes or "").strip().upper()
     if ra and rb and ra == rb and _MAG_REFDES_RE.match(ra):
@@ -281,7 +312,12 @@ def _has_non_ind_in_rect(
     lat_lo: float,
     lat_hi: float,
 ) -> bool:
-    """Return True if a non-inductor component's center lies inside `[ax_lo, ax_hi] x [lat_lo, lat_hi]`."""
+    """Check whether any intervening non-inductor component center blocks coupling between two windings.
+
+    Stage: Stage 5 (Coils — Coupled Magnetic Grouping & Core Detection).
+    Inputs: `elements` sequence, excluded pair `exclude`, `axis`, and `[ax_lo, ax_hi] x [lat_lo, lat_hi]` in `work_px`.
+    Outputs: `True` if another non-inductor/GND/port element center lies inside the rectangle, else `False`.
+    """
     el_a, el_b = exclude
     is_v = axis == "V"
     for other in elements:
@@ -302,7 +338,12 @@ def _has_non_ind_in_rect(
 
 
 def _has_patch_ink(roi_bin: np.ndarray, xf: float, yf: float, half_r: int) -> bool:
-    """Return True when any foreground pixel sits within `+-half_r` of `(xf, yf)`."""
+    """Check whether any foreground pixel sits within a square patch around `(xf, yf)`.
+
+    Stage: Stage 5 (Coils — Coupled Magnetic Grouping & Core Detection).
+    Inputs: `roi_bin` uint8 crop mask, floating coords `(xf, yf)`, and integer `half_r` in crop px.
+    Outputs: `True` if the clipped patch contains nonzero ink, else `False`.
+    """
     rh, rw = roi_bin.shape[:2]
     ix, iy = int(round(xf)), int(round(yf))
     x0, x1 = max(0, ix - half_r), min(rw, ix + half_r + 1)
@@ -319,7 +360,12 @@ def _ray_arm_run(
     reach: int,
     half_r: int,
 ) -> int:
-    """March along `(ux, uy)` from `(cx_s, cy_s)` up to `reach` steps allowing <= 2px gaps."""
+    """Measure contiguous foreground ink reach along a ray allowing small breaks up to 2px.
+
+    Stage: Stage 5 (Coils — Coupled Magnetic Grouping & Core Detection).
+    Inputs: `roi_bin` crop mask, start `(cx_s, cy_s)`, unit dir `(ux, uy)`, `reach` steps, and `half_r` in crop px.
+    Outputs: Maximum step distance (`int`) reached before encountering a > 2px empty gap.
+    """
     run = 0
     gap = 0
     for s in range(1, reach + 1):
@@ -344,7 +390,12 @@ def _diagonal_flanks_clear(
     flank_lo: int,
     flank_hi: int,
 ) -> bool:
-    """Verify clean flanking whitespace (<= 28% ink) on both perpendicular sides of a diagonal shaft."""
+    """Verify clean flanking whitespace on both perpendicular sides of a candidate diagonal arrow shaft.
+
+    Stage: Stage 5 (Coils — Coupled Magnetic Grouping & Core Detection).
+    Inputs: `roi_bin` crop mask, midpoint `(cx, cy)`, unit dir `(ux, uy)`, arm lengths `neg_run`/`pos_run`, and flank offsets `flank_lo`/`flank_hi` in px.
+    Outputs: `True` if both perpendicular flank bands contain <= 28% ink, else `False`.
+    """
     rh, rw = roi_bin.shape[:2]
     s_vals = np.arange(-neg_run + 2, pos_run - 1, 2, dtype=np.float64)
     d_vals = np.arange(flank_lo, flank_hi + 1, dtype=np.float64)
@@ -369,14 +420,11 @@ def _detect_diagonal_arrow_in_gap(
     gy1: int,
     sw: float,
 ) -> bool:
-    """
-    Detect a continuous diagonal tuning-slug arrow shaft (~35°–55° or -35°–-55°)
-    crossing strictly through the inter-winding gap `[gx0:gx1, gy0:gy1]` in canonical
-    vertical coordinates.
+    """Detect a continuous diagonal tuning-slug arrow shaft crossing an inter-winding gap corridor.
 
-    Requires unbroken contiguous diagonal ink (max gap <= 2px) spanning >= 18px total
-    with clean flanking whitespace on BOTH perpendicular sides of the shaft — never
-    false-firing on twin solid iron bars or closely-spaced facing helical coil loops!
+    Stage: Stage 5 (Coils — Coupled Magnetic Grouping & Core Detection).
+    Inputs: `roi_bin` canonical vertical crop mask, gap bounds `(gx0, gx1, gy0, gy1)`, and stroke width `sw` in px.
+    Outputs: `True` if an unbroken ~35°–55° diagonal shaft with clear flanks crosses the gap, else `False`.
     """
     rh, _ = roi_bin.shape[:2]
     gw, gh = gx1 - gx0, gy1 - gy0
@@ -423,7 +471,12 @@ def _classify_single_core_band(
     max_bar_w: int,
     gap_min_px: int,
 ) -> Tuple[Optional[str], float]:
-    """Classify one contiguous vertical stroke band in the core gap as `'iron'`, `'ferrite'`, or None."""
+    """Classify one contiguous vertical stroke band inside a core gap as solid iron or dashed ferrite.
+
+    Stage: Stage 5 (Coils — Coupled Magnetic Grouping & Core Detection).
+    Inputs: `mask_bool` gap ink mask, `col_cov` per-column coverage, band `[s_c, e_c]`, gap `(gh, gw)`, `max_bar_w`, and `gap_min_px` in px.
+    Outputs: `(vote, span_frac)` where `vote` is `'iron'`, `'ferrite'`, or `None`.
+    """
     if int(e_c - s_c) > max(max_bar_w, int(round(0.70 * gw))):
         peak_c = int(s_c + np.argmax(col_cov[s_c:e_c]))
         r0 = max(int(s_c), peak_c - 1)
@@ -472,11 +525,11 @@ def _analyze_vertical_core_bands(
     sw: float,
     dotted_gap: Optional[np.ndarray] = None,
 ) -> Tuple[str, float]:
-    """
-    Analyze isolated vertical core-bar ink in a canonical vertical gap strip
-    `gap_mask` (shape `[H_gap, W_gap]`, uint8 0/255).
+    """Analyze vertical ink bands in a canonical inter-winding gap strip to classify iron, ferrite, or air.
 
-    Returns `(core_type, confidence_score)` where `core_type in {"iron", "ferrite", "air"}`.
+    Stage: Stage 5 (Coils — Coupled Magnetic Grouping & Core Detection).
+    Inputs: `gap_mask` uint8 crop (`[H_gap, W_gap]`), stroke width `sw` in px, and optional `dotted_gap` mask.
+    Outputs: `(core_type, confidence_score)` with `core_type` in `{'iron', 'ferrite', 'air'}`.
     """
     gh, gw = gap_mask.shape[:2]
     if gh < 10 or gw < 2:
@@ -539,7 +592,12 @@ def _extract_isolated_gap_core_mask(
     max_cc_h: int,
     stroke_w: float,
 ) -> Tuple[np.ndarray, List[int]]:
-    """Isolate connected components bounded strictly inside the inter-winding corridor."""
+    """Isolate connected components bounded strictly inside the inter-winding gap corridor.
+
+    Stage: Stage 5 (Coils — Coupled Magnetic Grouping & Core Detection).
+    Inputs: `roi_combined` uint8 mask, wall x-bounds `left_wall_roi`/`right_wall_roi`, corridor `[cor_y0, cor_y1]`, `max_cc_h`, and `stroke_w` in crop px.
+    Outputs: `(isolated_roi, isolated_cids)` excluding winding-touching blobs and thin horizontal jumpers.
+    """
     n_cc, cc_lbl, cc_stats, _ = cv2.connectedComponentsWithStats(roi_combined, connectivity=8)
     isolated_roi = np.zeros_like(roi_combined)
     isolated_cids: List[int] = []
@@ -584,7 +642,12 @@ def _prepare_core_gap_roi(
         float,
     ]
 ]:
-    """Compute canonical vertical ROI & gap corridor around two left-to-right ordered windings."""
+    """Compute the canonical vertical ROI crop and inter-winding corridor between two ordered windings.
+
+    Stage: Stage 5 (Coils — Coupled Magnetic Grouping & Core Detection).
+    Inputs: `work_ink`, optional `work_dot`, and left-to-right ordered winding bboxes `ba`, `bb` `(x, y, w, h)` in canonical vertical `work_px`.
+    Outputs: 14-tuple of combined/dotted ROI crops, ROI bounds, corridor bounds, and winding x-geometry, or `None` if degenerate.
+    """
     ih, iw = work_ink.shape[:2]
     ax0, ay0, aw, ah = ba
     bx0, by0, bw, bh = bb
@@ -645,15 +708,11 @@ def classify_core_bar_strip(
     stroke_w: float = 2.0,
     dotted_mask: Optional[np.ndarray] = None,
 ) -> Tuple[str, Optional[np.ndarray], Tuple[int, int, int, int]]:
-    """
-    Classify the magnetic core ink strictly between two parallel overlapping windings
-    `bbox_a` and `bbox_b` (`(x, y, w, h)`) along `axis` (`"V"` or `"H"`).
+    """Classify inter-winding magnetic core ink between two parallel windings and isolate its pixel mask.
 
-    Returns `(core_type, isolated_core_mask_global, gap_corridor_xyxy)` where:
-      - `core_type` is `"iron"`, `"ferrite"`, `"tuning_slug"`, or `"air"`.
-      - `isolated_core_mask_global` is a uint8 mask (same shape as `clean_ink`, 0/255)
-        covering ONLY isolated core-bar pixels strictly inside the gap (or `None` if `"air"`).
-      - `gap_corridor_xyxy` is `(x0, y0, x1, y1)` of the sampled gap in global coords.
+    Stage: Stage 5 (Coils — Coupled Magnetic Grouping & Core Detection).
+    Inputs: `clean_ink` (`work_px`), `bbox_a`/`bbox_b` `(x, y, w, h)`, `axis` (`'V'`/`'H'`), `stroke_w`, and optional `dotted_mask`.
+    Outputs: `(core_type, global_core_mask_or_None, gap_corridor_xyxy)` with `core_type` in `{'iron', 'ferrite', 'tuning_slug', 'air'}`.
     """
     if clean_ink is None or clean_ink.size == 0:
         return "air", None, (0, 0, 0, 0)
@@ -738,7 +797,12 @@ def _build_ind_winding_info(
     elements: Sequence[Element],
     ind_indices: Sequence[int],
 ) -> Dict[int, Dict[str, Any]]:
-    """Precompute axis, bulge sign, axial span, and lateral span for each inductor element."""
+    """Precompute axis, bulge sign, axial span, and lateral span geometry for all inductor elements.
+
+    Stage: Stage 5 (Coils — Coupled Magnetic Grouping & Core Detection).
+    Inputs: `elements` sequence and `ind_indices` of inductor elements in `work_px`.
+    Outputs: Dict mapping each element index to its winding geometry dict (`axis`, `bulge`, spans, `lat_mid`).
+    """
     info: Dict[int, Dict[str, Any]] = {}
     for idx in ind_indices:
         el = elements[idx]
@@ -769,7 +833,12 @@ def _evaluate_parallel_winding_pair(
     dotted_mask: Optional[np.ndarray],
     stroke_w: float,
 ) -> Optional[Tuple[str, Optional[np.ndarray], Tuple[int, int, int, int], bool, Optional[str]]]:
-    """Evaluate whether two parallel windings couple; returns core/booster metadata or None."""
+    """Evaluate whether two parallel overlapping windings couple magnetically and classify their core gap.
+
+    Stage: Stage 5 (Coils — Coupled Magnetic Grouping & Core Detection).
+    Inputs: Winding dicts `fa`/`fb`, `elements`, `shield_boxes`, `ocr_tokens`, `clean_ink`, `dotted_mask`, and `stroke_w` in `work_px`.
+    Outputs: `(core_type, core_mask_pair, corridor, in_shield, shared_ref)` if coupled, else `None`.
+    """
     if fa["axis"] != fb["axis"]:
         return None
     axis = fa["axis"]
@@ -852,7 +921,12 @@ def _cluster_parallel_windings(
     Dict[Tuple[int, int], bool],
     Dict[Tuple[int, int], Optional[str]],
 ]:
-    """Pass 1: cluster parallel overlapping windings and record per-pair core & booster data."""
+    """Pass 1: cluster coupled parallel overlapping windings in `uf` and record per-pair core/booster data.
+
+    Stage: Stage 5 (Coils — Coupled Magnetic Grouping & Core Detection).
+    Inputs: `ind_indices`, `info`, `elements`, `shield_boxes`, `ocr_tokens`, `clean_ink`, `dotted_mask`, `stroke_w` (`work_px`), and mutable `uf`.
+    Outputs: `(parallel_coupled, pair_core_info, pair_shield, pair_refdes)`; unions coupled pairs into `uf` in place.
+    """
     parallel_coupled: Set[int] = set()
     pair_core_info: Dict[Tuple[int, int], Tuple[str, Optional[np.ndarray], Tuple[int, int, int, int]]] = {}
     pair_shield: Dict[Tuple[int, int], bool] = {}
@@ -889,7 +963,12 @@ def _cluster_coaxial_split_windings(
     parallel_coupled: Set[int],
     uf: UnionFind[int],
 ) -> None:
-    """Pass 2: merge coaxial stacked split-secondary/primary windings adjacent to coupled coils."""
+    """Pass 2: union coaxial stacked split-secondary/primary windings adjacent to coupled coils.
+
+    Stage: Stage 5 (Coils — Coupled Magnetic Grouping & Core Detection).
+    Inputs: `ind_indices`, `info`, `elements`, `shield_boxes`, `ocr_tokens` (`work_px`), `parallel_coupled`, and mutable `uf`.
+    Outputs: None; merges unobstructed coaxial same-bulge split windings into `uf` in place.
+    """
     for pos_a in range(len(ind_indices)):
         ia = ind_indices[pos_a]
         fa = info[ia]
@@ -937,7 +1016,12 @@ def _annotate_magnetic_group_members(
     best_core: str,
     coupling_k: float,
 ) -> None:
-    """Write magnetic group metadata onto each member's `coil` and `vector_evidence`."""
+    """Write magnetic group ID, core style, axis, and coupling coefficient onto member elements in place.
+
+    Stage: Stage 5 (Coils — Coupled Magnetic Grouping & Core Detection).
+    Inputs: `elements` sequence, group `members` indices, `axis`, `gid`, `best_core`, and `coupling_k`.
+    Outputs: None; populates `el.coil` and `el.vector_evidence` fields for every member in place.
+    """
     for idx in members:
         el = elements[idx]
         coil = el.ensure_coil()
@@ -961,7 +1045,12 @@ def _build_magnetic_group_results(
     pair_shield: Dict[Tuple[int, int], bool],
     pair_refdes: Dict[Tuple[int, int], Optional[str]],
 ) -> MagneticGroupingResult:
-    """Sort coupled groups deterministically, annotate members, and assemble global core mask."""
+    """Sort coupled groups deterministically, annotate members, and assemble the combined core-bar mask.
+
+    Stage: Stage 5 (Coils — Coupled Magnetic Grouping & Core Detection).
+    Inputs: `elements`, `raw_groups`, `info`, `clean_ink` (`work_px`), and pair metadata dicts (`pair_core_info`, `pair_shield`, `pair_refdes`).
+    Outputs: `MagneticGroupingResult` with sorted `MagneticGroupInfo`s and global `core_bar_mask`; annotates elements and taps in place.
+    """
     raw_groups.sort(key=lambda ms: (min(elements[i].cy for i in ms), min(elements[i].cx for i in ms)))
 
     combined_core_mask: Optional[np.ndarray] = (
@@ -1027,15 +1116,11 @@ def detect_and_annotate_magnetic_groups(
     bgr: Optional[np.ndarray] = None,
     stroke_w: float = 2.0,
 ) -> MagneticGroupingResult:
-    """
-    Cluster coupled `ind` windings in working image coordinates, classify their
-    magnetic core style (`"iron"`, `"ferrite"`, `"tuning_slug"`, `"air"`) from
-    gap-strip ink pixels, annotate all grouped `Element`s in place with:
-      - `magnetic_group_id`
-      - `core_type`
-      - `magnetic_axis` (`"V"` or `"H"`)
-      - `coupling_k` (`0.99` for iron/ferrite/tuning_slug, `0.95` for air)
-    and return a `MagneticGroupingResult` with isolated `core_bar_mask` for wire tracing.
+    """Cluster coupled inductor windings in `work_px`, classify core styles, and annotate grouped elements.
+
+    Stage: Stage 5 (Coils — Coupled Magnetic Grouping & Core Detection).
+    Inputs: `elements` sequence plus optional `binary`, `dotted_mask`, `dotted_tracks`, `ocr_tokens`, `bgr`, and `stroke_w` in `work_px`.
+    Outputs: `MagneticGroupingResult` containing `groups` and isolated `core_bar_mask`; mutates grouped elements in place.
     """
     ind_indices = [i for i, el in enumerate(elements) if el.comp_type in ("ind", "ind_tapped")]
     if len(ind_indices) < 2:

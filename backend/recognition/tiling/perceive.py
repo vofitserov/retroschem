@@ -1,5 +1,6 @@
 """Per-tile perception (`s1_scan`, `s2_ocr`, `s3_components`, tile `s4_outlines` probs).
 
+Stage: Stage 0 (Tiling/Planning — Per-Tile Perception Execution).
 Layer 1 of ``backend/recognition/tiling/`` (imports ``TilePlan`` from ``.planner`` only):
   - ``perceive_tile``
   - ``perceive_tiles``
@@ -39,7 +40,12 @@ def _crop_core_mask(
     ch: int,
     cw: int,
 ) -> Optional[np.ndarray]:
-    """Slice a tile mask to its exact core region; return None if empty."""
+    """Slice a tile-local binary mask to its exact core rectangle, returning `None` if empty.
+
+    Stage: Stage 0 (Tiling/Planning — Core Mask Slicing).
+    Inputs: Optional 2D `mask` in `tile_px` and core slice origin/size `(ly0, lx0, ch, cw)`.
+    Outputs: Contiguous cropped `np.ndarray` slice, or `None` if `mask` is `None` or all-zero.
+    """
     if mask is None or ch <= 0 or cw <= 0:
         return None
     sub = mask[ly0 : ly0 + ch, lx0 : lx0 + cw]
@@ -53,7 +59,12 @@ def _run_single_tile_stages(
     tile_bgr: np.ndarray,
     get_detector_fn: Optional[Callable[[], Any]],
 ) -> Dict[str, Any]:
-    """Execute stages `s1..s3` for a non-tiled full-sheet run and return the layer bundle."""
+    """Execute Stages 1–3 perception for a non-tiled full-sheet image.
+
+    Stage: Stage 0 (Tiling/Planning — Single-Tile Perception Runner).
+    Inputs: `ctx` (`StageContext`), full-sheet `tile_bgr` `(H, W, 3)` uint8 array in `orig_px`, and optional `get_detector_fn`.
+    Outputs: Dict bundle of `bg_layer`, `text_layer`, `comp_layer`, pre-wire OCR counts, preprocessed rasters, scale, and skew metadata.
+    """
     cfg = ctx.config
     with ctx.stage("s1_scan"):
         sym_norm = s1_scan.compute_symbol_normalization(
@@ -147,7 +158,12 @@ def _perceive_single_tile(
     get_detector_fn: Optional[Callable[[], Any]],
     t0: float,
 ) -> TileResult:
-    """Run single-tile perception and attach the zero-copy passthrough bundle."""
+    """Run single-tile perception and package outputs into a `TileResult` with passthrough bundle.
+
+    Stage: Stage 0 (Tiling/Planning — Single-Tile Perception).
+    Inputs: `ctx`, single `tile_spec`, sheet `tile_bgr` `(H, W, 3)` in `orig_px`, optional `get_detector_fn`, and start timestamp `t0`.
+    Outputs: `TileResult` in `work_px` with `_single_tile_bundle` attached for zero-copy stitching.
+    """
     out = _run_single_tile_stages(ctx, tile_bgr, get_detector_fn)
     bg_layer = out["bg_layer"]
     text_layer = out["text_layer"]
@@ -217,7 +233,12 @@ def _compute_tile_core_slice(
     w: int,
     h: int,
 ) -> Tuple[int, int, int, int, int, int]:
-    """Compute exact global `(gx0, gy0)` and tile-local `(lx0, ly0, cw, ch)` core slice coords."""
+    """Compute global paste origin and tile-local crop bounds for one tile's core region.
+
+    Stage: Stage 0 (Tiling/Planning — Core Coordinate Projection).
+    Inputs: `tile_spec` (`core_px`, `x0`, `y0` in `orig_px`), sheet scale `R_eff`, global canvas `(W_w, H_w)`, and tile work size `(w, h)`.
+    Outputs: 6-tuple `(gx0, gy0, lx0, ly0, cw, ch)` in `work_px` / `tile_px`.
+    """
     cx0, cy0, cx1, cy1 = tile_spec.core_px
     gx0 = max(0, min(W_w, int(round(cx0 * R_eff))))
     gy0 = max(0, min(H_w, int(round(cy0 * R_eff))))
@@ -238,7 +259,12 @@ def _project_tile_annotations_to_global(
     comp: Any,
     bg: Any,
 ) -> Tuple[List[Dict[str, Any]], List[Tuple[str, float, float, float]]]:
-    """Project tile-local plus marks and dotted tracks into native sheet coordinates."""
+    """Project tile-local capacitor plus marks and dotted outline tracks into sheet `orig_px`.
+
+    Stage: Stage 0 (Tiling/Planning — Annotation Projection).
+    Inputs: `tile_spec` (`x0`, `y0`), tile resize scale `rs`, `comp` layer (`plus_marks`), and `bg` layer (`dotted_tracks`) in `tile_px`.
+    Outputs: Tuple `(plus_marks_global, dotted_tracks_global)` expressed in sheet-native `orig_px`.
+    """
     plus_marks_global: List[Dict[str, Any]] = []
     for pm in comp.plus_marks or ():
         if isinstance(pm, dict) and "x" in pm and "y" in pm:
@@ -272,7 +298,12 @@ def _extract_tile_core_masks(
     w: int,
     h: int,
 ) -> TileMasks:
-    """Slice tile-local rasters and neural outline probs to the tile's exact core region."""
+    """Slice tile-local wire/dotted masks and 6-ch neural outline probs to the tile's core box.
+
+    Stage: Stage 0 (Tiling/Planning — Core Raster Extraction).
+    Inputs: `wire_no_text_bin`, `bg` layer, global paste origin `(gx0, gy0)`, local core `(lx0, ly0, cw, ch)`, and tile dims `(w, h)`.
+    Outputs: `TileMasks` with core slices; clears `bg.neural_probs_u8` in place to free memory.
+    """
     no_text_core = (
         np.ascontiguousarray(wire_no_text_bin[ly0 : ly0 + ch, lx0 : lx0 + cw])
         if (ch > 0 and cw > 0)
@@ -310,7 +341,12 @@ def _run_multi_tile_stages(
     ocr_engine: Any,
     get_detector_fn: Optional[Callable[[], Any]],
 ) -> Tuple[Any, Any, Any, np.ndarray, float, bool, int, int, Tuple[int, int, int, int, int, int]]:
-    """Run Layers 1-3 perception inside an isolated worker scale & OCR context."""
+    """Run Stages 1–3 perception and red-ink stripping on one tile inside an isolated worker context.
+
+    Stage: Stage 0 (Tiling/Planning — Multi-Tile Worker Stages).
+    Inputs: Tile `child_ctx`, `tile_spec`, `tile_bgr` crop in `orig_px`, scale `R_eff`, global `(W_w, H_w)`, thread-local `ocr_engine`, and `get_detector_fn`.
+    Outputs: 9-tuple `(bg, text, comp, wire_no_text_bin, rs, dense, w, h, core_slice)` in `tile_px`.
+    """
     tile_cfg = child_ctx.config
     with use_scale(), use_ocr_engine(ocr_engine):
         with child_ctx.stage("s1_scan"):
@@ -384,7 +420,12 @@ def _perceive_multi_tile_worker(
     get_detector_fn: Optional[Callable[[], Any]],
     t0: float,
 ) -> TileResult:
-    """Execute Layers 1-3 on one overlapping tile crop and slice outputs to its core."""
+    """Execute per-tile perception on one overlapping crop and assemble a core-sliced `TileResult`.
+
+    Stage: Stage 0 (Tiling/Planning — Multi-Tile Worker).
+    Inputs: Parent or child `ctx`, `tile_spec`, `tile_bgr` crop, scale `R_eff`, global `(W_work, H_work)`, `ocr_engine`, `get_detector_fn`, and `t0`.
+    Outputs: `TileResult` containing detections, tokens, projected annotations, core `TileMasks`, and attached `_child_ctx`.
+    """
     child_ctx = ctx if ctx.tile_spec is tile_spec else ctx.for_tile(tile_spec)
     W_w = int(W_work) if W_work is not None else max(1, int(round(tile_spec.x1 * R_eff)))
     H_w = int(H_work) if H_work is not None else max(1, int(round(tile_spec.y1 * R_eff)))
@@ -449,11 +490,16 @@ def perceive_tile(
     ocr_engine: Any = None,
     get_detector_fn: Optional[Callable[[], Any]] = None,
 ) -> TileResult:
-    """Execute perception stages `s1..s3` (+ tile `s4_outlines` 6-ch probs) on one tile.
+    """Execute perception stages `s1..s3` (+ tile `s4_outlines` probs) on one tile.
 
-    Returns a typed `TileResult`. For single-tile runs (`is_tiled=False`), attaches the
-    zero-copy single-tile layer bundle on `_single_tile_bundle` for zero-cost passthrough
-    in `stitch_tiles`.
+    Stage: Stage 0 (Tiling/Planning — Tile Perception Entrypoint).
+    Inputs:
+        ctx: `StageContext` for the sheet or tile.
+        tile_spec: `TileSpec` defining crop bounds and core box in `orig_px`.
+        tile_bgr: `(H, W, 3)` uint8 BGR image for the tile.
+        is_tiled, R_eff, W_work, H_work, ocr_engine, get_detector_fn: Multi-tile scaling and worker handles.
+    Outputs:
+        Typed `TileResult` (attaching `_single_tile_bundle` for non-tiled passthrough).
     """
     t0 = time.perf_counter()
     if not is_tiled:
@@ -479,9 +525,16 @@ def perceive_tiles(
     max_workers: Optional[int] = None,
     get_detector_fn: Optional[Callable[[], Any]] = None,
 ) -> Tuple[List[TileResult], int, float]:
-    """Execute perception across all planned tiles (single-tile direct or multi-tile parallel).
+    """Execute perception across all planned tiles directly or via a bounded thread pool.
 
-    Returns `(tile_results, n_workers_used, wall_time_s)`.
+    Stage: Stage 0 (Tiling/Planning — Parallel Tile Perception Dispatcher).
+    Inputs:
+        ctx: Sheet `StageContext` (receives merged child timings, counts, warnings, and degradations).
+        plan: `TilePlan` produced by `plan_tiles`.
+        bgr: Full-sheet `(H, W, 3)` uint8 image in `orig_px`.
+        max_workers, get_detector_fn: Optional worker concurrency cap and detector factory.
+    Outputs:
+        Tuple `(tile_results, n_workers_used, wall_time_s)`; mutates `ctx` with merged child telemetry.
     """
     t0 = time.perf_counter()
     if not plan.is_tiled:
@@ -511,6 +564,12 @@ def perceive_tiles(
     ]
 
     def _run_job(idx: int) -> TileResult:
+        """Run multi-tile perception for tile index `idx` and immediately release its crop buffer.
+
+        Stage: Stage 0 (Tiling/Planning — Worker Job Closure).
+        Inputs: `idx` integer index into `plan.tiles` and `tile_crops`.
+        Outputs: `TileResult` for `plan.tiles[idx]`; clears `tile_crops[idx]` in place.
+        """
         ts = plan.tiles[idx]
         crop = tile_crops[idx]
         tile_crops[idx] = None  # Free crop ref immediately once handed to worker

@@ -1,5 +1,6 @@
-"""External port label grammar, normalization, local OCR micro-crops, and Voronoi matching.
+"""Stage 3 external port label grammar, normalization, local OCR micro-crops, and Voronoi matching.
 
+Stage: Stage 3 (Ports — Port Label Grammar & Local OCR).
 Rank-1 leaf module in the ``backend/recognition/ports/`` DAG (zero imports from
 ``nn_ports``, ``legacy_ports``, ``vision_model``, ``layers``, or ``pipeline``).
 Delegates component RefDes/value/part-number classification to
@@ -120,12 +121,23 @@ _SINGLE_CHAR_PORT_ALLOWED: Set[str] = {"A", "E", "G", "H", "L", "N", "R", "V", "
 
 
 def _is_global_port_name(name: str) -> bool:
+    """Check whether a port label is a global power/ground rail exempt from unique suffixing.
+
+    Stage: Stage 3 (Ports — Port Label Grammar & Local OCR).
+    Inputs: `name` candidate port label string.
+    Outputs: `True` if `name` matches `_GLOBAL_PORT_NAMES` or `_POWER_RAIL_RE`, else `False`.
+    """
     up = (name or "").strip().upper()
     return up in _GLOBAL_PORT_NAMES or bool(_POWER_RAIL_RE.fullmatch(up))
 
 
 def _is_tp_token_text(raw_text: str) -> bool:
-    """Return True if ``raw_text`` is an explicit test-point tag (``TP``, ``T.P.``, ``TP1``)."""
+    """Check whether raw OCR text represents an explicit test-point tag (`TP`, `T.P.`, `TP1`).
+
+    Stage: Stage 3 (Ports — Port Label Grammar & Local OCR).
+    Inputs: `raw_text` raw OCR string.
+    Outputs: `True` if cleaned text matches `_TP_TOKEN_RE`, else `False`.
+    """
     cleaned = re.sub(r"\s+", " ", (raw_text or "").strip()).strip(".,:;()[]{}\"'`~|\\")
     return bool(cleaned and _TP_TOKEN_RE.fullmatch(cleaned))
 
@@ -136,9 +148,11 @@ def _is_rejected_component_token(
     allow_bare_impedance: bool = True,
     allow_short_terminal_tag: bool = False,
 ) -> bool:
-    """Return True if ``compact`` is a component RefDes, value, voltage callout, or part number.
+    """Reject OCR strings that look like component RefDes, values, voltages, or part numbers.
 
-    Delegates part-number / value / RefDes classification to ``backend.ocr.classify.classify_text_token``.
+    Stage: Stage 3 (Ports — Port Label Grammar & Local OCR).
+    Inputs: `compact` whitespace-stripped token text, `allow_bare_impedance`, and `allow_short_terminal_tag` flags.
+    Outputs: `True` if `compact` should be excluded as a component/voltage token, else `False`.
     """
     if not compact:
         return True
@@ -178,7 +192,12 @@ def _is_rejected_component_token(
 
 
 def _is_valid_signal_tag(tag_raw: str) -> bool:
-    """Return True if ``tag_raw`` is a clean short alphabetic/dotted/hyphenated signal tag."""
+    """Validate whether a short alphabetic, dotted, or hyphenated string is a clean signal tag.
+
+    Stage: Stage 3 (Ports — Port Label Grammar & Local OCR).
+    Inputs: `tag_raw` raw signal tag text.
+    Outputs: `True` if `tag_raw` has 1–2 alpha parts (2–6 chars total) outside stop-words and component patterns.
+    """
     t = tag_raw.strip().upper()
     if not t:
         return False
@@ -198,7 +217,12 @@ def _is_valid_signal_tag(tag_raw: str) -> bool:
 
 
 def _sanitize_spice_label(text: str) -> str:
-    """Produce a compact whitespace-free SPICE/LTspice-safe label name."""
+    """Normalize a port label into a compact whitespace-free SPICE/LTspice-safe identifier.
+
+    Stage: Stage 3 (Ports — Port Label Grammar & Local OCR).
+    Inputs: `text` raw or partially normalized label string.
+    Outputs: Uppercase SPICE-safe label preserving rail signs (`+`/`-`) and replacing disallowed chars with `_`.
+    """
     s = text.strip().upper()
     s = s.replace("Ω", "OHM").replace("Ω", "OHM")
     # Convert interior hyphens between word parts (e.g. "AM-EXT" -> "AM_EXT") while keeping rail signs (+B/-B/B+)
@@ -214,7 +238,12 @@ def _parse_compound_pin_tag(
     *,
     allow_short_terminal_tag: bool,
 ) -> Optional[Tuple[str, str]]:
-    """Parse spaced or fused `<num> <TAG>` / `<TAG> <num>` port strings into `(pin_num, label)`."""
+    """Parse spaced or fused `<num> <TAG>` and `<TAG> <num>` port strings into `(pin_num, label)`.
+
+    Stage: Stage 3 (Ports — Port Label Grammar & Local OCR).
+    Inputs: `cleaned` whitespace-normalized string, `compact` spaceless string, and `allow_short_terminal_tag` flag.
+    Outputs: `(pin_num, spice_label)` tuple if a valid compound pin+tag matched, else `None`.
+    """
     m_num_tag = re.match(r"^(\d{1,2})\s+([A-Z][A-Z0-9.\-]{0,7})$", cleaned, re.IGNORECASE)
     if m_num_tag:
         num_str, tag_raw = m_num_tag.group(1), m_num_tag.group(2).upper()
@@ -266,10 +295,11 @@ def _normalize_port_label(
     allow_bare_impedance: bool = True,
     allow_short_terminal_tag: bool = False,
 ) -> Tuple[Optional[str], Optional[str]]:
-    """Parse raw OCR text near a terminal post or boundary wire into ``(pin_number, clean_label_name)``.
+    """Parse and normalize raw OCR text adjacent to a terminal post or boundary wire.
 
-    Returns ``(None, None)`` if the text looks like a component RefDes, value,
-    part number, DC voltage, or noise.
+    Stage: Stage 3 (Ports — Port Label Grammar & Local OCR).
+    Inputs: `raw_text` OCR string plus `allow_single_letter_ground`, `allow_bare_impedance`, and `allow_short_terminal_tag` flags.
+    Outputs: `(pin_number, clean_label_name)` tuple, or `(None, None)` for rejected component/noise text.
     """
     if not raw_text:
         return None, None
@@ -359,7 +389,12 @@ def _prepare_local_port_crop(
     *,
     is_strip_terminal: bool,
 ) -> Optional[Tuple[np.ndarray, int, int, float]]:
-    """Build an erased, optionally 2x-upscaled BGR neighborhood crop around terminal `(cx, cy)`."""
+    """Build an erased, optionally 2x-upscaled BGR neighborhood crop around a terminal post.
+
+    Stage: Stage 3 (Ports — Port Label Grammar & Local OCR).
+    Inputs: `gray` and optional `dotted_mask` in `work_px`, terminal `(cx, cy, r)`, `wire_dirs`, `stroke_w`, and `is_strip_terminal`.
+    Outputs: `(crop_bgr, x0, y0, scale)` with `work_px` crop origin `(x0, y0)`, or `None` if crop is `< 16x16`.
+    """
     h, w = gray.shape[:2]
     rad_base = max(68, int(round(r * 6.0)))
     left_ext = right_ext = top_ext = bot_ext = rad_base
@@ -415,7 +450,12 @@ def _filter_local_port_ocr_hits(
     *,
     is_strip_terminal: bool,
 ) -> List[Tuple[str, float, float, float]]:
-    """Filter raw local OCR hits to valid non-rim port label candidates in global coordinates."""
+    """Convert raw local OCR detections to global `work_px` coordinates and filter rim/noise hits.
+
+    Stage: Stage 3 (Ports — Port Label Grammar & Local OCR).
+    Inputs: `raw_res` OCR engine output, crop origin `(x0, y0)`, `scale`, terminal `(cx, cy, r)`, `wire_dirs`, `stroke_w`, and `is_strip_terminal`.
+    Outputs: List of `(text, score, global_cx, global_cy)` tuples in `work_px`.
+    """
     if not raw_res:
         return []
     results: List[Tuple[str, float, float, float]] = []
@@ -457,9 +497,11 @@ def _run_local_port_ocr(
     *,
     is_strip_terminal: bool = False,
 ) -> List[Tuple[str, float, float, float]]:
-    """Run padded native-scale local OCR on a tight neighborhood around ``(cx, cy)``.
+    """Run padded native-scale local OCR on an erased neighborhood crop around a terminal post.
 
-    Returns list of ``(text, score, global_cx, global_cy)``.
+    Stage: Stage 3 (Ports — Port Label Grammar & Local OCR).
+    Inputs: `gray`, unused `bin_u8`, optional `dotted_mask` (`work_px`), terminal `(cx, cy, r)`, `wire_dirs`, `stroke_w`, and `is_strip_terminal`.
+    Outputs: List of `(text, score, global_cx, global_cy)` tuples in `work_px`.
     """
     del bin_u8
     prepared = _prepare_local_port_crop(
@@ -492,6 +534,12 @@ def _owned_by_other_terminal(
     cy: float,
     all_terminal_centers: Sequence[Tuple[float, float]],
 ) -> bool:
+    """Test whether a token point belongs to a closer rival terminal under Voronoi ownership.
+
+    Stage: Stage 3 (Ports — Port Label Grammar & Local OCR).
+    Inputs: Token center `(tx, ty)`, distance `d_self`, own terminal `(cx, cy)`, and `all_terminal_centers` in `work_px`.
+    Outputs: `True` if another terminal is closer than `0.86 * d_self`, else `False`.
+    """
     for ocx, ocy in all_terminal_centers:
         if abs(ocx - cx) < 1.0 and abs(ocy - cy) < 1.0:
             continue
@@ -506,6 +554,12 @@ def _near_claimed_pt(
     claimed_tok_pts: Optional[Sequence[Tuple[float, float]]],
     claimed_tol: float,
 ) -> bool:
+    """Test whether a token coordinate lies within tolerance of any previously claimed token point.
+
+    Stage: Stage 3 (Ports — Port Label Grammar & Local OCR).
+    Inputs: Token center `(tx, ty)`, optional `claimed_tok_pts`, and distance threshold `claimed_tol` in `work_px`.
+    Outputs: `True` if within `claimed_tol` of a claimed point, else `False`.
+    """
     if not claimed_tok_pts:
         return False
     return any(math.hypot(tx - px, ty - py) <= claimed_tol for px, py in claimed_tok_pts)
@@ -527,7 +581,12 @@ def _collect_near_terminal_tokens(
     strip_r: float,
     claimed_tol: float,
 ) -> List[_PortTokenCand]:
-    """Gather unclaimed, Voronoi-owned OCR tokens around terminal `(cx, cy)`."""
+    """Gather unclaimed, Voronoi-owned global OCR tokens within search range of a terminal post.
+
+    Stage: Stage 3 (Ports — Port Label Grammar & Local OCR).
+    Inputs: Terminal `(cx, cy, r)`, `wire_dirs`, `all_terminal_centers`, `ocr_tokens`, claimed sets, `stroke_w`, and `work_px` radii (`search_r`, `strip_r`, `claimed_tol`).
+    Outputs: List of `_PortTokenCand` tuples `(dist, text, score, tx, ty, tidx, is_val_tok)`.
+    """
     near_toks: List[_PortTokenCand] = []
     for tidx, tok in enumerate(ocr_tokens):
         if tidx in claimed_tok_idxs or tok.assigned_element_id is not None:
@@ -568,7 +627,12 @@ def _pick_best_terminal_token(
     strip_r: float,
     symbol_px: float,
 ) -> Tuple[Optional[str], Optional[str], str, float, Tuple[int, ...], Tuple[Tuple[float, float], ...]]:
-    """Rank normalized single-token candidates and return the winning terminal label tuple."""
+    """Normalize and rank nearby token candidates to choose the winning label for a terminal post.
+
+    Stage: Stage 3 (Ports — Port Label Grammar & Local OCR).
+    Inputs: `cands` `_PortTokenCand` sequence, terminal radius `r`, `is_strip_terminal`, `strip_r`, and `symbol_px` in `work_px`.
+    Outputs: `(pin_num, label_name, raw_text, score, used_tids, used_pts)` for the best match, or Nones/empty tuples.
+    """
     scored: List[
         Tuple[float, Optional[str], str, str, float, Tuple[int, ...], Tuple[Tuple[float, float], ...]]
     ] = []
@@ -614,11 +678,11 @@ def _match_label_for_terminal(
     claimed_tok_pts: Optional[List[Tuple[float, float]]] = None,
     symbol_px: float = 67.5,
 ) -> Tuple[Optional[str], Optional[str], str, float]:
-    """Find and normalize the pin number / port label adjacent to terminal ``(cx, cy, r)``.
+    """Match and normalize the adjacent pin number or port label for a terminal post via global/local OCR.
 
-    Uses Voronoi nearest-terminal ownership + ``claimed_tok_idxs`` / ``claimed_tok_pts`` so
-    adjacent posts never steal each other's pin numbers.
-    Returns ``(pin_number, label_name, raw_text, confidence)``.
+    Stage: Stage 3 (Ports — Port Label Grammar & Local OCR).
+    Inputs: Terminal `(cx, cy, r)`, `wire_dirs`, `all_terminal_centers`, `ocr_tokens`, mutable `claimed_tok_idxs`/`claimed_tok_pts`, `gray`/`bin_u8`/`dotted_mask` (`work_px`), `stroke_w`, `ocr_budget`, and `symbol_px`.
+    Outputs: `(pin_number, label_name, raw_text, confidence)`; records claimed tokens and decrements `ocr_budget[0]` in place.
     """
     claimed_tol = max(14.0, 0.27 * symbol_px)
     search_r = max(1.15 * symbol_px, r * 6.5)

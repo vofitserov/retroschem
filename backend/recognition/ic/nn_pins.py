@@ -1,5 +1,6 @@
 """NN-primary (class-24 ``ic_pin``) IC & op-amp pin extraction orchestrator.
 
+Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
 Rank-3 module in ``backend.recognition.ic`` (depends on ``.frame_snap``,
 ``.pin_binding``, ``.pin_ocr``, and ``.hybrid_pins``). Drives pin localization,
 circular-badge & exit-wire verification, frame snapping, pin-number OCR, and
@@ -70,7 +71,12 @@ def _score_badge_exit_strip(
     horizontal: bool,
     near_end: bool,
 ) -> Tuple[float, int]:
-    """Score exiting-wire ink continuity along a 1-D strip outside a circled pin badge."""
+    """Score exiting-wire ink continuity along a 1-D strip outside a circled pin badge.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: Binary ink `strip` `(h, w)` in `work_px`, `horizontal` orientation flag, and `near_end` rim-side flag.
+    Outputs: `(best_score, best_index)` for the peak track with near-rim ink contact.
+    """
     if horizontal:
         raw = strip.mean(axis=1)
         up = np.pad(strip[1:, :], ((0, 1), (0, 0)))
@@ -97,12 +103,11 @@ def _probe_circled_badge_exit_wire(
     radius: float,
     preferred_sides: Sequence[str],
 ) -> Tuple[str, bool, float, float]:
-    """
-    Probe outward past a circled IC pin badge rim (`radius + 4 .. radius + 30 px`)
-    along cardinal directions on a clean black-ink mask (`ink_u8` in `{0, 1}`) to
-    find the genuine exiting electrical wire.
+    """Probe outward past a circled IC pin badge rim to locate a genuine exiting electrical wire.
 
-    Returns `(exit_side, connected, port_x, port_y)`.
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: Binary `ink_u8` `(H, W)` (`{0, 1}`), badge center `(cx, cy)` and `radius` in `work_px`, and `preferred_sides` priority list.
+    Outputs: `(exit_side, connected, port_x, port_y)` clamped to `work_px` image bounds.
     """
     ih, iw = ink_u8.shape[:2]
     r_start = max(4, int(round(radius + 3.0)))
@@ -160,7 +165,12 @@ def _probe_circled_badge_exit_wire(
 def _extract_nn_pin_keypoints(
     det: Any,
 ) -> Tuple[float, float, Optional[float], Optional[float], Tuple[int, int, int, int], float]:
-    """Return `(pin_x, pin_y, exit_x, exit_y, bbox, conf)` from a VisionDetection (`ic_pin`)."""
+    """Extract pin center, optional exit keypoint, bbox, and confidence from an NN `ic_pin` detection.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: `det` dict or `VisionDetection` (`ic_pin`, class 24) in `work_px`.
+    Outputs: `(pin_x, pin_y, exit_x, exit_y, bbox, conf)` in `work_px` (`exit_x`/`exit_y` are `None` if absent or `< 2` px from pin).
+    """
     if isinstance(det, dict):
         bbox_raw = det.get("bbox", (0, 0, 1, 1))
         bx, by, bw, bh = int(bbox_raw[0]), int(bbox_raw[1]), int(bbox_raw[2]), int(bbox_raw[3])
@@ -205,7 +215,12 @@ def _resolve_association_geometry(
     bool,
     Optional[Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float]]],
 ]:
-    """Snap valid IC frames and fit/synthesize triangle vertices for pin association."""
+    """Resolve snapped rectangular frame and optional triangle vertices for NN pin association.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: `element` (`Element`), initial `frame` `(x, y, w, h)` in `work_px`, optional `clean_bin` `(H, W)`, and optional `snap_cache`.
+    Outputs: `(work_frame, valid_rect_frame, tri_verts)` in `work_px` (`tri_verts` is 3 vertices for triangular op-amps/ICs, else `None`).
+    """
     work_frame = tuple(int(v) for v in frame)
     ctype = element.comp_type
     valid_rect_frame = False
@@ -239,7 +254,12 @@ def _expand_unsnapped_dip_wings(
     vision_ic_pins: Sequence[Any],
     owned_by_other: Callable[[float, float, float], bool],
 ) -> None:
-    """Iteratively expand un-snapped badge DIP pin rows/columns along collinear wings."""
+    """Iteratively expand un-snapped badge DIP pin rows and columns along collinear wings.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: Mutable `cands` list and `chosen_ids` set, `work_frame` `(x, y, w, h)` in `work_px`, `vision_ic_pins`, and `owned_by_other` predicate.
+    Outputs: Mutates `cands` and `chosen_ids` in-place (up to 2 passes) to capture outer collinear DIP pins.
+    """
     fx, fy, fw, fh = work_frame
     for _ in range(2):
         cur_xs = [p[1] for p in cands]
@@ -303,11 +323,11 @@ def _associate_vision_ic_pins(
     clean_bin: Optional[np.ndarray] = None,
     _snap_cache: Optional[_SnapCache] = None,
 ) -> List[Any]:
-    """
-    Spatially associate NN `ic_pin` (class 24) detections to a single `ic`/`opamp`
-    element's snapped rectangular frame or fitted op-amp triangle edges, with
-    iterative collinear wing expansion for un-snapped badge DIPs (required for
-    Toshiba Q103 HA11211), Voronoi ownership across multiple ICs, and deduplication.
+    """Spatially associate class-24 NN `ic_pin` detections to one IC or op-amp element.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: `element`, `frame` `(x, y, w, h)` in `work_px`, `vision_ic_pins`, optional sibling `all_ic_elements`, `clean_bin`, and `_snap_cache`.
+    Outputs: Deduplicated list of associated `ic_pin` detections with Voronoi sibling ownership and un-snapped badge DIP wing expansion.
     """
     if not vision_ic_pins:
         return []
@@ -331,6 +351,12 @@ def _associate_vision_ic_pins(
     ]
 
     def _dist_to_self(px: float, py: float, cur_frame: Tuple[int, int, int, int]) -> float:
+        """Compute minimum distance from a candidate pin to this element's perimeter.
+
+        Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+        Inputs: Pin coordinates `(px, py)` and `cur_frame` `(x, y, w, h)` in `work_px` (plus enclosing `tri_verts`).
+        Outputs: Non-negative distance in `work_px` to the nearest box or triangle edge.
+        """
         d_rect = _point_to_bbox_edge_dist(px, py, cur_frame)
         if tri_verts is not None:
             d_tri = _point_to_triangle_edge_dist(px, py, tri_verts[0], tri_verts[1], tri_verts[2])
@@ -338,6 +364,12 @@ def _associate_vision_ic_pins(
         return d_rect
 
     def _owned_by_other(px: float, py: float, d_self: float) -> bool:
+        """Check whether a candidate pin lies strictly closer to a sibling IC/op-amp bbox.
+
+        Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+        Inputs: Pin coordinates `(px, py)` and `d_self` perimeter distance in `work_px` (using enclosing `other_bboxes`).
+        Outputs: `True` if any sibling bbox edge is closer than `d_self - 2.0` px, else `False`.
+        """
         if not other_bboxes:
             return False
         d_other = min(_point_to_bbox_edge_dist(px, py, ob) for ob in other_bboxes)
@@ -380,11 +412,11 @@ def _detect_nn_pin_circular_badge(
     *,
     forced_radius: Optional[float] = None,
 ) -> Tuple[bool, float, Optional[np.ndarray]]:
-    """
-    Inspect an NN `ic_pin` bbox to detect whether it encloses a circled pin badge.
-    Requires full-ring coverage across all 4 quadrants and an un-filled bright interior.
+    """Detect whether an NN `ic_pin` detection encloses a circled pin-number badge.
 
-    Returns `(is_badge, badge_radius, masked_interior_crop)`.
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: Grayscale `gray` and `clean_bin` `(H, W)`, pin `(px, py)`, detection `ibbox` `(x, y, w, h)` in `work_px`, and optional `forced_radius`.
+    Outputs: `(is_badge, outer_radius, masked_interior_crop)` confirming 4-quadrant rim coverage and a bright un-filled interior.
     """
     ih, iw = gray.shape[:2]
     _, _, ibw, ibh = ibbox
@@ -469,7 +501,12 @@ def _best_exit_line(
     perp_half: int,
     min_ratio: float = 0.45,
 ) -> Optional[int]:
-    """Return the peak perpendicular coordinate of an exiting wire strip, or None if below `min_ratio`."""
+    """Find the peak perpendicular wire coordinate along an outward binary ink strip.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: Binary `ink_u8` `(H, W)`, `is_horiz` axis flag, parallel span `[par_lo, par_hi)`, `perp_center`, `perp_half` in `work_px`, and `min_ratio`.
+    Outputs: Integer perpendicular coordinate in `work_px` if peak mean coverage `>= min_ratio`, otherwise `None`.
+    """
     work = ink_u8 if is_horiz else ink_u8.T
     h_w, w_w = work.shape[:2]
     xa, xb = max(0, par_lo), min(w_w, par_hi)
@@ -490,9 +527,11 @@ def _verify_nn_pin_exit_wire(
     side: str,
     badge_radius: float,
 ) -> Tuple[bool, float, float]:
-    """
-    Verify exiting wire ink at/beyond an NN `ic_pin` `exit` keypoint along `side`.
-    Returns `(connected, port_x, port_y)` clamped within image bounds.
+    """Verify exiting wire ink beyond an NN `ic_pin` location or `exit` keypoint along `side`.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: Binary `ink_u8` `(H, W)`, pin `(px, py)`, optional exit `(ex, ey)`, `side` (`"L"|"R"|"T"|"B"`), and `badge_radius` in `work_px`.
+    Outputs: `(connected, port_x, port_y)` clamped to `work_px` image bounds.
     """
     ih, iw = ink_u8.shape[:2]
     is_horiz = side in ("L", "R")
@@ -541,7 +580,12 @@ def _verify_nn_pin_exit_wire(
 
 @dataclass
 class _NNPinCtx:
-    """Shared inputs for NN `ic_pin` lead extraction on one IC/op-amp."""
+    """Shared per-element context for NN `ic_pin` lead extraction in `work_px`.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Attributes: Holds `gray`, `clean_bin`, `ink_u8`, target `element`, `max_p`, image dims
+    `(ih, iw)`, `work_frame` (`fx0, fy0, fw, fh`), `valid_rect_frame`, and optional `geom_cache`.
+    """
 
     gray: np.ndarray
     clean_bin: np.ndarray
@@ -560,23 +604,52 @@ class _NNPinCtx:
 
     @property
     def fx1(self) -> int:
+        """Return right-edge x coordinate (`fx0 + fw`) of `work_frame`.
+
+        Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+        Inputs: `self` (`_NNPinCtx`).
+        Outputs: Right edge x coordinate in `work_px`.
+        """
         return self.fx0 + self.fw
 
     @property
     def fy1(self) -> int:
+        """Return bottom-edge y coordinate (`fy0 + fh`) of `work_frame`.
+
+        Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+        Inputs: `self` (`_NNPinCtx`).
+        Outputs: Bottom edge y coordinate in `work_px`.
+        """
         return self.fy0 + self.fh
 
     @property
     def fcx(self) -> float:
+        """Return horizontal center (`fx0 + 0.5 * fw`) of `work_frame`.
+
+        Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+        Inputs: `self` (`_NNPinCtx`).
+        Outputs: Horizontal center x coordinate in `work_px`.
+        """
         return self.fx0 + 0.5 * self.fw
 
     @property
     def fcy(self) -> float:
+        """Return vertical center (`fy0 + 0.5 * fh`) of `work_frame`.
+
+        Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+        Inputs: `self` (`_NNPinCtx`).
+        Outputs: Vertical center y coordinate in `work_px`.
+        """
         return self.fy0 + 0.5 * self.fh
 
 
 def _is_triangle_like(element: Element) -> bool:
-    """True for op-amps and ICs annotated with a triangular outline."""
+    """Return `True` when an element is an op-amp or a triangular-shape IC.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: `element` (`Element`).
+    Outputs: `True` if `comp_type` is `"opamp"`/`"opamp2"` or `ic.ic_shape == "triangle"`, else `False`.
+    """
     return element.comp_type in ("opamp", "opamp2") or (
         element.ic is not None and element.ic.ic_shape == "triangle"
     )
@@ -590,7 +663,12 @@ def _make_nn_pin_ctx(
     snap_bbox: bool,
     snap_cache: Optional[_SnapCache] = None,
 ) -> _NNPinCtx:
-    """Build the NN extraction context, adopting snapped DIP frames only when ink walls confirm."""
+    """Build `_NNPinCtx` for one IC/op-amp, adopting snapped DIP frames only when walls validate.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: Grayscale `gray`, `clean_bin` `(H, W)`, `element`, `frame` `(x, y, w, h)` in `work_px`, `snap_bbox` flag, and optional `snap_cache`.
+    Outputs: Initialized `_NNPinCtx` instance with resolved `work_frame` and `valid_rect_frame`.
+    """
     ih, iw = gray.shape[:2]
     ctype = element.comp_type
     valid_rect_frame = False
@@ -630,7 +708,12 @@ def _nn_pin_side(
     ex: Optional[float],
     ey: Optional[float],
 ) -> str:
-    """Pin side from the NN (pin -> exit) keypoint vector, else from position relative to frame center."""
+    """Infer cardinal pin side (`"L"|"R"|"T"|"B"`) from the NN exit vector or frame center offset.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: `ctx` (`_NNPinCtx`), pin `(px, py)`, and optional exit keypoint `(ex, ey)` in `work_px`.
+    Outputs: Side character `"L"`, `"R"`, `"T"`, or `"B"`.
+    """
     if ex is not None and ey is not None:
         edx, edy = ex - px, ey - py
         if abs(edx) >= abs(edy):
@@ -650,7 +733,12 @@ def _parse_nn_pin_leads(
     List[Dict[str, Any]],
     List[Tuple[float, float, Optional[float], Optional[float], Tuple[int, int, int, int], Optional[np.ndarray]]],
 ]:
-    """Convert NN detections into lead dicts (side, exit-wire check, badge radius) plus raw metadata."""
+    """Convert associated NN `ic_pin` detections into parsed lead dicts and raw crop metadata.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: `ctx` (`_NNPinCtx`) and associated `ic_pin` detections `assoc_pins` in `work_px`.
+    Outputs: `(parsed_leads, raw_meta)` with side assignment, badge detection, exit-wire verification, and inward wall snapping on valid rect frames.
+    """
     fx0, fy0, fx1, fy1, fw, fh = ctx.fx0, ctx.fy0, ctx.fx1, ctx.fy1, ctx.fw, ctx.fh
     ink_u8 = ctx.ink_u8
     is_tri_el_init = _is_triangle_like(ctx.element)
@@ -704,7 +792,12 @@ def _parse_nn_pin_leads(
 
 
 def _dedup_nn_badges(parsed: List[Dict[str, Any]], med_r: float) -> List[Dict[str, Any]]:
-    """Drop overlapping badge hits within `1.28 * med_r`, preferring connected, OCR'd, confident ones."""
+    """Deduplicate overlapping circular badge leads within `1.28 * med_r`, keeping strongest evidence.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: `parsed` lead dicts (`x, y` in `work_px`) and median badge radius `med_r` in `work_px`.
+    Outputs: Deduplicated list of badge lead dicts prioritized by `(connected, ocr_pin, nn_conf)`.
+    """
     min_badge_sep = max(12.0, 1.28 * med_r)
     order_b = sorted(
         range(len(parsed)),
@@ -733,7 +826,12 @@ def _finalize_nn_badge_leads(
     raw_meta: Sequence[Tuple[float, float, Optional[float], Optional[float], Tuple[int, int, int, int], Optional[np.ndarray]]],
     med_r: float,
 ) -> List[Dict[str, Any]]:
-    """Batch-OCR circular-masked badge interiors (`strip_borders=False`) and deduplicate hits."""
+    """Batch-OCR circular-masked badge interiors and deduplicate overlapping badge leads.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: `ctx` (`_NNPinCtx`), mutable `parsed` lead dicts, `raw_meta` tuples with badge crops, and `med_r` radius in `work_px`.
+    Outputs: Deduplicated badge lead list with OCR-recognized `ocr_pin`/`pin`/`source="nn_ocr"` populated.
+    """
     badge_crop_indices: List[int] = []
     badge_crops: List[np.ndarray] = []
     for idx_ld, (_, (_, _, _, _, _, b_crop)) in enumerate(zip(parsed, raw_meta)):
@@ -757,7 +855,12 @@ def _finalize_nn_plain_leads(
     parsed: List[Dict[str, Any]],
     raw_meta: Sequence[Tuple[Any, ...]],
 ) -> List[Dict[str, Any]]:
-    """Clear lone spurious badge radii and drop near-duplicate NN hits on the same wall."""
+    """Clear isolated spurious badge radii and suppress near-duplicate plain NN leads.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: `ctx` (`_NNPinCtx`), mutable `parsed` lead dicts, and parallel `raw_meta` tuples in `work_px`.
+    Outputs: Deduplicated plain lead list with plain exit wires re-verified wherever `badge_radius` was stripped.
+    """
     ink_u8 = ctx.ink_u8
     for ld, (px, py, ex, ey, _, _) in zip(parsed, raw_meta):
         if ld.pop("badge_radius", None) is not None:
@@ -793,7 +896,12 @@ def _finalize_nn_plain_leads(
 
 
 def _annotate_opamp_triangle(element: Element, tri_info: _TriInfo) -> None:
-    """Record fitted triangle shape, apex direction, and vertices on `element`."""
+    """Record fitted op-amp triangle shape, apex direction, and vertices on `element`.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: `element` (`Element`) and `tri_info` `(va, vb, vapex, apex_dir)` in `work_px`.
+    Outputs: Mutates `element.ic` (`ic_shape`, `apex_dir`, `tri_vertices`) and `element.vector_evidence` in-place.
+    """
     va_t, vb_t, vapex_t, apex_dir_t = tri_info
     ic = element.ensure_ic()
     ic.ic_shape = "triangle"
@@ -808,7 +916,12 @@ def _nn_fallback_apex_dir(
     parsed: Sequence[Dict[str, Any]],
     final_frame: Tuple[int, int, int, int],
 ) -> str:
-    """Infer apex direction from YOLO op-amp pose keypoints, annotation, pin sides, or rotation."""
+    """Infer fallback op-amp apex direction from metadata, pose keypoints, lead sides, or rotation.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: `element` (`Element`), `parsed` lead dicts, and `final_frame` `(x, y, w, h)` in `work_px`.
+    Outputs: Canonical apex direction string `"R"`, `"L"`, `"U"`, or `"D"`.
+    """
     s_cnt = {"L": 0, "R": 0, "T": 0, "B": 0}
     for ld in parsed:
         s_cnt[ld["side"]] += 1
@@ -826,7 +939,12 @@ def _nn_triangle_info(
     parsed: Sequence[Dict[str, Any]],
     final_frame: Tuple[int, int, int, int],
 ) -> _TriInfo:
-    """Fitted triangle geometry for the final frame, else a canonical triangle for the inferred apex."""
+    """Resolve fitted triangle geometry for `final_frame`, falling back to a canonical triangle.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: `ctx` (`_NNPinCtx`), `parsed` lead dicts, and `final_frame` `(x, y, w, h)` in `work_px`.
+    Outputs: `_TriInfo` tuple `(va, vb, vapex, apex_dir)` in `work_px`.
+    """
     fitted = _fit_opamp_triangle_geom_cached(ctx.clean_bin, final_frame, ctx.geom_cache)
     if fitted is not None and len(fitted) >= 4 and (len(fitted) < 5 or float(fitted[4]) >= 0.40):
         return (fitted[0], fitted[1], fitted[2], fitted[3])
@@ -840,7 +958,12 @@ def _apex_has_outward_wire(
     ap_g: str,
     tri_span_max: float,
 ) -> bool:
-    """True when a genuine wire exits outward directly beyond the triangle apex."""
+    """Check whether a genuine wire exits outward directly beyond a triangle apex.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: `ctx` (`_NNPinCtx`), apex vertex `vapex_g` `(x, y)` in `work_px`, `ap_g` (`"R"|"L"|"U"|"D"`), and `tri_span_max` in `work_px`.
+    Outputs: `True` if an outward wire strip meets `min_ratio=0.65`, else `False`.
+    """
     is_horiz = ap_g in ("R", "L")
     par_c, perp_c = (vapex_g[0], vapex_g[1]) if is_horiz else (vapex_g[1], vapex_g[0])
     probe_ap = max(10, min(20, int(round(tri_span_max * 0.16))))
@@ -855,10 +978,11 @@ def _reject_off_triangle_nn_pins(
     tri_info: _TriInfo,
     final_frame: Tuple[int, int, int, int],
 ) -> List[Dict[str, Any]]:
-    """
-    On plain triangular ICs, drop deep-interior stroke phantoms and apex-side pins that are
-    not near the apex or lack an outward wire (ablation-proven essential: disabling drops
-    eval20 `ic_pos_r -0.0406` and `ic_net_acc -0.0102`).
+    """Drop deep-interior stroke phantoms and un-wired/far apex-side pins on plain triangular ICs.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: `ctx` (`_NNPinCtx`), `parsed` lead dicts, `tri_info`, and `final_frame` `(x, y, w, h)` in `work_px`.
+    Outputs: Filtered lead list (or original `parsed` if `< 2` remain; ablation-proven essential for eval20 `ic_pos_r` and `ic_net_acc`).
     """
     ffw, ffh = final_frame[2], final_frame[3]
     va_g, vb_g, vapex_g, ap_g = tri_info
@@ -896,7 +1020,12 @@ def _extract_leads_from_vision_ic_pins(
     snap_bbox: bool = True,
     snap_cache: Optional[_SnapCache] = None,
 ) -> Optional[Tuple[Tuple[int, int, int, int], List[Dict[str, Any]], Optional[_TriInfo], bool]]:
-    """NN-native IC/op-amp pin extraction powered by class-24 (`ic_pin`) detections."""
+    """Extract and finalize NN-native IC/op-amp leads from associated class-24 `ic_pin` detections.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: Grayscale `gray`, `clean_bin` `(H, W)`, `element`, `frame` `(x, y, w, h)`, `assoc_pins` in `work_px`, `snap_bbox`, and optional `snap_cache`.
+    Outputs: `(final_frame, parsed_leads, tri_info, has_badges)` in `work_px`, or `None` if `< 2` usable leads exist.
+    """
     if len(assoc_pins) < 2:
         return None
 
@@ -945,7 +1074,12 @@ def _extract_primary_nn_pins(
     pins_preassociated: bool = False,
     snap_cache: Optional[_SnapCache] = None,
 ) -> Optional[Tuple[Tuple[int, int, int, int], List[Dict[str, Any]], Optional[_TriInfo], bool]]:
-    """Use associated NN `ic_pin` detections as the primary pin source (None if < 2 usable)."""
+    """Run primary NN `ic_pin` association, lead extraction, and IC metadata tagging for one element.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: `gray`, `clean_bin` `(H, W)`, `element`, `bbox` `(x, y, w, h)` in `work_px`, `vision_ic_pins`, `snap_bbox`, `pins_preassociated`, and `snap_cache`.
+    Outputs: `(frame, leads, tri_info, used_circled_badges)` in `work_px` (mutating `element.ic` metadata), or `None` if `< 2` usable pins.
+    """
     ctype = element.comp_type
     if pins_preassociated:
         assoc_nn = list(vision_ic_pins)
@@ -989,7 +1123,12 @@ def _complete_nn_pins(
     *,
     geom_cache: Optional[_SnapCache] = None,
 ) -> Tuple[Tuple[int, int, int, int], List[Dict[str, Any]]]:
-    """Keep NN pins authoritative; dispatch only ablation-proven hybrid completions per IC kind."""
+    """Dispatch ablation-proven hybrid perimeter completion per IC kind while keeping NN pins authoritative.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: `gray`, `clean_bin` `(H, W)`, `element`, `frame`, `leads`, `tri_info`, `used_circled_badges`, OCR `tokens` in `work_px`, and `geom_cache`.
+    Outputs: `(frame, leads)` tuple (mutating `leads` in-place for plain rectangular DIPs or returning updated list for plain op-amps).
+    """
     ctype = element.comp_type
     is_triangle_shape = element.ic is not None and element.ic.ic_shape == "triangle"
     if ctype == "ic" and not used_circled_badges and not is_triangle_shape:
@@ -1008,7 +1147,12 @@ def _ocr_missing_pin_cands(
     tri_info: Optional[_TriInfo],
     max_p_tok: int,
 ) -> List[Tuple[int, float, float]]:
-    """Targeted strip / exterior-glyph OCR for leads still missing a pin number."""
+    """Run targeted strip OCR or exterior-glyph CRNN for IC/op-amp sides still missing pin numbers.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: `gray`, `clean_bin` `(H, W)`, `element`, `leads`, `frame` `(x, y, w, h)`, optional `tri_info` in `work_px`, and `max_p_tok` cap.
+    Outputs: List of `(pin_int, gx, gy)` pin-digit candidates in `work_px`.
+    """
     ctype = element.comp_type
     fx0, fy0, fbw, fbh = frame
     fx1, fy1 = fx0 + fbw, fy0 + fbh
@@ -1048,7 +1192,12 @@ def _number_ic_leads(
     used_nn_pins: bool,
     used_circled_badges: bool,
 ) -> List[Dict[str, Any]]:
-    """Assign pin numbers (OCR, sequence fitting, ordinals) and voltages to `leads`."""
+    """Assign pin numbers and DC voltages to extracted IC/op-amp leads and sort by pin order.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: `gray`, `clean_bin` `(H, W)`, `element`, `frame`, `leads`, OCR `tokens`, `tri_info` in `work_px`, `used_nn_pins`, and `used_circled_badges`.
+    Outputs: Numbered, deduplicated, and sorted `leads` list (matching OCR/CRNN digits, fitting DIP sequences, and assigning fallback ordinals).
+    """
     ctype = element.comp_type
     fbw, fbh = frame[2], frame[3]
     is_tri_ic = (
@@ -1109,15 +1258,11 @@ def extract_ic_pins_and_numbers(
     _clean_bin: Optional[np.ndarray] = None,
     _snap_cache: Optional[_SnapCache] = None,
 ) -> Tuple[Tuple[int, int, int, int], List[Pin]]:
-    """
-    Extract exact perimeter pins & pin numbers (`1..16`, `1..14`, `1..7`, etc.)
-    for a single `ic` or multi-pin `opamp`/`opamp2` element.
+    """Extract snapped frame and numbered perimeter `Pin` entries for one IC or multi-pin op-amp.
 
-    NN-primary: uses class-24 `ic_pin` detections whenever `>= 2` pins associate
-    (`element.ic.ic_pin_source = "nn"`). Zero-NN rectangular DIP fallback
-    was deleted after ablation (0.0 Δ across Golden, eval20, and wire_audit).
-
-    Returns: `(snapped_bbox, ic_pins_list)`.
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: Grayscale `gray`, `binary` `(H, W)`, `element`, optional `ocr_tokens`, `snap_bbox`, `bgr`, `vision_ic_pins` in `work_px`, and internal caches.
+    Outputs: `(snapped_bbox, ic_pins_list)` in `work_px` using class-24 NN detections as primary source (returns empty pins when `< 2` NN pins associate).
     """
     ctype = element.comp_type
     bx, by, bw, bh = [int(v) for v in element.bbox]
@@ -1170,7 +1315,12 @@ def _count_enclosed_components(
     w: Any,
     h: Any,
 ) -> int:
-    """Count non-IC/non-GND elements (other than `idx`) centered inside the inset box."""
+    """Count non-IC, non-GND elements centered strictly inside a 6 px-inset bounding box.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: `elements` sequence, excluded `idx`, and box `(x, y, w, h)` in `work_px`.
+    Outputs: Integer count of enclosed non-IC, non-GND elements.
+    """
     return sum(
         1
         for j, other in enumerate(elements)
@@ -1188,7 +1338,12 @@ def _resolve_ic_without_valid_frame(
     has_nn_ic_pins: Any,
     has_interior_ic_tok: bool,
 ) -> str:
-    """Decide what to do with an `ic` whose snapped frame is not a valid drawn box."""
+    """Choose whether to keep, drop, or snap an `ic` element whose snapped frame lacks valid ink walls.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: `el` (`Element`), snapped dims `(sbw, sbh)` in `work_px`, `has_nn_ic_pins` flag/callable, and `has_interior_ic_tok` flag.
+    Outputs: Action string `"keep"`, `"drop"`, or `"snap"`.
+    """
     has_nn = has_nn_ic_pins() if callable(has_nn_ic_pins) else bool(has_nn_ic_pins)
     if has_nn:
         return "keep"
@@ -1214,10 +1369,21 @@ def _screen_ic_element(
     snap_cache: Optional[_SnapCache] = None,
     assoc_cache: Optional[Dict[Tuple[int, str, Tuple[int, int, int, int], int], List[Any]]] = None,
 ) -> bool:
-    """Validate / snap one `ic` element in-place. Returns True when it should be dropped."""
+    """Validate one `ic` element against false-positive gates and snap its bbox onto ink walls.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: `gray`, `clean_bin` `(H, W)`, `elements`, index `idx`, `el`, `ocr_tokens`, `vision_ic_pins`, `ic_pool_all` in `work_px`, and caches.
+    Outputs: Returns `True` if `el` should be dropped as a false positive, else updates `el.bbox`/`cx`/`cy` in-place and returns `False`.
+    """
     cache = assoc_cache if assoc_cache is not None else {}
 
     def _has_nn_ic_pins() -> bool:
+        """Lazily associate and cache NN `ic_pin` detections for `el` and check count `>= 2`.
+
+        Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+        Inputs: Closure over `el`, `vision_ic_pins`, `ic_pool_all`, `clean_bin`, `snap_cache`, and `cache`.
+        Outputs: `True` when at least 2 class-24 `ic_pin` detections associate to `el`, else `False`.
+        """
         if not vision_ic_pins:
             return False
         key = (id(el), el.comp_type, tuple(int(v) for v in el.bbox), len(ic_pool_all))
@@ -1273,7 +1439,12 @@ def _prefilter_and_snap_ic_elements(
     snap_cache: Optional[_SnapCache] = None,
     assoc_cache: Optional[Dict[Tuple[int, str, Tuple[int, int, int, int], int], List[Any]]] = None,
 ) -> None:
-    """Reclassify boxed op-amps, drop false-positive ICs and snap IC frames."""
+    """Reclassify boxed op-amps, screen false-positive ICs, and snap valid IC frames in-place.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: `gray`, `clean_bin` `(H, W)`, mutable `elements` list, `ocr_tokens`, `vision_ic_pins` in `work_px`, and optional caches.
+    Outputs: Mutates `elements` in-place (reclassifying boxed op-amps, snapping IC bboxes, and popping dropped false-positive ICs).
+    """
     drop_indices: List[int] = []
     ic_pool_all = [e for e in elements if e.comp_type in ("ic", "opamp", "opamp2")]
     for idx, el in enumerate(elements):
@@ -1308,12 +1479,11 @@ def enrich_ic_elements_with_pins(
     bgr: Optional[np.ndarray] = None,
     vision_ic_pins: Optional[Sequence[Any]] = None,
 ) -> int:
-    """
-    Enrich every `ic` and multi-pin `opamp`/`opamp2` element in-place with snapped
-    ink frames, `el.ic.ic_pins`, `el.ic.ic_pin_source`, `el.ic.pin_count`,
-    and exact perimeter wire ports on `el.pins`.
+    """Enrich every `ic` and multi-pin `opamp`/`opamp2` element in-place with frames, pins, and wire ports.
 
-    Returns total number of IC/opamp elements enriched with pin numbers.
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: Grayscale `gray`, `binary` `(H, W)`, mutable `elements`, optional `ocr_tokens`, `bgr`, and `vision_ic_pins` in `work_px`.
+    Outputs: Mutates `elements` in-place (`bbox`, `ic.ic_pins`, `ic.ic_pin_source`, `ic.pin_count`, `pins`, dropping weak 2-pin false ICs); returns enriched element count.
     """
     clean_bin = _strip_chromatic_red_pink(binary, bgr)
     snap_cache: _IcGeomCache = _IcGeomCache()

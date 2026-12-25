@@ -1,5 +1,6 @@
 """Ablation-proven hybrid IC / op-amp perimeter-lead completion & glyph helpers.
 
+Stage: Stage 3 (IC Pins — Hybrid Perimeter & Glyph Completion).
 Rank-2 module in ``backend.recognition.ic`` (depends only on ``.frame_snap`` and
 ``.pin_ocr``). Retains ONLY the 4 individually ablation-proven hybrid helpers:
   1. ``_complete_nn_rect_ic_leads`` (DIP perimeter-lead completion)
@@ -60,12 +61,11 @@ def _mask_exterior_alpha_text_for_ic(
     frame: Tuple[int, int, int, int],
     tokens: Sequence[AnnotatedTextToken],
 ) -> np.ndarray:
-    """
-    Mask exterior alpha-containing OCR text tokens (e.g. '35k', '1.9V', '5.6V', 'R28')
-    near an IC perimeter before probing perimeter leads, while preserving long (>=34px) wires.
+    """Mask exterior alpha-containing OCR tokens near an IC frame while protecting long wires.
 
-    Pairwise ablation: required once `_discover_dip_interior_digit_pins` is deleted
-    (disabling both together fails HA1137 16-pin DIP tests).
+    Stage: Stage 3 (IC Pins — Hybrid Perimeter & Glyph Completion).
+    Inputs: `clean_bin` ink mask `(H, W)`, `frame` `(x, y, w, h)` in `work_px`, and OCR `tokens`.
+    Outputs: Copy of `clean_bin` with exterior non-wire alpha-token ink zeroed (or original `clean_bin` if no qualifying tokens exist).
     """
     if not tokens:
         return clean_bin
@@ -115,7 +115,12 @@ def _cluster_rect_wire_peaks(
     min_ratio: float = 0.78,
     min_gap: int = 8,
 ) -> List[float]:
-    """Cluster 1-D perimeter wire continuity peaks, rejecting wide non-wire smudges."""
+    """Cluster 1-D perimeter wire continuity peaks while rejecting wide non-wire smudges.
+
+    Stage: Stage 3 (IC Pins — Hybrid Perimeter & Glyph Completion).
+    Inputs: 1-D `ratios` profile, `near_ok` border-contact boolean mask, `min_ratio` floor, and `min_gap` merge distance in `work_px`.
+    Outputs: List of sub-pixel peak centers (relative indices) corresponding to thin exiting wires.
+    """
     hit = np.where((ratios >= min_ratio) & near_ok)[0]
     if hit.size == 0:
         return []
@@ -163,7 +168,12 @@ def _probe_rect_axis_leads(
     *,
     transpose: bool = False,
 ) -> List[Dict[str, Any]]:
-    """Probe top/bottom (`transpose=False`) or left/right (`transpose=True`) walls of an IC frame."""
+    """Probe opposite walls of a rectangular IC frame for continuous exiting wire leads.
+
+    Stage: Stage 3 (IC Pins — Hybrid Perimeter & Glyph Completion).
+    Inputs: Binary `ink` `(H, W)`, frame `(x0, y0, bw, bh)`, probe band `[probe_start, probe_end]` in `work_px`, and `transpose` (`False` for T/B, `True` for L/R).
+    Outputs: List of connected lead dicts (`side`, `x`, `y`, `rel_pos`, `connected=True`) in `work_px`.
+    """
     work = ink.T if transpose else ink
     ax0, ay0, aw, ah = (y0, x0, bh, bw) if transpose else (x0, y0, bw, bh)
     ih, iw = work.shape[:2]
@@ -209,9 +219,11 @@ def _detect_rect_perimeter_leads(
     binary: np.ndarray,
     frame: Tuple[int, int, int, int],
 ) -> List[Dict[str, Any]]:
-    """
-    Detect continuous wire leads exiting the 4 sides (T, B, L, R) of a snapped
-    DIP IC rectangle frame using strict raw perpendicular ink continuity.
+    """Detect continuous wire leads exiting all four sides of a snapped rectangular DIP frame.
+
+    Stage: Stage 3 (IC Pins — Hybrid Perimeter & Glyph Completion).
+    Inputs: `binary` ink mask `(H, W)` and snapped `frame` `(x, y, w, h)` in `work_px`.
+    Outputs: Combined list of connected perimeter lead dicts (`side`, `x`, `y`, `rel_pos`, `connected`) in `work_px`.
     """
     x0, y0, bw, bh = frame
     ink = (binary > 0).astype(np.uint8)
@@ -225,9 +237,11 @@ def _nn_dip_needs_hybrid_completion(
     leads: Sequence[Dict[str, Any]],
     frame: Tuple[int, int, int, int],
 ) -> bool:
-    """
-    Determine whether a plain (non-badge) DIP IC's NN pin set is clearly incomplete or
-    asymmetric and needs verified perimeter wire-lead completion.
+    """Check whether a plain rectangular DIP IC's NN pin set needs hybrid perimeter completion.
+
+    Stage: Stage 3 (IC Pins — Hybrid Perimeter & Glyph Completion).
+    Inputs: Extracted `leads` dicts (`side`, `x`, `y`) and `frame` `(x, y, w, h)` in `work_px`.
+    Outputs: `True` when long opposing sides are asymmetric, sparse, or show pitch/edge gaps (`< 8` pins on compact boxes), else `False`.
     """
     fx, fy, fw, fh = frame
     t_lds = sorted([ld for ld in leads if ld["side"] == "T"], key=lambda d: float(d["x"]))
@@ -261,7 +275,12 @@ def _merge_hybrid_rect_leads(
     leg_leads: Sequence[Dict[str, Any]],
     frame: Tuple[int, int, int, int],
 ) -> None:
-    """Add legacy perimeter leads that the NN missed onto `leads` in-place."""
+    """Merge missed wired perimeter leads into an NN rectangular IC lead list in-place.
+
+    Stage: Stage 3 (IC Pins — Hybrid Perimeter & Glyph Completion).
+    Inputs: Mutable NN `leads`, legacy perimeter `leg_leads`, and `frame` `(x, y, w, h)` in `work_px`.
+    Outputs: Mutates `leads` in-place, appending non-duplicate connected leads (with corner filtering on compact boxes) and transferring `ocr_pin` onto nearby NN hits.
+    """
     ffx_h, ffy_h, ffw_h, ffh_h = frame
     is_compact_sq = float(max(ffw_h, ffh_h)) / float(max(1, min(ffw_h, ffh_h))) < 1.8
     corner_margin = max(14.0, 0.12 * float(min(ffw_h, ffh_h))) if is_compact_sq else 0.0
@@ -312,7 +331,12 @@ def _complete_nn_rect_ic_leads(
     leads: List[Dict[str, Any]],
     tokens: Sequence[AnnotatedTextToken],
 ) -> None:
-    """Fill clearly missed wired perimeter slots on a plain rectangular DIP IC in-place."""
+    """Fill missed wired perimeter slots on a plain rectangular DIP IC and prune corner strays.
+
+    Stage: Stage 3 (IC Pins — Hybrid Perimeter & Glyph Completion).
+    Inputs: Grayscale `gray` (unused), `clean_bin` `(H, W)`, `frame` `(x, y, w, h)`, mutable `leads`, and OCR `tokens` in `work_px`.
+    Outputs: Mutates `leads` in-place when hybrid completion triggers, adding missed wired slots and dropping corner-grazing hybrid strays on wide DIPs.
+    """
     _ = gray
     if not _nn_dip_needs_hybrid_completion(leads, frame):
         return
@@ -359,7 +383,12 @@ def _complete_nn_rect_ic_leads(
 
 
 def _cluster_lead_indices(hit: np.ndarray, min_gap: int = 8) -> List[float]:
-    """Group sorted hit indices with gaps <= `min_gap`; return centers of groups <= 16px wide."""
+    """Cluster sorted 1-D hit indices into lead centers, discarding groups wider than 16 px.
+
+    Stage: Stage 3 (IC Pins — Hybrid Perimeter & Glyph Completion).
+    Inputs: Sorted 1-D integer index array `hit` and maximum intra-group gap `min_gap` in `work_px`.
+    Outputs: List of float group midpoints for clusters with span `<= 16` px.
+    """
     if hit.size == 0:
         return []
     groups: List[List[int]] = [[int(hit[0])]]
@@ -381,7 +410,12 @@ def _probe_opamp_base_and_apex_leads(
     tri_h: float,
     tri_w: float,
 ) -> List[Dict[str, Any]]:
-    """Probe the vertical flat base and apex output of a left/right-pointing op-amp triangle."""
+    """Probe the vertical flat base and apex output of a left/right-pointing op-amp triangle.
+
+    Stage: Stage 3 (IC Pins — Hybrid Perimeter & Glyph Completion).
+    Inputs: Binary `ink` `(H, W)`, `v_apex` `(x, y)`, `points_right` flag, `base_x`, `(y_top_base, y_bot_base)`, and `(tri_h, tri_w)` in `work_px`.
+    Outputs: List of connected base and apex lead dicts (`side`, `x`, `y`, `rel_pos`, `connected=True`) in `work_px`.
+    """
     ih, iw = ink.shape[:2]
     leads: List[Dict[str, Any]] = []
 
@@ -442,7 +476,12 @@ def _probe_opamp_slanted_edge_leads(
     base_x: float,
     tri_w: float,
 ) -> List[Dict[str, Any]]:
-    """Probe top and bottom slanted edges of a left/right-pointing op-amp triangle."""
+    """Probe top and bottom slanted walls of a left/right-pointing op-amp triangle for wire leads.
+
+    Stage: Stage 3 (IC Pins — Hybrid Perimeter & Glyph Completion).
+    Inputs: Binary `ink` `(H, W)`, vertices `(v_top, v_bot, v_apex)`, `base_x`, and `tri_w` in `work_px`.
+    Outputs: List of connected `"T"`/`"B"` lead dicts (`side`, `x`, `y`, `rel_pos`, `connected=True`) in `work_px`, supporting both direct wires and circled-ring transitions.
+    """
     ih, iw = ink.shape[:2]
     ax, ay = v_apex
     x_min_s = int(round(min(base_x, ax) + max(8.0, tri_w * 0.08)))
@@ -512,7 +551,12 @@ def _opamp_leads_horizontal(
     v_apex: Tuple[float, float],
     apex_dir: str,
 ) -> List[Dict[str, Any]]:
-    """Leads of a left/right-pointing op-amp triangle: vertical base, apex, top/bottom slanted edges."""
+    """Detect perimeter leads of a left/right-pointing op-amp triangle across base, apex, and slanted walls.
+
+    Stage: Stage 3 (IC Pins — Hybrid Perimeter & Glyph Completion).
+    Inputs: Binary `ink` `(H, W)`, triangle vertices `(v_a, v_b, v_apex)` in `work_px`, and `apex_dir` (`"R"` or `"L"`).
+    Outputs: Combined list of connected perimeter lead dicts in `work_px`.
+    """
     v_top, v_bot = (v_a, v_b) if v_a[1] <= v_b[1] else (v_b, v_a)
     base_x = 0.5 * (v_top[0] + v_bot[0])
     y_top_base = min(v_top[1], v_bot[1])
@@ -533,7 +577,12 @@ def _opamp_leads_vertical(
     v_apex: Tuple[float, float],
     apex_dir: str,
 ) -> List[Dict[str, Any]]:
-    """Leads of an up/down-pointing op-amp triangle via exact (x, y) transpose of horizontal logic."""
+    """Detect perimeter leads of an up/down-pointing op-amp triangle via `(x, y)` coordinate transpose.
+
+    Stage: Stage 3 (IC Pins — Hybrid Perimeter & Glyph Completion).
+    Inputs: Binary `ink` `(H, W)`, triangle vertices `(v_a, v_b, v_apex)` in `work_px`, and `apex_dir` (`"U"` or `"D"`).
+    Outputs: Connected perimeter lead dicts mapped back to un-transposed `work_px` coordinates and sides.
+    """
     t_leads = _opamp_leads_horizontal(
         ink.T,
         (v_a[1], v_a[0]),
@@ -559,7 +608,12 @@ def _detect_opamp_perimeter_leads(
     forced_apex_dir: Optional[str] = None,
     geom_cache: Optional[_SnapCache] = None,
 ) -> Tuple[List[Dict[str, Any]], _TriInfo]:
-    """Detect all physical wires entering a triangular op-amp along its 3 edges across all 4 orientations."""
+    """Detect physical wires entering a triangular op-amp along its three edges in any orientation.
+
+    Stage: Stage 3 (IC Pins — Hybrid Perimeter & Glyph Completion).
+    Inputs: `binary` ink mask `(H, W)`, `bbox` `(x, y, w, h)` in `work_px`, optional `forced_apex_dir`, and optional `geom_cache`.
+    Outputs: `(dedup_leads, tri_info)` with 12 px deduplicated connected lead dicts and resolved `_TriInfo` in `work_px`.
+    """
     _, _, bw, bh = [int(v) for v in bbox]
     v_a, v_b, v_apex, apex_dir, fill_r, _, fitted_ok = _fit_opamp_triangle_geom_cached(binary, bbox, geom_cache)
     if (
@@ -593,7 +647,12 @@ def _complete_nn_opamp_leads(
     *,
     geom_cache: Optional[_SnapCache] = None,
 ) -> List[Dict[str, Any]]:
-    """Prune un-wired phantom NC pins on plain op-amps and add wired perimeter leads the NN missed."""
+    """Prune un-wired phantom NC pins on plain op-amps and add wired perimeter leads missed by the NN.
+
+    Stage: Stage 3 (IC Pins — Hybrid Perimeter & Glyph Completion).
+    Inputs: `clean_bin` `(H, W)`, `frame` `(x, y, w, h)`, NN `leads`, optional `tri_info` in `work_px`, and optional `geom_cache`.
+    Outputs: Updated `leads` list (ablation-proven essential; appends missed connected leads tagged `source="hybrid_perimeter"`).
+    """
     wired_nn = [ld for ld in leads if ld.get("connected")]
     if len(wired_nn) >= 2:
         leads = [
@@ -642,7 +701,12 @@ def _extract_opamp_exterior_glyph_blobs(
     tri_info: Tuple[Tuple[float, float], Tuple[float, float], Tuple[float, float], Any],
     leads: Sequence[Dict[str, Any]],
 ) -> List[Tuple[float, float, int, int, int, int]]:
-    """Erase long wires & triangle body around an op-amp and return isolated exterior digit blobs."""
+    """Erase long wires and the op-amp triangle body to isolate exterior pin-digit connected components.
+
+    Stage: Stage 3 (IC Pins — Hybrid Perimeter & Glyph Completion).
+    Inputs: `binary` ink mask `(H, W)`, `tri_info` vertices, and `leads` dicts in `work_px`.
+    Outputs: List of isolated glyph blobs `(gx, gy, lx, ly, cw, ch)` in `work_px` within 42 px of leads (filtering out multi-character strings).
+    """
     ih, iw = binary.shape[:2]
     v_top, v_bot, v_apex, _ = tri_info
     xs_t = [v_top[0], v_bot[0], v_apex[0]]
@@ -708,7 +772,12 @@ def _pair_and_crop_opamp_digit_blobs(
     gray: np.ndarray,
     kept_single: List[Tuple[float, float, int, int, int, int]],
 ) -> List[Tuple[float, float, np.ndarray, bool]]:
-    """Pair horizontally adjacent 2-digit blobs and extract padded gray crops for CRNN."""
+    """Pair horizontally adjacent 2-digit exterior blobs and slice padded grayscale crops for CRNN.
+
+    Stage: Stage 3 (IC Pins — Hybrid Perimeter & Glyph Completion).
+    Inputs: Grayscale `gray` `(H, W)` and mutable `kept_single` blob tuples `(gx, gy, lx, ly, cw, ch)` in `work_px`.
+    Outputs: List of `(cx, cy, gray_crop, is_pair)` tuples in `work_px` (also sorts `kept_single` in-place).
+    """
     ih, iw = gray.shape[:2]
     kept_single.sort(key=lambda b: (b[2], b[3]))
     used_b: Set[int] = set()
@@ -754,10 +823,11 @@ def _discover_opamp_exterior_digit_cands(
     *,
     max_pin: int = 14,
 ) -> List[Tuple[int, float, float]]:
-    """
-    Erase long wires and the op-amp triangle body inside a local ROI so isolated
-    exterior pin-number glyphs (`1`..`14`) pop out cleanly as connected components,
-    then batch-recognize them with CRNN.
+    """Discover and CRNN-recognize isolated exterior pin-number glyphs around a triangular op-amp.
+
+    Stage: Stage 3 (IC Pins — Hybrid Perimeter & Glyph Completion).
+    Inputs: Grayscale `gray`, `binary` ink mask `(H, W)`, `tri_info`, `leads` in `work_px`, and `max_pin` cap (default `14`).
+    Outputs: List of `(pin_int, gx, gy)` pin-digit candidates in `work_px` (ablation-proven essential).
     """
     if not leads:
         return []
@@ -797,9 +867,11 @@ def _maybe_reclassify_boxed_opamp_as_ic(
     el: Element,
     snap_cache: Optional[_SnapCache] = None,
 ) -> None:
-    """
-    Reclassify an `opamp` that is really a boxed 4-walled rectangular IC with an internal
-    amplifier triangle (e.g. TA7061AP, HA1201) back to `ic`.
+    """Reclassify a boxed 4-walled rectangular IC misdetected as an op-amp back to `comp_type="ic"`.
+
+    Stage: Stage 3 (IC Pins — Hybrid Perimeter & Glyph Completion).
+    Inputs: Grayscale `gray` (unused), `clean_bin` `(H, W)`, `el` (`Element` in `work_px`), and optional `snap_cache`.
+    Outputs: Mutates `el` in-place (`comp_type="ic"`, snapped `bbox`/`cx`/`cy`, `rotation`, clearing `ic_shape`/`apex_dir`) when 4-wall ink confirms a box.
     """
     _ = gray
     _, _, _, _, _, _, tri_fit_ok = _fit_opamp_triangle_geom_cached(clean_bin, el.bbox, snap_cache)

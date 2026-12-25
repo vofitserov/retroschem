@@ -1,5 +1,6 @@
 """Pure OpenCV overlay drawing primitives shared by diagnostic and full-resolution previews.
 
+Stage: Stage 8 (Reporting/Previews — Pure Drawing Primitives).
 Contains ONLY pure drawing constants, palettes, geometry extractors, and OpenCV
 rendering primitives. Zero algorithm logic, zero `backend.*` imports, and zero
 deferred in-function imports so both `backend/recognition/report/previews.py` and
@@ -108,12 +109,22 @@ PALETTE_LINES: Tuple[Color, ...] = (
 
 
 def component_layer_color(comp_type: str) -> Color:
-    """Return canonical BGR color for a component type in Layer 3 (`layer_components`)."""
+    """Look up the canonical BGR color for a component type on Layer 3 (`layer_components`).
+
+    Stage: Stage 8 (Reporting/Previews — Overlay Styling).
+    Inputs: `comp_type` canonical component type string.
+    Outputs: BGR `(B, G, R)` integer color tuple.
+    """
     return COMPONENT_LAYER_COLORS.get(comp_type, COMPONENT_LAYER_DEFAULT_COLOR)
 
 
 def detection_component_color(comp_type: str, *, is_vision: bool = False, confidence: float = 0.0) -> Color:
-    """Return canonical BGR color for a component in the `detections` overlay."""
+    """Look up the canonical BGR color for a component box on the `detections` overlay.
+
+    Stage: Stage 8 (Reporting/Previews — Overlay Styling).
+    Inputs: `comp_type` string, `is_vision` provenance flag, and detection `confidence` score.
+    Outputs: BGR `(B, G, R)` integer color tuple.
+    """
     col = DETECTION_COMPONENT_COLORS.get(comp_type)
     if col is not None:
         return col
@@ -123,24 +134,44 @@ def detection_component_color(comp_type: str, *, is_vision: bool = False, confid
 
 
 def direction_badge(direction: str) -> str:
-    """Return compact direction badge (`H`, `V`, or `V↓`) for an OCR token."""
+    """Map an OCR token direction code to a compact overlay badge string.
+
+    Stage: Stage 8 (Reporting/Previews — Overlay Styling).
+    Inputs: `direction` string (`"H"`, `"V"`, or `"V_DOWN"`).
+    Outputs: Compact badge string (`"H"`, `"V"`, or `"V↓"`).
+    """
     return "V↓" if direction == "V_DOWN" else ("V" if direction == "V" else "H")
 
 
 def compute_fullres_scale(width: int, height: int) -> float:
-    """Resolution-adaptive visual stroke scale relative to a 2400px reference canvas."""
+    """Compute resolution-adaptive stroke thickness scale relative to a 2400px reference canvas.
+
+    Stage: Stage 8 (Reporting/Previews — Overlay Scaling).
+    Inputs: Target canvas `width` and `height` in pixels.
+    Outputs: Float scale factor `>= 1.0`.
+    """
     return max(1.0, float(max(width, height)) / 2400.0)
 
 
 def compute_coord_scale(meta: Dict[str, Any], width: int, height: int) -> Tuple[float, float]:
-    """Return `(sx, sy)` mapping working-canvas annotation coords onto `(width, height)`."""
+    """Compute `(sx, sy)` scale factors mapping working-canvas annotations onto `(width, height)`.
+
+    Stage: Stage 8 (Reporting/Previews — Coordinate Scaling).
+    Inputs: Recognition `meta` dict (`work_width`, `work_height`) and target canvas `(width, height)`.
+    Outputs: `(sx, sy)` float multiplier tuple converting `work_px` coordinates to preview canvas pixels.
+    """
     work_w = float(meta.get("work_width") or width)
     work_h = float(meta.get("work_height") or height)
     return (float(width) / work_w if work_w > 1.0 else 1.0, float(height) / work_h if work_h > 1.0 else 1.0)
 
 
 def extract_xy(pt: Any) -> Tuple[float, float]:
-    """Extract `(x, y)` from a point object, dict, or tuple/list."""
+    """Extract float `(x, y)` coordinates from a point object, dict, or 2-sequence.
+
+    Stage: Stage 8 (Reporting/Previews — Geometry Adapters).
+    Inputs: `pt` mapping (`x`, `y`), `(x, y, ...)` sequence, or object with `.x`/`.y`.
+    Outputs: Float `(x, y)` coordinate tuple.
+    """
     if isinstance(pt, dict):
         return float(pt.get("x", 0.0)), float(pt.get("y", 0.0))
     if isinstance(pt, (tuple, list)):
@@ -149,7 +180,12 @@ def extract_xy(pt: Any) -> Tuple[float, float]:
 
 
 def extract_port_geom(ep: Any) -> Tuple[float, float, float, float, float, str]:
-    """Extract `(x, y, center_x, center_y, radius, label_name)` from an external port object or dict."""
+    """Extract position, ring center, radius, and label string from an external port record.
+
+    Stage: Stage 8 (Reporting/Previews — Geometry Adapters).
+    Inputs: `ep` external-port dict or object.
+    Outputs: 6-tuple `(x, y, center_x, center_y, radius, label_name)`.
+    """
     if isinstance(ep, dict):
         return (
             float(ep.get("x", 0.0)), float(ep.get("y", 0.0)),
@@ -165,6 +201,12 @@ def extract_port_geom(ep: Any) -> Tuple[float, float, float, float, float, str]:
 
 
 def _extract_bbox(obj: Any) -> Optional[Tuple[float, float, float, float]]:
+    """Extract a `(x, y, w, h)` float bounding box from `bbox` or `source_bbox` on a dict or object.
+
+    Stage: Stage 8 (Reporting/Previews — Geometry Adapters).
+    Inputs: `obj` dict or object carrying `bbox` or `source_bbox`.
+    Outputs: 4-tuple `(x, y, w, h)` of floats, or `None` if absent/malformed.
+    """
     bb = obj.get("bbox") if isinstance(obj, dict) else getattr(obj, "bbox", None)
     if bb is None:
         bb = obj.get("source_bbox") if isinstance(obj, dict) else getattr(obj, "source_bbox", None)
@@ -187,7 +229,12 @@ def draw_halo_text(
     font_scale: float = 0.40, thickness: int = 1, halo: bool = True,
     halo_color: Color = (255, 255, 255), halo_pad: int = 2,
 ) -> None:
-    """Draw anti-aliased OpenCV text with an optional high-contrast halo."""
+    """Draw anti-aliased OpenCV text with an optional contrasting outline halo.
+
+    Stage: Stage 8 (Reporting/Previews — Text Drawing).
+    Inputs: Target BGR `canvas`, `text`, baseline `org` `(x, y)`, `color`, font/thickness, and halo styling.
+    Outputs: None; draws directly onto `canvas` in place.
+    """
     if not text:
         return
     if halo:
@@ -200,7 +247,12 @@ def draw_label_pill(
     text_color: Color = (255, 255, 255), font_scale: float = 0.40, thickness: int = 1,
     pad_x: int = 4, pad_y: int = 3,
 ) -> Tuple[int, int, int, int]:
-    """Draw a filled rectangular label pill anchored at baseline `(x, y)` and return `(x0, y0, x1, y1)`."""
+    """Draw a filled rectangular label pill anchored at baseline `org` and return its clamped bounds.
+
+    Stage: Stage 8 (Reporting/Previews — Text Drawing).
+    Inputs: Target BGR `canvas`, `text`, baseline `org`, `bg_color`, `text_color`, font params, and padding.
+    Outputs: Clamped pill bounds `(x0, y0, x1, y1)`; draws onto `canvas` in place.
+    """
     h, w = canvas.shape[:2]
     (tw, th), baseline = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, font_scale, thickness)
     x0, y0 = max(0, org[0] - pad_x), max(0, org[1] - th - pad_y)
@@ -215,7 +267,12 @@ def draw_plus_badge(
     radius: int = 7, border_thickness: int = 1, cross_thickness: int = 2,
     font_scale: float = 0.36, label_thickness: int = 1, show_label: bool = True, dedup_radius_px: int = 8,
 ) -> bool:
-    """Draw a high-contrast electrolytic `+` polarity badge onto `canvas`, deduplicating within `dedup_radius_px`."""
+    """Draw a high-contrast electrolytic `+` polarity badge onto `canvas` with spatial deduplication.
+
+    Stage: Stage 8 (Reporting/Previews — Polarity Overlay).
+    Inputs: BGR `canvas`, optional mutable `drawn_plus` history list, `(pm_x, pm_y)` in canvas px, `side` tag, and badge styling.
+    Outputs: `True` if drawn (or `False` if suppressed as duplicate); mutates `canvas` and `drawn_plus` in place.
+    """
     px_i, py_i = int(round(pm_x)), int(round(pm_y))
     if drawn_plus is not None:
         r2 = dedup_radius_px * dedup_radius_px
@@ -240,7 +297,12 @@ def draw_plus_marks(
     canvas: np.ndarray, plus_marks: Sequence[Any], *,
     drawn_plus: Optional[List[Tuple[int, int]]] = None, sx: float = 1.0, sy: float = 1.0, **badge_kwargs: Any,
 ) -> None:
-    """Draw a sequence of polarity `plus_marks` dicts onto `canvas`."""
+    """Draw a sequence of polarity `plus_marks` dicts scaled by `(sx, sy)` onto `canvas`.
+
+    Stage: Stage 8 (Reporting/Previews — Polarity Overlay).
+    Inputs: BGR `canvas`, `plus_marks` dicts (`x`, `y`, optional `side`), optional `drawn_plus` dedup list, scale `(sx, sy)`, and `badge_kwargs`.
+    Outputs: None; draws badges onto `canvas` and appends drawn coords to `drawn_plus` in place.
+    """
     for pm in plus_marks:
         if isinstance(pm, dict) and "x" in pm and "y" in pm:
             draw_plus_badge(canvas, drawn_plus, float(pm["x"]) * sx, float(pm["y"]) * sy, str(pm.get("side") or ""), **badge_kwargs)
@@ -252,7 +314,12 @@ def draw_plus_marks(
 
 
 def binarize_to_index(gray: np.ndarray, *, threshold: int = 215) -> np.ndarray:
-    """Binarize grayscale scan into a uint8 palette index canvas (`0` background, `1` ink)."""
+    """Binarize a grayscale scan into a uint8 palette-index canvas (`0` paper, `1` ink).
+
+    Stage: Stage 8 (Reporting/Previews — Indexed Canvas Rendering).
+    Inputs: `gray` `(H, W)` uint8 array and inverse `threshold` (default `215`).
+    Outputs: `(H, W)` uint8 index array with values in `{0, 1}`.
+    """
     _, bin_full = cv2.threshold(gray, threshold, 255, cv2.THRESH_BINARY_INV)
     return (bin_full > 0).astype(np.uint8)
 
@@ -260,7 +327,12 @@ def binarize_to_index(gray: np.ndarray, *, threshold: int = 215) -> np.ndarray:
 def draw_blueprint_canvas(
     binary: np.ndarray, *, bg_bgr: Color = PREPROCESSED_BGR_BG, ink_bgr: Color = PREPROCESSED_BGR_INK,
 ) -> np.ndarray:
-    """Create a 3-channel BGR blueprint canvas with `binary > 0` colored as `ink_bgr`."""
+    """Create a 3-channel BGR blueprint canvas coloring `binary > 0` foreground pixels as `ink_bgr`.
+
+    Stage: Stage 8 (Reporting/Previews — Blueprint Canvas).
+    Inputs: Binary `(H, W)` ink mask and `(bg_bgr, ink_bgr)` colors.
+    Outputs: New `(H, W, 3)` uint8 BGR image.
+    """
     h, w = binary.shape[:2]
     vis = np.full((h, w, 3), bg_bgr, dtype=np.uint8)
     vis[binary > 0] = ink_bgr
@@ -271,7 +343,12 @@ def draw_outline_mask_overlay(
     canvas: np.ndarray, outline_mask: Optional[np.ndarray], *,
     color_bgr: Color = BACKGROUND_BGR_OUTLINE, copy_on_draw: bool = False,
 ) -> np.ndarray:
-    """Overlay a binary dashed/dotted outline mask onto `canvas` in `color_bgr`."""
+    """Paint a binary non-wire outline mask onto `canvas` in `color_bgr`, resizing if shapes differ.
+
+    Stage: Stage 8 (Reporting/Previews — Outline Overlay).
+    Inputs: BGR `canvas`, optional 2D `outline_mask`, `color_bgr`, and `copy_on_draw` flag.
+    Outputs: Canvas array with outline pixels painted (mutated in place unless `copy_on_draw=True`).
+    """
     if outline_mask is None or outline_mask.size == 0 or not np.any(outline_mask > 0):
         return canvas
     h, w = canvas.shape[:2]
@@ -285,7 +362,12 @@ def draw_dashed_track_bgr(
     canvas: np.ndarray, x0: int, y0: int, x1: int, y1: int, *,
     color_bgr: Color = BACKGROUND_BGR_OUTLINE, thickness: int = 2, dash_len: int = 10, gap_len: int = 6,
 ) -> None:
-    """Draw a crisp dashed line segment on a BGR canvas for non-wire outline tracks."""
+    """Draw a dashed line segment on a BGR canvas for a non-wire outline track.
+
+    Stage: Stage 8 (Reporting/Previews — Outline Overlay).
+    Inputs: BGR `canvas`, segment endpoints `(x0, y0, x1, y1)`, `color_bgr`, `thickness`, `dash_len`, and `gap_len`.
+    Outputs: None; draws dashes onto `canvas` in place.
+    """
     dx, dy = float(x1 - x0), float(y1 - y0)
     dist = float(np.hypot(dx, dy))
     if dist < 1.0:
@@ -304,7 +386,12 @@ def draw_dashed_outline_tracks_index(
     idx: np.ndarray, items: Sequence[Any], *, sx: float = 1.0, sy: float = 1.0,
     track_index: int = 2, thickness: int = 2,
 ) -> List[Tuple[int, int, int, int]]:
-    """Draw catalog background dashed/outline tracks onto a uint8 index canvas and collect excluded blocks."""
+    """Draw catalog background outline tracks onto a uint8 index canvas and collect excluded block rects.
+
+    Stage: Stage 8 (Reporting/Previews — Indexed Background Overlay).
+    Inputs: `(H, W)` uint8 index canvas `idx`, catalog `items` dicts, scale `(sx, sy)`, `track_index`, and `thickness`.
+    Outputs: List of scaled `(x0, y0, x1, y1)` `excluded_block` rectangles; draws outline tracks into `idx` in place.
+    """
     h, w = idx.shape[:2]
     excluded_blocks: List[Tuple[int, int, int, int]] = []
     for item in items:
@@ -329,7 +416,12 @@ def draw_excluded_blocks_index(
     idx: np.ndarray, blocks: Sequence[Tuple[int, int, int, int]], *,
     ink_index: int = 1, muted_index: int = 3, border_index: int = 4, thickness: int = 2, hatch_step: int = 48,
 ) -> None:
-    """Tint interior ink, draw borders, and add sparse diagonal hatch for excluded non-circuit blocks."""
+    """Mute interior ink, draw borders, and hatch excluded non-circuit blocks on an index canvas.
+
+    Stage: Stage 8 (Reporting/Previews — Indexed Background Overlay).
+    Inputs: `(H, W)` uint8 `idx`, `blocks` `(x0, y0, x1, y1)` rects, palette indices, `thickness`, and `hatch_step`.
+    Outputs: None; mutates `idx` in place.
+    """
     h, w = idx.shape[:2]
     hatch_t, step = max(1, thickness // 2), max(8, int(hatch_step))
     for bx0, by0, bx1, by1 in blocks:
@@ -350,7 +442,12 @@ def draw_excluded_blocks_bgr(
     canvas: np.ndarray, blocks: Sequence[Sequence[float]], *,
     color_bgr: Color = PREPROCESSED_BGR_BLOCK, scale: float = 1.0, thickness: int = 1,
 ) -> None:
-    """Draw non-circuit excluded block outlines on a BGR canvas."""
+    """Draw non-circuit excluded block outlines scaled by `scale` onto a BGR canvas.
+
+    Stage: Stage 8 (Reporting/Previews — Preprocessed Overlay).
+    Inputs: BGR `canvas`, `blocks` `(x0, y0, x1, y1)` rects, `color_bgr`, `scale`, and `thickness`.
+    Outputs: None; draws rectangles onto `canvas` in place.
+    """
     for blk in blocks:
         if len(blk) == 4:
             bx0, by0, bx1, by1 = blk
@@ -365,7 +462,12 @@ def draw_excluded_blocks_bgr(
 def apply_text_mask_tint(
     canvas: np.ndarray, text_mask: Optional[np.ndarray], *, tint_bgr: Color = TEXT_MASK_TINT_BGR, alpha: float = 0.65,
 ) -> None:
-    """Alpha-blend a translucent magenta tint over `text_mask > 0` pixels in-place."""
+    """Alpha-blend a translucent tint over `text_mask > 0` pixels on a BGR canvas.
+
+    Stage: Stage 8 (Reporting/Previews — OCR Text Overlay).
+    Inputs: BGR `canvas`, optional 2D `text_mask`, `tint_bgr`, and blend `alpha`.
+    Outputs: None; blends tinted pixels onto `canvas` in place.
+    """
     if text_mask is None or text_mask.size == 0:
         return
     tmask = text_mask > 0
@@ -377,7 +479,12 @@ def apply_text_mask_tint(
 def mask_text_boxes(
     canvas: np.ndarray, tokens: Sequence[Any], *, sx: float = 1.0, sy: float = 1.0, fill_bgr: Color = TEXT_REMOVED_FILL_BGR,
 ) -> None:
-    """Fill OCR token bounding boxes with `fill_bgr` to produce a clean text-masked canvas."""
+    """Fill OCR token bounding boxes with `fill_bgr` to synthesize a text-removed preview.
+
+    Stage: Stage 8 (Reporting/Previews — OCR Text Overlay).
+    Inputs: BGR `canvas`, `tokens` dicts/objects, coordinate scales `(sx, sy)`, and `fill_bgr`.
+    Outputs: None; fills clamped token rectangles in `canvas` in place.
+    """
     h, w = canvas.shape[:2]
     for tok in tokens:
         bb = _extract_bbox(tok)
@@ -396,7 +503,12 @@ def draw_ocr_token_overlay(
     default_color: Color = (140, 140, 150), fixed_color: Optional[Color] = None,
     label_pad_y: int = 3, min_box_px: int = 0,
 ) -> None:
-    """Draw OCR token bounding boxes and optional `[H]/[V]/[V↓] text` labels onto `canvas`."""
+    """Draw category-colored OCR token bounding boxes and optional `[H]/[V]/[V↓] text` tags.
+
+    Stage: Stage 8 (Reporting/Previews — OCR Text Overlay).
+    Inputs: BGR `canvas`, `tokens` dicts/objects, scales `(sx, sy)`, box/label styling, and optional `category_colors`/`fixed_color`.
+    Outputs: None; renders boxes and optional labels onto `canvas` in place.
+    """
     cmap = TEXT_CATEGORY_COLORS if category_colors is None else category_colors
     min_lbl_y = max(13, int(round(16 * font_scale)) + 3) if halo else 13
     for tok in tokens:
@@ -431,7 +543,12 @@ def draw_pin_dot(
     canvas: np.ndarray, x: int, y: int, *, radius: int = 3, fill_bgr: Color = PIN_VISION_BGR,
     border_bgr: Color = PIN_BORDER_BGR, border_thickness: int = 1,
 ) -> None:
-    """Draw a filled pin keypoint dot with a crisp dark border."""
+    """Draw a filled component pin dot with a contrasting circular border.
+
+    Stage: Stage 8 (Reporting/Previews — Component Overlay).
+    Inputs: BGR `canvas`, pixel center `(x, y)`, `radius`, `fill_bgr`, `border_bgr`, and `border_thickness`.
+    Outputs: None; draws directly onto `canvas` in place.
+    """
     cv2.circle(canvas, (x, y), radius, fill_bgr, -1)
     cv2.circle(canvas, (x, y), radius + 1, border_bgr, border_thickness)
 
@@ -440,7 +557,12 @@ def draw_component_pins(
     canvas: np.ndarray, pins: Sequence[Any], *, sx: float = 1.0, sy: float = 1.0, radius: int = 3,
     vision_bgr: Color = PIN_VISION_BGR, default_bgr: Color = PIN_VECTOR_BGR, uniform_bgr: Optional[Color] = None,
 ) -> None:
-    """Draw component pin keypoints from either `Pin` objects or port dicts."""
+    """Draw component pin keypoints colored by source (`vision` vs vector) or `uniform_bgr`.
+
+    Stage: Stage 8 (Reporting/Previews — Component Overlay).
+    Inputs: BGR `canvas`, `pins` (`Pin` objects or port dicts), scale `(sx, sy)`, `radius`, and color choices.
+    Outputs: None; draws pin dots onto `canvas` in place.
+    """
     for p in pins:
         px_val = p.get("x") if isinstance(p, dict) else getattr(p, "x", None)
         py_val = p.get("y") if isinstance(p, dict) else getattr(p, "y", None)
@@ -456,7 +578,12 @@ def draw_ic_pins(
     font_scale: float = 0.42, label_thickness: int = 1, label_bgr: Color = (200, 30, 180),
     offset_scale: Optional[float] = None,
 ) -> None:
-    """Draw numbered IC pins with side-aware labels from `Pin` objects or dicts."""
+    """Draw numbered IC perimeter pins with connectivity color and side-aware pin number labels.
+
+    Stage: Stage 8 (Reporting/Previews — Component Overlay).
+    Inputs: BGR `canvas`, `ic_pins` sequence (`Pin` or dict), scales `(sx, sy)`, `radius`, font/label styling, and optional `offset_scale`.
+    Outputs: None; draws pins and labels onto `canvas` in place.
+    """
     off_s = max(6, int(round(4.5 * offset_scale))) if offset_scale is not None else 0
     for ip in ic_pins:
         px_val = ip.get("x") if isinstance(ip, dict) else getattr(ip, "x", None)
@@ -483,7 +610,12 @@ def draw_junctions(
     radius: int = 5, dot_bgr: Color = JUNC_DOT_BGR, tee_bgr: Color = JUNC_TEE_BGR,
     marker_size: int = 10, marker_thickness: int = 2, offset: float = 0.0,
 ) -> None:
-    """Draw dot (filled circle) and/or T-junction (diamond) markers onto `canvas` (`kind='auto'` checks `.kind`)."""
+    """Draw filled dot and/or diamond T-junction markers onto a BGR canvas.
+
+    Stage: Stage 8 (Reporting/Previews — Topology Overlay).
+    Inputs: BGR `canvas`, `points` objects/dicts/tuples, scales `(sx, sy)`, `kind` (`"dot"|"tee"|"auto"`), marker style, and `offset`.
+    Outputs: None; draws markers onto `canvas` in place.
+    """
     for pt in points:
         if isinstance(pt, dict) and ("x" not in pt or "y" not in pt):
             continue
@@ -504,7 +636,12 @@ def draw_crossings(
     color_bgr: Color = CROSSING_COMP_BGR, marker_size: int = 11, thickness: int = 2,
     circle_radius: int = 0, circle_thickness: int = 1,
 ) -> None:
-    """Draw insulated crossing markers (`X`, with optional enclosing ring) onto `canvas`."""
+    """Draw insulated wire-crossing `X` markers (with optional enclosing circle) onto `canvas`.
+
+    Stage: Stage 8 (Reporting/Previews — Topology Overlay).
+    Inputs: BGR `canvas`, crossing `points`, scales `(sx, sy)`, `color_bgr`, marker size/thickness, and optional `circle_radius`.
+    Outputs: None; draws crossing markers onto `canvas` in place.
+    """
     for pt in points:
         if isinstance(pt, dict) and ("x" not in pt or "y" not in pt):
             continue
@@ -521,7 +658,12 @@ def draw_external_ports(
     square_size: int = 11, thickness: int = 2, draw_labels: bool = True,
     label_bgr: Color = (210, 40, 210), font_scale: float = 0.40, label_thickness: int = 1, halo: bool = False,
 ) -> None:
-    """Draw external connection ports (`ring` with center circle + pin dot, or `square` marker)."""
+    """Draw external connection port markers (`ring` with pin dot or `square`) and optional labels.
+
+    Stage: Stage 8 (Reporting/Previews — External Port Overlay).
+    Inputs: BGR `canvas`, `ports` objects/dicts, scales `(sx, sy)`, `style`, colors, sizes, and label options.
+    Outputs: None; draws port markers and labels onto `canvas` in place.
+    """
     for ep in ports:
         if isinstance(ep, dict) and ("x" not in ep or "y" not in ep):
             continue
@@ -544,7 +686,12 @@ def draw_external_ports(
 def _iter_component_records(
     items: Sequence[Any], bbox_sx: float, bbox_sy: float,
 ) -> Iterator[Tuple[int, int, int, int, str, str, str, str, float, bool, Sequence[Any], Sequence[Any], Optional[Dict[str, Any]]]]:
-    """Yield scaled bbox + normalized metadata from `Element` objects or JSON component dicts."""
+    """Normalize `Element` objects or JSON component dicts into scaled overlay drawing tuples.
+
+    Stage: Stage 8 (Reporting/Previews — Component Adapter).
+    Inputs: `items` sequence of `Element` or JSON dict records and bbox scale factors `(bbox_sx, bbox_sy)`.
+    Outputs: Iterator yielding `(bx, by, bw, bh, ctype, refdes, part_num, value, conf, is_vis, pins, ic_pins, plus_mark)`.
+    """
     for item in items:
         bb = _extract_bbox(item)
         if bb is None:
@@ -587,7 +734,12 @@ def draw_component_layer_elements(
     drawn_plus: Optional[List[Tuple[int, int]]] = None, draw_plus_inline: bool = True,
     plus_kwargs: Optional[Dict[str, Any]] = None,
 ) -> Tuple[List[Tuple[int, int]], List[Dict[str, Any]]]:
-    """Draw Layer 3 (`layer_components`) boxes, uniform pin dots, RefDes tags, and polarity marks."""
+    """Draw Layer 3 (`layer_components`) boxes, uniform pin dots, RefDes tags, and optional `+` badges.
+
+    Stage: Stage 8 (Reporting/Previews — Component Overlay).
+    Inputs: BGR `canvas`, component `items`, bbox/annotation scales, drawing style, `drawn_plus`, and `draw_plus_inline`.
+    Outputs: Tuple `(seen_plus, deferred_plus)` of drawn badge positions and deferred plus-mark dicts; mutates `canvas`.
+    """
     seen_plus: List[Tuple[int, int]] = [] if drawn_plus is None else drawn_plus
     deferred_plus: List[Dict[str, Any]] = []
     pk = plus_kwargs or {}
@@ -612,7 +764,12 @@ def draw_detection_elements(
     ic_font_scale: float = 0.42, ic_offset_scale: Optional[float] = None, ic_label_bgr: Color = (200, 30, 180),
     label_pad_y: int = 4, drawn_plus: Optional[List[Tuple[int, int]]] = None, plus_kwargs: Optional[Dict[str, Any]] = None,
 ) -> List[Tuple[int, int]]:
-    """Draw `detections` boxes, IC numbered pins or keypoint dots, polarity badges, and detailed labels."""
+    """Draw `detections` boxes, numbered IC pins or pin dots, polarity badges, and detailed RefDes/value tags.
+
+    Stage: Stage 8 (Reporting/Previews — Detections Overlay).
+    Inputs: BGR `canvas`, component `items`, bbox/annotation scales, pin/font/confidence options, and optional `drawn_plus`.
+    Outputs: Updated `seen_plus` list of drawn polarity badge centers; mutates `canvas` in place.
+    """
     seen_plus: List[Tuple[int, int]] = [] if drawn_plus is None else drawn_plus
     pk = plus_kwargs or {}
     min_lbl_y = max(14, int(round(18 * font_scale)) + 4) if halo else 14
@@ -644,7 +801,12 @@ def draw_detection_elements(
 def draw_module_frames(
     canvas: np.ndarray, modules: Sequence[Any], *, thickness: int = 2, font_scale: float = 0.45, label_thickness: int = 1,
 ) -> None:
-    """Draw normalized subcircuit module bounding frames and titles onto `canvas`."""
+    """Draw normalized subcircuit module bounding frames and titles onto `canvas`.
+
+    Stage: Stage 8 (Reporting/Previews — Module Overlay).
+    Inputs: BGR `canvas`, `modules` dicts (`bbox_norm`, `name`, `component_count`), and stroke/font styling.
+    Outputs: None; draws module frames and labels onto `canvas` in place.
+    """
     h, w = canvas.shape[:2]
     for mod in modules:
         if not isinstance(mod, dict):
@@ -667,6 +829,12 @@ def draw_module_frames(
 
 
 def _extract_seg_coords(seg: Any) -> Tuple[float, float, float, float]:
+    """Extract `(x1, y1, x2, y2)` float endpoints from a segment tuple or object.
+
+    Stage: Stage 8 (Reporting/Previews — Geometry Adapters).
+    Inputs: `seg` 4-sequence or object with `.x1/.y1/.x2/.y2`.
+    Outputs: 4-tuple `(x1, y1, x2, y2)` of float coordinates.
+    """
     if isinstance(seg, (tuple, list)):
         return float(seg[0]), float(seg[1]), float(seg[2]), float(seg[3])
     return float(seg.x1), float(seg.y1), float(seg.x2), float(seg.y2)
@@ -676,7 +844,12 @@ def draw_wire_segments(
     canvas: np.ndarray, segments: Sequence[Any], *, color_bgr: Color = WIRES_BGR_WIRE,
     thickness: int = 2, line_type: int = cv2.LINE_8, scale: float = 1.0, offset: float = 0.0,
 ) -> None:
-    """Draw uniform-color wire segments from tuples or objects with `.x1/.y1/.x2/.y2`."""
+    """Draw uniform-color wire segments onto a BGR canvas with optional offset and scaling.
+
+    Stage: Stage 8 (Reporting/Previews — Wire Overlay).
+    Inputs: BGR `canvas`, `segments` tuples/objects, `color_bgr`, `thickness`, `line_type`, `scale`, and `offset`.
+    Outputs: None; draws line segments onto `canvas` in place.
+    """
     for seg in segments:
         x1, y1, x2, y2 = _extract_seg_coords(seg)
         p1 = (int(round((x1 - offset) * scale)), int(round((y1 - offset) * scale)))
@@ -688,7 +861,12 @@ def draw_net_colored_segments(
     canvas: np.ndarray, segments: Sequence[Any], *, palette: Sequence[Color] = NET_LINE_PALETTE,
     gnd_color: Color = (90, 235, 110), thickness: int = 2,
 ) -> Dict[str, Color]:
-    """Draw traced wire segments color-coded by `net_name` (green for GND/`0`, palette otherwise)."""
+    """Draw traced wire segments color-coded by `net_name` (green for GND/`0`, cycling `palette` otherwise).
+
+    Stage: Stage 8 (Reporting/Previews — Wire Overlay).
+    Inputs: BGR `canvas`, traced `segments` with `.net_name`, `palette`, `gnd_color`, and `thickness`.
+    Outputs: `Dict[str, Color]` mapping each rendered net name to its assigned BGR color; mutates `canvas`.
+    """
     net_color_map: Dict[str, Color] = {}
     for seg in segments:
         net_k = str(getattr(seg, "net_name", "") or "")
@@ -702,7 +880,12 @@ def draw_net_colored_segments(
 def draw_wire_segments_index(
     idx: np.ndarray, segments: Sequence[Tuple[float, float, float, float]], *, color_index: int = 2, thickness: int = 2,
 ) -> None:
-    """Draw wire segments onto a single-channel uint8 palette index canvas."""
+    """Draw wire segments onto a single-channel uint8 palette index canvas.
+
+    Stage: Stage 8 (Reporting/Previews — Indexed Topology Overlay).
+    Inputs: `(H, W)` uint8 `idx`, `segments` `(x1, y1, x2, y2)` tuples, `color_index`, and `thickness`.
+    Outputs: None; draws segments into `idx` in place.
+    """
     for x1, y1, x2, y2 in segments:
         cv2.line(idx, (int(round(x1)), int(round(y1))), (int(round(x2)), int(round(y2))), color_index, thickness, cv2.LINE_8)
 
@@ -710,7 +893,12 @@ def draw_wire_segments_index(
 def draw_junctions_index(
     idx: np.ndarray, points: Sequence[Tuple[float, float]], *, color_index: int = 3, radius: int = 5,
 ) -> None:
-    """Draw filled junction dots onto a single-channel uint8 palette index canvas."""
+    """Draw filled junction circles onto a single-channel uint8 palette index canvas.
+
+    Stage: Stage 8 (Reporting/Previews — Indexed Topology Overlay).
+    Inputs: `(H, W)` uint8 `idx`, `(jx, jy)` `points`, `color_index`, and `radius`.
+    Outputs: None; draws filled dots into `idx` in place.
+    """
     for jx, jy in points:
         cv2.circle(idx, (int(round(jx)), int(round(jy))), radius, color_index, -1, cv2.LINE_8)
 
@@ -718,7 +906,12 @@ def draw_junctions_index(
 def draw_crossings_index(
     idx: np.ndarray, points: Sequence[Tuple[int, int]], *, color_index: int = 4, marker_size: int = 10, thickness: int = 2,
 ) -> None:
-    """Draw insulated crossing `X` markers onto a single-channel uint8 palette index canvas."""
+    """Draw insulated crossing `X` markers onto a single-channel uint8 palette index canvas.
+
+    Stage: Stage 8 (Reporting/Previews — Indexed Topology Overlay).
+    Inputs: `(H, W)` uint8 `idx`, `(cx, cy)` `points`, `color_index`, `marker_size`, and `thickness`.
+    Outputs: None; draws markers into `idx` in place.
+    """
     for cx, cy in points:
         cv2.drawMarker(idx, (int(cx), int(cy)), color_index, cv2.MARKER_TILTED_CROSS, marker_size, thickness, cv2.LINE_8)
 
@@ -727,7 +920,12 @@ def draw_external_ports_index(
     idx: np.ndarray, ports: Sequence[Any], *, sx: float = 1.0, sy: float = 1.0,
     color_index: int = 5, marker_size: int = 12, thickness: int = 2,
 ) -> None:
-    """Draw external port square markers onto a single-channel uint8 palette index canvas."""
+    """Draw external-port square markers onto a single-channel uint8 palette index canvas.
+
+    Stage: Stage 8 (Reporting/Previews — Indexed Topology Overlay).
+    Inputs: `(H, W)` uint8 `idx`, `ports` objects/dicts, scales `(sx, sy)`, `color_index`, `marker_size`, and `thickness`.
+    Outputs: None; draws square markers into `idx` in place.
+    """
     for ep in ports:
         if isinstance(ep, dict) and ("x" not in ep or "y" not in ep):
             continue
@@ -741,7 +939,12 @@ def draw_wires_and_topology_index(
     wire_t: int, junc_r: int, cross_sz: int, cross_t: int,
     external_ports: Optional[Sequence[Any]] = None, port_sx: float = 1.0, port_sy: float = 1.0, port_sq_sz: int = 12,
 ) -> None:
-    """Draw wires (2), junctions (3), crossings (4), and optional external ports (5) on an index canvas."""
+    """Render wires (2), junctions (3), crossings (4), and optional external ports (5) on an index canvas.
+
+    Stage: Stage 8 (Reporting/Previews — Indexed Topology Overlay).
+    Inputs: `(H, W)` uint8 `idx`, `wire_lines`, `junctions`, `crossings`, marker/stroke sizes, and optional `external_ports` + scales.
+    Outputs: None; composites topology primitives onto `idx` in place.
+    """
     draw_wire_segments_index(idx, wire_lines, color_index=2, thickness=wire_t)
     draw_junctions_index(idx, junctions, color_index=3, radius=junc_r)
     draw_crossings_index(idx, crossings, color_index=4, marker_size=cross_sz, thickness=cross_t)
@@ -756,7 +959,12 @@ def draw_vector_primitives_index(
     rects: Sequence[Tuple[float, float, float, float, str]], components: Sequence[Dict[str, Any]],
     junctions: Sequence[Tuple[float, float]], wire_t: int, rect_t: int, junc_r: int,
 ) -> None:
-    """Draw parsed vector decomposition primitives onto a single-channel uint8 palette index canvas."""
+    """Render parsed vector-graph primitives onto a single-channel uint8 palette index canvas.
+
+    Stage: Stage 8 (Reporting/Previews — Indexed Vector Overlay).
+    Inputs: `(H, W)` uint8 `idx`, parsed `wire_lines`, `symbol_lines`, `polylines`, `circles`, `polygons`, `rects`, fallback `components`, `junctions`, and sizes.
+    Outputs: None; draws palette-coded vector primitives onto `idx` in place.
+    """
     draw_wire_segments_index(idx, wire_lines, color_index=1, thickness=wire_t)
     draw_wire_segments_index(idx, symbol_lines, color_index=2, thickness=wire_t)
     for pts in polylines:

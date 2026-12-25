@@ -1,8 +1,9 @@
 """Stage 2 — Per-Tile OCR Token Extraction and Wire-Safe Text Masking.
 
-Imports directly from ``backend.ocr.*``.
-Also owns solid wire-intersection healing (`heal_wire_intersections_across_mask`) and
-grayscale/BGR erasure painting shared with outlines and chromatic annotation stripping.
+Stage: Stage 2 (OCR & Text Removal).
+Imports directly from ``backend.ocr.*``. Also owns solid wire-intersection healing
+(`heal_wire_intersections_across_mask`) and grayscale/BGR erasure painting shared
+with outlines and chromatic annotation stripping.
 """
 
 from __future__ import annotations
@@ -44,6 +45,12 @@ class TextLayer:
     pass2_pixels_cleaned: int = 0
 
     def to_summary_dict(self) -> Dict[str, Any]:
+        """Summarize OCR token counts, erased pixels, healed intersections, and Pass-2 telemetry.
+
+        Stage: Stage 8 (Reporting — Stage 2 Summary).
+        Inputs: `self` `TextLayer`.
+        Outputs: JSON-serializable telemetry dict for stage reports.
+        """
         return {
             "token_count": len(self.tokens),
             "text_pixels_masked": int(np.count_nonzero(self.text_mask)),
@@ -63,7 +70,12 @@ class TextLayer:
 
 
 def _build_thin_masks(bin_arr: np.ndarray, max_half_thick: int) -> Tuple[np.ndarray, np.ndarray]:
-    """Precompute per-pixel thinness masks matching `_measure_h_arm` and `_measure_v_arm` exactly."""
+    """Precompute per-pixel H/V stroke-thinness boolean masks using prefix sums.
+
+    Stage: Stage 2 (OCR & Text Removal — Wire Intersection Healing).
+    Inputs: Inverted binary ink array `bin_arr` `(H, W)` in `work_px` and half-thickness bound `max_half_thick`.
+    Outputs: Tuple `(h_thin, v_thin)` of `(H, W)` bool arrays indicating clear background within `max_half_thick` orthogonally.
+    """
     h, w = bin_arr.shape[:2]
     k = max(1, int(max_half_thick))
     zero = (bin_arr == 0).astype(np.int32)
@@ -106,7 +118,12 @@ def _refresh_thin_masks_patch(
     x0: int,
     x1: int,
 ) -> None:
-    """Update `h_thin` and `v_thin` locally after mutating `bin_arr[y0:y1, x0:x1]`."""
+    """Recompute `h_thin` and `v_thin` locally around a healed patch in `bin_arr`.
+
+    Stage: Stage 2 (OCR & Text Removal — Wire Intersection Healing).
+    Inputs: Updated `bin_arr`, thinness masks `(h_thin, v_thin)`, `max_half_thick`, and mutated box `(y0, y1, x0, x1)` in `work_px`.
+    Outputs: None; updates `h_thin` and `v_thin` in place over the affected halo.
+    """
     h, w = bin_arr.shape[:2]
     k = max(1, int(max_half_thick))
     py0, py1 = max(0, y0 - 2 * k), min(h, y1 + 2 * k)
@@ -127,7 +144,12 @@ def _measure_h_arm(
     max_half_thick: int = 4,
     h_thin: Optional[np.ndarray] = None,
 ) -> int:
-    """Measure a thin solid horizontal wire arm extending from `(x_start, y)` in `step` (-1 or +1)."""
+    """Measure the length of a thin solid horizontal wire arm extending from `(x_start, y)`.
+
+    Stage: Stage 2 (OCR & Text Removal — Wire Intersection Healing).
+    Inputs: `bin_arr` `(H, W)` in `work_px`, seed `(y, x_start)`, `step` (`-1` or `+1`), `max_len`, `max_half_thick`, and optional `h_thin`.
+    Outputs: Tracked horizontal run length in px (`0` if fewer than 60% of stepped pixels are vertically thin).
+    """
     h, w = bin_arr.shape[:2]
     run = 0
     thin_steps = 0
@@ -170,7 +192,12 @@ def _measure_v_arm(
     max_half_thick: int = 4,
     v_thin: Optional[np.ndarray] = None,
 ) -> int:
-    """Measure a thin solid vertical wire arm extending from `(x, y_start)` in `step` (-1 or +1)."""
+    """Measure the length of a thin solid vertical wire arm extending from `(x, y_start)`.
+
+    Stage: Stage 2 (OCR & Text Removal — Wire Intersection Healing).
+    Inputs: `bin_arr` `(H, W)` in `work_px`, seed `(x, y_start)`, `step` (`-1` or `+1`), `max_len`, `max_half_thick`, and optional `v_thin`.
+    Outputs: Tracked vertical run length in px (`0` if fewer than 60% of stepped pixels are horizontally thin).
+    """
     h, w = bin_arr.shape[:2]
     run = 0
     thin_steps = 0
@@ -212,7 +239,12 @@ def _paint_erased_pixels_on_gray_and_bgr(
     *,
     extra_erase_mask: Optional[np.ndarray] = None,
 ) -> Tuple[np.ndarray, Optional[np.ndarray]]:
-    """Paint masked-out pixels (and safe 1px anti-aliased fringe) to paper white on gray & BGR."""
+    """Paint erased ink pixels and a safe 1px anti-aliased halo to paper white on gray and BGR images.
+
+    Stage: Stage 2 (OCR & Text Removal — Grayscale/BGR Painting).
+    Inputs: Original `orig_bin`, post-erasure `clean_bin`, `orig_gray`, optional `orig_bgr`, and optional `extra_erase_mask` in `work_px`.
+    Outputs: Tuple `(clean_gray, clean_bgr)` with erased glyph regions and non-surviving halos painted to background paper luminance.
+    """
     erased = (orig_bin > 0) & (clean_bin == 0)
     has_extra = (
         extra_erase_mask is not None
@@ -272,7 +304,12 @@ def _heal_cc_horizontal_wires(
     arm_check: int,
     max_half_t: int,
 ) -> int:
-    """Heal broken horizontal wire rows spanning a single erased connected component."""
+    """Bridge broken horizontal wire rows spanning one erased connected component when original ink confirms continuity.
+
+    Stage: Stage 2 (OCR & Text Removal — Wire Intersection Healing).
+    Inputs: Mutable `healed` binary canvas, `orig_ink` bool mask, thinness masks, local `cc_mask`, origin `(ex, ey, eh)` in `work_px`, and arm/gap thresholds.
+    Outputs: Count of distinct healed horizontal wire tracks; mutates `healed`, `h_thin`, and `v_thin` in place.
+    """
     h, w = healed.shape[:2]
     bridged_rows: List[int] = []
     for ry in range(eh):
@@ -329,7 +366,12 @@ def _heal_cc_vertical_wires(
     arm_check: int,
     max_half_t: int,
 ) -> int:
-    """Heal broken vertical wire columns spanning a single erased connected component."""
+    """Bridge broken vertical wire columns spanning one erased connected component when original ink confirms continuity.
+
+    Stage: Stage 2 (OCR & Text Removal — Wire Intersection Healing).
+    Inputs: Mutable `healed` binary canvas, `orig_ink` bool mask, thinness masks, local `cc_mask`, origin `(ex, ey, ew)` in `work_px`, and arm/gap thresholds.
+    Outputs: Count of distinct healed vertical wire tracks; mutates `healed`, `h_thin`, and `v_thin` in place.
+    """
     h, w = healed.shape[:2]
     bridged_cols: List[int] = []
     for rx_c in range(ew):
@@ -387,7 +429,12 @@ def _heal_cc_corner_join(
     arm_check: int,
     max_half_t: int,
 ) -> int:
-    """Heal a compact T-junction or L-corner erased inside `(ex, ey, ew, eh)` when orthogonal arms align."""
+    """Restore an erased T-junction or L-corner when aligned horizontal and vertical arms meet inside `(ex, ey, ew, eh)`.
+
+    Stage: Stage 2 (OCR & Text Removal — Wire Intersection Healing).
+    Inputs: Mutable `healed` canvas, `orig_ink`, thinness masks, erased bbox `(ex, ey, ew, eh)` in `work_px`, stroke width `sw`, and arm/gap limits.
+    Outputs: `1` if a corner/tee was restored else `0`; mutates `healed`, `h_thin`, and `v_thin` in place.
+    """
     if ew > gap_cap or eh > gap_cap:
         return 0
     h, w = healed.shape[:2]
@@ -465,7 +512,12 @@ def heal_wire_intersections_across_mask(
     max_bridge_gap: int = 24,
     min_arm: Optional[int] = None,
 ) -> Tuple[np.ndarray, int]:
-    """Actively verify and heal solid H/V wire intersections (and T/L corner joins) across `erased_mask`."""
+    """Verify and heal solid horizontal, vertical, and corner wire breaks across an erased mask.
+
+    Stage: Stage 2 (OCR & Text Removal — Wire Intersection Healing; also reused in Stage 4 Outlines).
+    Inputs: Original `orig_bin`, `erased_mask`, post-erasure `clean_bin` `(H, W)` in `work_px`, `stroke_w`, `max_bridge_gap`, and optional `min_arm`.
+    Outputs: Tuple `(healed_bin, healed_count)` of restored uint8 binary image and healed intersection count.
+    """
     healed = np.where(clean_bin > 0, 255, 0).astype(np.uint8)
     actual_erased = ((orig_bin > 0) & (healed == 0)).astype(np.uint8) * 255
     if erased_mask is not None and erased_mask.shape[:2] == orig_bin.shape[:2]:
@@ -534,14 +586,15 @@ def extract_text_layer(
     extract_ocr_tokens_fn: Optional[Callable[..., Any]] = None,
     heal_wire_fn: Optional[Callable[..., Tuple[np.ndarray, int]]] = None,
 ) -> TextLayer:
-    """
-    Stage 2 — Per-tile OCR & wire-safe text masking:
-      1. Run multi-orientation OCR directly on the untouched original scan (`gray`),
-         with dotted/dashed lines intact so decimal dots and border-adjacent labels stay sharp.
-      2. Preserve explicit coordinates (`bbox`, `cx`, `cy`), reading direction
-         (`"H"`, `"V"`, `"V_DOWN"`), angle (`0°`, `90°`, `270°`), and semantic `category`.
-      3. Mask recognized text glyphs cleanly into `no_text_binary` / `no_text_gray`
-         (leaving dotted/dashed lines intact) while healing every intersecting wire.
+    """Run multi-orientation OCR, classify tokens, and erase text glyphs while healing broken wires.
+
+    Stage: Stage 2 (OCR & Text Removal — Stage Entrypoint).
+    Inputs:
+        gray, binary: Preprocessed `(H, W)` uint8 images in `work_px` (with optional `bgr`).
+        stroke_w, enable_ocr, is_dense_sheet, min_wire_length: Scan conditioning and OCR controls.
+        ctx, extract_ocr_tokens_fn, heal_wire_fn: Optional `StageContext` and injectable OCR/healing hooks.
+    Outputs:
+        `TextLayer` containing classified `tokens`, `text_mask`, wire-healed `no_text_binary`/`no_text_gray`/`no_text_bgr`, and Pass-1/Pass-2 stats.
     """
     bin_u8 = np.where(binary > 0, 255, 0).astype(np.uint8)
     h, w = bin_u8.shape[:2]

@@ -1,4 +1,10 @@
-"""Core typed data model, coordinate frames, frozen config, and stage context."""
+"""Core typed data model, coordinate frames, frozen config, and stage context.
+
+Stage: Core Shared Types/Frames (Package Re-exports).
+Re-exports configuration dataclasses, coordinate transforms, canonical recognition
+types, vector graph primitives, and stage execution context without importing
+heavy CV or ONNX dependencies.
+"""
 
 from __future__ import annotations
 

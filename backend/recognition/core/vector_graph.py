@@ -1,6 +1,9 @@
-"""
-Shared vector representation and annotated element data models for the
-4-stage vector circuit decomposition pipeline.
+"""Shared vector primitives and annotated OCR token data models.
+
+Stage: Core Shared Types/Frames (Vector Graph & OCR Token Contracts).
+Defines geometric primitives (`VecSegment`, `VecPolyline`, `VecArc`, `VecCircle`,
+`VecRect`, `VecTriangle`, `VecJunction`), the aggregate `VectorGraph` container,
+and semantic `AnnotatedTextToken` records shared across Stages 2, 3, 7, and 8.
 """
 
 from __future__ import annotations
@@ -25,14 +28,32 @@ class VecSegment:
 
     @property
     def mx(self) -> float:
+        """Compute the midpoint x-coordinate of the segment.
+
+        Stage: Core Shared Types/Frames (Vector Graph Primitives).
+        Inputs: `self` `VecSegment` (`x1`, `x2`) in `work_px`.
+        Outputs: Float horizontal midpoint `0.5 * (x1 + x2)`.
+        """
         return 0.5 * (self.x1 + self.x2)
 
     @property
     def my(self) -> float:
+        """Compute the midpoint y-coordinate of the segment.
+
+        Stage: Core Shared Types/Frames (Vector Graph Primitives).
+        Inputs: `self` `VecSegment` (`y1`, `y2`) in `work_px`.
+        Outputs: Float vertical midpoint `0.5 * (y1 + y2)`.
+        """
         return 0.5 * (self.y1 + self.y2)
 
     @property
     def bbox(self) -> Tuple[int, int, int, int]:
+        """Compute the integer axis-aligned bounding box of the segment.
+
+        Stage: Core Shared Types/Frames (Vector Graph Primitives).
+        Inputs: `self` `VecSegment` endpoints `(x1, y1, x2, y2)` in `work_px`.
+        Outputs: `(x0, y0, w, h)` tuple with `w, h >= 1`.
+        """
         x0 = int(min(self.x1, self.x2))
         y0 = int(min(self.y1, self.y2))
         x1 = int(max(self.x1, self.x2))
@@ -133,6 +154,12 @@ class VectorGraph:
     is_dense_sheet: bool = False
 
     def to_summary_dict(self) -> Dict[str, Any]:
+        """Summarize primitive counts and canvas metadata for diagnostics/reporting.
+
+        Stage: Stage 8 (Reporting — Vector Summary).
+        Inputs: `self` `VectorGraph`.
+        Outputs: Dictionary of image dimensions, primitive counts, stroke width, and density flag.
+        """
         return {
             "width": self.width,
             "height": self.height,
@@ -150,7 +177,12 @@ class VectorGraph:
         }
 
     def to_svg(self) -> str:
-        """Render the vector graph into a clean standalone SVG string."""
+        """Render all vector primitives in this graph as a standalone SVG string.
+
+        Stage: Stage 8 (Reporting — Vector Preview).
+        Inputs: `self` `VectorGraph` in `work_px` coordinates.
+        Outputs: Complete `<svg>...</svg>` markup color-coded by primitive role.
+        """
         parts = [
             f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {self.width} {self.height}" '
             f'width="{self.width}" height="{self.height}" style="background:#0d131a">'

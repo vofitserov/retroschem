@@ -1,4 +1,9 @@
-"""Spatial subcircuit module clustering (cKDTree proximity + semantic naming)."""
+"""Spatial subcircuit module clustering (cKDTree proximity + semantic naming).
+
+Stage: Stage 8 (Reporting/Previews — Subcircuit Module Clustering).
+Groups detected non-ground circuit elements into spatial analog/RF/power modules
+with normalized bounding boxes and semantic stage names.
+"""
 
 from __future__ import annotations
 
@@ -20,11 +25,22 @@ def _name_module_from_composition(
     cl_els: Sequence[Element],
     mod_idx: int,
 ) -> str:
-    """Derive a generic semantic module name from component-type composition and detected part numbers."""
+    """Derive a semantic analog/RF/power module title from its component types and part numbers.
+
+    Stage: Stage 8 (Reporting/Previews — Subcircuit Module Naming).
+    Inputs: Cluster `cl_els` (`Element` sequence) and 1-based `mod_idx` fallback index.
+    Outputs: Human-readable module label string (incorporating up to 2 key part numbers when present).
+    """
     type_counts: Counter[str] = Counter(el.comp_type for el in cl_els)
     unique_pns = list(dict.fromkeys(el.part_number.upper() for el in cl_els if el.part_number))
 
     def _pick_pns(preferred_types: Sequence[str], limit: int = 2) -> List[str]:
+        """Select up to `limit` unique uppercase part numbers prioritizing `preferred_types`.
+
+        Stage: Stage 8 (Reporting/Previews — Subcircuit Module Naming).
+        Inputs: `preferred_types` component-type priority list and `limit` cap.
+        Outputs: Deduplicated list of up to `limit` uppercase part-number strings.
+        """
         pref = list(
             dict.fromkeys(
                 el.part_number.upper()
@@ -84,9 +100,11 @@ def cluster_detected_modules(
     *,
     estimated_symbol_px: float = 85.0,
 ) -> List[Dict[str, Any]]:
-    """
-    Cluster detected non-ground circuit elements spatially (cKDTree connected proximity)
-    into high-level analog subcircuit modules with normalized bounding boxes & auto-names.
+    """Cluster non-ground elements spatially via `cKDTree` into named subcircuit modules.
+
+    Stage: Stage 8 (Reporting/Previews — Subcircuit Module Clustering).
+    Inputs: `elements` sequence in `work_px`/`orig_px`, canvas `(img_w, img_h)`, and `estimated_symbol_px` scale.
+    Outputs: Ordered list of module dicts (`id`, disambiguated `name`, normalized `bbox_norm`, `component_count`).
     """
     comps = [el for el in elements if el.comp_type != "gnd"]
     if not comps:
@@ -134,6 +152,12 @@ def cluster_detected_modules(
         valid_clusters = list(groups.values())
 
     def _cluster_sort_key(idxs: List[int]) -> Tuple[int, float]:
+        """Compute top-to-bottom band and left-to-right centroid key for deterministic module ordering.
+
+        Stage: Stage 8 (Reporting/Previews — Subcircuit Module Clustering).
+        Inputs: `idxs` list of indices into `comps`.
+        Outputs: Tuple `(row_band, mean_cx)` used to sort detected clusters.
+        """
         cy = float(np.mean([comps[i].cy for i in idxs]))
         cx = float(np.mean([comps[i].cx for i in idxs]))
         return (int(cy // max(400.0, img_h * 0.18)), cx)

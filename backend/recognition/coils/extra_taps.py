@@ -1,5 +1,6 @@
-"""Rare 5+-pin inductor perpendicular spine-wire tap fallback (`TAP3+`).
+"""Stage 6 rare 5+-pin inductor perpendicular spine-wire tap fallback (`TAP3+`).
 
+Stage: Stage 6 (Coils — Extra Spine-Tap Fallback).
 Isolated companion leaf module to ``backend.recognition.coils.layout``: when a
 4-pin NN ``ind`` (already carrying ``tap1`` & ``tap2``) has an additional traced
 wire terminating perpendicularly on its interior spine between ``p0`` and ``p1``
@@ -28,7 +29,12 @@ def _resolve_coil_spine_endpoints(
     rot: str,
     coil_len: float,
 ) -> Optional[Tuple[Tuple[float, float], Tuple[float, float], float, float, float, float, float]]:
-    """Return `(p0, p1, span, ux, uy, bx_n, by_n)` for a coil spine, or None if span < 12px."""
+    """Resolve a coil's spine endpoints, span, unit spine axis, and local right normal.
+
+    Stage: Stage 6 (Coils — Extra Spine-Tap Fallback).
+    Inputs: `el` inductor `Element`, `rot` cardinal LTspice rotation, and `coil_len` fallback length in `work_px`.
+    Outputs: `(p0, p1, span, ux, uy, bx_n, by_n)` in `work_px`, or `None` if `span < 12.0`.
+    """
     p0_pin = next(
         (p for p in el.pins if str(p.name or "").lower() in ("p0", "1") and p.x is not None and p.y is not None),
         None,
@@ -60,7 +66,12 @@ def _match_perpendicular_segment_to_coil_wall(
     min_seg_len: float,
     wall_tol: float,
 ) -> Optional[Tuple[Tuple[float, float], Tuple[float, float], float, float]]:
-    """Match a perpendicular traced segment terminating on one side wall of `bbox`."""
+    """Match a perpendicular traced wire segment terminating on one side wall of a coil bbox.
+
+    Stage: Stage 6 (Coils — Extra Spine-Tap Fallback).
+    Inputs: `seg` traced segment (`work_px`), `perp_orient` (`'H'`/`'V'`), `bbox` `(x, y, w, h)` in `work_px`, `min_seg_len`, and `wall_tol` in px.
+    Outputs: `(near_pt, far_pt, wall_gap, seg_len)` in `work_px`, or `None` if passing through or outside tolerances.
+    """
     bx, by, bw, bh = bbox
     is_h = perp_orient == "H"
     seg_len = abs(seg.x2 - seg.x1) if is_h else abs(seg.y2 - seg.y1)
@@ -99,7 +110,12 @@ def _collect_coil_spine_approaches(
     by_n: float,
     coil_thick: float,
 ) -> List[Dict[str, Any]]:
-    """Gather perpendicular traced wire segments terminating cleanly on the interior spine."""
+    """Gather perpendicular traced wire segments terminating cleanly on an inductor's interior spine.
+
+    Stage: Stage 6 (Coils — Extra Spine-Tap Fallback).
+    Inputs: `traced_segments`, `bbox`, `rot`, spine geometry `(p0, p1, span, ux, uy, bx_n, by_n)`, and `coil_thick` in `work_px`.
+    Outputs: List of candidate tap approach dicts with spine fraction `t`, `local_side`, `world_side`, `near_pt`, `wall_gap`, and `seg_len`.
+    """
     perp_orient = "V" if rot in ("R90", "R270") else "H"
     wall_tol = max(12.0, 0.42 * coil_thick)
     min_seg_len = max(10.0, 0.30 * coil_thick)
@@ -144,7 +160,12 @@ def _select_valid_extra_spine_taps(
     ex_tap_info: List[Tuple[float, str, float, float]],
     min_end_clear: float,
 ) -> List[Dict[str, Any]]:
-    """Filter out pass-through crossings and near-existing hits, keeping up to 4 total taps."""
+    """Filter spine approaches against pass-through crossings, claimed nets, and existing taps.
+
+    Stage: Stage 6 (Coils — Extra Spine-Tap Fallback).
+    Inputs: `approaches` dicts, `existing_taps`, `claimed_nets`, mutable `ex_tap_info` `(t, side, x, y)` list, and `min_end_clear` in `work_px`.
+    Outputs: Accepted extra-tap approach dicts (capped at 4 total taps); appends accepted taps into `ex_tap_info` in place.
+    """
     new_cands: List[Dict[str, Any]] = []
     seen_nets: Set[str] = set(claimed_nets)
     for cand in sorted(approaches, key=lambda a: (a["wall_gap"], -a["seg_len"])):
@@ -183,7 +204,12 @@ def _merge_and_rename_coil_taps(
     existing_taps: Sequence[Dict[str, Any]],
     new_cands: Sequence[Dict[str, Any]],
 ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], Dict[str, str]]:
-    """Merge existing and newly discovered spine taps monotonically along `p0 -> p1`."""
+    """Merge existing and newly discovered spine taps monotonically along `p0 -> p1` and renumber them.
+
+    Stage: Stage 6 (Coils — Extra Spine-Tap Fallback).
+    Inputs: `existing_taps` metadata dicts and `new_cands` accepted approach dicts.
+    Outputs: `(combined, final_taps, rename_map)` where `final_taps` are cleaned `tap1..tapN` dicts and `rename_map` maps old-to-new names.
+    """
     combined: List[Dict[str, Any]] = []
     for idx_e, et in enumerate(existing_taps):
         entry = dict(et)
@@ -230,7 +256,12 @@ def _commit_extra_spine_taps(
     final_taps: Sequence[Dict[str, Any]],
     rename_map: Dict[str, str],
 ) -> None:
-    """Commit merged 5+-pin coil taps onto `el.pins`, `trace`, `comp.custom_pins`, and annotations."""
+    """Commit merged 5+-pin coil taps onto element pins, trace touches, and schematic custom pins.
+
+    Stage: Stage 6 (Coils — Extra Spine-Tap Fallback).
+    Inputs: `trace`, `c_idx` component index, `el` `Element`, `comp` `ComponentModel`, `touches` list, `combined`, `final_taps`, and `rename_map`.
+    Outputs: None; mutates `el.pins`, `el.coil`, `el.vector_evidence`, `comp.custom_pins`/`custom_bbox`/`annotations`, and `trace` in place.
+    """
     new_pins: List[Pin] = []
     for p in el.pins:
         p_copy = copy.deepcopy(p)
@@ -299,12 +330,11 @@ def _attach_extra_ind_spine_taps(
     comp_elements: Sequence[Element],
     components: Sequence[ComponentModel],
 ) -> int:
-    """
-    Rare 5+ pin coil fallback (3+ middle taps beyond NN's 4-keypoint `(p0, p1, tap1, tap2)`
-    capacity): when a 4-pin `ind` (already carrying `tap1` & `tap2`) has an additional traced
-    wire terminating perpendicularly on its interior spine between `p0` and `p1` away from
-    existing taps, attach it as `TAP3+` (with computed fractional `t` and local `"L"`/`"R"` side),
-    rebuild `custom_pins`/`custom_bbox`, and bind its `PinTouch` before schematic projection.
+    """Attach rare 5+-pin inductor perpendicular spine-wire taps (`TAP3+`) before schematic projection.
+
+    Stage: Stage 6 (Coils — Extra Spine-Tap Fallback).
+    Inputs: `trace` wire-trace result (`work_px`), `comp_elements` `Element` sequence, and paired `components` `ComponentModel` sequence.
+    Outputs: Count of newly attached extra spine taps (`int`); updates `el`, `comp`, and `trace` in place.
     """
     if not trace.traced_segments or not comp_elements:
         return 0

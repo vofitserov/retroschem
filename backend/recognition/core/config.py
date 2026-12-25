@@ -1,4 +1,9 @@
-"""Frozen pipeline configuration and verifier feature flags for recognition."""
+"""Frozen pipeline configuration and verifier feature flags for recognition.
+
+Stage: Core Shared Types/Frames (Pipeline Configuration).
+Defines validated, immutable option dataclasses and environment-variable parsers
+shared across Stages 0–8.
+"""
 
 from __future__ import annotations
 
@@ -28,6 +33,12 @@ _VALID_TILED_OCR_MODES = frozenset({"full", "fill", "off"})
 
 
 def _parse_bool_env(raw: str, name: str) -> bool:
+    """Parse a boolean string from a `RETROSCHEM_*` environment variable.
+
+    Stage: Core Shared Types/Frames (Pipeline Configuration).
+    Inputs: `raw` raw env-var string and `name` variable name for error messages.
+    Outputs: Parsed `bool`; raises `ValueError` for unrecognized tokens.
+    """
     norm = raw.strip().lower()
     if norm in _TRUTHY_STRINGS:
         return True
@@ -37,6 +48,12 @@ def _parse_bool_env(raw: str, name: str) -> bool:
 
 
 def _parse_int_env(raw: str, name: str, default: int) -> int:
+    """Parse an integer string from an environment variable with empty-string fallback.
+
+    Stage: Core Shared Types/Frames (Pipeline Configuration).
+    Inputs: `raw` raw env-var string, `name` variable name, and `default` fallback int.
+    Outputs: Parsed `int` (or `default` if blank); raises `ValueError` if non-integer.
+    """
     stripped = raw.strip()
     if not stripped:
         return default
@@ -47,6 +64,12 @@ def _parse_int_env(raw: str, name: str, default: int) -> int:
 
 
 def _normalize_tristate_mode(raw: str, name: str, default: str = "auto") -> str:
+    """Normalize a tri-state feature flag string to `"auto"`, `"on"`, or `"off"`.
+
+    Stage: Core Shared Types/Frames (Pipeline Configuration).
+    Inputs: `raw` env-var value, `name` variable label, and `default` mode on blank input.
+    Outputs: Normalized mode string in `{"auto", "on", "off"}`; raises `ValueError` otherwise.
+    """
     norm = raw.strip().lower()
     if not norm:
         return default
@@ -60,6 +83,12 @@ def _normalize_tristate_mode(raw: str, name: str, default: str = "auto") -> str:
 
 
 def _normalize_tiled_ocr_mode(raw: str, name: str = "RETROSCHEM_TILED_OCR") -> str:
+    """Normalize the legacy tiled-OCR mode string to `"full"`, `"fill"`, or `"off"`.
+
+    Stage: Core Shared Types/Frames (Pipeline Configuration).
+    Inputs: `raw` env-var string and `name` variable label for error context.
+    Outputs: Normalized mode string in `{"full", "fill", "off"}`; raises `ValueError` if invalid.
+    """
     norm = raw.strip().lower()
     if not norm:
         return "full"
@@ -82,6 +111,12 @@ class VerifierFlags:
     ocr_type_reconcile: bool = True
 
     def to_dict(self) -> Dict[str, bool]:
+        """Serialize all verifier toggle flags to a plain boolean dictionary.
+
+        Stage: Core Shared Types/Frames (Pipeline Configuration).
+        Inputs: `self` frozen `VerifierFlags` instance.
+        Outputs: `Dict[str, bool]` mapping each verifier flag name to its enabled state.
+        """
         return asdict(self)
 
 
@@ -129,6 +164,12 @@ class PipelineConfig:
     verifiers: VerifierFlags = field(default_factory=VerifierFlags)
 
     def __post_init__(self) -> None:
+        """Validate numeric bounds and enumerated mode invariants after initialization.
+
+        Stage: Core Shared Types/Frames (Pipeline Configuration).
+        Inputs: `self` newly constructed `PipelineConfig` instance.
+        Outputs: None; raises `ValueError` if any scale, tile bound, or mode is invalid.
+        """
         if self.grid_scale <= 0.0:
             raise ValueError(f"grid_scale must be positive, got {self.grid_scale}")
         if self.grid_step <= 0:
@@ -163,10 +204,16 @@ class PipelineConfig:
         strict: Optional[bool] = None,
         verifiers: Optional[VerifierFlags] = None,
     ) -> "PipelineConfig":
-        """Build a frozen `PipelineConfig` from optional `CVOptions` and environment mapping.
+        """Build a frozen `PipelineConfig` from `CVOptions` and environment overrides.
 
-        When `env` is `None`, reads `os.environ`. Passing an explicit mapping (including `{}`)
-        isolates configuration from process environment variables.
+        Stage: Core Shared Types/Frames (Pipeline Configuration).
+        Inputs:
+            options: Optional `CVOptions` request model (defaults to `CVOptions()`).
+            env: Optional `Mapping[str, str]` override (`None` reads `os.environ`).
+            strict: Optional explicit strict-mode override.
+            verifiers: Optional `VerifierFlags` bundle.
+        Outputs:
+            Validated immutable `PipelineConfig` instance.
         """
         opts = options if options is not None else CVOptions()
         environ: Mapping[str, str] = os.environ if env is None else env
@@ -253,7 +300,12 @@ class PipelineConfig:
 
     @property
     def has_crop(self) -> bool:
-        """Return True iff a valid normalized ROI crop (> 2% width & height) is configured."""
+        """Check whether a valid normalized ROI crop (> 2% width and height) is set.
+
+        Stage: Core Shared Types/Frames (Pipeline Configuration).
+        Inputs: `self` `PipelineConfig` with normalized `crop_x/y/w/h` fractions.
+        Outputs: `True` iff all four crop fields are set and `crop_w, crop_h > 0.02`.
+        """
         return (
             self.crop_x is not None
             and self.crop_y is not None
@@ -265,16 +317,31 @@ class PipelineConfig:
 
     @property
     def wire_field_enabled(self) -> bool:
-        """Return True iff neural wire_field inference is allowed by config."""
+        """Check whether neural `wire_field` inference is allowed by config.
+
+        Stage: Core Shared Types/Frames (Pipeline Configuration).
+        Inputs: `self` `PipelineConfig` (`use_vision_model`, `wire_field_mode`).
+        Outputs: `True` iff vision model is enabled and `wire_field_mode != "off"`.
+        """
         return bool(self.use_vision_model and self.wire_field_mode != "off")
 
     @property
     def neural_outlines_enabled(self) -> bool:
-        """Return True iff 6-channel neural outline inference is allowed by config."""
+        """Check whether 6-channel neural outline inference is allowed by config.
+
+        Stage: Core Shared Types/Frames (Pipeline Configuration).
+        Inputs: `self` `PipelineConfig` (`wire_field_enabled`, `neural_outlines_mode`).
+        Outputs: `True` iff `wire_field_enabled` is `True` and `neural_outlines_mode != "off"`.
+        """
         return bool(self.wire_field_enabled and self.neural_outlines_mode != "off")
 
     def for_tile(self) -> "PipelineConfig":
-        """Derive a per-tile config (disabling re-tiling, auto-deskew, crop, and symbol norm)."""
+        """Derive a per-tile config with re-tiling, deskew, crop, and symbol norm disabled.
+
+        Stage: Stage 0 (Tiling — Per-Tile Configuration).
+        Inputs: `self` sheet-level `PipelineConfig`.
+        Outputs: Copy of `PipelineConfig` safe for running Stages 1–4 on an individual tile.
+        """
         return replace(
             self,
             unified_tiling=False,
@@ -287,7 +354,12 @@ class PipelineConfig:
         )
 
     def to_meta_dict(self) -> Dict[str, Any]:
-        """Return a JSON-serializable dictionary suitable for `meta["config"]`."""
+        """Serialize all configuration fields and verifier flags for report metadata.
+
+        Stage: Stage 8 (Reporting — Metadata Serialization).
+        Inputs: `self` `PipelineConfig`.
+        Outputs: JSON-serializable `Dict[str, Any]` stored under `meta["config"]`.
+        """
         return {
             "threshold_offset": self.threshold_offset,
             "denoise_strength": self.denoise_strength,
