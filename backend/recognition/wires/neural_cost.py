@@ -455,7 +455,6 @@ def _fuse_hybrid_directional_costs(
     seam_v: Optional[np.ndarray],
     ink_support: np.ndarray,
     base_ink_support: np.ndarray,
-    p_cross: np.ndarray,
     free_lat: np.ndarray,
     text_mask_lat: np.ndarray,
     is_cross_lat: np.ndarray,
@@ -500,22 +499,6 @@ def _fuse_hybrid_directional_costs(
         if np.any(both_v):
             sv_nn = 0.5 * (nn_cost_v[:-1, :][both_v] + nn_cost_v[1:, :][both_v])
             seam_v[both_v] = np.minimum(seam_v[both_v], sv_nn)
-
-    k3 = np.ones((3, 3), dtype=np.uint8)
-    h_nb = cv2.dilate(nn_h_conf.astype(np.uint8), k3) > 0
-    v_nb = cv2.dilate(nn_v_conf.astype(np.uint8), k3) > 0
-    nn_corner = (
-        free_lat
-        & (~is_cross_lat)
-        & (p_cross <= 0.30)
-        & (probs.p_cross_nn <= 0.25)
-        & (probs.p_wire_max >= 0.45)
-        & (h_nb & v_nb)
-    )
-    if np.any(nn_corner):
-        c_c = _prob_to_cost(probs.p_wire_max, 0.35, nll_scale, inf_cost)
-        cost_h[nn_corner] = np.minimum(cost_h[nn_corner], c_c[nn_corner])
-        cost_v[nn_corner] = np.minimum(cost_v[nn_corner], c_c[nn_corner])
 
     nn_d_conf = free_lat & (~is_cross_lat) & (~text_mask_lat) & (probs.p_d >= diag_prob_thr)
     if np.any(nn_d_conf):
@@ -587,6 +570,7 @@ def _build_hybrid_cost_draft(
     yolo_crossings: Optional[Sequence[Any]],
     core_bar_mask: Optional[np.ndarray],
     dotted_mask: Optional[np.ndarray],
+    solid_bin: Optional[np.ndarray],
     nll_scale: float,
     diag_prob_thr: float,
 ) -> Tuple[_CostFieldDraft, _NeuralProbBundle]:
@@ -603,6 +587,7 @@ def _build_hybrid_cost_draft(
         yolo_crossings=yolo_crossings,
         core_bar_mask=core_bar_mask,
         dotted_mask=(None if probs.neural_outlines_active else dotted_mask),
+        solid_bin=solid_bin,
     )
     lat_stride = cf_base.stride
     lh, lw = cf_base.shape
@@ -632,7 +617,6 @@ def _build_hybrid_cost_draft(
         seam_v=seam_v,
         ink_support=ink_support,
         base_ink_support=cf_base.ink_support,
-        p_cross=p_cross,
         free_lat=free_lat,
         text_mask_lat=text_mask_lat,
         is_cross_lat=is_cross_lat,
@@ -723,6 +707,7 @@ def build_neural_wire_cost_field(
     yolo_crossings: Optional[Sequence[Any]] = None,
     core_bar_mask: Optional[np.ndarray] = None,
     dotted_mask: Optional[np.ndarray] = None,
+    solid_bin: Optional[np.ndarray] = None,
     tile_size: int = 640,
     overlap: int = 96,
     batch_size: int = 1,
@@ -766,6 +751,7 @@ def build_neural_wire_cost_field(
         yolo_crossings=yolo_crossings,
         core_bar_mask=core_bar_mask,
         dotted_mask=dotted_mask,
+        solid_bin=solid_bin,
         nll_scale=nll_scale,
         diag_prob_thr=diag_prob_thr,
     )

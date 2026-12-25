@@ -158,38 +158,34 @@ def _collect_diagonal_edges(
         if not np.any(md):
             continue
         if ink_px_ref is not None:
+            if h_img < 2 or w_img < 2:
+                continue
             rs_m, cs_m = np.nonzero(md)
-            keep_m = np.ones(rs_m.size, dtype=np.bool_)
-            for k_m in range(rs_m.size):
-                rm = int(rs_m[k_m])
-                cm = int(cs_m[k_m])
-                y_bnd = min(h_img - 1, (rm + 1) * st_px)
-                x_bnd = min(w_img - 1, (cm + 1) * st_px)
-                y_p0 = max(0, y_bnd - 1)
-                y_p1 = min(h_img, y_bnd + 1)
-                x_p0 = max(0, x_bnd - 1)
-                x_p1 = min(w_img, x_bnd + 1)
-                if is_down_right:
-                    ok_c = (
-                        float(np.max(ink_px_ref[y_p0:y_bnd, x_p0:x_bnd])) >= 0.70
-                        and float(np.max(ink_px_ref[y_bnd:y_p1, x_bnd:x_p1])) >= 0.70
-                    ) if (y_bnd > y_p0 and x_bnd > x_p0 and y_p1 > y_bnd and x_p1 > x_bnd) else False
-                else:
-                    ok_c = (
-                        float(np.max(ink_px_ref[y_p0:y_bnd, x_bnd:x_p1])) >= 0.70
-                        and float(np.max(ink_px_ref[y_bnd:y_p1, x_p0:x_bnd])) >= 0.70
-                    ) if (y_bnd > y_p0 and x_bnd > x_p0 and y_p1 > y_bnd and x_p1 > x_bnd) else False
-                if not ok_c:
-                    keep_m[k_m] = False
+            y_bnd = np.minimum(h_img - 1, (rs_m + 1) * st_px)
+            x_bnd = np.minimum(w_img - 1, (cs_m + 1) * st_px)
+            valid_bnd = (y_bnd > 0) & (x_bnd > 0)
+            yb_prev = np.maximum(0, y_bnd - 1)
+            xb_prev = np.maximum(0, x_bnd - 1)
+            if is_down_right:
+                keep_m = (
+                    valid_bnd
+                    & (ink_px_ref[yb_prev, xb_prev].astype(np.float64) >= 0.70)
+                    & (ink_px_ref[y_bnd, x_bnd].astype(np.float64) >= 0.70)
+                )
+            else:
+                keep_m = (
+                    valid_bnd
+                    & (ink_px_ref[yb_prev, x_bnd].astype(np.float64) >= 0.70)
+                    & (ink_px_ref[y_bnd, xb_prev].astype(np.float64) >= 0.70)
+                )
             if not np.any(keep_m):
                 continue
-            uu = ud[rs_m[keep_m], cs_m[keep_m]]
-            vv = vd[rs_m[keep_m], cs_m[keep_m]]
-            ww = (
-                1.4142135 * 0.5 * (cd0[rs_m[keep_m], cs_m[keep_m]] + cd1[rs_m[keep_m], cs_m[keep_m]]) + 0.5
-            ).astype(np.float32)
-            s0 = cf.ink_support[r0_sl, c0_sl][rs_m[keep_m], cs_m[keep_m]]
-            s1 = cf.ink_support[r1_sl, c1_sl][rs_m[keep_m], cs_m[keep_m]]
+            rk, ck = rs_m[keep_m], cs_m[keep_m]
+            uu = ud[rk, ck]
+            vv = vd[rk, ck]
+            ww = (1.4142135 * 0.5 * (cd0[rk, ck] + cd1[rk, ck]) + 0.5).astype(np.float32)
+            s0 = cf.ink_support[r0_sl, c0_sl][rk, ck]
+            s1 = cf.ink_support[r1_sl, c1_sl][rk, ck]
         else:
             uu = ud[md]
             vv = vd[md]
@@ -693,22 +689,34 @@ def _build_pass1_pure_root_grids(
     n_cells = lg.n_cells
     pure_root = np.full((lh, lw), -1, dtype=np.int32)
     pure_node = np.full((lh, lw), -1, dtype=np.int32)
-    for cid_b in range(n_cells):
-        rb_i, cb_i = int(lg.cell_r[cid_b]), int(lg.cell_c[cid_b])
-        if lg.no_switch_lat[rb_i, cb_i] or env.cf.ink_support[rb_i, cb_i] < 0.35:
-            continue
-        t0_b, t1_b = int(owner1[cid_b]), int(owner1[cid_b + n_cells])
-        if t0_b >= 0 and t1_b >= 0:
-            r0_b, r1_b = uf.find(t0_b), uf.find(t1_b)
-            if r0_b == r1_b:
-                pure_root[rb_i, cb_i] = r0_b
-                pure_node[rb_i, cb_i] = cid_b
-        elif t0_b >= 0:
-            pure_root[rb_i, cb_i] = uf.find(t0_b)
-            pure_node[rb_i, cb_i] = cid_b
-        elif t1_b >= 0:
-            pure_root[rb_i, cb_i] = uf.find(t1_b)
-            pure_node[rb_i, cb_i] = cid_b + n_cells
+    if n_cells == 0:
+        return pure_root, pure_node
+
+    t0 = owner1[:n_cells]
+    t1 = owner1[n_cells:]
+    pos_owners = owner1[owner1 >= 0]
+    if pos_owners.size == 0:
+        return pure_root, pure_node
+    max_tid = int(pos_owners.max())
+    root_lut = np.full(max_tid + 1, -1, dtype=np.int32)
+    for tid in np.unique(pos_owners).tolist():
+        root_lut[tid] = uf.find(tid)
+
+    cr, cc = lg.cell_r, lg.cell_c
+    ok = (~lg.no_switch_lat[cr, cc]) & (env.cf.ink_support[cr, cc] >= 0.35)
+    r0 = np.where(t0 >= 0, root_lut[np.maximum(0, t0)], -1)
+    r1 = np.where(t1 >= 0, root_lut[np.maximum(0, t1)], -1)
+
+    sel0 = ok & (r0 >= 0) & ((r1 < 0) | (r0 == r1))
+    sel1 = ok & (r0 < 0) & (r1 >= 0)
+    if np.any(sel0):
+        idx0 = np.nonzero(sel0)[0].astype(np.int32)
+        pure_root[cr[idx0], cc[idx0]] = r0[idx0]
+        pure_node[cr[idx0], cc[idx0]] = idx0
+    if np.any(sel1):
+        idx1 = np.nonzero(sel1)[0].astype(np.int32)
+        pure_root[cr[idx1], cc[idx1]] = r1[idx1]
+        pure_node[cr[idx1], cc[idx1]] = idx1 + n_cells
     return pure_root, pure_node
 
 
@@ -777,6 +785,14 @@ def _run_pass2b_pinch_bridge(
     body_cand[-1, :] = False
     body_cand[:, 0] = False
     body_cand[:, -1] = False
+    if body_cand.shape[0] >= 3 and body_cand.shape[1] >= 3:
+        n_pos_nb = (
+            (pure_root[:-2, 1:-1] >= 0).astype(np.uint8)
+            + (pure_root[2:, 1:-1] >= 0).astype(np.uint8)
+            + (pure_root[1:-1, :-2] >= 0).astype(np.uint8)
+            + (pure_root[1:-1, 2:] >= 0).astype(np.uint8)
+        )
+        body_cand[1:-1, 1:-1] &= n_pos_nb >= 2
 
     pinch_pairs = (
         ((-1, 0), (0, 1)), ((-1, 0), (0, -1)), ((1, 0), (0, 1)),

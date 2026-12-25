@@ -303,6 +303,10 @@ def test_wires_package_schema_slimness_and_retired_facades() -> None:
 
     assert wires_pkg.GraphTraceResult is schema.GraphTraceResult
     assert wires_pkg.WireCostField is schema.WireCostField
+    assert wires_pkg.PinTouch is PinTouch is schema.PinTouch
+    assert wires_pkg.TraceSegment is TraceSegment is schema.TraceSegment
+    assert wires_pkg.TracedCrossing is TracedCrossing is schema.TracedCrossing
+    assert wires_pkg.TracedJunction is TracedJunction is schema.TracedJunction
     assert wires_pkg.DottedDashedResult is DottedDashedResult is repair.DottedDashedResult
     assert wires_pkg.empty_dotted_dashed_result is empty_dotted_dashed_result is repair.empty_dotted_dashed_result
     assert wires_pkg.estimate_wire_stroke_width is estimate_wire_stroke_width is repair.estimate_wire_stroke_width
@@ -496,3 +500,160 @@ def test_wire_field_infer_has_zero_recognition_imports_and_no_switch_lat_propert
     )
     expected = np.array([[False, True], [False, True]], dtype=np.bool_)
     np.testing.assert_array_equal(cf.no_switch_lat, expected)
+
+
+def test_vectorized_diagonal_edges_and_pass1_pure_root_grids() -> None:
+    """Vectorized `_collect_diagonal_edges` and `_build_pass1_pure_root_grids` match exact semantics."""
+    rng = np.random.default_rng(19)
+    h, w, st = 123, 145, 3
+    lh = (h + st - 1) // st
+    lw = (w + st - 1) // st
+    cell_id = np.arange(lh * lw, dtype=np.int32).reshape(lh, lw)
+    cell_id[rng.random((lh, lw)) < 0.25] = -1
+    ink_px = rng.random((h, w), dtype=np.float32)
+    ink_px[rng.random((h, w)) < 0.08] = np.float32(0.70)
+    cf = WireCostField(
+        cost_h=np.ones((lh, lw), np.float32),
+        cost_v=np.ones((lh, lw), np.float32),
+        cost_d=rng.uniform(1.0, 5.0, (lh, lw)).astype(np.float32),
+        p_junc=np.zeros((lh, lw), np.float32),
+        p_cross=np.zeros((lh, lw), np.float32),
+        ink_support=rng.random((lh, lw), dtype=np.float32),
+        text_mask_lat=rng.random((lh, lw)) < 0.1,
+        comp_body_lat=np.zeros((lh, lw), dtype=np.bool_),
+        origin_hw=(h, w),
+        stride=st,
+        ink_px=ink_px,
+    )
+    ns = rng.random((lh, lw)) < 0.05
+    u_vec: List[np.ndarray] = []
+    v_vec: List[np.ndarray] = []
+    w_vec: List[np.ndarray] = []
+    i_vec: List[np.ndarray] = []
+    voronoi_kruskal._collect_diagonal_edges(cell_id, lh * lw, ns, cf, u_vec, v_vec, w_vec, i_vec)
+
+    # Scalar reference verification
+    u_ref: List[np.ndarray] = []
+    v_ref: List[np.ndarray] = []
+    w_ref: List[np.ndarray] = []
+    i_ref: List[np.ndarray] = []
+    for is_dr, (r0_sl, c0_sl, r1_sl, c1_sl) in (
+        (True, (slice(None, -1), slice(None, -1), slice(1, None), slice(1, None))),
+        (False, (slice(None, -1), slice(1, None), slice(1, None), slice(None, -1))),
+    ):
+        ud = cell_id[r0_sl, c0_sl]
+        vd = cell_id[r1_sl, c1_sl]
+        cd0 = cf.cost_d[r0_sl, c0_sl]
+        cd1 = cf.cost_d[r1_sl, c1_sl]
+        md = (
+            (ud >= 0) & (vd >= 0) & (cd0 < 4.0) & (cd1 < 4.0)
+            & (~ns[r0_sl, c0_sl]) & (~ns[r1_sl, c1_sl])
+            & (~cf.text_mask_lat[r0_sl, c0_sl]) & (~cf.text_mask_lat[r1_sl, c1_sl])
+        )
+        rs_m, cs_m = np.nonzero(md)
+        keep = []
+        for rm, cm in zip(rs_m.tolist(), cs_m.tolist()):
+            yb = min(h - 1, (rm + 1) * st)
+            xb = min(w - 1, (cm + 1) * st)
+            if yb <= 0 or xb <= 0:
+                keep.append(False)
+                continue
+            if is_dr:
+                ok = float(ink_px[yb - 1, xb - 1]) >= 0.70 and float(ink_px[yb, xb]) >= 0.70
+            else:
+                ok = float(ink_px[yb - 1, xb]) >= 0.70 and float(ink_px[yb, xb - 1]) >= 0.70
+            keep.append(ok)
+        km = np.array(keep, dtype=np.bool_)
+        if not np.any(km):
+            continue
+        uu = ud[rs_m[km], cs_m[km]]
+        vv = vd[rs_m[km], cs_m[km]]
+        ww = (1.4142135 * 0.5 * (cd0[rs_m[km], cs_m[km]] + cd1[rs_m[km], cs_m[km]]) + 0.5).astype(np.float32)
+        s0 = cf.ink_support[r0_sl, c0_sl][rs_m[km], cs_m[km]]
+        s1 = cf.ink_support[r1_sl, c1_sl][rs_m[km], cs_m[km]]
+        ii = (s0 >= 0.70) & (s1 >= 0.70)
+        u_ref.extend([uu, uu + lh * lw])
+        v_ref.extend([vv, vv + lh * lw])
+        w_ref.extend([ww, ww])
+        i_ref.extend([ii, ii])
+
+    for a, b in ((u_vec, u_ref), (v_vec, v_ref), (w_vec, w_ref), (i_vec, i_ref)):
+        assert len(a) == len(b)
+        for x, y in zip(a, b):
+            np.testing.assert_array_equal(x, y)
+
+    # Verify `_build_pass1_pure_root_grids` across H-only, V-only, agreeing, and conflicting cells
+    uf = schema._IntUnionFind()
+    for tid in range(6):
+        uf.add(tid)
+    uf.union(1, 3)  # root 1
+    cr = np.array([0, 0, 1, 1, 2], dtype=np.int32)
+    cc = np.array([0, 1, 0, 1, 0], dtype=np.int32)
+    sup = np.full((3, 2), 0.9, dtype=np.float32)
+    sup[2, 0] = 0.2  # below 0.35 -> skipped
+    ns_small = np.zeros((3, 2), dtype=np.bool_)
+    cf_s = WireCostField(
+        cost_h=sup, cost_v=sup, cost_d=sup, p_junc=np.zeros((3, 2), np.float32),
+        p_cross=np.zeros((3, 2), np.float32), ink_support=sup,
+        text_mask_lat=np.zeros((3, 2), bool), comp_body_lat=np.zeros((3, 2), bool),
+        origin_hw=(6, 4), stride=2,
+    )
+    from scipy.sparse import csr_matrix
+    empty = csr_matrix((10, 10), dtype=np.float32)
+    lg = schema._LatticeGraph(5, np.full((3, 2), -1, np.int32), cr, cc, empty, empty, ns_small)
+    env = schema._TraceEnv(
+        cf=cf_s, comp_owner=np.full((6, 4), -1, np.int32),
+        comp_body_mask=np.zeros((6, 4), np.uint8), solid_bin=np.zeros((6, 4), np.uint8),
+        raw_solid_bin=np.zeros((6, 4), np.uint8), ink_px=np.zeros((6, 4), np.float32),
+        text_box_px=np.zeros((6, 4), bool), blocked_px=np.zeros((6, 4), bool),
+        blocked_lat=np.zeros((3, 2), bool), no_sw=ns_small, stroke_w=2.0,
+    )
+    # cells: 0=(1,3 agree->root 1, node 0), 1=(2,-1 -> root 2, node 1),
+    #        2=(-1,4 -> root 4, node 2+5=7), 3=(1,4 disagree -> -1), 4=(0,0 low ink -> -1)
+    owner1 = np.array([1, 2, -1, 1, 0, 3, -1, 4, 4, 0], dtype=np.int32)
+    pr, pn = voronoi_kruskal._build_pass1_pure_root_grids(owner1, lg, env, uf)
+    assert pr.tolist() == [[1, 2], [4, -1], [-1, -1]]
+    assert pn.tolist() == [[0, 1], [7, -1], [-1, -1]]
+
+
+def test_vectorized_hv_graph_extract_runs_single_and_multi_track() -> None:
+    """Vectorized `_extract_runs_from_axis_mask` extracts single-track and parallel multi-track runs identically."""
+    mask = np.zeros((100, 140), dtype=np.uint8)
+    # Single-track wire with junction dot bulge
+    cv2.line(mask, (10, 20), (120, 20), 255, 3)
+    cv2.circle(mask, (60, 20), 5, 255, -1)
+    # Multi-track connected parallel wires joined by a tall vertical bridge (rh > max_bus_t + 6)
+    cv2.line(mask, (15, 50), (115, 50), 255, 2)
+    cv2.line(mask, (15, 80), (115, 80), 255, 2)
+    cv2.line(mask, (55, 50), (55, 80), 255, 2)
+
+    segs, next_id = hv_graph._extract_runs_from_axis_mask(
+        mask, "H", min_run=10, max_bus_t=16, border_tracks=[], next_id=0
+    )
+    ys = sorted(round(s.y1, 1) for s in segs)
+    assert next_id == len(segs)
+    assert len(ys) == 3
+    assert abs(ys[0] - 20.0) <= 1.0
+    assert abs(ys[1] - 50.0) <= 1.5
+    assert abs(ys[2] - 80.0) <= 1.5
+
+    # Also verify `_build_multi_track_col_runs` matches per-column scalar diff on arbitrary boolean ROI
+    rng = np.random.default_rng(7)
+    roi = rng.random((24, 30)) < 0.35
+    roi[:, 4] = False  # empty column
+    roi[5:12, 7] = True
+    roi[:5, 7] = False
+    roi[12:, 7] = False  # single-run column
+    col_sums = roi.sum(axis=0, dtype=np.int32)
+    non_empty = col_sums > 0
+    first = roi.argmax(axis=0)
+    last = (roi.shape[0] - 1) - roi[::-1].argmax(axis=0)
+    is_single = non_empty & ((last - first + 1) == col_sums)
+    got = hv_graph._build_multi_track_col_runs(roi, first, last, non_empty, is_single)
+    expected_runs = []
+    for dx in range(roi.shape[1]):
+        padded = np.zeros(roi.shape[0] + 2, dtype=np.int8)
+        padded[1:-1] = roi[:, dx]
+        d = np.diff(padded)
+        expected_runs.append([(int(s), int(e)) for s, e in zip(np.nonzero(d == 1)[0], np.nonzero(d == -1)[0] - 1)])
+    assert got == expected_runs

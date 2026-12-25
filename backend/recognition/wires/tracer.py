@@ -247,6 +247,7 @@ def _resolve_wire_cost_field(
                     stroke_w=stroke_w, comp_body_mask=comp_body_mask, ocr_tokens=ocr_tokens,
                     yolo_junctions=yolo_junctions, yolo_crossings=yolo_crossings,
                     core_bar_mask=core_bar_mask, dotted_mask=resolved_dotted_mask,
+                    solid_bin=solid_bin,
                 )
         except Exception:
             if wf_mode in ("on", "1", "true", "force"):
