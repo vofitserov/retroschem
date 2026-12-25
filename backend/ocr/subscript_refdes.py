@@ -1,21 +1,11 @@
-"""
-Vintage Subscript RefDes Normalization, Constrained CTC Decoding, and
-Component-Anchored RefDes Rescue.
+"""Vintage subscript RefDes segmentation, constrained CTC decoding, and component-anchored RefDes rescue.
 
-Vintage Japanese & European service-manual schematics (Pioneer SX-550, Yamaha,
-Toshiba, Sony, Kenwood) commonly typeset component reference designators with a
-tall uppercase prefix letter followed by lowered smaller subscript digits
-(`R₅₇`, `R₆₁`, `C₇₅`, `C₁₀₇`, `C₅₀`, `Q₁₆`, `D₁₄`) and a hooked `7`.
-
-This module provides fast, batched, 100% RapidOCR-free local ONNX passes powered
-exclusively by our dedicated vintage `electronics_ocr` CRNN:
-  1. `rescue_subscript_refdes_tokens`: verifies lowered-subscript / moderate-conf
-     `role="refdes"` tokens and rescues garbled `role="other"` tokens in one
-     batched `electronics_ocr` forward pass.
-  2. `rescue_missing_component_refdes`: component-anchored RefDes rescue for ALL
-     detected components (vertical/horizontal 2-terminal parts, transistors,
-     diodes, ICs, op-amps, transformers) still lacking a compatible nearby RefDes
-     token, constraining prefix decoding to that component's valid prefixes.
+Stage: Stage 2 & Stage 3 (Subscript-Style RefDes Rescue & Component-Anchored Missing-RefDes Recovery).
+Provides RapidOCR-free batched `electronics_ocr` ONNX passes:
+  - Pass A (Stage 2, `rescue_subscript_refdes_tokens`): verifies lowered-subscript / low-confidence
+    `refdes` tokens and rescues garbled `other` tokens in place during tile OCR extraction.
+  - Pass B (Stage 3, `prepare_missing_component_refdes_candidates` / `rescue_missing_component_refdes`):
+    recovers missing RefDes labels around detected components using component-valid prefix constraints.
 """
 
 from __future__ import annotations
@@ -77,7 +67,12 @@ _RE_SUSPICIOUS_RAW_REFDES = re.compile(
 
 
 def _extract_sorted_ink_ccs(clean: np.ndarray) -> Tuple[np.ndarray, np.ndarray, List[_CCEntry], int]:
-    """Binarize border-stripped crop and return `(bw, lbl, sorted_ccs, paper)`."""
+    """Adaptively binarize a border-stripped grayscale crop and return non-speck 8-connected ink CCs sorted left-to-right.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Subscript Geometry Segmentation).
+    Inputs: `clean` (border-stripped `uint8` grayscale upright crop).
+    Outputs: `(bw, lbl, ccs, paper)` where `bw` is 0/1 foreground, `lbl` is the CC label map, `ccs` is `(x, y, w, h, area, cid)` sorted by `x`, and `paper` is estimated background gray level.
+    """
     bg = float(np.percentile(clean, 90))
     paper = int(np.clip(round(bg), 240, 255))
     thr = min(205, max(125, int(round(bg - 35))))
@@ -108,7 +103,13 @@ def _split_touching_prefix_cc(
     prefix_mask: np.ndarray,
     sub_mask: np.ndarray,
 ) -> Tuple[bool, Optional[int], Optional[int]]:
-    """Split a wide leading CC where prefix touches the first lowered subscript digit."""
+    """Split a wide leading CC where a tall prefix letter touches the first lowered subscript digit.
+
+    Locates the column-top drop transition, skips thin low bridge columns, and writes separated masks in place.
+    Stage: Stage 2 (Offline OCR & Text Removal — Subscript Geometry Segmentation).
+    Inputs: `lbl` (CC label map), leading CC ID `pcid0` and bbox `(px0, py0, pw0, ph0)`, mutable `prefix_mask` and `sub_mask` (`uint8` 0/1 arrays).
+    Outputs: `(did_split, sub_y0, sub_h)` indicating whether a split succeeded and the vertical bounds of the extracted subscript part.
+    """
     if pw0 < 0.78 * ph0:
         return False, None, None
     cmask = lbl == pcid0
@@ -163,7 +164,12 @@ def _collect_subscript_ccs(
     sub_first_y0: Optional[int],
     sub_first_h: Optional[int],
 ) -> int:
-    """Append lowered subscript CCs to `sub_mask`, stopping at trailing values or border junk."""
+    """Append consecutive lowered subscript digit CCs into `sub_mask`, halting at trailing tokens or border junk.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Subscript Geometry Segmentation).
+    Inputs: `rest_ccs` (left-to-right CCs after prefix), `lbl`, mutable `sub_mask`, prefix bounds `py0`/`ph0`, crop width `cw_in`, running `sub_ccs_used`/`last_x1`/`sub_first_y0`/`sub_first_h`.
+    Outputs: Updated count of subscript CCs accumulated into `sub_mask`.
+    """
     sub_top_min = py0 + max(2, int(round(0.16 * ph0)))
     for cx, cy, cw_c, ch_c, carea, ccid in rest_ccs:
         gap_x = cx - last_x1
@@ -204,7 +210,12 @@ def _render_orig_subscript_view(
     sub_mask: np.ndarray,
     paper: int,
 ) -> Optional[np.ndarray]:
-    """Validate prefix/subscript extents and render the 48px smooth grayscale combined view."""
+    """Validate segmented prefix/subscript extents and render a padded 48px-tall smooth grayscale CRNN view.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Subscript Geometry Segmentation).
+    Inputs: `clean` (`uint8` grayscale crop), `prefix_mask` and `sub_mask` (`uint8` 0/1 masks), `paper` (background gray value).
+    Outputs: 48px-tall padded `uint8` grayscale view isolating prefix + subscript ink, or `None` if extents are too small.
+    """
     p_ys = np.nonzero(prefix_mask)[0]
     s_ys, s_xs = np.nonzero(sub_mask)
     if p_ys.size == 0 or s_ys.size == 0:
@@ -235,10 +246,12 @@ def _render_orig_subscript_view(
 def segment_prefix_and_subscript(
     crop_gray: np.ndarray,
 ) -> Optional[np.ndarray]:
-    """
-    Detect lowered-subscript RefDes geometry (`R₅₇`, `C₇₅`, `C₁₀₀`, `R₆₁`, `Q₁₆`)
-    in an upright horizontal-reading crop and return a 48px smooth grayscale view
-    covering prefix + subscript. Returns `None` if no lowered subscript is detected.
+    """Detect lowered-subscript RefDes geometry in an upright crop and render a clean 48px grayscale view.
+
+    Handles both touching prefix-subscript CCs and 2-letter prefixes (`VR`, `TC`, `IC`, `ZD`, etc.) before lowered digits.
+    Stage: Stage 2 (Offline OCR & Text Removal — Subscript Geometry Segmentation).
+    Inputs: `crop_gray` (upright horizontal-reading `uint8` grayscale crop).
+    Outputs: 48px-tall smooth `uint8` grayscale view covering prefix and subscript ink, or `None` if no subscript geometry is found.
     """
     clean = strip_crop_borders_smooth(crop_gray)
     if clean is None or clean.size == 0:
@@ -312,7 +325,12 @@ def segment_prefix_and_subscript(
 
 
 def prepare_plain_refdes_view(crop_gray: np.ndarray) -> Optional[np.ndarray]:
-    """Border-stripped smooth grayscale crop for non-subscript or full-height RefDes."""
+    """Strip borders, tightly crop foreground ink, and resize/pad an upright RefDes crop to a 48px BGR view.
+
+    Stage: Stage 2 & Stage 3 (RefDes OCR Rescue — Plain Crop Preparation).
+    Inputs: `crop_gray` (upright horizontal-reading `uint8` grayscale crop).
+    Outputs: 48px-tall padded `uint8` BGR image ready for `electronics_ocr`, or `None` if foreground ink is too small.
+    """
     clean = strip_crop_borders_smooth(crop_gray)
     if clean is None or clean.size == 0:
         return None
@@ -346,7 +364,12 @@ def _first_run_exact_prefix_prob(
     c2i: Dict[str, int],
     blank_idx: int = 0,
 ) -> float:
-    """Return peak probability of `pref_ch` inside the first non-blank CTC run."""
+    """Compute the peak probability of `pref_ch` within the first non-blank CTC time run.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Constrained CTC Decoding).
+    Inputs: `prob_tv` (float softmax array of shape `(T, V)`), `pref_ch` (single prefix char), `c2i` (char-to-index map), `blank_idx`.
+    Outputs: Peak probability float in `[0.0, 1.0]` (or `0.0` if character/run is absent).
+    """
     ci = c2i.get(pref_ch.upper())
     if ci is None or ci >= prob_tv.shape[1]:
         return 0.0
@@ -370,10 +393,11 @@ def _decode_electronics_full_view(
     strict_exact_prefix_min: float = 0.0,
     blank_idx: int = 0,
 ) -> Tuple[Optional[str], float]:
-    """
-    Decode a full RefDes view from `electronics_ocr` `(T, V)` CTC probabilities via
-    native greedy grammar decoding (`_validate_and_decode_refdes`) with exact first-run
-    prefix verification.
+    """Decode a grammar-constrained RefDes from `electronics_ocr` CTC probabilities with optional prefix gating.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Constrained CTC Decoding).
+    Inputs: `prob_tv` (optional `(T, V)` CTC probability matrix), `vocab`/`c2i`/`blank_idx`, component-allowed prefix constraints, `strict_exact_prefix_min` floor.
+    Outputs: `(refdes_text, confidence)` tuple, or `(None, 0.0)` if decoding or exact-prefix verification fails.
     """
     if prob_tv is None:
         return None, 0.0
@@ -401,6 +425,12 @@ def _decode_electronics_full_view(
 
 
 def _is_garbled_refdes_candidate(tok: AnnotatedTextToken) -> bool:
+    """Test whether a token is a suspicious `refdes` or a potentially garbled `other` RefDes candidate.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Pass-A RefDes Candidate Filtering).
+    Inputs: `tok` (`AnnotatedTextToken` with `role`, `raw_text`/`text`, and `(x, y, w, h)` bbox in `work_px`).
+    Outputs: `True` if text length, bbox size, prefix character, and role rules mark `tok` as a rescue candidate; else `False`.
+    """
     raw = (tok.raw_text or tok.text or "").strip()
     if not raw or len(raw) < 2 or len(raw) > 16:
         return False
@@ -421,7 +451,12 @@ def _is_garbled_refdes_candidate(tok: AnnotatedTextToken) -> bool:
 def _crop_upright_token(
     src_gray: np.ndarray, tok: AnnotatedTextToken
 ) -> Optional[Tuple[np.ndarray, str, bool]]:
-    """Return `(crop_upright, used_dir, is_vert)` for `tok`, or None if out of bounds."""
+    """Crop `tok.bbox` from `src_gray` and rotate vertical labels into upright horizontal reading order.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Pass-A RefDes Candidate Filtering).
+    Inputs: `src_gray` (`uint8` grayscale `work_px` image), `tok` (`AnnotatedTextToken`).
+    Outputs: `(crop_upright, used_dir, is_vert)` tuple, or `None` if the clipped crop is smaller than `10x10` px.
+    """
     h_img, w_img = src_gray.shape[:2]
     x, y, w, h = tok.bbox
     x0, y0 = max(0, int(x)), max(0, int(y))
@@ -444,7 +479,12 @@ def _collect_pass_a_candidates(
     List[Tuple[AnnotatedTextToken, str, np.ndarray, bool]],
     List[Tuple[AnnotatedTextToken, str, np.ndarray]],
 ]:
-    """Collect existing `refdes` verification crops and plain garbled `other` rescue crops."""
+    """Gather Pass-A RefDes verification crops and non-subscript garbled `other` rescue crops for batch inference.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Pass-A RefDes Candidate Collection).
+    Inputs: `src_gray` (highlight-stripped `uint8` grayscale `work_px` image), `tokens` (sequence of `AnnotatedTextToken`).
+    Outputs: `(elec_ref_verify, elec_other_plain)` lists pairing each candidate token with its upright 48px grayscale crop and metadata.
+    """
     elec_ref_verify: List[Tuple[AnnotatedTextToken, str, np.ndarray, bool]] = []
     elec_other_plain: List[Tuple[AnnotatedTextToken, str, np.ndarray]] = []
 
@@ -496,7 +536,13 @@ def _apply_refdes_verify_results(
     classify_fn: Callable[[str], Dict[str, Any]],
     classify_cat_fn: Callable[[AnnotatedTextToken], str],
 ) -> int:
-    """Apply batched verification results to existing `role='refdes'` tokens in place."""
+    """Decode batched CRNN probabilities for existing `refdes` tokens and update verified fixes in place.
+
+    Constrains decoding to each token's original first prefix letter and scales acceptance bars by digit-length change and subscript geometry.
+    Stage: Stage 2 (Offline OCR & Text Removal — Pass-A RefDes Verification).
+    Inputs: `elec_ref_verify` metadata, aligned CTC `probs`, `vocab`/`c2i`/`blank_idx`, `classify_fn`, `classify_cat_fn`.
+    Outputs: Integer count of `refdes` tokens refined in place.
+    """
     rescued = 0
     for k, (tok, _used_dir, _crop_g, has_sub_geom) in enumerate(elec_ref_verify):
         p_tv = probs[k] if k < len(probs) else None
@@ -543,7 +589,13 @@ def _apply_other_plain_results(
     classify_fn: Callable[[str], Dict[str, Any]],
     classify_cat_fn: Callable[[AnnotatedTextToken], str],
 ) -> int:
-    """Apply batched rescue results to non-subscript garbled `role='other'` tokens in place."""
+    """Decode batched CRNN probabilities for non-subscript garbled `other` tokens and upgrade valid RefDes in place.
+
+    Constrains purely numeric raw strings to `R/C/Q/D` prefixes with a higher `0.90` confidence bar.
+    Stage: Stage 2 (Offline OCR & Text Removal — Pass-A Garbled-Token Rescue).
+    Inputs: `elec_other_plain` metadata, aligned CTC `probs`, `vocab`/`c2i`/`blank_idx`, `classify_fn`, `classify_cat_fn`.
+    Outputs: Integer count of `other` tokens upgraded to `role="refdes"` in place.
+    """
     rescued = 0
     for k, (tok, used_dir, _crop_g) in enumerate(elec_other_plain):
         p_tv = probs[k] if k < len(probs) else None
@@ -580,13 +632,12 @@ def rescue_subscript_refdes_tokens(
     classify_fn: Optional[Callable[[str], Dict[str, Any]]] = None,
     classify_cat_fn: Optional[Callable[[AnnotatedTextToken], str]] = None,
 ) -> int:
-    """
-    100% RapidOCR-free in-place batched verification & rescue of RefDes tokens
-    powered exclusively by `electronics_ocr`:
-      1. Verifies existing lowered-subscript / moderate-conf `role="refdes"` tokens.
-      2. Rescues non-subscript garbled `role="other"` tokens.
+    """Verify lowered-subscript/moderate-confidence `refdes` tokens and rescue garbled `other` tokens in one batch.
 
-    Returns the number of tokens rescued / refined.
+    Strips colored highlights, segments subscript crops, runs one batched `electronics_ocr` forward pass, and updates `tokens` in place.
+    Stage: Stage 2 (Offline OCR & Text Removal — Pass-A Subscript & Garbled RefDes Rescue).
+    Inputs: `gray` (grayscale or BGR `work_px` image), mutable `tokens` list, optional `bgr`, `classify_fn`, `classify_cat_fn`.
+    Outputs: Total count of tokens verified/rescued in place (`0` if inputs are empty or `electronics_ocr` is unavailable).
     """
     if gray is None or gray.size == 0 or not tokens or not _electronics_ocr.is_electronics_ocr_available():
         return 0
@@ -624,12 +675,22 @@ def rescue_subscript_refdes_tokens(
 
 
 def _extract_compact_horizontal_boxes(strip_gray: np.ndarray) -> List[BBox]:
-    """Segment compact horizontal text-word candidate boxes `(x0, y0, x1, y1)` in a clean strip."""
+    """Propose compact horizontal word candidate boxes inside a wire-cleaned flanking strip.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Strip Text Proposal).
+    Inputs: `strip_gray` (`uint8` grayscale strip crop in local strip coordinates).
+    Outputs: List of `(x0, y0, x1, y1)` horizontal candidate bounding boxes in strip pixels.
+    """
     return extract_cc_text_boxes(strip_gray, axis="H")
 
 
 def _extract_compact_vertical_boxes(strip_gray: np.ndarray) -> List[BBox]:
-    """Segment compact vertical text-word candidate boxes `(x0, y0, x1, y1)` in a clean strip."""
+    """Propose compact vertical word candidate boxes inside a wire-cleaned flanking strip via 90-degree rotation.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Strip Text Proposal).
+    Inputs: `strip_gray` (`uint8` grayscale strip crop in local strip coordinates).
+    Outputs: List of `(x0, y0, x1, y1)` vertical candidate bounding boxes (`w >= 12`, `h >= 18`) mapped back to strip pixels.
+    """
     sh, sw = strip_gray.shape[:2]
     if sh < 16 or sw < 12:
         return []
@@ -648,6 +709,12 @@ def _element_has_nearby_compatible_refdes(
     el: Element,
     near_tokens: Sequence[AnnotatedTextToken],
 ) -> bool:
+    """Check whether a detected component already has a nearby `refdes`/`multi_refdes` token with a compatible prefix.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Unlabeled Component Selection).
+    Inputs: `el` (`Element` with `comp_type` and `(x, y, w, h)` bbox in `work_px`), `near_tokens` (spatial-grid neighbor tokens).
+    Outputs: `True` if `el.comp_type` needs no RefDes or a valid-prefix RefDes (`score >= 0.42`) lies within `max(76, 1.45 * max(ew, eh))` px; else `False`.
+    """
     valid_prefs = _COMP_VALID_FULL_PREFIXES.get(el.comp_type)
     if not valid_prefs:
         return True
@@ -679,7 +746,12 @@ def _is_strip_box_covered(
     seen_boxes: Sequence[Tuple[int, int, int, int, str]],
     exclude_rects: Optional[Sequence[Tuple[int, int, int, int]]],
 ) -> bool:
-    """Return True if candidate strip box is excluded, already covered by a RefDes/PN, or duplicate."""
+    """Check whether a proposed flanking-strip box is excluded, already covered by a RefDes/part token, or already queued.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Candidate Deduplication).
+    Inputs: global box coords `bx0/by0/bx1/by1` (`work_px`), `direction` (`"H"`/`"V"`), `near_toks`, `seen_boxes`, optional `exclude_rects`.
+    Outputs: `True` if the box center falls in `exclude_rects` or overlaps existing tokens (`>= 0.65`) or same-direction `seen_boxes` (`>= 0.68`); else `False`.
+    """
     if exclude_rects:
         cx_m, cy_m = 0.5 * (bx0 + bx1), 0.5 * (by0 + by1)
         for rx0, ry0, rx1, ry1 in exclude_rects:
@@ -709,7 +781,12 @@ def _is_strip_box_covered(
 def _build_component_search_strips(
     el: Element, is_ic: bool, lx0: int, ly0: int, lx1: int, ly1: int, rw: int, rh: int
 ) -> List[Tuple[int, int, int, int, str]]:
-    """Build flanking search strips `(sx0, sy0, sx1, sy1, mode)` around a component."""
+    """Build ROI-local flanking search strips around a component bbox tailored to IC vs. discrete orientation.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Search Strip Geometry).
+    Inputs: `el` (`Element`), `is_ic` flag, component bounds `lx0/ly0/lx1/ly1` and ROI dimensions `rw`/`rh` in ROI pixels.
+    Outputs: List of `(sx0, sy0, sx1, sy1, mode)` strip tuples where `mode` is `"H"` or `"BOTH"`.
+    """
     if is_ic:
         return [(max(0, lx0 - 16), max(0, ly0 - 42), min(rw, lx1 + 16), min(rh, ly1 + 42), "H")]
     if _is_vertical_element(el):
@@ -739,7 +816,13 @@ def _collect_missing_refdes_candidates(
     cell: int,
     exclude_rects: Optional[Sequence[Tuple[int, int, int, int]]],
 ) -> Tuple[List[Tuple[int, int, int, int, str, str]], List[np.ndarray]]:
-    """Scan flanking strips around unlabeled elements using a single shared cleaned tile image."""
+    """Scan flanking strips around unlabeled components on one shared wire-cleaned tile to gather CRNN crops.
+
+    Masks neighboring IC bodies per ROI, extracts deduplicated H/V word proposals, and formats upright 48px grayscale crops.
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Candidate Crop Collection).
+    Inputs: `src_gray` and `clean_no_ic_gray` (`uint8` grayscale `work_px`), `target_els`, `tok_grid` (`cell`-px hash grid), `ic_bboxes`, `cell`, optional `exclude_rects`.
+    Outputs: `(plain_meta, plain_imgs)` pairing `(gx0, gy0, gx1, gy1, dir, comp_type)` metadata with 48px grayscale crops.
+    """
     h_img, w_img = src_gray.shape[:2]
     plain_meta: List[Tuple[int, int, int, int, str, str]] = []
     plain_imgs: List[np.ndarray] = []
@@ -805,7 +888,13 @@ def decode_missing_component_refdes_candidates(
     c2i: Dict[str, int],
     blank_idx: int,
 ) -> List[AnnotatedTextToken]:
-    """Decode plain component-anchored RefDes candidates with exact prefix verification."""
+    """Decode batched CTC probabilities for component-anchored candidates using component-specific prefix constraints.
+
+    Applies stricter prefix-probability and confidence bars (`0.55`/`0.84`) for ICs, op-amps, inductors, and transformers.
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Constrained Candidate Decoding).
+    Inputs: `plain_meta` (`(gx0, gy0, gx1, gy1, dir, comp_type)` in `work_px`), aligned CTC `all_probs`, `vocab`/`c2i`/`blank_idx`.
+    Outputs: List of newly rescued and classified `AnnotatedTextToken` objects with `role="refdes"`.
+    """
     new_tokens: List[AnnotatedTextToken] = []
     strict_types = ("transformer", "ind", "ic", "opamp", "opamp2")
     for j, (gx0, gy0, gx1, gy1, tdir, ctype) in enumerate(plain_meta):
@@ -854,7 +943,12 @@ def _find_missing_refdes_targets(
     *,
     cell: int = 160,
 ) -> Tuple[List[Element], Dict[Tuple[int, int], List[AnnotatedTextToken]]]:
-    """Return `(target_els, tok_grid)` for elements lacking a nearby compatible RefDes."""
+    """Index existing tokens on a spatial grid and select detected components lacking a nearby compatible RefDes.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Unlabeled Component Selection).
+    Inputs: `elements` (detected Stage 3 `Element`s), `existing_tokens` (`AnnotatedTextToken` sequence), spatial grid `cell` size in `work_px`.
+    Outputs: `(target_els, tok_grid)` containing unlabeled elements and the `(gx, gy)` token lookup grid.
+    """
     tok_grid: Dict[Tuple[int, int], List[AnnotatedTextToken]] = defaultdict(list)
     for tk in existing_tokens:
         tok_grid[(int(tk.cx // cell), int(tk.cy // cell))].append(tk)
@@ -886,9 +980,12 @@ def prepare_missing_component_refdes_candidates(
     clean_no_ic_gray: Optional[np.ndarray] = None,
     precomputed_targets: Optional[Tuple[Sequence[Element], Dict[Tuple[int, int], List[AnnotatedTextToken]]]] = None,
 ) -> Tuple[List[Tuple[int, int, int, int, str, str]], List[np.ndarray]]:
-    """
-    Identify components lacking a nearby compatible RefDes and collect plain grayscale
-    CRNN crops using a single tile-level wire-cleaned grayscale image (`clean_no_ic_gray`).
+    """Identify unlabeled components and extract upright grayscale CRNN crops on a wire-cleaned tile.
+
+    Lazily builds `clean_no_ic_gray` via `clean_image_for_vertical_ocr` (masking non-IC bodies) when not supplied by the caller.
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Candidate Preparation).
+    Inputs: `gray` (grayscale/BGR `work_px`), `elements`, `existing_tokens`, optional `bgr`, `exclude_rects`, `clean_no_ic_gray`, `precomputed_targets`.
+    Outputs: `(plain_meta, plain_imgs)` tuple ready for batched `electronics_ocr` inference (empty lists if no targets exist).
     """
     if not elements or gray is None or gray.size == 0:
         return [], []
@@ -927,13 +1024,12 @@ def rescue_missing_component_refdes(
     exclude_rects: Optional[Sequence[Tuple[int, int, int, int]]] = None,
     clean_no_ic_gray: Optional[np.ndarray] = None,
 ) -> List[AnnotatedTextToken]:
-    """
-    100% RapidOCR-free component-anchored RefDes rescue for ALL detected components
-    still lacking a nearby compatible RefDes token:
-      - Inspects left/right/top/bottom flanking strips (plus IC/op-amp interiors)
-        on one shared tile-level wire-cleaned image (`clean_no_ic_gray`).
-      - Runs ONE single batched `electronics_ocr` ONNX forward pass over smooth plain
-        crops constrained strictly to each component's valid RefDes prefixes.
+    """Run end-to-end component-anchored RefDes rescue for all detected components lacking a nearby RefDes.
+
+    Prepares flanking-strip crops, runs one batched `electronics_ocr` ONNX forward pass, and decodes candidates under component-valid prefix constraints.
+    Stage: Stage 3 (Component-Anchored OCR Rescue — End-to-End Missing-RefDes Recovery).
+    Inputs: `gray` (grayscale/BGR `work_px`), `elements`, `existing_tokens`, optional `bgr`, `exclude_rects`, precomputed `clean_no_ic_gray`.
+    Outputs: List of newly rescued `AnnotatedTextToken` objects (`role="refdes"`).
     """
     if not elements or gray is None or gray.size == 0 or not _electronics_ocr.is_electronics_ocr_available():
         return []

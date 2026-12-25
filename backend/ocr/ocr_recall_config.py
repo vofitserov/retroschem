@@ -1,14 +1,11 @@
-"""
-Centralized Tunable OCR Recall Configuration (`OCRRecallConfig`).
+"""Centralized tunable OCR recall and text-removal configuration (`OCRRecallConfig`).
 
-Holds every detection, short-token verification, connected-component residual
-proposal, `no_text_bin` safety-guard, and text-remover parameter for the OCR
-and text-removal pipeline.
+Stage: Stage 2 (Offline OCR & Text Removal — Recall, Residual Proposal & Text-Erasure Config).
 
 Runtime resolution order:
   1. Explicit `config` kwarg passed to `extract_ocr_tokens`.
-  2. Active override set via `ocr_recall_config_override(cfg)` (used during parameter sweeps / tests).
-  3. Tuned JSON file at `backend/ocr/ocr_recall_tuned.json` (if present on disk).
+  2. Active override set via `ocr_recall_config_override(cfg)` (used during sweeps/tests).
+  3. Tuned JSON file at `OCR_RECALL_CONFIG` env path or `backend/ocr/ocr_recall_tuned.json`.
   4. Built-in legacy baseline defaults (`OCRRecallConfig()`).
 """
 
@@ -32,7 +29,10 @@ TUNED_CONFIG_PATH: Path = (
 
 @dataclass
 class OCRRecallConfig:
-    """All tunable OCR recall and text-removal parameters."""
+    """Dataclass holding all tunable OCR recall and wire-safe text-removal parameters.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Configuration Schema).
+    """
 
     # --- 1. Detection Score Gate ---
     det_text_score: float = 0.35                 # Minimum box score threshold for CC overlap masking
@@ -82,10 +82,22 @@ class OCRRecallConfig:
     text_remover_pass2_conf_thresh: float = 0.28
 
     def to_dict(self) -> Dict[str, Any]:
+        """Serialize all configuration fields into a plain dictionary.
+
+        Stage: Stage 2 (Offline OCR & Text Removal — Config Serialization).
+        Inputs: `self` (`OCRRecallConfig` instance).
+        Outputs: `Dict[str, Any]` mapping every dataclass field name to its current value.
+        """
         return asdict(self)
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "OCRRecallConfig":
+        """Construct an `OCRRecallConfig` from a dict, ignoring unknown or None keys.
+
+        Stage: Stage 2 (Offline OCR & Text Removal — Config Deserialization).
+        Inputs: `cls` (`OCRRecallConfig`), `data` (`Dict[str, Any]` raw config mapping).
+        Outputs: New `OCRRecallConfig` with bool/int/float fields coerced to default types.
+        """
         valid = {f.name: f for f in fields(cls)}
         kwargs: Dict[str, Any] = {}
         for k, v in (data or {}).items():
@@ -104,6 +116,12 @@ class OCRRecallConfig:
         return cls(**kwargs)
 
     def copy_with(self, **updates: Any) -> "OCRRecallConfig":
+        """Return a shallow copy of this config with selected fields overridden.
+
+        Stage: Stage 2 (Offline OCR & Text Removal — Config Mutation Helper).
+        Inputs: `self` (`OCRRecallConfig`), `**updates` (field-name keyword overrides).
+        Outputs: New `OCRRecallConfig` instance with `updates` merged and type-coerced.
+        """
         d = self.to_dict()
         d.update(updates)
         return OCRRecallConfig.from_dict(d)
@@ -119,7 +137,12 @@ _CACHED_DISK_PATH: Optional[str] = None
 
 
 def clear_ocr_recall_config_cache() -> None:
-    """Invalidate cached on-disk config so updated JSON takes effect immediately."""
+    """Invalidate the cached on-disk config so subsequent lookups re-read JSON.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Config Cache Management).
+    Inputs: None.
+    Outputs: None; resets module-level `_CACHED_DISK_CFG`, mtime, and path under `_CFG_LOCK`.
+    """
     global _CACHED_DISK_CFG, _CACHED_DISK_MTIME, _CACHED_DISK_PATH
     with _CFG_LOCK:
         _CACHED_DISK_CFG = None
@@ -128,7 +151,12 @@ def clear_ocr_recall_config_cache() -> None:
 
 
 def set_ocr_recall_config_override(cfg: Optional[OCRRecallConfig]) -> None:
-    """Temporarily override the active OCR recall config (e.g. during parameter sweeps)."""
+    """Set or clear the process-wide runtime `OCRRecallConfig` override.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Config Override).
+    Inputs: `cfg` (`Optional[OCRRecallConfig]`; `None` clears the active override).
+    Outputs: None; mutates module-level `_CFG_OVERRIDE` under `_CFG_LOCK`.
+    """
     global _CFG_OVERRIDE
     with _CFG_LOCK:
         _CFG_OVERRIDE = cfg
@@ -136,7 +164,12 @@ def set_ocr_recall_config_override(cfg: Optional[OCRRecallConfig]) -> None:
 
 @contextmanager
 def ocr_recall_config_override(cfg: Optional[OCRRecallConfig]) -> Iterator[None]:
-    """Context manager to temporarily apply a specific OCRRecallConfig without modifying disk."""
+    """Context manager that temporarily applies an `OCRRecallConfig` override.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Scoped Config Override).
+    Inputs: `cfg` (`Optional[OCRRecallConfig]` active inside the `with` block).
+    Outputs: Yields `None`; restores the previous `_CFG_OVERRIDE` on exit under `_CFG_LOCK`.
+    """
     global _CFG_OVERRIDE
     with _CFG_LOCK:
         prev = _CFG_OVERRIDE
@@ -149,7 +182,12 @@ def ocr_recall_config_override(cfg: Optional[OCRRecallConfig]) -> Iterator[None]
 
 
 def load_ocr_recall_config(path: Optional[Union[str, Path]] = None) -> OCRRecallConfig:
-    """Load an OCRRecallConfig from JSON (or return defaults if missing/invalid)."""
+    """Load an `OCRRecallConfig` from a flat or wrapped JSON file on disk.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Config Persistence).
+    Inputs: `path` (`Optional[Union[str, Path]]`; defaults to `TUNED_CONFIG_PATH`).
+    Outputs: Loaded `OCRRecallConfig`, or default `OCRRecallConfig()` if missing or invalid.
+    """
     p = Path(path) if path is not None else TUNED_CONFIG_PATH
     if not p.is_file():
         return OCRRecallConfig()
@@ -170,7 +208,12 @@ def save_ocr_recall_config(
     *,
     metadata: Optional[Dict[str, Any]] = None,
 ) -> Path:
-    """Atomically write an OCRRecallConfig to JSON (optionally with tuning metadata)."""
+    """Atomically persist an `OCRRecallConfig` (and optional metadata) to JSON.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Config Persistence).
+    Inputs: `cfg` (`OCRRecallConfig`), `path` (`Optional[Union[str, Path]]`), `metadata` (`Optional[Dict[str, Any]]`).
+    Outputs: Target `Path` written atomically via `.tmp` rename; invalidates the disk config cache.
+    """
     p = Path(path) if path is not None else TUNED_CONFIG_PATH
     p.parent.mkdir(parents=True, exist_ok=True)
     payload: Dict[str, Any] = {"config": cfg.to_dict()}
@@ -186,7 +229,12 @@ def save_ocr_recall_config(
 def get_ocr_recall_config(
     explicit: Optional[OCRRecallConfig] = None,
 ) -> OCRRecallConfig:
-    """Return the active OCRRecallConfig (explicit > override > env/tuned JSON > legacy defaults)."""
+    """Resolve the active `OCRRecallConfig` following precedence and mtime caching.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Config Resolution).
+    Inputs: `explicit` (`Optional[OCRRecallConfig]` caller-supplied override).
+    Outputs: Active `OCRRecallConfig` (explicit > runtime override > env/tuned JSON > defaults); updates cache.
+    """
     if explicit is not None:
         return explicit
     with _CFG_LOCK:

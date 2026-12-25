@@ -1,4 +1,12 @@
-"""Partitioned O(N) annotation for large sheets."""
+"""Partitioned O(N) semantic OCR annotation for large multi-stage schematic sheets.
+
+Stage: Stage 7 (Semantic Labeling — Large-Sheet Multi-Tile Proximity Association,
+Dual-Transistor Sharing & Global RefDes/Value Projection). Partitions elements and
+component-binding tokens via a `cKDTree`-backed union-find proximity graph with bounded
+cluster bisection (`<= 45` elements), runs `annotate_elements_with_ocr` per local cluster,
+propagates dual matched transistor packages, and solves sheet-wide part-number callouts
+globally via Hungarian assignment.
+"""
 
 from __future__ import annotations
 
@@ -39,11 +47,13 @@ def _bisect_large_cluster(
     *,
     max_cluster_elements: int = 45,
 ) -> List[Tuple[List[Element], List[AnnotatedTextToken]]]:
-    """
-    Recursively bisect an oversized chained cluster (`len(sub_els) > max_cluster_elements`)
-    along its widest axis at the largest spatial gap near the median, routing each token
-    exclusively to the half containing its nearest compatible element.
-    Guarantees O(N) linear runtime and zero cross-stage assignment leakage!
+    """Recursively bisect an oversized cluster along its widest axis at the largest median gap.
+
+    Stage: Stage 7 (Semantic Labeling — Large-Sheet Proximity Association, Cluster Bisection).
+    Inputs: `sub_els` (`Element` list in sheet pixel coords), `sub_toks` (`AnnotatedTextToken` list),
+        and `max_cluster_elements` cap (default `45`).
+    Outputs: List of `(cluster_els, cluster_toks)` tuples each with `<= max_cluster_elements`
+        elements, routing every token to the half containing its nearest compatible element.
     """
     if len(sub_els) <= max_cluster_elements:
         return [(sub_els, sub_toks)]
@@ -79,6 +89,12 @@ def _bisect_large_cluster(
     right_toks: List[AnnotatedTextToken] = []
 
     def _nearest_dist(tok: AnnotatedTextToken, els: Sequence[Element]) -> float:
+        """Compute minimum distance from `tok` to compatible elements in `els` (with `1e4` incompatible penalty).
+
+        Stage: Stage 7 (Semantic Labeling — Large-Sheet Proximity Association, Cluster Token Routing).
+        Inputs: `tok` (`AnnotatedTextToken`) and half-cluster sequence `els` in sheet pixel coords.
+        Outputs: Smallest compatible `_token_element_distance` in px, or `min_any + 1e4` if none are compatible.
+        """
         best_compat = float("inf")
         best_any = float("inf")
         for el in els:
@@ -105,12 +121,23 @@ def _bisect_large_cluster(
 
 
 def _unassigned_net_flags(tok_list: Sequence[AnnotatedTextToken]) -> List[Dict[str, Any]]:
-    """Net / power-rail / ground flags for every unassigned `net` token."""
+    """Collect net, power-rail, and ground flag metadata for all unassigned `net` tokens.
+
+    Stage: Stage 7 (Semantic Labeling — Large-Sheet Proximity Association, Net Flag Extraction).
+    Inputs: `tok_list` (`AnnotatedTextToken` sequence in sheet pixel coordinates).
+    Outputs: List of net-flag dicts produced by `_collect_net_flags(tok_list)`.
+    """
     return _collect_net_flags(tok_list)
 
 
 @dataclass(frozen=True)
 class _SheetRadii:
+    """Scale-adaptive local, legend, and part-number linking radii for a large schematic sheet.
+
+    Stage: Stage 7 (Semantic Labeling — Large-Sheet Multi-Tile Proximity Association).
+    Stores effective local search radius `eff`, multi-RefDes `legend_link`, single `pn_link`,
+    and median element span `med_span` in sheet pixel coordinates.
+    """
     eff: float
     legend_link: float
     pn_link: float
@@ -118,6 +145,12 @@ class _SheetRadii:
 
 
 def _large_sheet_radii(el_list: Sequence[Element], search_radius: Optional[float]) -> _SheetRadii:
+    """Derive adaptive local search, legend-linking, and part-number radii from median symbol span.
+
+    Stage: Stage 7 (Semantic Labeling — Large-Sheet Proximity Association, Scale Calibration).
+    Inputs: `el_list` (`Element` sequence) and optional caller `search_radius` override in px.
+    Outputs: Frozen `_SheetRadii(eff, legend_link, pn_link, med_span)` in sheet pixel coords.
+    """
     med_span = _median_element_span(el_list)
     eff_radius = (
         float(search_radius)
@@ -138,8 +171,13 @@ def _large_sheet_radii(el_list: Sequence[Element], search_radius: Optional[float
 
 
 def _binding_token_indices(tok_list: Sequence[AnnotatedTextToken]) -> List[int]:
-    """Candidate component-binding tokens (net labels stay out of the proximity graph
-    so shared bus-rail text never falsely bridges separate circuit modules)."""
+    """Select indices of component-binding tokens while excluding `net` labels from graph linking.
+
+    Stage: Stage 7 (Semantic Labeling — Large-Sheet Proximity Association, Graph Node Selection).
+    Inputs: `tok_list` (`AnnotatedTextToken` sequence).
+    Outputs: List of indices in `tok_list` with `role` in `{"refdes", "value", "part_number", "multi_refdes"}`
+        or clipped-RefDes candidate `other` tokens.
+    """
     return [
         idx
         for idx, t in enumerate(tok_list)
@@ -149,12 +187,29 @@ def _binding_token_indices(tok_list: Sequence[AnnotatedTextToken]) -> List[int]:
 
 
 class _DisjointSet:
-    """Union-find with path halving; `union(a, b)` attaches b's root under a's root."""
+    """Union-find structure with path halving for connected-component spatial partitioning.
+
+    Stage: Stage 7 (Semantic Labeling — Large-Sheet Multi-Tile Proximity Association).
+    Tracks disjoint neighborhoods over indexed element and binding-token graph nodes;
+    `union(a, b)` attaches `b`'s root beneath `a`'s root.
+    """
 
     def __init__(self, n: int) -> None:
+        """Initialize `n` singleton sets `[0 .. n - 1]`.
+
+        Stage: Stage 7 (Semantic Labeling — Large-Sheet Proximity Association, Union-Find Init).
+        Inputs: Total graph node count `n`.
+        Outputs: `None`; sets `self.parent = list(range(n))`.
+        """
         self.parent = list(range(n))
 
     def find(self, a: int) -> int:
+        """Find the root representative of node `a` using iterative path halving.
+
+        Stage: Stage 7 (Semantic Labeling — Large-Sheet Proximity Association, Union-Find Query).
+        Inputs: Node index `a` (`0 <= a < len(self.parent)`).
+        Outputs: Root node index; compresses `self.parent` pointers in place.
+        """
         parent = self.parent
         while parent[a] != a:
             parent[a] = parent[parent[a]]
@@ -162,6 +217,12 @@ class _DisjointSet:
         return a
 
     def union(self, a: int, b: int) -> None:
+        """Merge the sets containing nodes `a` and `b` by attaching `b`'s root under `a`'s root.
+
+        Stage: Stage 7 (Semantic Labeling — Large-Sheet Proximity Association, Union-Find Merge).
+        Inputs: Graph node indices `a` and `b`.
+        Outputs: `None`; mutates `self.parent` in place if `a` and `b` are in distinct sets.
+        """
         ra, rb = self.find(a), self.find(b)
         if ra != rb:
             self.parent[rb] = ra
@@ -170,7 +231,12 @@ class _DisjointSet:
 def _union_paired_legend_tokens(
     dsu: _DisjointSet, tok_list: Sequence[AnnotatedTextToken], cand_tok_indices: List[int], n_el: int
 ) -> None:
-    """Keep paired multi_refdes & part_number tokens in the same neighborhood."""
+    """Union nearby (`<= 95` px) `multi_refdes`/`part_number` tokens sharing the same `refdes_list`.
+
+    Stage: Stage 7 (Semantic Labeling — Large-Sheet Proximity Association, Proximity Graph Build).
+    Inputs: `dsu` (`_DisjointSet`), full `tok_list`, `cand_tok_indices`, and element node offset `n_el`.
+    Outputs: `None`; merges paired legend token nodes in `dsu` in place.
+    """
     multi_refs_by_key: Dict[Tuple[str, ...], List[int]] = defaultdict(list)
     for loc_t, orig_t in enumerate(cand_tok_indices):
         t = tok_list[orig_t]
@@ -189,7 +255,13 @@ def _union_paired_legend_tokens(
 def _element_token_link_limit(
     tok: AnnotatedTextToken, el: Element, el_base_r: float, radii: _SheetRadii
 ) -> Optional[float]:
-    """Max linking distance for a compatible (token, element) pair, or None to skip the pair."""
+    """Compute max linking distance for a compatible `(token, element)` proximity-graph edge.
+
+    Stage: Stage 7 (Semantic Labeling — Large-Sheet Proximity Association, Proximity Graph Build).
+    Inputs: `tok` (`AnnotatedTextToken`), `el` (`Element`), element radius `el_base_r` px, and `radii` (`_SheetRadii`).
+    Outputs: Distance cap float in px (widened for legends/part numbers, capped at `95.0` for clipped
+        RefDeses on `res`), or `None` to skip non-resistor clipped-RefDes pairs.
+    """
     has_mult = bool(
         tok.role == "part_number"
         and re.search(r"(?i)[x×]\s*\d\s*$", tok.raw_text.strip())
@@ -213,7 +285,13 @@ def _union_elements_with_tokens(
     tok_tree: cKDTree,
     radii: _SheetRadii,
 ) -> None:
-    """Connect each element to nearby compatible tokens (and tight Pass-4b cross-family tokens)."""
+    """Connect each non-ground element to nearby compatible and tight Pass-4b tokens in `dsu`.
+
+    Stage: Stage 7 (Semantic Labeling — Large-Sheet Proximity Association, Proximity Graph Build).
+    Inputs: `dsu` (`_DisjointSet`), `el_list`, `tok_list`, `cand_tok_indices`, `tok_tree` (`cKDTree`
+        of candidate token centers in sheet coords), and `radii` (`_SheetRadii`).
+    Outputs: `None`; mutates `dsu` in place by unioning elements with compatible or `<= 48` px cross-family tokens.
+    """
     n_el = len(el_list)
     for i, el in enumerate(el_list):
         if el.comp_type == "gnd":
@@ -241,7 +319,13 @@ def _partition_large_sheet(
     tok_list: List[AnnotatedTextToken],
     radii: _SheetRadii,
 ) -> Tuple[Dict[int, List[Element]], Dict[int, List[AnnotatedTextToken]]]:
-    """Connected components of the element/token proximity graph: `(comp_els, comp_toks)` by root."""
+    """Partition sheet elements and binding tokens into connected spatial neighborhoods.
+
+    Stage: Stage 7 (Semantic Labeling — Large-Sheet Proximity Association, Spatial Partitioning).
+    Inputs: `el_list`, `tok_list` in sheet pixel coordinates, and `radii` (`_SheetRadii`).
+    Outputs: `(comp_els, comp_toks)` mapping each union-find root id to its component's elements
+        and binding tokens built via `cKDTree` proximity queries.
+    """
     n_el = len(el_list)
     cand_tok_indices = _binding_token_indices(tok_list)
     n_ctok = len(cand_tok_indices)
@@ -270,7 +354,13 @@ _ResRef = Tuple[float, float, int, str]
 
 
 def _sheet_res_refdes_records(tok_list: Sequence[AnnotatedTextToken]) -> Tuple[List[_ResRef], Optional[cKDTree]]:
-    """Sheet-wide R/VR RefDes records so bisected sub-clusters still see their full stage series."""
+    """Index sheet-wide `res`/`varres` RefDes tokens into a `cKDTree` for series-context queries.
+
+    Stage: Stage 7 (Semantic Labeling — Large-Sheet Proximity Association, Stage Series Context).
+    Inputs: `tok_list` (`AnnotatedTextToken` sequence in sheet pixel coordinates).
+    Outputs: `(sheet_res_refs, sheet_res_ref_tree)` where each `_ResRef` is `(cx, cy, num, ref_upper)`
+        and `sheet_res_ref_tree` is a `cKDTree` over centers (or `None` when empty).
+    """
     sheet_res_refs: List[_ResRef] = []
     for t in tok_list:
         if t.role == "refdes" and t.comp_hint in ("res", "varres"):
@@ -292,7 +382,13 @@ def _stage_res_refdes_context(
     *,
     med_span: Optional[float] = None,
 ) -> Optional[List[_ResRef]]:
-    """Resistor RefDes records within scale-relative reach of a sub-cluster containing resistors."""
+    """Query sheet-wide resistor RefDes records within scale-relative series reach of a sub-cluster.
+
+    Stage: Stage 7 (Semantic Labeling — Large-Sheet Proximity Association, Stage Series Context).
+    Inputs: Sub-cluster `sub_e`, `sheet_res_refs`, optional `sheet_res_ref_tree`, and optional `med_span` px.
+    Outputs: List of `_ResRef` records within `0.5 * cluster_diag + series_radius` of `sub_e`'s
+        midpoint when `sub_e` contains resistors/varres, else `None`.
+    """
     if sheet_res_ref_tree is None or not any(e.comp_type in ("res", "varres") for e in sub_e):
         return None
     min_x = min(e.cx for e in sub_e)
@@ -315,7 +411,13 @@ def _annotate_local_clusters(
     tok_list: Sequence[AnnotatedTextToken],
     radii: _SheetRadii,
 ) -> None:
-    """Run `annotate_elements_with_ocr` independently per bounded local cluster."""
+    """Bisect oversized partitions (`<= 45` elements) and run local OCR association per sub-cluster.
+
+    Stage: Stage 7 (Semantic Labeling — Large-Sheet Proximity Association, Local Cluster Annotation).
+    Inputs: Partition dicts `comp_els`/`comp_toks`, full `tok_list`, and `radii` (`_SheetRadii`).
+    Outputs: `None`; invokes `annotate_elements_with_ocr` per sub-cluster with sheet-wide resistor
+        series context, mutating elements and tokens in place.
+    """
     sheet_res_refs, sheet_res_ref_tree = _sheet_res_refdes_records(tok_list)
     for root, c_els in comp_els.items():
         c_toks = comp_toks.get(root)
@@ -337,6 +439,12 @@ def _annotate_local_clusters(
 
 
 def _pn_target_count(pn_tok: AnnotatedTextToken) -> int:
+    """Determine how many device instances a `part_number` callout token covers.
+
+    Stage: Stage 7 (Semantic Labeling — Global RefDes/Value Projection, Callout Multiplicity).
+    Inputs: `pn_tok` (`AnnotatedTextToken` with `raw_text` and `refdes_list`).
+    Outputs: Integer `max(1, mult_n, len(pn_tok.refdes_list))` parsing trailing `x2..x6` / `×2..×6`.
+    """
     m_cnt = re.search(r"(?i)[x×]\s*([2-6])\s*$", (pn_tok.raw_text or "").strip())
     mult_n = int(m_cnt.group(1)) if m_cnt else 1
     return max(1, mult_n, len(pn_tok.refdes_list))
@@ -347,8 +455,13 @@ def _propagate_dual_transistor_packages(
     *,
     med_span: Optional[float] = None,
 ) -> None:
-    """Propagate dual matched transistor packages (e.g. 2SA798) to their side-by-side twin
-    using scale-relative geometry derived from `med_span` and symbol span."""
+    """Propagate dual matched transistor part numbers (e.g. `2SA798`) to their horizontal twin.
+
+    Stage: Stage 7 (Semantic Labeling — Dual-Transistor Sharing).
+    Inputs: `el_list` (`Element` sequence in sheet pixel coords) and optional `med_span` px.
+    Outputs: `None`; copies `part_number`, refines `comp_type`, copies `labels.spice_model`, and
+        records `labels.dual_package_pair` onto the nearest unlabeled aligned transistor twin in place.
+    """
     span_ref = float(med_span) if (med_span is not None and med_span > 0.0) else _median_element_span(el_list)
     for el in el_list:
         if not el.part_number or el.part_number.upper() not in _DUAL_TRANSISTOR_PARTS:
@@ -381,7 +494,13 @@ def _propagate_dual_transistor_packages(
 
 
 def _bind_part_number(el: Element, pn_tok: AnnotatedTextToken) -> None:
-    """Apply a callout part number to `el` and record the binding on the token."""
+    """Apply a callout part number onto `el` and append `el.id` to `pn_tok.assigned_element_id`.
+
+    Stage: Stage 7 (Semantic Labeling — Global RefDes/Value Projection, Callout Binding).
+    Inputs: Target `el` (`Element`) and callout `pn_tok` (`AnnotatedTextToken`).
+    Outputs: `None`; mutates `el` (including `labels.shared_refdes_group` for multi-RefDes legends)
+        and comma-delimited `pn_tok.assigned_element_id` in place.
+    """
     _apply_part_number_to_element(el, pn_tok, shared_legend=pn_tok.raw_text)
     if len(pn_tok.refdes_list) >= 2:
         el.ensure_labels().shared_refdes_group = list(pn_tok.refdes_list)
@@ -399,7 +518,13 @@ def _best_refdes_callout_element(
     eff_radius: float,
     med_span: float,
 ) -> Optional[Element]:
-    """Nearest unfilled element named `r_up` for callout `pn_tok` (not closer to another local callout)."""
+    """Find the nearest unfilled compatible element named `r_up` for RefDes callout `pn_tok`.
+
+    Stage: Stage 7 (Semantic Labeling — Global RefDes/Value Projection, RefDes Callout Matching).
+    Inputs: Callout `pn_tok`, uppercase RefDes `r_up`, `el_list`, `all_pn_toks`, `eff_radius`, and `med_span` px.
+    Outputs: Nearest compatible `Element` within `max(eff_radius * 6.5, 21.5 * med_span)` px not guarded
+        by a closer local dedicated `part_number` token, or `None`.
+    """
     best_el: Optional[Element] = None
     best_d = max(eff_radius * 6.5, 21.5 * med_span)
     local_pn_guard_r = max(eff_radius * 1.45, 4.3 * med_span)
@@ -438,7 +563,12 @@ def _bind_refdes_matched_callouts(
     eff_radius: float,
     med_span: float,
 ) -> None:
-    """P1: exact RefDes-matched callout legends (both single & shared RefDes headers)."""
+    """Pass P1: bind exact RefDes-matched single and shared callout legends onto named elements.
+
+    Stage: Stage 7 (Semantic Labeling — Global RefDes/Value Projection, Pass P1 RefDes Binding).
+    Inputs: `el_list`, `all_pn_toks`, `eff_radius`, and `med_span` in sheet pixel coordinates.
+    Outputs: `None`; binds matched `(element, pn_tok)` pairs in place via `_bind_part_number`.
+    """
     for pn_tok in all_pn_toks:
         if not pn_tok.refdes_list:
             continue
@@ -452,6 +582,12 @@ def _bind_refdes_matched_callouts(
 
 @dataclass(frozen=True)
 class _PnRadii:
+    """Scale-relative reach, stereo-alignment, and symmetry radii for global part-number solving.
+
+    Stage: Stage 7 (Semantic Labeling — Global RefDes/Value Projection).
+    Encapsulates single/multi/stereo reach caps and column/row alignment tolerances derived from
+    sheet `eff_radius` and `med_span` for Hungarian callout assignment.
+    """
     multi: float
     stereo_multi: float
     single_ref: float
@@ -465,6 +601,12 @@ class _PnRadii:
 
     @classmethod
     def from_scale(cls, eff_radius: float, med_span: float) -> "_PnRadii":
+        """Build scale-invariant global part-number reach and alignment radii from sheet scale.
+
+        Stage: Stage 7 (Semantic Labeling — Global RefDes/Value Projection, Threshold Calibration).
+        Inputs: Local `eff_radius` px and median element span `med_span` px (floored at `16.0`).
+        Outputs: Frozen `_PnRadii` instance in sheet pixel coordinates.
+        """
         span = max(16.0, float(med_span))
         return cls(
             multi=max(eff_radius * 6.8, 22.5 * span),
@@ -490,7 +632,13 @@ def _pn_slot_specs(
     pr: _PnRadii,
     allow_stereo_reach: bool,
 ) -> List[_PnSlot]:
-    """One `(pn_tok, max_r, already_bound_siblings)` slot per still-unfilled callout instance."""
+    """Expand each still-unfilled `part_number` callout into one solver slot per needed device.
+
+    Stage: Stage 7 (Semantic Labeling — Global RefDes/Value Projection, Slot Expansion).
+    Inputs: `el_list`, `all_pn_toks`, `el_by_id_all` (`id -> Element`), `pr` (`_PnRadii`),
+        and `allow_stereo_reach` pass flag (when `True`, restricts to `target_n >= 2`).
+    Outputs: List of `(pn_tok, eff_max_r, already_bound_siblings)` slots for global Hungarian matching.
+    """
     slot_specs: List[_PnSlot] = []
     for pn_tok in all_pn_toks:
         target_n = _pn_target_count(pn_tok)
@@ -541,7 +689,14 @@ def _pn_slot_cost(
     already_sibs: List[Element],
     pr: _PnRadii,
 ) -> Optional[float]:
-    """Assignment cost of filling a callout slot with `el`, or None when infeasible."""
+    """Score binding `el` to one global part-number callout slot using concave log-distance cost.
+
+    Stage: Stage 7 (Semantic Labeling — Global RefDes/Value Projection, Slot Cost Scoring).
+    Inputs: Candidate `el`, `pn_tok`, max reach `max_r` px, `already_sibs`, and `pr` (`_PnRadii`).
+    Outputs: Positive cost float enforcing stereo column/row alignment beyond `pr.multi` and weighting
+        compatibility, exact subtype (`0.72x`/`1.08x`), sibling symmetry (`0.80x`), and RefDes match
+        (`0.50x`/`1.22x`), or `None` if infeasible.
+    """
     compat = _compatibility_weight(pn_tok, el)
     if compat is None:
         return None
@@ -594,7 +749,12 @@ def _run_global_pn_hungarian(
     pr: _PnRadii,
     allow_stereo_reach: bool,
 ) -> None:
-    """P2: global optimal Hungarian assignment across all remaining unfilled part_number slots."""
+    """Pass P2: solve global 1-to-1 Hungarian assignment between unfilled elements and callout slots.
+
+    Stage: Stage 7 (Semantic Labeling — Global RefDes/Value Projection, Pass P2 Global Hungarian).
+    Inputs: `el_list`, `all_pn_toks`, `el_by_id_all`, `pr` (`_PnRadii`), and `allow_stereo_reach` flag.
+    Outputs: `None`; binds every assignment cheaper than `unmatch_cost=650.0` in place via `_bind_part_number`.
+    """
     slot_specs = _pn_slot_specs(el_list, all_pn_toks, el_by_id_all, pr, allow_stereo_reach)
     unassigned_semi = [
         el for el in el_list
@@ -636,12 +796,13 @@ def _solve_global_part_number_callouts(
     tok_list: List[AnnotatedTextToken],
     radii: _SheetRadii,
 ) -> None:
-    """Global post-cluster callout & multi-instance part-number solver.
+    """Run sheet-wide post-cluster dual-transistor sharing and global part-number callout resolution.
 
-    Resolves stage-wide single callouts ('Q1 2SK55', 'Q3 2SC461'), shared RefDes headers
-    ('Q1, Q2 2SK30AW', 'Q14, Q15 2SA725') and multiplicity legends ('ERC01-02 x4', 'W06A x2')
-    globally via Hungarian assignment so distant legends never steal elements belonging to a
-    closer local callout.
+    Stage: Stage 7 (Semantic Labeling — Dual-Transistor Sharing & Global RefDes/Value Projection).
+    Inputs: `el_list`, `tok_list` in sheet pixel coordinates, and `radii` (`_SheetRadii`).
+    Outputs: `None`; executes P0 dual-transistor propagation, P1 RefDes-matched callouts, P2 tight
+        and stereo-reach Hungarian passes with interleaved dual propagation, and alternate part-number
+        recording in place.
     """
     all_pn_toks = [t for t in tok_list if t.role == "part_number"]
     med_span = radii.med_span
@@ -670,8 +831,13 @@ def _record_alternate_part_numbers(
     all_pn_toks: Sequence[AnnotatedTextToken],
     radii: Optional[_SheetRadii] = None,
 ) -> None:
-    """Attach stacked/adjacent alternate equivalent part numbers (e.g. 'W03B / or 1S1885',
-    'W06C / or 1S1886') onto their nearby primary-labeled semiconductor in `labels.alt_part_numbers`."""
+    """Attach leftover compatible alternate part numbers onto nearby labeled semiconductors.
+
+    Stage: Stage 7 (Semantic Labeling — Global RefDes/Value Projection, Alternate Part Numbers).
+    Inputs: `el_list`, `all_pn_toks`, and optional `radii` (`_SheetRadii`; defaults reach to `125.0` px).
+    Outputs: `None`; appends distinct equivalent part strings into `el.labels.alt_part_numbers` and
+        marks `tok.assigned_element_id` in place.
+    """
     alt_max_d = max(radii.eff * 1.15, 3.0 * radii.med_span) if radii is not None else 125.0
     for tok in all_pn_toks:
         if tok.assigned_element_id is not None:
@@ -704,14 +870,14 @@ def annotate_large_sheet_elements(
     *,
     search_radius: Optional[float] = None,
 ) -> Tuple[List[Element], List[AnnotatedTextToken], List[Dict[str, Any]]]:
-    """
-    Locality-partitioned O(N) OCR annotation for large multi-stage schematics.
+    """Run O(N) locality-partitioned OCR annotation and global callout resolution on a large sheet.
 
-    Partitions `(elements, tokens)` into independent local spatial neighborhoods using
-    a cKDTree-backed proximity graph (adaptive `search_radius = max(75.0, 2.6 * median_elem_span)`
-    with bounded cluster bisection <= 45 elements), then executes the exact
-    `annotate_elements_with_ocr` solver independently on each local cluster, followed by a
-    global part-number callout solver.
+    Stage: Stage 7 (Semantic Labeling — Large-Sheet Multi-Tile Proximity Association, Entry Point).
+    Inputs: `elements` (`Element` sequence) and `tokens` (`AnnotatedTextToken` sequence) in full-sheet
+        pixel coords, plus optional `search_radius` px override.
+    Outputs: `(el_list, tok_list, net_flags)` after capacitor voltage guarding, multi-RefDes legend
+        linking, `cKDTree`/union-find partitioning (`<= 45` elements/cluster), local OCR association,
+        and global dual-transistor/part-number callout solving.
     """
     el_list: List[Element] = list(elements)
     tok_list: List[AnnotatedTextToken] = list(tokens)

@@ -1,23 +1,9 @@
-"""
-Production Wire-Safe, Symbol-Safe Schematic Text Removal Engine.
+"""Production wire-safe, symbol-safe schematic text removal engine (Pass 1 and closed-loop Pass 2).
 
-Removes recognized OCR text glyphs cleanly from both binary (`no_text_binary` /
-`symbol_no_text_binary`) and grayscale/color (`no_text_gray` / `no_text_bgr`)
-canvases while strictly preserving:
-  1. Solid orthogonal AND 45° diagonal wires, bus lines, T-junctions, and L-corners
-     (via box-local external-extending wire-arm detection with cross-axis bus-leak
-     suppression + `heal_wire_intersections_across_mask`).
-  2. Circuit symbols: protected via fast coarse YOLOv11n-pose core-CC & IC-frame wall
-     masks (`_build_coarse_yolo_symbol_protection`) plus electrolytic `+` polarity
-     marks (`is_plus_cross_cc`) and topological 2-terminal bridge preservation.
-  3. Faint gray and red-ink DC voltage labels (including red-ink voltage annotation
-     frames on Toshiba/Yamaha color scans, strictly whitening red ink only while
-     keeping black circuit wires 100% untouched).
-
-Supports Pass-1 removal (`ocr/extract.py`), lightweight closed-loop
-Pass-2 verify-and-clean (`recognition/stages/s2_ocr.py`), and tile-local & preview text
-masking (`recognition/tiling.py`).
-
+Stage: Stage 2 (Offline OCR & Text Removal — Eligibility Gating, Surgical CC/Chromatic Erasure & Pass-2 Residual Cleaning).
+Removes verified OCR text glyphs from binary (`no_text_binary`) and grayscale/color (`gray_erase_mask`)
+canvases while strictly preserving orthogonal/45-degree wires, coarse YOLO symbol cores, IC/op-amp
+frame walls, electrolytic `+` polarity crosses, and 2-terminal symbol bridges.
 Zero `rapidocr` dependencies.
 """
 
@@ -52,7 +38,11 @@ from .text_remover_masks import (
 
 @dataclass
 class TextRemovalBox:
-    """Candidate detected text box submitted to the schematic text remover."""
+    """Candidate OCR text bounding box and metadata submitted to the Stage 2 text remover.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Erasure Data Model).
+    Coordinates `(x0, y0, x1, y1)` are in `work_px` with recognition scores, orientation, source, and domain flags.
+    """
 
     x0: int
     y0: int
@@ -72,24 +62,52 @@ class TextRemovalBox:
 
     @property
     def width(self) -> int:
+        """Return non-negative horizontal width of the box in `work_px`.
+
+        Stage: Stage 2 (Offline OCR & Text Removal — Erasure Data Model).
+        Inputs: `self` (`TextRemovalBox` with `x0`, `x1` bounds).
+        Outputs: Integer width `max(0, x1 - x0)` in pixels.
+        """
         return max(0, self.x1 - self.x0)
 
     @property
     def height(self) -> int:
+        """Return non-negative vertical height of the box in `work_px`.
+
+        Stage: Stage 2 (Offline OCR & Text Removal — Erasure Data Model).
+        Inputs: `self` (`TextRemovalBox` with `y0`, `y1` bounds).
+        Outputs: Integer height `max(0, y1 - y0)` in pixels.
+        """
         return max(0, self.y1 - self.y0)
 
     @property
     def is_vertical(self) -> bool:
+        """Determine whether the text box is vertically oriented.
+
+        Stage: Stage 2 (Offline OCR & Text Removal — Erasure Data Model).
+        Inputs: `self` (`TextRemovalBox` with `direction`, `width`, `height`).
+        Outputs: `True` when `direction` is `"V"`/`"V_DOWN"` or `height > round(width * 1.35)`; else `False`.
+        """
         return self.direction in ("V", "V_DOWN") or (self.height > int(round(self.width * 1.35)))
 
     @property
     def char_h(self) -> float:
+        """Estimate character height along the short text-line axis in `work_px`.
+
+        Stage: Stage 2 (Offline OCR & Text Removal — Erasure Data Model).
+        Inputs: `self` (`TextRemovalBox` geometry and orientation).
+        Outputs: Float character height `max(6, width if is_vertical else height)` in pixels.
+        """
         return float(max(6, self.width if self.is_vertical else self.height))
 
 
 @dataclass
 class TextRemovalResult:
-    """Output masks and telemetry produced by `remove_text_from_schematic`."""
+    """Output masks, erased box rectangles, and telemetry produced by Stage 2 text removal.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Erasure Data Model).
+    Holds `no_text_binary`, `bin_erase_mask`, `gray_erase_mask` (`uint8` 0/255 in `work_px`), `erased_boxes`, and `stats`.
+    """
 
     no_text_binary: np.ndarray
     bin_erase_mask: np.ndarray
@@ -118,13 +136,12 @@ _RE_REPEAT_DASH_NOISE = re.compile(r"^[\-_=.|~:;]+$")
 
 
 def is_symbol_gibberish(raw_txt: str) -> bool:
-    """
-    Return True when `raw_txt` is a known false OCR reading on circuit symbols
-    (coil loops like '0000'/'00', resistor zigzags like 'AAA'/'VVV'/'WWW'/'MMM',
-    or bus-wire prose hallucinations like 'WAAAHAAA'/'AAHAAAHAA').
+    """Detect false OCR strings hallucinated on circuit symbols (coils, resistor zigzags, wire noise).
 
-    NEVER rejects genuine decimal or fractional values like '0.0022', '0.001',
-    '0.0047', '0.01', '100/25', or '4.7/35'.
+    Preserves genuine decimal or fractional electronics values containing nonzero digits (e.g., `0.0022`, `100/25`).
+    Stage: Stage 2 (Offline OCR & Text Removal — Erasure Eligibility Gating).
+    Inputs: `raw_txt` (raw OCR text string).
+    Outputs: `True` if `raw_txt` is empty, dash/punctuation noise, coil-loop gibberish, or repetitive zigzag characters; else `False`.
     """
     s = (raw_txt or "").strip()
     if not s or _RE_REPEAT_DASH_NOISE.fullmatch(s):
@@ -155,11 +172,11 @@ def _box_heavily_overlaps_symbol(
     *,
     is_domain_or_prose: bool = False,
 ) -> bool:
-    """
-    Return True if `box` is an OCR hallucination sitting directly on top of a
-    coarse YOLO discrete symbol:
-      - Non-domain / single-char boxes: box covered >= 48% by a symbol bbox.
-      - Domain-like boxes: covers >= 75% of the symbol AND >= 50% of itself.
+    """Check whether a text box heavily overlaps a coarse YOLO discrete symbol bbox and is likely a hallucination.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Erasure Eligibility Gating).
+    Inputs: `box` (`TextRemovalBox` in `work_px`), `symbol_boxes` (sequence of `(x0, y0, x1, y1)` non-IC symbol rects), `is_domain_or_prose` (uses stricter joint box/symbol coverage thresholds when `True`).
+    Outputs: `True` if overlap meets the hallucination threshold (`>= 0.48` box coverage, or `>= 0.50` box and `>= 0.75` symbol coverage for domain/prose); else `False`.
     """
     b_area = float(max(1, box.width * box.height))
     for sx0, sy0, sx1, sy1 in symbol_boxes:
@@ -195,7 +212,13 @@ def _should_erase_prose_box(
     is_pass2: bool,
     gray: Optional[np.ndarray],
 ) -> bool:
-    """Eligibility gate for `text_prose` boxes (headers, notes, legends)."""
+    """Decide whether a `text_prose` box (header, note, or legend) is safe to erase.
+
+    Rejects wire-thin strips, symbol gibberish, dark/shaded non-text patches, oversized boxes, and low-confidence detections.
+    Stage: Stage 2 (Offline OCR & Text Removal — Erasure Eligibility Gating).
+    Inputs: `box`, stripped `raw_s`, image size `img_w`/`img_h` (`work_px`), `cfg`, `stroke_w` (px), `is_pass2`, optional grayscale `gray`.
+    Outputs: `True` if the prose box passes all structural, intensity, and confidence gates; else `False`.
+    """
     bw, bh = box.width, box.height
     if not cfg.erase_prose_in_no_text_bin:
         return False
@@ -225,7 +248,12 @@ def _should_erase_prose_box(
 def _should_erase_giant_banner(
     box: TextRemovalBox, stripped_alnum: str, img_w: int, img_h: int, is_pass2: bool
 ) -> bool:
-    """Eligibility gate for wide/tall non-prose banners."""
+    """Decide whether a wide or tall non-prose banner box is eligible for erasure.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Erasure Eligibility Gating).
+    Inputs: `box`, alphanumeric-only `stripped_alnum`, image size `img_w`/`img_h` (`work_px`), `is_pass2`.
+    Outputs: `True` if the banner is non-`cc_residual`, within size limits, and passes domain/confidence thresholds; else `False`.
+    """
     bw, bh = box.width, box.height
     det_conf, score = float(box.det_conf), float(box.score)
     if box.source == "cc_residual" or bw > img_w * 0.94 or bh > img_h * 0.28:
@@ -241,7 +269,13 @@ def _should_erase_giant_banner(
 def _should_erase_single_char_box(
     box: TextRemovalBox, raw_s: str, stripped_alnum: str, cfg: OCRRecallConfig, is_pass2: bool
 ) -> bool:
-    """Eligibility gate for single-character labels (`0..9`, `B`, `E`, `C`, etc.)."""
+    """Decide whether a single-character label box (`0-9`, `B`, `C`, `E`, etc.) is safe to erase.
+
+    Rejects polarity signs/punctuation and `cc_residual`, applying stricter thresholds for wire-ambiguous glyphs (`I/L/T/O/H/1/0`).
+    Stage: Stage 2 (Offline OCR & Text Removal — Erasure Eligibility Gating).
+    Inputs: `box`, stripped `raw_s`, alphanumeric `stripped_alnum`, `cfg`, `is_pass2`.
+    Outputs: `True` if the single character is whitelisted and meets Pass-1/Pass-2 confidence thresholds; else `False`.
+    """
     if len(stripped_alnum) == 0 or "+" in raw_s or raw_s in ("-", "~", ".", ",", ":", ";"):
         return False
     if box.source == "cc_residual":
@@ -268,7 +302,13 @@ def _should_erase_single_char_box(
 
 
 def _should_erase_pass2_box(box: TextRemovalBox, stripped_alnum: str, med_char_h: float) -> bool:
-    """Eligibility gate for multi-character Pass-2 residual boxes."""
+    """Decide whether a multi-character Pass-2 residual box should be erased.
+
+    Rejects oversized short non-domain hallucinations and relaxes bars when the box overlaps a Pass-1 detection.
+    Stage: Stage 2 (Offline OCR & Text Removal — Pass-2 Eligibility Gating).
+    Inputs: `box`, alphanumeric `stripped_alnum`, `med_char_h` (median character height in `work_px`).
+    Outputs: `True` if Pass-2 overlap, domain-token, red-ink, or general confidence bars are met; else `False`.
+    """
     det_conf, score = float(box.det_conf), float(box.score)
     if (
         (not box.has_domain_token)
@@ -298,10 +338,12 @@ def should_erase_box(
     gray: Optional[np.ndarray] = None,
     med_char_h: float = 0.0,
 ) -> Tuple[bool, bool]:
-    """
-    Decide whether `box` is eligible for safe text removal.
+    """Route a candidate `TextRemovalBox` through all Stage 2 erasure eligibility policies.
 
-    Returns `(eligible, is_single_char_mode)`.
+    Dispatches across prose, symbol gibberish, giant banner, single-char, `cc_residual`, Pass-2, and Pass-1 rules.
+    Stage: Stage 2 (Offline OCR & Text Removal — Erasure Eligibility Gating).
+    Inputs: `box`, `img_w`/`img_h` (`work_px`), `cfg`, `stroke_w`, `is_pass2`, optional grayscale `gray`, `med_char_h`.
+    Outputs: `(eligible, is_single_char_mode)` boolean tuple controlling erasure admission and single-char safety mode.
     """
     bw, bh = box.width, box.height
     if bw <= 1 or bh <= 1:
@@ -355,7 +397,12 @@ def should_erase_box(
 
 
 def _compute_local_red_ink_mask(sub_bgr: Optional[np.ndarray]) -> Optional[np.ndarray]:
-    """Return boolean mask of saturated red-ink pixels (never black circuit wires!)."""
+    """Compute a local boolean mask of saturated red-ink pixels while leaving neutral black wires untouched.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Chromatic Red-Ink Masking).
+    Inputs: `sub_bgr` (optional local BGR `uint8` crop of shape `(wh, ww, 3)`).
+    Outputs: Boolean mask matching `sub_bgr[:2]` via `chromatic_mask(..., "red_ink_text")`, or `None` if grayscale/empty.
+    """
     if sub_bgr is None or sub_bgr.ndim != 3 or sub_bgr.shape[2] < 3 or sub_bgr.size == 0:
         return None
     if np.array_equal(sub_bgr[:, :, 0], sub_bgr[:, :, 2]):
@@ -381,7 +428,13 @@ def _is_protected_plus_cross_cc(
     allow_leading_plus_erase: bool,
     allow_infix_plus_erase: bool,
 ) -> bool:
-    """Return True if `cc_patch` is an electrolytic `+` polarity mark that must be preserved."""
+    """Decide whether a binary CC is an electrolytic `+` polarity mark that must be shielded from erasure.
+
+    Permits erasing a `+` glyph only when it sits at a verified leading signed-voltage or infix text position.
+    Stage: Stage 2 (Offline OCR & Text Removal — Surgical Binary CC Erasure).
+    Inputs: `cc_patch` (local boolean CC mask), CC bounds `cx/cy/cx1/cy1` and box bounds `lbx0..lby1` in window px, `bw`/`bh`, `char_h`, `is_vert`, and leading/infix erase flags.
+    Outputs: `True` if `cc_patch` is a protected polarity `+` cross; `False` otherwise.
+    """
     if not is_plus_cross_cc(cc_patch):
         return False
     is_text_plus = False
@@ -417,7 +470,12 @@ def _passes_cc_structural_guards(
     frac_pad: float,
     max_prose_glyph_dim: int,
 ) -> bool:
-    """Apply tiny-overview, single-character, and prose structural safety guards to one CC."""
+    """Apply tiny-overview, single-character, and prose structural safety checks to one candidate glyph CC.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Surgical Binary CC Erasure).
+    Inputs: `box`, mode flags (`is_single_char`, `single_ch`, `is_tiny_overview`), wire/edge contact flags, CC/box sizes (`cw/ch/bw/bh`, `char_h`, `stroke_w`), `frac_pad` (fraction of CC inside padded box), `max_prose_glyph_dim`.
+    Outputs: `True` if the CC clears all structural safety guards for erasure; `False` if it must be preserved.
+    """
     if is_tiny_overview:
         if (touches_h or touches_v) and (
             char_h < _spx("text_rm_small_char_h") or is_single_char or (not box.has_domain_token) or frac_pad < 0.90
@@ -469,7 +527,13 @@ def _try_sever_narrow_neck_cc(
     is_vert: bool,
     k3: np.ndarray,
 ) -> int:
-    """Sever a glyph CC touching exterior ink through a thin boundary neck, preserving 2-terminal bridges."""
+    """Surgically sever a glyph CC attached to exterior ink by a narrow neck while preserving 2-terminal bridges.
+
+    Aborts if the interior part bridges `>= 2` significant exterior leads or matches a `+` polarity cross.
+    Stage: Stage 2 (Offline OCR & Text Removal — Surgical Binary CC Erasure).
+    Inputs: `cc_patch` (boolean CC crop), `sub_out` (`uint8` binary window mutated in place), `active_bmask` (boolean interior box mask), CC coords `cx/cy/cx1/cy1` in window px, `char_h`, `stroke_w`, `is_vert`, 3x3 kernel `k3`.
+    Outputs: Integer count of foreground pixels cleared in `sub_out` (`0` if safety checks abort the cut).
+    """
     c_in_patch = cc_patch & active_bmask[cy:cy1, cx:cx1]
     c_out_patch = cc_patch & (~active_bmask[cy:cy1, cx:cx1])
     if not np.any(c_in_patch) or not np.any(c_out_patch):
@@ -515,7 +579,11 @@ def _try_sever_narrow_neck_cc(
 
 @dataclass(frozen=True)
 class _BoxEraseCtx:
-    """Box-local geometry and safety flags shared across binary CC erasure helpers."""
+    """Immutable box-local window geometry and safety flags shared across binary CC erasure helpers.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Surgical Binary CC Erasure).
+    Stores global window bounds (`wx0..wy1`), local/padded box coords (`lbx0..pby1`), scale metrics, and mode flags.
+    """
 
     box: TextRemovalBox
     wx0: int
@@ -560,7 +628,12 @@ def _try_erase_contained_cc(
     frac_pad: float,
     touches_edge: bool,
 ) -> Optional[int]:
-    """If CC is cleanly contained in the padded box, erase it and return pixel count; else None."""
+    """Erase a binary CC cleanly contained within the padded box while keeping IC frame walls intact.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Surgical Binary CC Erasure).
+    Inputs: `ctx` (`_BoxEraseCtx`), `sub_out` (`uint8` binary window mutated in place), `frame_dil` (boolean dilated frame wall mask), `cc_patch`, `in_pad_mask`, CC bounds `cx/cy/cx1/cy1`, `cc_area`, `frac_pad`, `touches_edge`.
+    Outputs: Integer count of cleared foreground pixels when contained, or `None` if the CC is not contained.
+    """
     max_leak_px = max(4, int(round(0.24 * ctx.char_h)))
     max_leak = max(max(0, ctx.pbx0 - cx), max(0, cx1 - ctx.pbx1), max(0, ctx.pby0 - cy), max(0, cy1 - ctx.pby1))
     contained = frac_pad >= 0.72 or (
@@ -596,7 +669,13 @@ def _erase_box_binary_ccs(
     frame_dil: np.ndarray,
     k3: np.ndarray,
 ) -> int:
-    """Inspect and surgically erase safe glyph CCs overlapping `[pby0:pby1, pbx0:pbx1]`."""
+    """Inspect unprotected binary CCs inside one padded text box and surgically erase verified glyph ink.
+
+    Handles `+` cross preservation, Pass-2 wire-contact guards, red-ink priority erasure, containment erasure, and narrow-neck cuts.
+    Stage: Stage 2 (Offline OCR & Text Removal — Surgical Binary CC Erasure).
+    Inputs: `ctx`, `unprot` (`uint8` unprotected binary window), `sub_out` (output window mutated in place), `local_protect`, optional `local_red_mask`, dilated boolean wire/frame masks `ext_h_dil`/`ext_v_dil`/`frame_dil`, 3x3 kernel `k3`.
+    Outputs: Total count of foreground binary pixels cleared in `sub_out`.
+    """
     pbx0, pby0, pbx1, pby1 = ctx.pbx0, ctx.pby0, ctx.pbx1, ctx.pby1
     if not np.any(unprot[pby0:pby1, pbx0:pbx1] > 0):
         return 0
@@ -707,7 +786,13 @@ def _erase_box_faint_gray_and_color(
     pby1: int,
     k3: np.ndarray,
 ) -> int:
-    """Mark faint unbinarized gray / colored text ink inside `[pby0:pby1, pbx0:pbx1]` for whitening."""
+    """Mark faint unbinarized gray or colored text CCs inside a padded box for grayscale/color whitening.
+
+    Excludes dilated surviving binary ink and protected pixels so wires and symbols stay intact.
+    Stage: Stage 2 (Offline OCR & Text Removal — Faint-Gray & Red-Ink Whitening).
+    Inputs: `box`, local binary/gray/BGR crops (`sub_bin`, `sub_out`, `sub_gray`, `sub_bgr`), `local_protect`, `local_red_mask`, `sub_g_erase` (`uint8` mask mutated in place), padded bounds `pbx0..pby1`, kernel `k3`.
+    Outputs: Count of faint-gray/chromatic pixels marked `255` in `sub_g_erase`.
+    """
     bright = sub_gray[sub_bin == 0]
     paper_local = float(np.percentile(bright, 85)) if bright.size >= 32 else 248.0
     paper_local = max(210.0, min(255.0, paper_local))
@@ -767,11 +852,12 @@ def _erase_single_box(
     is_tiny_overview: bool = False,
     is_pass2: bool = False,
 ) -> Tuple[int, int]:
-    """
-    Surgically erase text glyph pixels belonging to `box` from `no_text_bin` (and
-    record faint-gray / red-ink pixels in `gray_erase_mask`), while strictly
-    protecting external-extending H/V/45° wires, IEC walls, filled symbols,
-    `+` polarity marks, and coaxial wire-bridging circuit symbols.
+    """Surgically erase text glyph ink for one `TextRemovalBox` while shielding wires, symbols, and IC walls.
+
+    Builds local external H/V/diagonal wire masks, combines coarse YOLO/frame protection, clears safe binary CCs, and optionally marks faint-gray/red-ink pixels.
+    Stage: Stage 2 (Offline OCR & Text Removal — Per-Box Surgical Erasure).
+    Inputs: `box`, `is_single_char`, full-image `binary`/`gray`/`bgr`, mutable `no_text_bin` and `gray_erase_mask`, protection masks (`yolo_symbols`, `frame_walls`, `extra_protect`), scale/mode options.
+    Outputs: `(erased_bin_px, erased_gray_px)` counts; mutates `no_text_bin` and `gray_erase_mask` in place.
     """
     h, w = binary.shape[:2]
     bx0, by0 = max(0, min(w - 1, int(box.x0))), max(0, min(h - 1, int(box.y0)))
@@ -858,7 +944,12 @@ def _erase_single_box(
 
 
 def _empty_removal_result(bin_u8: np.ndarray, *, boxes_in: int = 0) -> TextRemovalResult:
-    """Return a no-op `TextRemovalResult` copying `bin_u8` with zero erased pixels."""
+    """Build a no-op `TextRemovalResult` cloning `bin_u8` with empty erase masks and zeroed stats.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Text Removal Orchestration).
+    Inputs: `bin_u8` (`uint8` 0/255 foreground binary mask), `boxes_in` (count of input boxes for telemetry).
+    Outputs: `TextRemovalResult` with an unchanged copy of `bin_u8` and zero erased pixels/boxes.
+    """
     h, w = bin_u8.shape[:2]
     return TextRemovalResult(
         no_text_binary=bin_u8.copy(),
@@ -887,7 +978,12 @@ def _select_eligible_removal_boxes(
     med_char_h: float,
     is_tiny_overview: bool,
 ) -> List[Tuple[TextRemovalBox, bool]]:
-    """Filter `boxes` through `should_erase_box` and tiny-overview guards, sorted top-to-bottom."""
+    """Filter candidate text boxes through `should_erase_box` and stricter tiny-overview safety gates.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Erasure Eligibility Gating).
+    Inputs: `boxes` (sequence of `TextRemovalBox`), image size `w`/`h` (`work_px`), `eff_cfg`, `sw` (stroke width px), `is_pass2`, optional `gray`, `med_char_h`, `is_tiny_overview`.
+    Outputs: List of `(box, is_single_char)` pairs sorted deterministically by `(y0, x0)`.
+    """
     small_char_h = _spx("text_rm_small_char_h")
     eligible_pairs: List[Tuple[TextRemovalBox, bool]] = []
     for box in boxes:
@@ -923,10 +1019,12 @@ def remove_text_from_schematic(
     is_pass2: bool = False,
     med_char_h_hint: Optional[float] = None,
 ) -> TextRemovalResult:
-    """
-    Erase approved text boxes from `binary` (producing `no_text_binary` with STRICTLY
-    ZERO invented foreground pixels) and compute `gray_erase_mask` for faint-gray /
-    red-ink pixels strictly inside erased text boxes.
+    """Erase eligible text boxes from a schematic binary mask while strictly inventing zero foreground pixels.
+
+    Estimates stroke/character scales, builds coarse YOLO symbol and IC-frame protection, skips symbol-overlapping hallucinations, and runs per-box surgical erasure.
+    Stage: Stage 2 (Offline OCR & Text Removal — Pass-1 & Pass-2 Text Removal).
+    Inputs: `binary` (foreground mask in `work_px`), `boxes` (`TextRemovalBox` sequence), optional `gray`/`bgr`/`extra_protect_mask`, scale hints (`min_wire_length`, `stroke_w`, `med_char_h_hint`), `cfg`, `is_pass2`.
+    Outputs: `TextRemovalResult` containing `no_text_binary`, `bin_erase_mask`, `gray_erase_mask`, `erased_boxes`, and telemetry `stats`.
     """
     bin_u8 = np.where(binary > 0, 255, 0).astype(np.uint8)
     h, w = bin_u8.shape[:2]
@@ -1008,6 +1106,13 @@ def _box_overlaps_any_pass1(
     *,
     margin: Optional[int] = None,
 ) -> bool:
+    """Check whether a Pass-2 box overlaps any Pass-1 box within an orientation-aware expanded margin.
+
+    Guards against large Pass-2 boxes falsely matching tiny Pass-1 fragments via an unexpanded overlap check.
+    Stage: Stage 2 (Offline OCR & Text Removal — Pass-2 Residual Text Verification).
+    Inputs: `x0`/`y0`/`x1`/`y1` (candidate box in `work_px`), `pass1_boxes` (Pass-1 `(x0, y0, x1, y1)` rects), optional fixed `margin` in px.
+    Outputs: `True` if the candidate matches any Pass-1 box with `>= 0.18` normalized expanded overlap; else `False`.
+    """
     if not pass1_boxes:
         return False
     bw_a = max(1, x1 - x0)
@@ -1042,7 +1147,12 @@ def _build_pass2_removal_boxes(
     w: int,
     h: int,
 ) -> List[TextRemovalBox]:
-    """Convert Pass-2 recognized residual detections into `TextRemovalBox` objects."""
+    """Convert Pass-2 recognized residual detections into classified `TextRemovalBox` instances.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Pass-2 Residual Text Verification).
+    Inputs: `recognized` (sequence of `(det, text, score, dir)` from `engine.recognize_boxes`), optional `no_text_bgr`, `pass1_boxes` rects, image dimensions `w`/`h` in `work_px`.
+    Outputs: List of `TextRemovalBox` objects tagged with domain roles, red-ink status, and `overlaps_pass1`.
+    """
     p2_boxes: List[TextRemovalBox] = []
     for det, txt, sc, tdir in recognized:
         bx, by, bw_b, bh_b = det.bbox
@@ -1076,12 +1186,12 @@ def verify_and_clean_residual_text_pass2(
     stroke_w: Optional[float] = None,
     cfg: Optional[OCRRecallConfig] = None,
 ) -> Tuple[TextRemovalResult, Dict[str, Any]]:
-    """
-    Lightweight closed-loop Pass-2 text verifier & surgical cleaner:
-      1. Runs a SINGLE fast `YOLOv11n-Text` detection pass on `no_text_gray`.
-      2. If zero residual boxes are found -> exits immediately.
-      3. Batch-recognizes surviving residual boxes with `electronics_ocr`, tags Pass-1
-         overlap, and surgically removes verified residual text.
+    """Run closed-loop Pass-2 detection, recognition, and surgical cleaning on residual schematic text.
+
+    Re-runs `YOLOv11n-Text` on `no_text_gray` (skipping tiny-font dense overviews), exits early if zero boxes remain, and removes verified residuals via `remove_text_from_schematic`.
+    Stage: Stage 2 (Offline OCR & Text Removal — Closed-Loop Pass-2 Residual Cleaning).
+    Inputs: `no_text_gray`/`no_text_binary` (Pass-1 cleaned `work_px` images), optional `no_text_bgr`, `pass1_boxes` rects, `min_wire_length`, `stroke_w`, `cfg`.
+    Outputs: `(TextRemovalResult, telemetry)` where `telemetry` reports `pass2_ran`, `pass2_detected`, `pass2_cleaned`, and `pass2_pixels_cleaned`.
     """
     bin_u8 = np.where(no_text_binary > 0, 255, 0).astype(np.uint8)
     h, w = bin_u8.shape[:2]

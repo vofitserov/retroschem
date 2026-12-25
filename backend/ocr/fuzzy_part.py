@@ -1,7 +1,10 @@
-"""Lexicon-constrained fuzzy part-number matcher (one general rule instead of per-part OCR rewrites).
+"""Lexicon-constrained fuzzy vintage part-number matcher (Stage 2 & Stage 7 OCR Token Repair).
 
-`fuzzy_known_part(cand)` returns the unique known part (from `_KNOWN_PART_HINTS`) whose
-OCR-weighted edit distance to `cand` is within a length-dependent bound, else None.
+Stage: Stage 2 & Stage 7 (OCR Token Repair — Fuzzy Vintage Part-Number Matcher).
+
+Provides `fuzzy_known_part(cand, mode)` and `fuzzy_known_part_scored(cand, mode)`, which map
+a corrupted low-DPI OCR candidate to the unique known part in `_KNOWN_PART_HINTS` whose
+OCR-weighted edit distance falls within a length-dependent bound and uniqueness margin.
 
 Edit costs model low-DPI OCR glyph confusions:
 - substitution of visually confusable glyphs (5/S, 1/I/L/J/'/', 0/O/D/Q, 0/O/C, 7/T, 4/A, 8/B/3, 2/Z, 6/G, U/V) is cheap;
@@ -38,6 +41,12 @@ FREE, STRICT, PREFIX = "free", "strict", "prefix"
 
 
 def _sub(a: str, b: str, mode: str) -> float:
+    """Compute single-character substitution cost from OCR glyph `a` to lexicon glyph `b`.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Repair — Fuzzy Vintage Part-Number Matcher).
+    Inputs: `a` (`str`) source OCR character; `b` (`str`) target lexicon character; `mode` (`str`: `FREE`, `STRICT`, or `PREFIX`).
+    Outputs: `float` cost (`0.0` exact match, `SUB_CONFUSABLE` for allowed confusable pair, `1.0` generic substitution in `FREE` mode, or `_INF` when disallowed; `STRICT` permits only digit<->letter and `I`/`L`/`J` confusions).
+    """
     if a == b:
         return 0.0
     if mode == PREFIX:
@@ -52,19 +61,31 @@ def _sub(a: str, b: str, mode: str) -> float:
 
 
 def ocr_edit_distance(src: str, dst: str, cap: float = 9.0, mode: str = FREE) -> float:
-    """OCR-weighted edit distance turning raw OCR `src` into lexicon entry `dst`.
+    """Compute OCR-weighted edit distance turning raw OCR `src` into lexicon entry `dst`.
 
-    Missing glyphs may only be restored as a clipped leading run (never mid-string or at the end, so a
-    truncated read like '2SC49' is not completed); extra glyphs may be dropped at either edge (FREE) or
-    as one trailing noise digit (all modes); punctuation is nearly free everywhere.
+    Stage: Stage 2 & Stage 7 (OCR Token Repair — Fuzzy Vintage Part-Number Matcher).
+    Inputs: `src` (`str`) uppercase OCR candidate; `dst` (`str`) canonical lexicon part number; `cap` (`float`, default `9.0`) early-abort row minimum; `mode` (`str`, default `FREE`: `FREE`, `STRICT`, or `PREFIX`).
+    Outputs: `float` minimum weighted edit distance (or the first row minimum exceeding `cap`); missing glyphs may only be restored as a clipped leading run (non-`STRICT`), extra glyphs may be dropped at edges/trailing noise, and punctuation indels are cheap everywhere.
     """
     n, m = len(src), len(dst)
     other = 1.0 if mode == FREE else _INF
 
     def ins(j: int) -> float:  # dst[j] missing from src (not at the start)
+        """Return insertion cost for missing non-leading lexicon glyph `dst[j]`.
+
+        Stage: Stage 2 & Stage 7 (OCR Token Repair — Fuzzy Vintage Part-Number Matcher).
+        Inputs: `j` (`int`) 0-based index into outer target string `dst`.
+        Outputs: `float` cost (`PUNCT_INDEL` if `dst[j]` is in `_PUNCT`, else `_INF`).
+        """
         return PUNCT_INDEL if dst[j] in _PUNCT else _INF
 
     def dele(i: int) -> float:  # src[i] is extra
+        """Return deletion cost for extra OCR glyph `src[i]` under the outer `mode`.
+
+        Stage: Stage 2 & Stage 7 (OCR Token Repair — Fuzzy Vintage Part-Number Matcher).
+        Inputs: `i` (`int`) 0-based index into outer source string `src`.
+        Outputs: `float` cost (`PUNCT_INDEL` for punctuation, `EDGE_INDEL` for trailing `_TRAIL_NOISE`—restricted to `'1'`/`'I'` in `STRICT` mode—or leading char in `FREE` mode, else `1.0` in `FREE` or `_INF`).
+        """
         c = src[i]
         if c in _PUNCT:
             return PUNCT_INDEL
@@ -95,7 +116,12 @@ def ocr_edit_distance(src: str, dst: str, cap: float = 9.0, mode: str = FREE) ->
 
 
 def max_cost(n_alnum: int) -> float:
-    """Length-dependent acceptance bound (by alphanumeric length of the lexicon entry)."""
+    """Return length-dependent edit-cost acceptance ceiling for a lexicon part number.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Repair — Fuzzy Vintage Part-Number Matcher).
+    Inputs: `n_alnum` (`int`) alphanumeric character count of the candidate lexicon entry.
+    Outputs: `float` maximum accepted edit distance (`0.6` for `<=4`, `0.75` for `5`, `1.1` for `6`, `1.25` for `>=7`).
+    """
     if n_alnum <= 4:
         return 0.6
     if n_alnum == 5:
@@ -106,13 +132,22 @@ def max_cost(n_alnum: int) -> float:
 
 
 def _alnum_len(s: str) -> int:
+    """Count alphanumeric characters in part-number string `s`.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Repair — Fuzzy Vintage Part-Number Matcher).
+    Inputs: `s` (`str`) part-number string (may contain punctuation such as hyphens).
+    Outputs: `int` count of characters in `s` satisfying `ch.isalnum()`.
+    """
     return sum(ch.isalnum() for ch in s)
 
 
 def _compatible(best: str, other: str, d_best: float, d_other: float) -> bool:
-    """A runner-up does not make the match ambiguous when it is a grade/package variant of the same part
-    ('2SC458' / '2SC458C'), or an equally-near part of the same kind: then the component type is certain
-    and the earlier (curated, more common) lexicon entry is kept ('A1201' -> HA1201 over LA1201)."""
+    """Check whether close runner-up `other` is compatible with `best` rather than ambiguous.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Repair — Fuzzy Vintage Part-Number Matcher).
+    Inputs: `best` (`str`) top lexicon match; `other` (`str`) runner-up within `MARGIN`; `d_best` (`float`) distance to `best`; `d_other` (`float`) distance to `other`.
+    Outputs: `bool` `True` if both share the same `_KNOWN_PART_HINTS` component kind and either one hyphen-stripped string prefixes the other (grade/package variant) or `d_other == d_best` (tie resolved by lexicon order).
+    """
     if _KNOWN_PART_HINTS.get(best) != _KNOWN_PART_HINTS.get(other):
         return False
     a, b = best.replace("-", ""), other.replace("-", "")
@@ -127,9 +162,21 @@ for _p in _KNOWN_PART_HINTS:
 
 
 def _build_confusable_class_map() -> Dict[str, str]:
+    """Merge overlapping `_CONFUSABLE_GROUPS` into union-find equivalence classes for prefiltering.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Repair — Fuzzy Vintage Part-Number Matcher, module initialization).
+    Inputs: None (reads module constant `_CONFUSABLE_GROUPS`).
+    Outputs: `Dict[str, str]` mapping each confusable glyph character to its canonical class root.
+    """
     parent: Dict[str, str] = {}
 
     def _find(ch: str) -> str:
+        """Follow union-find parent pointers to locate the class root of glyph `ch`.
+
+        Stage: Stage 2 & Stage 7 (OCR Token Repair — Fuzzy Vintage Part-Number Matcher, module initialization).
+        Inputs: `ch` (`str`) single glyph character.
+        Outputs: `str` canonical root character in the outer `parent` dict.
+        """
         while parent.get(ch, ch) != ch:
             ch = parent[ch]
         return ch
@@ -150,7 +197,12 @@ for _p in _KNOWN_PART_HINTS:
 
 @lru_cache(maxsize=8192)
 def fuzzy_known_part_scored(cand: str, mode: str = FREE) -> Tuple[Optional[str], float]:
-    """Best unique known part within bound and its cost, or (None, best_cost)."""
+    """Find the unique closest known part in `_KNOWN_PART_HINTS` within cost and margin bounds.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Repair — Fuzzy Vintage Part-Number Matcher).
+    Inputs: `cand` (`str`) uppercase OCR part-number candidate; `mode` (`str`, default `FREE`: `FREE`, `STRICT`, or `PREFIX`).
+    Outputs: `Tuple[Optional[str], float]` `(best_part, best_cost)` when an unambiguous match within `max_cost(_alnum_len(best))` and `MARGIN` exists, else `(None, best_cost)` or `(None, _INF)`; memoized via `@lru_cache(maxsize=8192)`.
+    """
     if cand in _KNOWN_PART_HINTS:
         return cand, 0.0
     n = len(cand)
@@ -198,4 +250,10 @@ def fuzzy_known_part_scored(cand: str, mode: str = FREE) -> Tuple[Optional[str],
 
 
 def fuzzy_known_part(cand: str, mode: str = FREE) -> Optional[str]:
+    """Return the unique fuzzy-matched canonical part number for `cand`, or `None`.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Repair — Fuzzy Vintage Part-Number Matcher).
+    Inputs: `cand` (`str`) uppercase OCR part-number candidate; `mode` (`str`, default `FREE`: `FREE`, `STRICT`, or `PREFIX`).
+    Outputs: `Optional[str]` matched canonical lexicon entry from `_KNOWN_PART_HINTS`, or `None` if unmatched/ambiguous.
+    """
     return fuzzy_known_part_scored(cand, mode)[0]

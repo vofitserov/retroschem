@@ -1,4 +1,10 @@
-"""Cost matrix, compatibility weights, IC-pin token guard, and Hungarian assignment solver."""
+"""Cost matrix, compatibility weights, IC-pin token guard, and Hungarian assignment solver.
+
+Stage: Stage 7 (Semantic Labeling — Token-to-Component Compatibility, Affinity & Hungarian
+Assignment Cost Helpers). Loads declarative cross-family affinity tables, filters IC pin
+numbers, evaluates semantic/spatial/pair/orientation costs, and solves 1-to-1 bipartite
+token-to-element assignment via SciPy's `linear_sum_assignment`.
+"""
 
 from __future__ import annotations
 
@@ -29,6 +35,14 @@ def _load_cross_family_tables() -> Tuple[
     Dict[Tuple[str, str, str], float],
     Tuple[str, ...],
 ]:
+    """Load declarative cross-family affinity lookup tables and diode prefix confusions.
+
+    Stage: Stage 7 (Semantic Labeling — Token-to-Component Compatibility, Table Loading).
+    Inputs: None; reads cached normalization tables from `_load_ocr_normalizations()`.
+    Outputs: `(type_aff, pref_aff, fam_aff, diode_lead)` mapping `(role, token_hint, element_type)`,
+        `(prefix, element_family)`, and `(role, token_family, element_family)` to weight floats plus
+        uppercase leading-character confusions for diode RefDeses.
+    """
     norm = _load_ocr_normalizations()
     type_aff = {
         (str(e["role"]), str(e["token_hint"]), str(e["element_type"])): float(e["weight"])
@@ -58,9 +72,13 @@ def _detect_ic_pin_tokens(
     elements: Sequence[Element],
     tokens: Sequence[AnnotatedTextToken],
 ) -> Set[int]:
-    """Identify bare unitless 2-digit integers (`10..44`, `role='value', comp_hint=None`)
-    sitting along a large IC/op-amp perimeter accompanied by pin-number digits, so IC pin
-    numbers never steal resistor/capacitor value slots or clipped RefDeses."""
+    """Identify bare 2-digit integers (`10..44`) clustered along large IC/op-amp perimeters.
+
+    Stage: Stage 7 (Semantic Labeling — Token-to-Component Compatibility, IC Pin Guard).
+    Inputs: `elements` (`Element` sequence in image/tile pixel coords) and `tokens` (`AnnotatedTextToken` sequence).
+    Outputs: Set of `id(tok)` for unhinted `role='value'` tokens (`10..44`) within 36 px of an
+        IC/op-amp (`span >= 90` px, `>= 2` pin-digit neighbors within 42 px) and not closer to a passive.
+    """
     ic_pin_tok_ids: Set[int] = set()
     ic_els = [
         e for e in elements
@@ -111,7 +129,13 @@ def _detect_ic_pin_tokens(
 def _same_family_compatibility_weight(
     tok: AnnotatedTextToken, ctype: str, hint: str, e_fam: Optional[str]
 ) -> float:
-    """Distance-cost multiplier when token hint and element share a semantic family."""
+    """Compute the distance-cost multiplier when token hint and element share a semantic family.
+
+    Stage: Stage 7 (Semantic Labeling — Token-to-Component Compatibility, Same-Family Weighting).
+    Inputs: `tok` (`AnnotatedTextToken`), element `ctype`, token `hint`, and shared family `e_fam`.
+    Outputs: Multiplier float (`0.45..0.62` for compatible intra-family pairs, `0.95` for FET
+        RefDes fallback on BJTs, `1.45` to separate inductor vs transformer RefDeses).
+    """
     if ctype == "varres" and tok.role == "value" and hint == "res":
         return 0.45
     if ctype in ("cap", "varcap") and tok.role == "value" and hint in ("cap", "polcap"):
@@ -142,7 +166,13 @@ def _cross_family_compatibility_weight(
     t_fam: Optional[str],
     e_fam: Optional[str],
 ) -> Optional[float]:
-    """Declarative cross-family domain affinities plus crystal shorthand frequency allowance."""
+    """Resolve cross-family compatibility weights via declarative tables and crystal shorthand rules.
+
+    Stage: Stage 7 (Semantic Labeling — Token-to-Component Compatibility, Cross-Family Weighting).
+    Inputs: `tok` (`AnnotatedTextToken`), element `ctype`, token `hint`, and family strings `t_fam`/`e_fam`.
+    Outputs: Multiplier float from type, RefDes-prefix, or family tables (or `0.74` for unitless
+        `k`/`M` frequencies `>= 15 kHz` on `crystal`), or `None` when incompatible.
+    """
     type_w = _CROSS_FAMILY_TYPE_AFFINITY.get((tok.role, hint, ctype))
     if type_w is not None:
         return type_w
@@ -177,9 +207,12 @@ def _cross_family_compatibility_weight(
 
 
 def _compatibility_weight(tok: AnnotatedTextToken, el: Element) -> Optional[float]:
-    """
-    Return a distance-cost multiplier (< 1.0 = strong compatible preference, > 1.0 = weak fallback,
-    None = strictly incompatible) for assigning `tok` to `el`.
+    """Return the semantic compatibility distance-cost multiplier for assigning `tok` to `el`.
+
+    Stage: Stage 7 (Semantic Labeling — Token-to-Component Compatibility, Compatibility Gate).
+    Inputs: `tok` (`AnnotatedTextToken`) and candidate `el` (`Element`).
+    Outputs: Multiplier float (`< 1.0` strong preference, `> 1.0` weak fallback for unhinted tokens),
+        or `None` when strictly incompatible (ground, DC-voltage notes, or mismatched families).
     """
     ctype = el.comp_type
     if ctype == "gnd":
@@ -220,7 +253,12 @@ def _compatibility_weight(tok: AnnotatedTextToken, el: Element) -> Optional[floa
 
 @dataclass
 class _AssignParams:
-    """Per-solve constants shared by every (element, token) cost evaluation."""
+    """Per-solve constants and lookup maps shared across all `(element, token)` cost cells.
+
+    Stage: Stage 7 (Semantic Labeling — Hungarian Assignment Cost Helpers).
+    Carries search radius, DPI scale factor, pass mode (`is_value_pass`), unassigned RefDes
+    guards, and paired RefDes/value partner mappings for one Hungarian solve.
+    """
 
     search_radius: float
     dpi_scale: float
@@ -231,7 +269,12 @@ class _AssignParams:
 
 @dataclass
 class _AssignRow:
-    """Per-element geometry and anchor context for one cost-matrix row."""
+    """Per-element bounding box, reach scaling, and anchor context for one cost-matrix row.
+
+    Stage: Stage 7 (Semantic Labeling — Hungarian Assignment Cost Helpers).
+    Caches element geometry, effective radius, large-element normalization, assigned RefDes
+    anchor, paired value reachability, and resistor RefDes index for fast row evaluation.
+    """
 
     el: Element
     bx: float
@@ -251,8 +294,13 @@ def _map_anchor_to_paired_value(
     paired_partner_map: Optional[Dict[int, AnnotatedTextToken]],
     is_value_pass: bool,
 ) -> Dict[int, AnnotatedTextToken]:
-    """Map each RefDes anchor token id to its tightly paired value token in this value-pass batch,
-    so stray noise tokens (e.g. tiny '4P' near C20) don't steal from a paired 'C20 15P' block."""
+    """Invert `paired_partner_map` during value passes to index each RefDes anchor's paired value.
+
+    Stage: Stage 7 (Semantic Labeling — Hungarian Assignment, Pair Context Setup).
+    Inputs: `cand_tokens` for the current pass, optional `paired_partner_map` (`id(tok) -> partner`),
+        and `is_value_pass` flag.
+    Outputs: Dict mapping `id(refdes_anchor)` to its paired candidate value token (empty outside value passes).
+    """
     anchor_to_paired_val: Dict[int, AnnotatedTextToken] = {}
     if is_value_pass and paired_partner_map:
         for _vtok in cand_tokens:
@@ -268,6 +316,13 @@ def _build_assignment_row(
     anchor_tokens: Optional[Dict[str, AnnotatedTextToken]],
     anchor_to_paired_val: Dict[int, AnnotatedTextToken],
 ) -> _AssignRow:
+    """Build per-element reach, normalization, anchor, and paired-value context for one matrix row.
+
+    Stage: Stage 7 (Semantic Labeling — Hungarian Assignment, Cost-Matrix Row Setup).
+    Inputs: `el` (`Element`), `p` (`_AssignParams`), optional `anchor_tokens` (`el.id -> refdes_tok`),
+        and `anchor_to_paired_val` (`id(anchor) -> value_tok`).
+    Outputs: Populated `_AssignRow` summarizing `el`'s geometry, `eff_radius`, `large_el_norm`, and anchor state.
+    """
     search_radius = p.search_radius
     is_value_pass = p.is_value_pass
     bx, by, bw, bh = el.bbox
@@ -302,11 +357,12 @@ def _build_assignment_row(
 def _header_label_reach(
     tok: AnnotatedTextToken, row: _AssignRow, p: _AssignParams, d_ce: float
 ) -> Tuple[float, float]:
-    """Return (tok_eff_radius, tok_header_norm).
+    """Expand search reach and distance normalization for headers above active devices.
 
-    Prominent header RefDes/part_number labels sitting cleanly above a transistor/IC/op-amp
-    (e.g. 'Q101 2SC1923-O', 'TR03'/'TR04', 'TA7060' above opamp2) get wider reach AND proportional
-    cost normalization so valid stage headers don't exceed `unmatch_cost`.
+    Stage: Stage 7 (Semantic Labeling — Hungarian Assignment, Header Reach Scaling).
+    Inputs: `tok` (`AnnotatedTextToken`), `row` (`_AssignRow`), `p` (`_AssignParams`), and distance `d_ce` px.
+    Outputs: `(tok_eff_radius, tok_header_norm)` widening reach up to 380 px and scaling distance
+        (`>= 0.28`) for horizontally aligned `refdes`/`part_number` headers above transistors, ICs, or op-amps.
     """
     el = row.el
     bx, bw, bh = row.bx, row.bw, row.bh
@@ -335,8 +391,13 @@ def _stacked_pn_near_anchor_geom(
     geom_d: float,
     tok_eff_radius: float,
 ) -> Optional[float]:
-    """For an out-of-reach token: allow a part_number stacked right beside/under the element's OWN
-    assigned RefDes (e.g. 'D902' + '1S1885'). Returns the adjusted geom_d, or None to skip."""
+    """Allow an out-of-reach `part_number` stacked tightly next to the element's own RefDes anchor.
+
+    Stage: Stage 7 (Semantic Labeling — Hungarian Assignment, Anchor-Stacked Reach Rescue).
+    Inputs: `tok`, `row` (`_AssignRow`), `p` (`_AssignParams`), `d_ce`/`geom_d` distances px, and `tok_eff_radius`.
+    Outputs: Adjusted distance `min(geom_d, anchor_gap + 0.35 * d_ce)` when within `1.9 * tok_eff_radius`
+        of `row.el` and `max(36.0, 0.45 * search_radius)` of `row.anchor`, else `None`.
+    """
     anchor = row.anchor
     if anchor is not None and tok.role == "part_number" and d_ce <= tok_eff_radius * 1.9:
         ax, ay, aw, ah = anchor.bbox
@@ -349,8 +410,13 @@ def _stacked_pn_near_anchor_geom(
 
 
 def _is_same_number_as_res_refdes(tok: AnnotatedTextToken, row: _AssignRow, p: _AssignParams) -> bool:
-    """Never assign the same numeric ID as both a resistor's RefDes number and its bare value
-    unless two physically separate, non-overlapping OCR tokens exist with that number."""
+    """Reject assigning a resistor's own RefDes digits back to it as an overlapping bare value.
+
+    Stage: Stage 7 (Semantic Labeling — Hungarian Assignment, Self-RefDes Value Guard).
+    Inputs: `tok` (`AnnotatedTextToken`), `row` (`_AssignRow`), and `p` (`_AssignParams`).
+    Outputs: `True` during value passes when bare `tok.text` equals `str(row.el_res_num)` and `tok`
+        overlaps (`>= 0.25`) or sits physically co-located with `row.anchor`, else `False`.
+    """
     anchor = row.anchor
     if not (
         p.is_value_pass
@@ -376,8 +442,14 @@ def _is_same_number_as_res_refdes(tok: AnnotatedTextToken, row: _AssignRow, p: _
 def _belongs_to_other_unassigned_refdes(
     tok: AnnotatedTextToken, row: _AssignRow, p: _AssignParams, d_ce: float
 ) -> bool:
-    """Guard against stealing a value/part_number tightly stacked beneath or beside a DIFFERENT
-    unassigned RefDes label (e.g. R7L stealing R3L's stacked '10k')."""
+    """Guard against stealing a token tightly stacked under or beside a different unassigned RefDes.
+
+    Stage: Stage 7 (Semantic Labeling — Hungarian Assignment, Cross-RefDes Theft Guard).
+    Inputs: `tok`, `row` (`_AssignRow`), `p` (`_AssignParams` with `unassigned_refdes` and `dpi_scale`),
+        and element distance `d_ce` in pixels.
+    Outputs: `True` when `row.el.refdes` is set, `d_ce > 28 * dpi_scale`, and another unassigned RefDes
+        with a distinct text sits tightly above or beside `tok`, else `False`.
+    """
     el = row.el
     dpi_scale = p.dpi_scale
     unassigned_refdes = p.unassigned_refdes
@@ -401,6 +473,14 @@ def _base_pair_cost(
     eff_geom: float,
     partner: Optional[AnnotatedTextToken],
 ) -> float:
+    """Compute base `(element, token)` cost from convexified distance, compatibility, and pair geometry.
+
+    Stage: Stage 7 (Semantic Labeling — Hungarian Assignment, Base Pair Cost).
+    Inputs: `tok`, `row` (`_AssignRow`), `p` (`_AssignParams`), compatibility multiplier `compat`,
+        scaled distance `eff_geom`, and optional paired `partner` token.
+    Outputs: Positive base cost float blending paired RefDes+value geometry (`* 0.84` on RefDes pass),
+        rewarding own-pair bare resistor values (`* 0.48`), and penalizing unpaired bare integers (`+18`/`+22`).
+    """
     el = row.el
     anchor = row.anchor
     search_radius = p.search_radius
@@ -435,7 +515,13 @@ def _apply_pair_affinity(
     p: _AssignParams,
     partner: Optional[AnnotatedTextToken],
 ) -> float:
-    """Joint dual-token pair affinity & cross-swap guard (value pass) and stacked-label affinity."""
+    """Apply dual-token pair-lock, cross-swap penalty, and RefDes-anchor stacking affinity multipliers.
+
+    Stage: Stage 7 (Semantic Labeling — Hungarian Assignment, Pair & Anchor Affinity).
+    Inputs: Base cost `c_val`, `tok`, `row` (`_AssignRow`), `p` (`_AssignParams`), and optional `partner`.
+    Outputs: Scaled cost float applying `0.36x` own-pair bonus, `1.85x` cross-swap penalty,
+        `1.45x` stray-token penalty, or `0.58x`/`0.62x`/`0.78x` anchor-proximity discounts.
+    """
     el = row.el
     anchor = row.anchor
     dpi_scale = p.dpi_scale
@@ -468,8 +554,14 @@ def _apply_orientation_affinity(
     is_inside: bool,
     partner: Optional[AnnotatedTextToken],
 ) -> float:
-    """Parallel-orientation affinity for 2-terminal components using the token reading direction
-    (`tok.direction`, with bbox fallback), plus perpendicular end-cap disambiguation."""
+    """Adjust 2-terminal pair cost using parallel/perpendicular orientation and end-cap geometry.
+
+    Stage: Stage 7 (Semantic Labeling — Hungarian Assignment, Orientation Affinity).
+    Inputs: Current cost `c_val`, `tok`, `row` (`_AssignRow`), edge distance `geom_d` px,
+        `is_inside` flag, and optional paired `partner`.
+    Outputs: Adjusted cost float (`0.82x` parallel high-score match, `1.08x`/`1.20x` distant
+        perpendicular penalty, `1.14x` elongated end-cap penalty; unchanged for non-2-terminal parts).
+    """
     el = row.el
     anchor = row.anchor
     bx, by, bw, bh = row.bx, row.by, row.bw, row.bh
@@ -512,7 +604,13 @@ def _apply_orientation_affinity(
 
 
 def _assignment_pair_cost(tok: AnnotatedTextToken, row: _AssignRow, p: _AssignParams) -> Optional[float]:
-    """Cost of assigning `tok` to `row.el`, or None when the pair is infeasible."""
+    """Evaluate total feasible assignment cost of pairing `tok` with `row.el`, or `None` if infeasible.
+
+    Stage: Stage 7 (Semantic Labeling — Hungarian Assignment, Cost Matrix Cell).
+    Inputs: `tok` (`AnnotatedTextToken`), `row` (`_AssignRow`), and `p` (`_AssignParams`).
+    Outputs: Confidence-weighted cost float combining compatibility, reach/anchor rescue, inside-body
+        and RefDes guards, base cost, and pair/orientation affinities, or `None` when disallowed.
+    """
     el = row.el
     compat = _compatibility_weight(tok, el)
     if compat is None:
@@ -564,12 +662,13 @@ def _solve_global_assignment(
     paired_partner_map: Optional[Dict[int, AnnotatedTextToken]] = None,
     is_value_pass: bool = False,
 ) -> List[Tuple[int, int, float]]:
-    """
-    Solve global minimum-cost 1-to-1 bipartite assignment between `elements` and `cand_tokens`
-    using SciPy's Hungarian algorithm (`linear_sum_assignment`) with calibrated per-element
-    dummy unmatch columns and DPI-invariant mildly convex distance costs (preventing
-    multi-element domino chain shifts when one neighbor's label was missed by OCR).
-    Returns list of (el_idx, tok_idx, cost) for accepted assignments.
+    """Solve minimum-cost 1-to-1 bipartite token-to-element assignment with dummy unmatch columns.
+
+    Stage: Stage 7 (Semantic Labeling — Hungarian Assignment, Global Bipartite Solver).
+    Inputs: `elements` and `cand_tokens` in image/tile pixel coords, `search_radius` px, and optional
+        `anchor_tokens`, `blocked_element_ids`, `unassigned_refdes`, `paired_partner_map`, `is_value_pass`.
+    Outputs: List of accepted `(el_idx, tok_idx, cost)` matches strictly cheaper than
+        `unmatch_cost = max(search_radius * 0.82, 78.0)` via `scipy.optimize.linear_sum_assignment`.
     """
     n_el = len(elements)
     n_tok = len(cand_tokens)

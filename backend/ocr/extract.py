@@ -1,4 +1,9 @@
-"""Full-page OCR token extraction (native passes, connected-component residual rescue)."""
+"""Primary multi-pass offline schematic OCR extraction, token post-processing, and Pass-1 text-removal orchestration.
+
+Stage: Stage 2 (Offline OCR & Text Removal — Multi-Pass Native/Scaled/CC-Residual OCR & Pass-1 Erasure).
+Runs `YOLOv11n-Text` + `electronics_ocr` native passes, adaptive tiny-font upscaling, text-height normalization,
+CC residual rescue, token classification/merging/clipping rescue, and wire-safe Pass-1 text erasure.
+"""
 
 from __future__ import annotations
 
@@ -69,7 +74,12 @@ _E24_DECADE_VALUES = frozenset(E24_MANTISSAS)
 
 
 def _build_edge_clipped_pn_indexes() -> Tuple[Dict[str, List[str]], Dict[str, List[str]]]:
-    """Precompute generic edge prefix/suffix lookup tables from `_KNOWN_PART_HINTS`."""
+    """Precompute left-clipped suffix and right-clipped prefix lookup tables from `_KNOWN_PART_HINTS`.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Clipped Part-Number Index Setup).
+    Inputs: None (reads module-level `_KNOWN_PART_HINTS` registry).
+    Outputs: `(edge_suffix_to_parts, edge_prefix_to_parts)` dicts mapping clipped fragments to matching known part numbers.
+    """
     edge_suffix_to_parts: Dict[str, List[str]] = {}
     edge_prefix_to_parts: Dict[str, List[str]] = {}
     for part in _KNOWN_PART_HINTS:
@@ -91,6 +101,12 @@ _EDGE_PN_SUFFIX_MAP, _EDGE_PN_PREFIX_MAP = _build_edge_clipped_pn_indexes()
 
 
 def _native_norm_semi_prefix(s: str) -> str:
+    """Normalize Greek micro glyphs (`μ`, `µ`, `Μ`) to uppercase ASCII `U` for semiconductor prefix matching.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Split Token Merging).
+    Inputs: `s` (raw prefix string).
+    Outputs: Uppercased ASCII-normalized prefix string.
+    """
     return s.replace("μ", "U").replace("µ", "U").replace("Μ", "U").upper()
 
 
@@ -100,7 +116,12 @@ def _native_fallback_engine_pass(
     eff_conf: float,
     min_rec_score: float,
 ) -> List[_RawOcrItem]:
-    """Mocked / custom callable engine fallback for unit tests."""
+    """Invoke a legacy or mock callable OCR engine and normalize detections into `_RawOcrItem` tuples.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Native OCR Pass).
+    Inputs: `eng` (callable `(img_bgr, box_thresh, text_score)`), `img_bgr` (BGR image in `work_px`), `eff_conf`, `min_rec_score`.
+    Outputs: List of horizontal `_RawOcrItem` tuples `(quad, text, score, "H", meta)`.
+    """
     out: List[_RawOcrItem] = []
     res_fb, _ = eng(img_bgr, box_thresh=eff_conf, text_score=min_rec_score)
     if res_fb:
@@ -131,8 +152,13 @@ def _native_build_output(
     w_img: int,
     min_rec_score: float,
 ) -> List[_RawOcrItem]:
-    """Pixel-verified decimal-dot recovery on eligible H & V detections ('47M'->'4.7M',
-    '82K'->'8.2K') and conversion to raw OCR items."""
+    """Filter native detections, apply pixel-verified decimal-dot recovery, and emit `_RawOcrItem` tuples.
+
+    Rotates vertical (`V`/`V_DOWN`) crops upright before checking missing decimal dots (e.g., `47M` -> `4.7M`).
+    Stage: Stage 2 (Offline OCR & Text Removal — Native OCR Pass).
+    Inputs: `recognized` (`(det, text, score, dir)` list), `img_bgr` (BGR image of shape `(h_img, w_img, 3)`), `h_img`, `w_img`, `min_rec_score`.
+    Outputs: List of `_RawOcrItem` tuples with `quad`, repaired text, score, direction, and YOLO/eOCR metadata.
+    """
     out: List[_RawOcrItem] = []
     for det, raw_txt, sc, tdir in recognized:
         txt_s = (raw_txt or "").strip()
@@ -175,13 +201,12 @@ def _run_native_schematic_ocr_pass(
     *,
     conf_thresh: Optional[float] = None,
 ) -> List[_RawOcrItem]:
-    """
-    100% RapidOCR-free native ONNX schematic OCR pass (`YOLOv11n-Text` + `electronics_ocr`):
-      1. Detects all 5 native schematic text classes (`text_H`, `text_V`, `text_sub_H`,
-         `text_sub_V`, `text_prose`) at native resolution.
-      2. Recognizes horizontal boxes via batched `electronics_ocr` and vertical boxes
-         via batched dual-orientation `0°/180°` `electronics_ocr`.
-      3. Runs pixel-verified decimal-dot recovery (`47M` -> `4.7M`, `8 2K` -> `8.2K`).
+    """Execute one RapidOCR-free native ONNX schematic OCR pass (`YOLOv11n-Text` + `electronics_ocr`).
+
+    Detects all 5 text classes, recognizes H and dual-orientation V boxes, and runs decimal-dot recovery; falls back to callable mock engines when `detect_and_recognize` is absent.
+    Stage: Stage 2 (Offline OCR & Text Removal — Native OCR Pass).
+    Inputs: `eng` (OCR engine instance), `img_bgr` (BGR `uint8` image), `cfg` (`OCRRecallConfig`), optional `conf_thresh` override.
+    Outputs: List of `_RawOcrItem` tuples in `img_bgr` pixel coordinates (empty if image is empty or no detections pass).
     """
     if img_bgr is None or img_bgr.size == 0:
         return []
@@ -207,6 +232,12 @@ def _run_native_schematic_ocr_pass(
 
 
 def _median_horizontal_box_height(raw_ocr_items: List[_RawOcrItem]) -> float:
+    """Compute the median height in pixels of non-prose horizontal raw OCR boxes.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Adaptive Tiny-Font Detection).
+    Inputs: `raw_ocr_items` (list of `_RawOcrItem` quads in `work_px`).
+    Outputs: Median horizontal box height as a float in pixels (defaults to `20.0` if no horizontal boxes exist).
+    """
     horiz_bhs = [
         max(pt[1] for pt in it[0]) - min(pt[1] for pt in it[0])
         for it in raw_ocr_items
@@ -221,6 +252,12 @@ _NativeBoxSummary = Tuple[int, float, float, float, float, float, float, bool, b
 
 
 def _summarize_native_boxes(raw_ocr_items: List[_RawOcrItem]) -> List[_NativeBoxSummary]:
+    """Precompute axis-aligned bounds, domain-role flags, scores, and coil-gibberish tags for native raw boxes.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Multi-Scale OCR Merge).
+    Inputs: `raw_ocr_items` (native-pass `_RawOcrItem` sequence in `work_px`).
+    Outputs: List of `_NativeBoxSummary` tuples `(idx, x0, y0, x1, y1, score, bonus, is_valid, is_coil, text, role)`.
+    """
     native_boxes: List[_NativeBoxSummary] = []
     for ni, (nb, ntxt, nsc, _, nmeta) in enumerate(raw_ocr_items):
         nxs = [float(p[0]) for p in nb]
@@ -245,7 +282,13 @@ def _upscale_beats_native(
     up_scale: float,
     domain_new_only: bool,
 ) -> bool:
-    """Return True if an upscale read should replace its overlapping native reads."""
+    """Decide whether a scaled-pass read should replace its overlapping native-pass reads.
+
+    Prefers non-domain-to-domain upgrades, higher domain bonus/confidence (`+0.04`), or clean 2x tiny-font extensions.
+    Stage: Stage 2 (Offline OCR & Text Removal — Multi-Scale OCR Merge).
+    Inputs: `ov_natives` (overlapping native summaries `(idx, score, bonus, valid, text, role)`), scaled-pass `txt`/`sc`/`u_role`/`u_valid`/`ub`, `up_scale`, `domain_new_only`.
+    Outputs: `True` if the scaled read wins and should replace `ov_natives`; else `False`.
+    """
     best_nb = max(x[2] for x in ov_natives)
     best_nsc = max(x[1] for x in ov_natives)
     any_nvalid = any(x[3] for x in ov_natives)
@@ -283,12 +326,13 @@ def _merge_upscale_items(
     skip_coil_native: bool = False,
     domain_new_only: bool = False,
 ) -> List[_RawOcrItem]:
-    """Merge upscale-pass reads into the native reads: a crisp upscale read REPLACES the
-    overlapping native reads whenever it upgrades non-domain -> domain ('BC559'/'HA1137'/'GND'),
-    or achieves higher confidence (+0.04) / higher bonus across valid domain tokens; otherwise
-    it is dropped. When `domain_new_only=True`, non-overlapping scaled-pass boxes are admitted
-    only if they are confident non-prose domain tokens (avoids hatching/stipple hallucinations).
-    When `skip_coil_native=True`, never replace a native box already flagged as coil-loop gibberish."""
+    """Unscale and merge scaled-pass OCR items into native items by replacing inferior overlapping reads.
+
+    Optionally blocks replacing coil-gibberish native boxes (`skip_coil_native`) and restricts new non-overlapping additions to confident domain tokens (`domain_new_only`).
+    Stage: Stage 2 (Offline OCR & Text Removal — Multi-Scale OCR Merge).
+    Inputs: `raw_ocr_items` (native items in `work_px`), `up_items` (items in `up_scale * work_px`), `up_scale` (float scale factor), `skip_coil_native`, `domain_new_only`.
+    Outputs: Merged list of `_RawOcrItem` tuples in `work_px` with admitted scaled items tagged `source="upscale"`.
+    """
     native_boxes = _summarize_native_boxes(raw_ocr_items)
     drop_native_idxs: Set[int] = set()
     added_up_items: List[_RawOcrItem] = []
@@ -339,9 +383,13 @@ def _merge_upscale_items(
 
 
 def _domain_median_box_height(raw_ocr_items: List[_RawOcrItem], min_count: int = 8) -> Optional[float]:
-    """Median short-side height (px) of confident non-prose domain text boxes (both H and V).
-    Returns None when fewer than `min_count` boxes qualify so noisy non-text/hatching regions
-    (e.g. switch tables or chassis drawings with many 1-char false boxes) do not trigger scaling."""
+    """Compute the median short-side height (px) of confident non-prose domain text boxes (H and V).
+
+    Requires at least `min_count` qualifying boxes so non-text regions do not trigger rescaling.
+    Stage: Stage 2 (Offline OCR & Text Removal — Text-Height Normalization).
+    Inputs: `raw_ocr_items` (`_RawOcrItem` list in `work_px`), `min_count` (minimum qualifying box count, default `8`).
+    Outputs: Median short-side pixel height as a float, or `None` if fewer than `min_count` boxes qualify.
+    """
     hs: List[float] = []
     for box, txt, sc, _, meta in raw_ocr_items:
         if meta.get("is_prose") or meta.get("class_name") == "text_prose":
@@ -360,8 +408,13 @@ def _domain_median_box_height(raw_ocr_items: List[_RawOcrItem], min_count: int =
 
 
 def _text_norm_scale(med_bh: float) -> Optional[float]:
-    """Text-height normalization factor for the second OCR pass: bring the median domain
-    text-box height to `ocr_norm_target_px` when it lies outside [lo_ratio, hi_ratio] * target."""
+    """Compute the clamped text-height normalization scale factor for a secondary OCR pass.
+
+    Returns `None` when `med_bh` already falls within `[ocr_norm_lo_ratio, ocr_norm_hi_ratio] * ocr_norm_target_px` or within 5% of `1.0`.
+    Stage: Stage 2 (Offline OCR & Text Removal — Text-Height Normalization).
+    Inputs: `med_bh` (median domain text short-side height in `work_px`).
+    Outputs: Clamped resize scale factor as a float, or `None` if normalization is unnecessary.
+    """
     if med_bh <= 0:
         return None
     tgt = float(_sp("ocr_norm_target_px"))
@@ -381,7 +434,13 @@ def _run_scaled_ocr_pass(
     h: int,
     up_scale: float,
 ) -> List[_RawOcrItem]:
-    """Run one native schematic OCR pass on the image resized by `up_scale`."""
+    """Resize the schematic image by `up_scale` and run one native ONNX schematic OCR pass.
+
+    Uses `INTER_CUBIC` for upscaling and `INTER_AREA` for downscaling, preferring aligned `color_bgr` when provided.
+    Stage: Stage 2 (Offline OCR & Text Removal — Multi-Scale OCR Pass).
+    Inputs: `ocr` (engine), `ocr_rgb`/`color_bgr` (`work_px` BGR images of size `(h, w)`), `cfg`, `w`, `h`, `up_scale`.
+    Outputs: List of `_RawOcrItem` detections in scaled `(up_scale * work_px)` coordinates.
+    """
     up_src = (
         color_bgr
         if (color_bgr is not None and color_bgr.ndim == 3 and color_bgr.shape[:2] == (h, w))
@@ -402,9 +461,13 @@ def _apply_tiny_font_upscale_pass(
     h: int,
     is_dense_sheet: bool,
 ) -> Tuple[List[_RawOcrItem], bool]:
-    """Adaptive 2.0x upscale pass ONLY for tiny-font low-DPI GIFs & compressed overviews
-    (never fires on 600-DPI schematic tiles where median text height is 22-45px).
-    Returns `(items, fired)`."""
+    """Conditionally run and merge a 2.0x upscale OCR pass for tiny-font low-DPI images and overviews.
+
+    Fires only when median horizontal text height falls below `14.5`/`14.2` px (skipped on high-DPI tiles).
+    Stage: Stage 2 (Offline OCR & Text Removal — Adaptive Tiny-Font Upscale).
+    Inputs: `ocr` (engine), `raw_ocr_items` (native items), `ocr_rgb`/`color_bgr`, `cfg`, `w`/`h` (`work_px`), `is_dense_sheet`.
+    Outputs: `(merged_items, fired)` where `fired` is `True` if the 2.0x pass executed.
+    """
     med_bh = _median_horizontal_box_height(raw_ocr_items)
     bh_limit = 14.5 if (not is_dense_sheet and max(w, h) <= 950) else 14.2
     if med_bh >= bh_limit:
@@ -424,13 +487,12 @@ def _collect_raw_ocr_items(
     *,
     norm_out: Optional[List[_RawOcrItem]] = None,
 ) -> List[_RawOcrItem]:
-    """Native pass + optional tiny-font upscale pass + CC residual pass; [] on any failure.
+    """Collect multi-pass raw OCR items (native + optional 2x tiny-font upscale + CC residual + text-height norm).
 
-    When `ocr_norm_enabled` is true and `norm_out` is supplied (and the legacy 2x tiny-font
-    pass did not already fire), appends the text-height-normalized merged raw items to
-    `norm_out` so the caller can emit normalized label tokens while keeping the Layer-2
-    text-erasure mask strictly from the baseline native items (avoiding symbol/wire
-    erasure shifts in Layers 3-4).
+    Populates `norm_out` with text-height-normalized items for token emission when enabled while returning baseline items so Pass-1 erasure masks stay invariant.
+    Stage: Stage 2 (Offline OCR & Text Removal — Multi-Pass Raw OCR Collection).
+    Inputs: `ocr_rgb` (stipple-cleaned BGR), `binary` (`uint8` foreground mask), optional `color_bgr`, `cfg`, `w`/`h` (`work_px`), `is_dense_sheet`, optional mutable `norm_out` list.
+    Outputs: Baseline `_RawOcrItem` list (empty on error); optionally extends/clears `norm_out` in place.
     """
     raw_ocr_items: List[_RawOcrItem] = []
     try:
@@ -475,7 +537,11 @@ def _collect_raw_ocr_items(
 
 @dataclass
 class _TokenEmitContext:
-    """Shared state of the token-emission stage of `extract_ocr_tokens`."""
+    """Mutable accumulation state shared across raw-box token emission in `extract_ocr_tokens`.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Token Emission).
+    Carries `binary`, optional `color_bgr`, `cfg`, image bounds `(w, h)` in `work_px`, and output `tokens`/`removal_boxes`.
+    """
 
     binary: np.ndarray
     color_bgr: Optional[np.ndarray]
@@ -487,7 +553,12 @@ class _TokenEmitContext:
 
 
 def _prose_box_keeps_tokens(raw_txt: str) -> bool:
-    """A `text_prose` box still emits tokens when it carries a shared legend, part number or port tag."""
+    """Check whether a `text_prose` box still contains structured electronics metadata worth emitting as tokens.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Token Emission).
+    Inputs: `raw_txt` (raw OCR text from a prose detection).
+    Outputs: `True` if `raw_txt` parses as a shared legend, known part number, or short port/rail tag; else `False`.
+    """
     return bool(
         raw_txt.strip()
         and (
@@ -499,8 +570,13 @@ def _prose_box_keeps_tokens(raw_txt: str) -> bool:
 
 
 def _is_giant_banner_box(raw_txt: str, tdir: str, bw: int, bh: int, w: int, h: int) -> bool:
-    """Giant title banners (erase only, no tokens). Tall narrow vertical labels and prominent
-    semiconductor/IC headers / legends are never treated as banners."""
+    """Detect oversized title-block banners that should be erased without emitting component tokens.
+
+    Exempts tall narrow vertical labels and wide legends, part numbers, or RefDes headers.
+    Stage: Stage 2 (Offline OCR & Text Removal — Token Emission).
+    Inputs: `raw_txt`, orientation `tdir`, box size `bw`/`bh` and image size `w`/`h` in `work_px`.
+    Outputs: `True` if the box exceeds banner size thresholds and is not an exempted vertical/header label; else `False`.
+    """
     is_vertical_label = (
         (tdir in ("V", "V_DOWN") or bh > bw * 1.35)
         and bw <= max(70, int(w * 0.11))
@@ -532,6 +608,12 @@ def _erase_only_removal_box(
     src_tag: str,
     is_prose: bool,
 ) -> Any:
+    """Construct a `TextRemovalBox` for an erase-only region (prose or giant banner) without token metadata.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Token Emission).
+    Inputs: `ctx`, clipped box coords `bx0/by0/bx1/by1` in `work_px`, `raw_txt`, `score`, `det_conf`, `tdir`, `src_tag`, `is_prose`.
+    Outputs: `TextRemovalBox` populated with red-ink classification from `ctx.color_bgr`.
+    """
     is_red = bool(
         ctx.color_bgr is not None
         and _is_red_ink_bbox(ctx.color_bgr, bx0, by0, bx1, by1, src_w=ctx.w, src_h=ctx.h)
@@ -563,9 +645,13 @@ def _strip_leading_wire_one(
     w: int,
     h: int,
 ) -> str:
-    """Strip a leading vertical-wire stroke misread as '1' on decimal resistor values
-    ('14.7K' -> '4.7K') ONLY when the stripped value is E24 and a continuous vertical wire
-    passes straight through the left edge of the text bbox."""
+    """Strip a spurious leading `'1'` caused by a vertical wire cutting the left edge of an E24 decimal resistor value.
+
+    Only edits horizontal strings like `14.7K` -> `4.7K` when `binary` shows a continuous vertical column spanning `>= 1.45 * bh`.
+    Stage: Stage 2 (Offline OCR & Text Removal — Token Emission).
+    Inputs: `raw_txt`, `eff_dir`, `binary` (`uint8` mask), box coords `bx0/by0/by1/bw/bh`, and image size `w`/`h` in `work_px`.
+    Outputs: Corrected text string (or unchanged `raw_txt` if the vertical-wire check does not match).
+    """
     m_lead1 = re.fullmatch(r"1([1-9]\.[0-9])([KkMm])", raw_txt.strip())
     if m_lead1 and eff_dir == "H":
         base_dec = float(m_lead1.group(1))
@@ -593,6 +679,12 @@ def _build_raw_box_tokens(
     eff_dir: str,
     eff_ang: float,
 ) -> List[AnnotatedTextToken]:
+    """Extract, annotate, red-ink-filter, and prune `AnnotatedTextToken` objects from one raw OCR box.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Token Emission).
+    Inputs: `ctx`, `raw_txt`, box bounds `bx0/by0/bx1/by1` in `work_px`, `score`, `meta`, effective `eff_dir`/`eff_ang`.
+    Outputs: Filtered list of classified `AnnotatedTextToken` objects ready for `ctx.tokens`.
+    """
     new_toks = _extract_tokens_from_raw_box(raw_txt, bx0, by0, bx1, by1, score)
     for t in new_toks:
         t.direction = eff_dir
@@ -620,6 +712,12 @@ def _token_removal_box(
     eff_dir: str,
     src_tag: str,
 ) -> Any:
+    """Build a domain-annotated `TextRemovalBox` corresponding to one raw box and its emitted tokens.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Token Emission).
+    Inputs: `ctx`, emitted `new_toks`, box coords `bx0/by0/bx1/by1` in `work_px`, `raw_txt`, `score`, `det_conf`, `eff_dir`, `src_tag`.
+    Outputs: `TextRemovalBox` tagged with red-ink status, sorted non-`other` `domain_roles`, and `has_hinted_value`.
+    """
     color_bgr = ctx.color_bgr
     is_red_box = any(bool(_get_token_extra(t).get("is_red_ink")) for t in new_toks) or bool(
         color_bgr is not None and _is_red_ink_bbox(color_bgr, bx0, by0, bx1, by1, src_w=ctx.w, src_h=ctx.h)
@@ -652,7 +750,13 @@ def _emit_raw_box(
     tdir: str,
     meta: Dict[str, Any],
 ) -> None:
-    """Classify one deduplicated raw OCR box into tokens and/or a text-removal box."""
+    """Validate and convert one deduplicated raw OCR box into structured tokens and/or a text-removal box.
+
+    Routes pure prose and giant banners to erase-only removal boxes, rejects gibberish/low-score reads, and emits tokens plus domain-tagged removal boxes for accepted text.
+    Stage: Stage 2 (Offline OCR & Text Removal — Token Emission).
+    Inputs: `ctx` (`_TokenEmitContext` mutated in place), `box` (4-point quad in `work_px`), `raw_txt`, `score`, `tdir`, `meta`.
+    Outputs: None; appends to `ctx.tokens` and/or `ctx.removal_boxes` in place.
+    """
     w, h = ctx.w, ctx.h
     xs = [int(round(pt[0])) for pt in box]
     ys = [int(round(pt[1])) for pt in box]
@@ -700,8 +804,12 @@ def _emit_raw_box(
 def _rescue_subscript_refdes(
     gray: np.ndarray, tokens: List[AnnotatedTextToken], color_bgr: Optional[np.ndarray]
 ) -> None:
-    """Rescue vintage lowered-subscript RefDes tokens garbled into role='other' or suspicious
-    aliases (e.g. 'RsT'->'R57', 'Cns'->'C75', 'R12!'->'R121') in place."""
+    """Run Pass-A subscript and garbled-RefDes rescue on emitted tokens in place, logging any optional failure.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Subscript RefDes Rescue).
+    Inputs: `gray` (grayscale or BGR `work_px` image), `tokens` (mutable token list), optional `color_bgr`.
+    Outputs: None; mutates rescued/verified tokens in `tokens` in place via `rescue_subscript_refdes_tokens`.
+    """
     try:
         src_g_sub = cv2.cvtColor(gray, cv2.COLOR_BGR2GRAY) if gray.ndim == 3 else gray
         rescue_subscript_refdes_tokens(
@@ -723,6 +831,12 @@ def _merged_bbox_token(
     comp_hint: Optional[str],
     **extra: Any,
 ) -> AnnotatedTextToken:
+    """Construct a horizontal `AnnotatedTextToken` spanning the union bounding box of two fragments.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Split Token Merging).
+    Inputs: fragment tokens `ta` and `tb` (with `(x, y, w, h)` bboxes in `work_px`), merged `text`, `role`, `comp_hint`, and optional `extra` dataclass kwargs.
+    Outputs: New classified `AnnotatedTextToken` with union bbox, center `(cx, cy)`, and `min(ta.score, tb.score)`.
+    """
     ax, ay, aw, ah = ta.bbox
     bx, by, bw, bh = tb.bbox
     mx0 = min(ax, bx)
@@ -747,6 +861,12 @@ def _merged_bbox_token(
 
 
 def _is_known_part_or_grade(repaired: str) -> bool:
+    """Check whether a repaired part-number candidate (or its stem minus a 1-letter grade suffix) is in `_KNOWN_PART_HINTS`.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Split Token Merging).
+    Inputs: `repaired` (OCR-repaired uppercase part-number string).
+    Outputs: `True` if `repaired` or its grade-stripped base exists in `_KNOWN_PART_HINTS`; else `False`.
+    """
     if repaired in _KNOWN_PART_HINTS:
         return True
     return len(repaired) >= 5 and repaired[-1].isalpha() and repaired[:-1] in _KNOWN_PART_HINTS
@@ -755,8 +875,13 @@ def _is_known_part_or_grade(repaired: str) -> bool:
 def _merge_stacked_part_numbers(
     tokens: List[AnnotatedTextToken], ia: int, ta: AnnotatedTextToken, ta_txt: str, consumed: Set[int]
 ) -> Optional[AnnotatedTextToken]:
-    """Generic stacked two-line part-number merge backed by `_KNOWN_PART_HINTS`
-    (e.g. 'PC'/'uPC' above '16C' -> 'uPC16C', 'HA' above '1137' -> 'HA1137', 'STK' above '463' -> 'STK-463')."""
+    """Merge a horizontal `other` prefix token with a vertically stacked numeric suffix token into a known part number.
+
+    Checks alignment, height ratio, vertical gap, and `_KNOWN_PART_HINTS` match (both concatenated and hyphenated).
+    Stage: Stage 2 (Offline OCR & Text Removal — Split Token Merging).
+    Inputs: `tokens` list, index `ia` and token `ta` with text `ta_txt`, mutable `consumed` index set.
+    Outputs: Merged `AnnotatedTextToken` (adding both indices to `consumed`) or `None` if no valid stacked partner exists.
+    """
     if ta.role != "other" or ta.direction != "H":
         return None
     ta_up = _strip_edge_noise(_native_norm_semi_prefix(ta_txt))
@@ -804,7 +929,12 @@ def _merge_stacked_part_numbers(
 def _merge_adjacent_part_numbers(
     tokens: List[AnnotatedTextToken], ia: int, ta: AnnotatedTextToken, ta_txt: str, consumed: Set[int]
 ) -> Optional[AnnotatedTextToken]:
-    """Merge two same-row adjacent horizontal fragments into a known part number (e.g. '1S24'+'73'->'1S2473')."""
+    """Merge two same-row horizontally adjacent fragments into a verified known part number.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Split Token Merging).
+    Inputs: `tokens` list, index `ia`, left fragment `ta` (`role` in `"other"`/`"refdes"`) and text `ta_txt`, mutable `consumed` index set.
+    Outputs: Merged `AnnotatedTextToken` (adding both indices to `consumed`) or `None` if no valid right partner matches.
+    """
     if ta.direction != "H" or ta.role not in ("other", "refdes"):
         return None
     ta_up = _strip_edge_noise(_native_norm_semi_prefix(ta_txt))
@@ -848,7 +978,12 @@ def _merge_adjacent_part_numbers(
 
 
 def _merge_split_tokens(tokens: List[AnnotatedTextToken]) -> List[AnnotatedTextToken]:
-    """Merge same-row adjacent or vertically stacked split part numbers backed by `_KNOWN_PART_HINTS`."""
+    """Merge horizontally adjacent or vertically stacked split part-number fragments across the token list.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Split Token Merging).
+    Inputs: `tokens` (list of `AnnotatedTextToken` objects in `work_px`).
+    Outputs: Compacted list of `AnnotatedTextToken` with consumed fragment pairs replaced by merged part-number tokens.
+    """
     consumed: Set[int] = set()
     merged_extra: List[AnnotatedTextToken] = []
     for ia, ta in enumerate(tokens):
@@ -866,7 +1001,13 @@ def _merge_split_tokens(tokens: List[AnnotatedTextToken]) -> List[AnnotatedTextT
 
 
 def _complete_edge_clipped_part(tok: AnnotatedTextToken, t_up: str, w: int) -> bool:
-    """Complete/classify a token touching the left or right image edge via `_KNOWN_PART_HINTS`."""
+    """Complete a left-edge-clipped or classify a right-edge-clipped part number when `_KNOWN_PART_HINTS` resolves uniquely.
+
+    Protects plain numeric RefDes tokens at the left border (`tx <= 4`) from being mis-completed into transistor part numbers.
+    Stage: Stage 2 (Offline OCR & Text Removal — Clipped Part-Number Rescue).
+    Inputs: `tok` (`AnnotatedTextToken` mutated in place), uppercase text `t_up`, image width `w` in `work_px`.
+    Outputs: `True` if `tok` was upgraded to `role="part_number"` in place; else `False`.
+    """
     tx, _ty, tw, _th = tok.bbox
     if len(t_up) < 4:
         return False
@@ -913,7 +1054,13 @@ def _rescue_right_clipped_interior_parts(
     tokens: List[AnnotatedTextToken],
     removal_boxes: Optional[List[Any]],
 ) -> None:
-    """Pixel-verify right-clipped interior known-part prefixes (e.g. 'M4C-4' -> 'M4C-41')."""
+    """Re-crop and verify right-clipped interior known-part prefixes by extending their bboxes rightward.
+
+    Batches extended crops through `electronics_ocr.recognize_general_ocr_crops` and updates matching tokens and removal boxes in place.
+    Stage: Stage 2 (Offline OCR & Text Removal — Clipped Part-Number Rescue).
+    Inputs: optional grayscale `gray` (`work_px`), mutable `tokens` list, optional mutable `removal_boxes` list.
+    Outputs: None; upgrades confirmed part numbers in `tokens` and appends corresponding `TextRemovalBox` entries in place.
+    """
     if gray is None or gray.size == 0:
         return
     h, gw = gray.shape[:2]
@@ -978,7 +1125,12 @@ def _rescue_clipped_part_numbers(
     *,
     removal_boxes: Optional[List[Any]] = None,
 ) -> None:
-    """Complete image-edge clipped part numbers and right-clipped interior known-part prefixes."""
+    """Run image-edge part-number completion and interior right-clipped part-number pixel rescue in place.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Clipped Part-Number Rescue).
+    Inputs: optional grayscale `gray`, mutable `tokens` list, image width `w` (`work_px`), optional mutable `removal_boxes`.
+    Outputs: None; mutates rescued tokens in `tokens` and appends newly extended boxes to `removal_boxes`.
+    """
     if not tokens:
         return
     for tok in tokens:
@@ -994,8 +1146,13 @@ def _forward_suppressed_raw_boxes_for_erasure(
     w: int,
     h: int,
 ) -> None:
-    """Forward high-confidence native / upscale raw boxes that `_dedup_raw_ocr_boxes` suppressed
-    (e.g. '1' overlapping '1S2076') ONLY for text erasure, never as emitted tokens."""
+    """Forward high-confidence deduplication-suppressed raw boxes into `removal_boxes` for text erasure only.
+
+    Admits native/upscale detections with `det_conf >= 0.45` and `< 65%` overlap with existing removal boxes without emitting tokens.
+    Stage: Stage 2 (Offline OCR & Text Removal — Erasure Box Forwarding).
+    Inputs: `raw_ocr_items`, mutable `removal_boxes` list, optional `color_bgr`, image bounds `w`/`h` in `work_px`.
+    Outputs: None; appends `TextRemovalBox` objects to `removal_boxes` in place.
+    """
     existing_rem_rects = [(b.x0, b.y0, b.x1, b.y1) for b in removal_boxes]
     for r_box, r_txt, r_sc, r_dir, r_meta in raw_ocr_items:
         r_src = str(r_meta.get("source") or "yolo_text")
@@ -1054,11 +1211,12 @@ def extract_ocr_tokens(
     erasure_out: Optional[Dict[str, Any]] = None,
     stroke_w: Optional[float] = None,
 ) -> Tuple[List[AnnotatedTextToken], np.ndarray]:
-    """
-    Run the offline native OCR recall pipeline on a schematic image (native H/V pass +
-    optional tiny-font upscale pass + wire-erased CC residual text proposal pass), classify all
-    tokens into structured electronics roles, and return `(tokens, no_text_binary)` with strict
-    CC-safe text masking preserving wires, IC/IEC walls, filled symbols, and polarity marks.
+    """Run the full Stage 2 offline OCR recall pipeline and wire-safe Pass-1 text erasure on a schematic image.
+
+    Orchestrates stipple cleaning, native/upscale/CC-residual/text-norm passes, token emission, subscript/split/clipped rescues, stacked multi-RefDes linking, and `remove_text_from_schematic`.
+    Stage: Stage 2 (Offline OCR & Text Removal — Primary OCR & Pass-1 Erasure Orchestration).
+    Inputs: `gray` (grayscale or BGR `work_px` image), `binary` (`uint8` foreground mask), `is_dense_sheet`, `min_wire_length`, optional `bgr`/`recall_config`/`erasure_out`/`stroke_w`.
+    Outputs: `(tokens, no_text_binary)` tuple; when `erasure_out` is provided, populates `gray_erase_mask`, `erased_boxes`, `pass1_boxes`, and `stats` in place.
     """
     tokens: List[AnnotatedTextToken] = []
     no_text_bin = binary.copy()
@@ -1083,6 +1241,12 @@ def extract_ocr_tokens(
     def _finalize_items(
         items: List[_RawOcrItem], *, collect_removal: bool, need_tokens: bool = True
     ) -> Tuple[List[AnnotatedTextToken], List[Any]]:
+        """Deduplicate a raw OCR item set, emit tokens/removal boxes, and run Stage 2 token post-processing.
+
+        Stage: Stage 2 (Offline OCR & Text Removal — Token Finalization).
+        Inputs: `items` (`_RawOcrItem` list in `work_px`), `collect_removal` (build Pass-1 removal boxes), `need_tokens` (run subscript, split-part, clipped-part, and multi-RefDes passes).
+        Outputs: `(out_toks, rem)` tuple of finalized `AnnotatedTextToken`s and `TextRemovalBox`es.
+        """
         res_boxes = _dedup_raw_ocr_boxes(items, return_meta=True)
         out_toks: List[AnnotatedTextToken] = []
         ctx = _TokenEmitContext(binary=binary, color_bgr=color_bgr, cfg=cfg, w=w, h=h, tokens=out_toks)

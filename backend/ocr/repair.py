@@ -1,4 +1,15 @@
-"""Pure OCR-confusion repairs (part numbers, noisy RefDes pairs, glued RefDes+value)."""
+"""Pure OCR-confusion repairs for part numbers, noisy RefDes sequences, and glued RefDes+value tokens.
+
+Stage: Stage 2 & Stage 7 (OCR Token Repair — Confusable-Char, Glued RefDes/Value & Part-Number Normalization).
+
+Provides deterministic and lexicon-constrained normalization pipelines used during Stage 2
+raw-box/split-token extraction and Stage 7 component-value/part-number association:
+- Part-number repair (`_repair_part_number_ocr`) combining glyph cleanup, suffix/tail stripping,
+  JIS structural fixes, and `fuzzy_part.fuzzy_known_part`.
+- Shared-legend RefDes range/list parsing and subscript-digit pair repair (`_parse_refdes_sequence`,
+  `_repair_noisy_refdes_pair`).
+- Fused `<RefDes><Value>` token splitting (`_split_glued_refdes_value`).
+"""
 
 from __future__ import annotations
 
@@ -28,6 +39,12 @@ _HYPHENATED_PART_HEADS: frozenset[str] = frozenset(k.split("-", 1)[0] for k in _
 
 
 def _compile_glued_tail_rules() -> Tuple[Tuple[re.Pattern[str], int, int, str], ...]:
+    """Load and compile declarative `part_glued_tail_rules` patterns from `ocr_normalizations.json`.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Repair — Part-Number Normalization, module initialization).
+    Inputs: None (reads `part_glued_tail_rules` via `_load_ocr_normalizations()`).
+    Outputs: `Tuple[Tuple[re.Pattern[str], int, int, str], ...]` of `(pattern, min_len, min_base, match_mode)` tuples.
+    """
     rules = []
     for entry in _load_ocr_normalizations().get("part_glued_tail_rules", ()):
         rules.append(
@@ -46,11 +63,22 @@ _SUBSCRIPT_DIGIT_TRANS = str.maketrans(_load_ocr_normalizations()["subscript_dig
 
 
 def _pn_is_family_shaped(up: str) -> bool:
+    """Check whether uppercase token `up` matches any semiconductor/IC part-family regex.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Repair — Part-Number Normalization).
+    Inputs: `up` (`str`) uppercase candidate part-number token.
+    Outputs: `bool` `True` if any pattern in `_PART_FAMILY_RULES` full-matches `up`.
+    """
     return any(pat.fullmatch(up) for pat, _ in _PART_FAMILY_RULES)
 
 
 def _is_protected_hyphen_part(up: str) -> bool:
-    """True when a hyphenated token belongs to a known hyphenated part family (exact, stem, or clipped prefix)."""
+    """Check whether a hyphenated token belongs to a known hyphenated part family.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Repair — Part-Number Normalization).
+    Inputs: `up` (`str`) uppercase candidate part-number token.
+    Outputs: `bool` `True` when `up` is in `_KNOWN_PART_HINTS`, its pre-hyphen head is in `_HYPHENATED_PART_HEADS`, or it prefixes any entry in `_HYPHENATED_KNOWN_PARTS`.
+    """
     if up in _KNOWN_PART_HINTS:
         return True
     if "-" not in up:
@@ -62,7 +90,12 @@ def _is_protected_hyphen_part(up: str) -> bool:
 
 
 def _pn_strip_suffixes(up: str) -> str:
-    """Strip multiplicity / hFE-rank-list / sub-unit suffixes using lexicon-derived hyphen preservation."""
+    """Strip multiplicity, non-protected sub-unit, and comma-separated JIS hFE rank-list suffixes.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Repair — Part-Number Normalization).
+    Inputs: `up` (`str`) uppercase part-number token.
+    Outputs: `str` token with trailing `X<n>`/`×<n>`, non-protected `-<digit>` (when base is known/family-shaped), comma JIS hFE rank lists, and trailing hyphens removed while preserving single hyphenated JIS hFE ranks (e.g. `'2SC1815-GR'`).
+    """
     # Always strip trailing multiplicity suffix ('x2', '×2', 'x4').
     up = re.sub(r"[X×]\d+$", "", up)
     # Strip trailing single-digit sub-unit suffix ('-1', '-2') ONLY when the hyphen is NOT part of a
@@ -84,8 +117,12 @@ def _pn_strip_suffixes(up: str) -> str:
 
 
 def _pn_strip_glued_tails(up: str) -> str:
-    """Strip declarative glued tails (alternate-part 'OR'/'0R', half-package '/1'/'/2', clipped multiplicity)
-    only when the resulting base resolves to a verified known or family-shaped part."""
+    """Strip declarative glued tails (`OR`/`0R`, `/1`, `/2`, clipped multiplicity) when the base validates.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Repair — Part-Number Normalization).
+    Inputs: `up` (`str`) uppercase part-number candidate.
+    Outputs: `str` stripped or strictly fuzzy-repaired base part number matching `_PART_GLUED_TAIL_RULES`, or `up` unchanged (short-circuits if already in `_KNOWN_PART_HINTS`).
+    """
     if up in _KNOWN_PART_HINTS:
         return up
     for pat, min_len, min_base, match_mode in _PART_GLUED_TAIL_RULES:
@@ -113,12 +150,22 @@ def _pn_strip_glued_tails(up: str) -> str:
 
 
 def _pn_normalize_glyphs(up: str) -> str:
-    """Map stylized/foreign glyphs OCR emits for Latin ones (NEC italic mu prefix -> 'U')."""
+    """Normalize leading stylized Greek mu or CJK glyphs (`Μ`/`μ`/`µ`/`从`) to Latin `'U'`.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Repair — Part-Number Normalization).
+    Inputs: `up` (`str`) uppercase part-number candidate.
+    Outputs: `str` candidate with a leading NEC italic mu / CJK glyph replaced by `'U'`.
+    """
     return re.sub("^[\u039c\u03bc\u00b5\u4ece]", "U", up)
 
 
 def _pn_strip_leading_noise(up: str) -> str:
-    """Recover JIS / diode part numbers glued to leading scan or RefDes noise."""
+    """Recover JIS or known diode/transistor part numbers glued to leading scan or RefDes noise.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Repair — Part-Number Normalization).
+    Inputs: `up` (`str`) uppercase part-number candidate.
+    Outputs: `str` trailing JIS `2S...`/`25...` substring or `Q`/`D`-stripped known part from `_KNOWN_PART_HINTS`, or `up` unchanged.
+    """
     # Recover JIS part number with leading scan/refdes prefix noise (e.g. 'LO.025C1312' -> '25C1312', 'Q2SK55' -> '2SK55')
     m_emb_jis = re.search(r"(2[S5][ABCDKJ][0-9A-Z]{2,5})$", up)
     if m_emb_jis and len(up) > len(m_emb_jis.group(1)):
@@ -141,7 +188,12 @@ _JIS_RANK = r"(?:O|Y|GR|BL|P|Q|R|E|F|G|L|D|C|B)"
 
 
 def _pn_normalize_structure(up: str) -> str:
-    """Generic JIS family-shape normalizations: '25x' -> '2Sx', '15xxxx'/'ISxxxx' -> '1Sxxxx'."""
+    """Apply generic JIS family-prefix OCR repairs (`25x` -> `2Sx`, `15xxxx`/`ISxxxx`/`LSxxxx` -> `1Sxxxx`).
+
+    Stage: Stage 2 & Stage 7 (OCR Token Repair — Part-Number Normalization).
+    Inputs: `up` (`str`) uppercase part-number candidate.
+    Outputs: `str` structurally normalized JIS part number, or `up` unchanged.
+    """
     if re.match(r"^25[ABCDKJ][0-9A-Z]{2,5}(?:-[A-Z]{1,2})?$", up):
         up = "2S" + up[2:]
     elif re.fullmatch(r"(?:15|[IL][S5])\d{4}[A-Z]{0,2}", up):
@@ -150,7 +202,12 @@ def _pn_normalize_structure(up: str) -> str:
 
 
 def _pn_fuzzy_lexicon(up: str) -> str:
-    """Snap an unknown token to the unique known part within OCR-weighted edit distance (see fuzzy_part)."""
+    """Snap an unknown part candidate to a unique lexicon entry via OCR-weighted fuzzy matching.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Repair — Part-Number Normalization).
+    Inputs: `up` (`str`) uppercase candidate token after deterministic cleanup steps.
+    Outputs: `str` matched canonical part (preserving any `-<JIS_RANK>` suffix) using `PREFIX`, `STRICT`, or `FREE` mode in `fuzzy_known_part`, or `up` unchanged when already known, RefDes/value-guarded, or unmatched.
+    """
     if up in _KNOWN_PART_HINTS or len(up) < 4 or not any(ch.isdigit() for ch in up):
         return up
     if (_RE_REFDES.fullmatch(up) and not (len(up) >= 5 and up[-1] in "HFGKMNPQSTW")) or (
@@ -180,13 +237,11 @@ _PART_NUMBER_REPAIR_STEPS = (
 
 @lru_cache(maxsize=8192)
 def _repair_part_number_ocr(cand: str) -> str:
-    """
-    Repair low-DPI OCR confusions in semiconductor/IC part numbers:
-    - generic suffix stripping (multiplicity 'x2', hFE rank lists, half-package '/2'), glued RefDes/noise prefixes,
-      JIS '25C' -> '2SC', zener hyphenation;
-    - then a lexicon-constrained fuzzy match (backend/ocr/fuzzy_part.py): OCR glyph-confusion weighted edit
-      distance against _KNOWN_PART_HINTS, accepted only for a unique best match within a length-dependent bound
-      (e.g. 'QPA2134' -> 'OPA2134', 'HAJI3T' -> 'HA1137', 'ERCO1-02' -> 'ERC01-02', 'C1312' -> '2SC1312').
+    """Repair low-DPI OCR confusions in a candidate semiconductor/IC part number.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Repair — Part-Number Normalization; also called in Stage 2 split-token merging).
+    Inputs: `cand` (`str`) raw or edge-cleaned OCR token string.
+    Outputs: `str` uppercased token after running `_PART_NUMBER_REPAIR_STEPS` (glyph normalization, suffix/leading-noise/glued-tail stripping, JIS prefix repair, and lexicon-constrained fuzzy snapping); cached via `@lru_cache(maxsize=8192)`.
     """
     up = cand.upper().strip()
     for step in _PART_NUMBER_REPAIR_STEPS:
@@ -195,16 +250,11 @@ def _repair_part_number_ocr(cand: str) -> str:
 
 
 def _parse_refdes_sequence(seq_str: str) -> Tuple[List[str], Optional[str]]:
-    """
-    Parse a multi-refdes sequence like:
-      'Q1, Q2' -> (['Q1', 'Q2'], 'npn')
-      'Q5, Q6' -> (['Q5', 'Q6'], 'npn')
-      'D1, D2' -> (['D1', 'D2'], 'diode')
-      'Q3,4' -> (['Q3', 'Q4'], 'npn')
-      'TR1, TR2' -> (['Q1', 'Q2'], 'npn')
-      'Q1-Q3' / 'Q1~Q3' -> (['Q1', 'Q2', 'Q3'], 'npn')
-      'Q1/Q2' -> (['Q1', 'Q2'], 'npn')
-    Returns (canonical_refdes_list, comp_hint) or ([], None).
+    """Parse a multi-RefDes range (`Q1-Q3`, `Q1~Q3`) or list (`Q1, Q2`, `Q3,4`, `Q1/Q2`) into canonical designators.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Repair — Shared-Legend RefDes Parsing).
+    Inputs: `seq_str` (`str`) raw RefDes sequence header string.
+    Outputs: `Tuple[List[str], Optional[str]]` `(canonical_refdes_list, comp_hint)` when >=2 valid RefDes entries are parsed (rejecting electrolytic `C/V` ratios such as `'C24/50'` and leading-zero numbers), else `([], None)`.
     """
     s = seq_str.strip().rstrip(":;,")
     if not s:
@@ -275,12 +325,11 @@ def _parse_refdes_sequence(seq_str: str) -> Tuple[List[str], Optional[str]]:
 
 
 def _repair_noisy_refdes_pair(seq_str: str) -> Tuple[List[str], Optional[str]]:
-    """
-    Recover vintage schematic shared semiconductor/diode RefDes headers whose tiny
-    subscript digits suffered OCR confusion (e.g. 'Qs, Q6' -> ['Q5', 'Q6'],
-    'Q14, Qt5' -> ['Q14', 'Q15'], 'Qn, Q8' -> ['Q7', 'Q8'], 'Qn, Q12' -> ['Q11', 'Q12'],
-    'Ds, D4' -> ['D3', 'D4'], 'Ds, De' -> ['D5', 'D6'], 'Dr~ D10' -> ['D7'..'D10']).
-    Strict safety: ONLY accepts same-prefix Q/D pairs/ranges with `1 <= a < b <= a + 4`.
+    """Recover shared `Q`/`D`/`TR`/`ZD`/`CR` RefDes pairs or tilde ranges with corrupted subscript digits.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Repair — Shared-Legend RefDes Parsing).
+    Inputs: `seq_str` (`str`) raw multi-RefDes legend header (e.g. `'Qs, Q6'`, `'Q14, Qt5'`, `'Dr~ D10'`).
+    Outputs: `Tuple[List[str], Optional[str]]` `(canonical_refdes_list, comp_hint)` for an exact sequence, a same-prefix tilde range with `1 <= a < b <= a + 4`, or a comma/dot/dash pair with `1 <= a < b <= a + 2`, else `([], None)`.
     """
     s = seq_str.strip().rstrip(":;,.")
     if not s:
@@ -303,6 +352,12 @@ def _repair_noisy_refdes_pair(seq_str: str) -> Tuple[List[str], Optional[str]]:
     raw_a, sep, raw_b = m.group(2), m.group(3), m.group(4)
 
     def _to_int_clean(tok: str) -> Optional[int]:
+        """Parse an uncorrupted positive RefDes subscript integer without glyph substitution.
+
+        Stage: Stage 2 & Stage 7 (OCR Token Repair — Shared-Legend RefDes Parsing).
+        Inputs: `tok` (`str`) raw subscript fragment following the RefDes prefix.
+        Outputs: `Optional[int]` integer in `[1, 999]` when all non-punctuation chars are digits without leading `'0'`, else `None`.
+        """
         c = re.sub(r"[^0-9]", "", tok)
         if c and c == re.sub(r"[.:?]", "", tok) and not c.startswith("0"):
             v = int(c)
@@ -310,6 +365,12 @@ def _repair_noisy_refdes_pair(seq_str: str) -> Tuple[List[str], Optional[str]]:
         return None
 
     def _to_int_rep(tok: str) -> Optional[int]:
+        """Parse a corrupted RefDes subscript integer after mapping confusable chars via `_SUBSCRIPT_DIGIT_TRANS`.
+
+        Stage: Stage 2 & Stage 7 (OCR Token Repair — Shared-Legend RefDes Parsing).
+        Inputs: `tok` (`str`) raw subscript fragment following the RefDes prefix.
+        Outputs: `Optional[int]` repaired integer in `[1, 999]` without leading `'0'`, else `None`.
+        """
         c = re.sub(r"[.:?]", "", tok).translate(_SUBSCRIPT_DIGIT_TRANS)
         if c.isdigit() and not c.startswith("0"):
             v = int(c)
@@ -320,6 +381,12 @@ def _repair_noisy_refdes_pair(seq_str: str) -> Tuple[List[str], Optional[str]]:
     ra, rb = _to_int_rep(raw_a), _to_int_rep(raw_b)
 
     def _emit_refs(lo: int, hi: int) -> Tuple[List[str], Optional[str]]:
+        """Expand inclusive integer bounds `[lo, hi]` with outer prefix `pref` into canonical RefDes strings.
+
+        Stage: Stage 2 & Stage 7 (OCR Token Repair — Shared-Legend RefDes Parsing).
+        Inputs: `lo` (`int`) start index; `hi` (`int`) inclusive end index.
+        Outputs: `Tuple[List[str], Optional[str]]` `(canonical_refdes_list, comp_hint)`.
+        """
         out: List[str] = []
         ref_hint: Optional[str] = None
         for k in range(lo, hi + 1):
@@ -363,6 +430,11 @@ def _repair_noisy_refdes_pair(seq_str: str) -> Tuple[List[str], Optional[str]]:
 
 
 class _GluedSpec(NamedTuple):
+    """Per-component-family regex and value-table spec for splitting fused `<RefDes><Value>` tokens.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Repair — Glued RefDes+Value Splitting).
+    """
+
     prefixes: AbstractSet[str]
     dec_re: re.Pattern[str]
     int_re: re.Pattern[str]
@@ -384,10 +456,22 @@ _STD_ELEC_TRIM: AbstractSet[int] = frozenset({1, 2, 3, 4, 10, 22, 33, 47, 100, 2
 
 
 def _clean_glued_ref(pref: str, head: str) -> Optional[str]:
+    r"""Assemble an uppercase RefDes from prefix `pref` and numeric/letter suffix `head` if well-formed.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Repair — Glued RefDes+Value Splitting).
+    Inputs: `pref` (`str`) uppercase RefDes prefix; `head` (`str`) candidate designator digits plus optional single letter.
+    Outputs: `Optional[str]` `f"{pref}{head.upper()}"` when `head` matches `\d{1,3}[A-Za-z]?`, else `None`.
+    """
     return f"{pref}{head.upper()}" if re.fullmatch(r"\d{1,3}[A-Za-z]?", head) else None
 
 
 def _split_suffix_int_unit(pref: str, rest: str, spec: _GluedSpec) -> Optional[Tuple[Optional[str], str]]:
+    """Split a fused `<RefDes><int><unit>` remainder using family rules and standard-value tables in `spec`.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Repair — Glued RefDes+Value Splitting).
+    Inputs: `pref` (`str`) uppercase RefDes prefix; `rest` (`str`) token substring after `pref`; `spec` (`_GluedSpec`) family patterns and valid integer set.
+    Outputs: `Optional[Tuple[Optional[str], str]]` `(refdes_or_None, value_str)` when a valid suffix value is isolated (returning `None` for the RefDes if leading garbage precedes the digits), else `None`.
+    """
     m = spec.int_re.search(rest)
     if not m:
         return None
@@ -410,6 +494,12 @@ def _split_suffix_int_unit(pref: str, rest: str, spec: _GluedSpec) -> Optional[T
 
 
 def _split_electrolytic_tail(pref: str, rest: str) -> Optional[Tuple[Optional[str], str]]:
+    """Split a capacitor remainder ending in an electrolytic `<uF>/<V>` rating into optional RefDes and value.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Repair — Glued RefDes+Value Splitting).
+    Inputs: `pref` (`str`) uppercase capacitor RefDes prefix (`C`/`VC`/`TC`); `rest` (`str`) substring after `pref`.
+    Outputs: `Optional[Tuple[Optional[str], str]]` `(refdes_or_None, cap_volt_str)` when the denominator is in `_CAP_VOLT_RATINGS` (trimming fused leading digits onto `_STD_ELEC_TRIM` when `head` is non-numeric), else `None`.
+    """
     m_el = re.search(r"((?:0\.\d+|\d+(?:\.\d+)?)/\d+(?:\.\d+)?[Vv]?)$", rest)
     if not m_el or m_el.start() < 1:
         return None
@@ -425,7 +515,12 @@ def _split_electrolytic_tail(pref: str, rest: str) -> Optional[Tuple[Optional[st
 
 
 def _split_glued_refdes_value(tok_str: str) -> Optional[Tuple[Optional[str], str]]:
-    """Split a fused RefDes+Value label (e.g. 'R603.6K'->('R60','3.6K'), 'Cios10/25'->(None,'10/25'))."""
+    """Split a single fused `<RefDes><Value>` OCR token into optional RefDes and passive value text.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Repair — Glued RefDes+Value Splitting; called by Stage 2 `raw_box._split_glued_sub_part`).
+    Inputs: `tok_str` (`str`) raw single-chunk OCR token (e.g. `'R603.6K'`, `'Cios10/25'`, `'L918uH'`).
+    Outputs: `Optional[Tuple[Optional[str], str]]` `(canonical_refdes_or_None, value_str)` across electrolytic `C/V`, decimal-unit, integer-unit, and bare E24 resistor patterns, or `None` if not fused.
+    """
     s = _strip_edge_noise(tok_str)
     m_pref = re.match(r"^(VR|VC|TC|ZD|R|C|L)(.+)$", s, re.IGNORECASE) if len(s) >= 4 else None
     if not m_pref or len(m_pref.group(2)) < 3:

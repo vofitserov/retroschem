@@ -1,4 +1,11 @@
-"""Pure text classification: OCR text -> role / comp_hint / parsed value."""
+"""Pure electronics OCR token classification, value/RefDes/part-number normalization, and domain grammar scoring.
+
+Stage: Stage 2 & Stage 7 (OCR Token Classification & Value/RefDes/Part-Number Normalization; shared with Stage 1 orientation scoring, Stage 3 verifiers/port labels, and vision fusion).
+
+Maps cleaned OCR text tokens to structured semantic roles (`part_number`, `refdes`, `multi_refdes`,
+`value`, `net`, `other`), component hints, parsed SI values, Text Layer categories, shared multi-device
+legends, prose-banner flags, and electronics domain-grammar bonuses.
+"""
 
 from __future__ import annotations
 
@@ -29,7 +36,12 @@ from .repair import _parse_refdes_sequence, _repair_noisy_refdes_pair, _repair_p
 
 
 def _build_e24_confusion_map() -> Dict[int, int]:
-    """Precompute unique single-digit OCR-confusion repairs from non-E24 mantissas into IEC E24."""
+    """Precompute unique single-digit OCR-confusion repairs from non-E24 mantissas into IEC E24.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Value Normalization, module initialization).
+    Inputs: None (reads `e24_digit_confusions` and `e24_protected_mantissas` from `_load_ocr_normalizations()`, plus `E24_TWO_DIGIT`).
+    Outputs: `Dict[int, int]` mapping each unprotected non-E24 integer in `10..99` that has exactly one single-digit confusion neighbor in `E24_TWO_DIGIT` to that unique E24 mantissa.
+    """
     norm = _load_ocr_normalizations()
     conf: Dict[str, Any] = norm.get("e24_digit_confusions", {})
     protected = {int(v) for v in norm.get("e24_protected_mantissas", ())}
@@ -55,9 +67,11 @@ _REFDES_TAIL_DIGIT_MAP: Dict[str, str] = dict(_load_ocr_normalizations().get("re
 
 
 def _match_part_number(token_str: str) -> Optional[Tuple[str, str, Optional[str]]]:
-    """
-    Test if a single token is a recognized semiconductor/IC/op-amp/diode part number.
-    Returns (canonical_part_number, comp_hint, spice_model_or_None) or None.
+    """Repair OCR confusions on `token_str` and test whether it matches a registered part number.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Part-Number Recognition; also called by `raw_box.py` and Stage 7 `associate.py`).
+    Inputs: `token_str` (`str`) single cleaned OCR token candidate.
+    Outputs: `Optional[Tuple[str, str, Optional[str]]]` `(canonical_part_number, comp_hint, spice_model_or_None)` from `_repair_part_number_ocr` + `match_part_number`, or `None` if `< 3` chars or unmatched.
     """
     if not token_str or len(token_str) < 3:
         return None
@@ -68,7 +82,12 @@ def _match_part_number(token_str: str) -> Optional[Tuple[str, str, Optional[str]
 
 
 def _format_normalized_value(val: float, raw_unit: str, comp_hint: Optional[str]) -> str:
-    """Format a parsed component value into clean SPICE/schematic notation."""
+    """Format a parsed numeric component value into canonical SPICE/schematic notation.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Value Normalization; also called by Stage 7 `associate.py`).
+    Inputs: `val` (`float`) parsed SI value; `raw_unit` (`str`) unit symbol (`"Hz"`, `"V"`, `"H"`, `"A"`, `"Ω"`, or `""`); `comp_hint` (`Optional[str]`) component family hint.
+    Outputs: `str` formatted display string (frequency via `format_frequency_hz`, voltages with `V`, inductors with `H`, currents with `A`, `300Ω`/`75Ω` impedances, sub-ohm resistors via `:g`, else `format_si_value`).
+    """
     if comp_hint == "crystal" or raw_unit == "Hz":
         return format_frequency_hz(val)
     if comp_hint == "zener" or raw_unit == "V":
@@ -97,7 +116,12 @@ def _token_result(
     multiplicity: int = 1,
     extra: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Build the classify_text_token result dict (fixed key order; fresh empty `extra` by default)."""
+    """Construct a standardized `classify_text_token` result dictionary with fixed key order.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Result Construction).
+    Inputs: `text` (`str`) normalized text; `role` (`str`, default `"other"`); `comp_hint` (`Optional[str]`); `parsed_value` (`Optional[float]`); `orig_refdes` (`Optional[str]`); `spice_model` (`Optional[str]`); `multiplicity` (`int`, default `1`); `extra` (`Optional[Dict[str, Any]]`).
+    Outputs: `Dict[str, Any]` containing keys `text`, `role`, `comp_hint`, `parsed_value`, `orig_refdes`, `spice_model`, `multiplicity`, and `extra` (fresh empty dict when omitted).
+    """
     return {
         "text": text,
         "role": role,
@@ -112,7 +136,10 @@ def _token_result(
 
 @dataclass
 class _TokenCtx:
-    """Normalized views of one raw OCR token shared by the classification rules."""
+    """Normalized string views (`t_raw`, `t_nospace`, `t_paren_cand`, `t_norm`) and multiplicity (`mult`) of one OCR token.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Ordered Rule Pipeline).
+    """
 
     t_raw: str
     t_nospace: str
@@ -122,6 +149,12 @@ class _TokenCtx:
 
 
 def _build_token_ctx(t_raw: str) -> _TokenCtx:
+    """Precompute space-stripped, parenthesis-preserving, and edge-cleaned views plus multiplicity for `t_raw`.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Input Normalization).
+    Inputs: `t_raw` (`str`) whitespace-stripped raw OCR token string.
+    Outputs: `_TokenCtx` containing `t_raw`, `t_nospace` (ASCII parens/`u`), `t_paren_cand`, `t_norm`, and detected trailing `x<n>`/`×<n>` multiplicity `mult >= 1`.
+    """
     # Detect explicit multiplicity suffix (e.g. '2SA726x2')
     mult = 1
     m_mult = re.search(r"(?i)[x×](\d)$", t_raw.replace(" ", ""))
@@ -150,7 +183,12 @@ def _build_token_ctx(t_raw: str) -> _TokenCtx:
 
 
 def _rule_cap_voltage_fragment(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
-    """Split electrolytic voltage-rating denominators like '/25', '/16' (checked before edge-noise stripping)."""
+    """Tag split electrolytic voltage-rating denominators (`'/25'`, `'/16V'`) before edge-noise stripping.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Ordered Rule Pipeline).
+    Inputs: `ctx` (`_TokenCtx`) normalized views of the token.
+    Outputs: `Optional[Dict[str, Any]]` `"other"` token result with `extra["cap_voltage_rating_fragment"] = True` and `extra["voltage_rating"]` when matched against `_CAP_VOLT_RATINGS`, else `None`.
+    """
     m_slash_v = re.fullmatch(r"/(\d+(?:\.\d+)?)[Vv]?", ctx.t_nospace)
     if m_slash_v and m_slash_v.group(1) in _CAP_VOLT_RATINGS:
         return _token_result(
@@ -164,20 +202,36 @@ def _rule_cap_voltage_fragment(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
 
 
 def _rule_empty_norm(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
+    """Short-circuit classification when edge-noise stripping leaves an empty normalized token.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Ordered Rule Pipeline).
+    Inputs: `ctx` (`_TokenCtx`) normalized views of the token.
+    Outputs: `Optional[Dict[str, Any]]` empty `_token_result("")` if `ctx.t_norm` is empty, else `None`.
+    """
     if not ctx.t_norm:
         return _token_result("")
     return None
 
 
 def _rule_zener_keyword(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
-    """Special keyword 'zener' -> domain hint (do not overwrite real part number)."""
+    """Classify the standalone `'zener'` keyword as a domain hint without overwriting part numbers.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Ordered Rule Pipeline).
+    Inputs: `ctx` (`_TokenCtx`) normalized views of the token.
+    Outputs: `Optional[Dict[str, Any]]` `"other"` result with `comp_hint="zener"` and `extra={"keyword": "zener"}` when `ctx.t_norm.lower() == "zener"`, else `None`.
+    """
     if ctx.t_norm.lower() == "zener":
         return _token_result("zener", comp_hint="zener", extra={"keyword": "zener"})
     return None
 
 
 def _rule_part_number(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
-    """Semiconductor / IC / op-amp / diode part number (before refdes so J201/BC109/LM358/UF4004 win)."""
+    """Match semiconductor, IC, op-amp, and diode part numbers ahead of RefDes rules.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Ordered Rule Pipeline).
+    Inputs: `ctx` (`_TokenCtx`) normalized views of the token.
+    Outputs: `Optional[Dict[str, Any]]` `"part_number"` result with canonical part code, `comp_hint`, `spice_model`, and `multiplicity=ctx.mult`, or `None`.
+    """
     pn_match = _match_part_number(ctx.t_norm)
     if pn_match is not None:
         pn_text, pn_hint, spice_model = pn_match
@@ -191,7 +245,12 @@ _GND_LABELS = ("GND", "GNO", "GMD", "GMO", "0V", "OV", "AGND", "DGND", "PGND", "
 
 
 def _rule_net_label(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
-    """Net / power rail / signal port label."""
+    """Classify ground, power-rail, and signal-port net labels matched by `_RE_NET_LABEL`.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Ordered Rule Pipeline).
+    Inputs: `ctx` (`_TokenCtx`) normalized views of the token.
+    Outputs: `Optional[Dict[str, Any]]` `"net"` result normalizing `_GND_LABELS` to `"0"` (`comp_hint="gnd"`, `parsed_value=0.0`), `"+VE"`/`"+V"` to `"VCC"`, `"-VE"`/`"-V"` to `"VEE"`, and parsing signed voltage rails (`+12V`, `-15V`), or `None`.
+    """
     if not _RE_NET_LABEL.fullmatch(ctx.t_norm):
         return None
     up = ctx.t_norm.upper()
@@ -208,7 +267,12 @@ def _rule_net_label(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
 
 
 def _rule_i_volt(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
-    """Guard against 'I2V' (OCR for '12V' voltage) being misread as a current-source RefDes."""
+    """Recover `'I2V'`/`'l5V'` OCR misreads of `1xV` voltage values before RefDes rules match `'I'`.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Ordered Rule Pipeline).
+    Inputs: `ctx` (`_TokenCtx`) normalized views of the token.
+    Outputs: `Optional[Dict[str, Any]]` `"value"` result with `comp_hint="voltage"`, `parsed_value`, and `extra={"raw_unit": "V"}`, or `None`.
+    """
     m_i_volt = re.fullmatch(r"[Il](\d{1,2}(?:\.\d+)?)[Vv]", ctx.t_norm)
     if m_i_volt:
         v_num = float(f"1{m_i_volt.group(1)}")
@@ -223,12 +287,11 @@ def _rule_i_volt(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
 
 
 def _repair_refdes_candidate(t_norm: str) -> Tuple[str, Optional[str]]:
-    """Repair targeted RefDes OCR glitches using declarative normalization tables.
+    """Apply deterministic OCR repairs to a potential RefDes string using declarative confusion tables.
 
-    Returns (ref_cand, repaired_from): RSL->R5L, CSL->C5L, EC4L->C4L, 2C5->C5; 1<->I/l after
-    a single-letter prefix (CI06->C106); trailing digit-alias letters (R6S->R65, C1o->C10,
-    R5T->R57, R6g->R69); zero-padded 'O'->'0' (TRO9->TR09, ICO1->IC01); and declarative
-    multi-letter prefix OCR confusions (e.g. 'GF'->'CF').
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — RefDes Normalization).
+    Inputs: `t_norm` (`str`) edge-cleaned token string.
+    Outputs: `Tuple[str, Optional[str]]` `(ref_cand, repaired_from)` repairing `S->5` stereo suffixes (`RSL->R5L`), `I/l->1` (`CI06->C106`), stray leading cap prefixes (`EC4L->C4L`), trailing digit aliases (`_REFDES_TAIL_DIGIT_MAP`), zero-padded `O->0` (`TRO9->TR09`), 2-letter prefix confusions (`_REFDES_PREFIX_CONFUSIONS`), and speck dots (`R.225->R225`).
     """
     ref_cand = t_norm
     repaired_from: Optional[str] = None
@@ -280,8 +343,12 @@ _ZPAD_VALID_REFDES_PREFS = (
 
 
 def _is_rejected_refdes_match(m_ref: "re.Match[str]") -> bool:
-    """Reject voltage annotations ('I2V', 'V5V', 'Q6V'), glued values ('R220K', 'C10P'), invalid leading-zero
-    garbage ('J0Q', 'C010') and lowercase multiplicity ('x2'), while allowing zero-padded RefDes ('TR03', 'IC01')."""
+    """Reject false-positive `_RE_REFDES` matches such as voltage annotations, glued values, or invalid leading zeros.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — RefDes Validation).
+    Inputs: `m_ref` (`re.Match[str]`) regex match with prefix in group 1 and number/suffix in group 2.
+    Outputs: `bool` `True` for voltage strings (`I2V`/`V5V`/`Q6V`), glued passive values (`R220K`/`C10P`), lowercase multipliers (`x2`), or leading-zero numbers outside `_ZPAD_VALID_REFDES_PREFS` `0[1-9][A-DLR]?`, else `False`.
+    """
     pref_u = m_ref.group(1).upper()
     num_u = m_ref.group(2).upper()
     is_glued_val_suffix = (
@@ -303,7 +370,12 @@ def _is_rejected_refdes_match(m_ref: "re.Match[str]") -> bool:
 
 
 def _rule_refdes(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
-    """Reference designator (R1, VR1, C1L, Q1, TR1->Q1, ZD1, IC1, U1A, ANT1, ...)."""
+    """Classify and canonicalize schematic reference designators (`R1`, `VR1`, `C1L`, `TR1->Q1`, `IC1`, `U1A`).
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Ordered Rule Pipeline).
+    Inputs: `ctx` (`_TokenCtx`) normalized views of the token.
+    Outputs: `Optional[Dict[str, Any]]` `"refdes"` result with canonical RefDes, `comp_hint`, and `orig_refdes` (when canonicalized or OCR-repaired), or `None`.
+    """
     ref_cand, repaired_from = _repair_refdes_candidate(ctx.t_norm)
     m_ref = _RE_REFDES.fullmatch(ref_cand)
     if m_ref and not _is_rejected_refdes_match(m_ref):
@@ -313,7 +385,12 @@ def _rule_refdes(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
 
 
 def _rule_rkm_voltage(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
-    """European Zener / battery RKM voltage: 5v6 -> 5.6V (zener), 1v5 -> 1.5V (voltage)."""
+    """Parse European RKM voltage notation (`5v6` -> `5.6V`, `1v5` -> `1.5V`) as zener or supply voltage.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Ordered Rule Pipeline).
+    Inputs: `ctx` (`_TokenCtx`) normalized views of the token.
+    Outputs: `Optional[Dict[str, Any]]` `"value"` result with `comp_hint="voltage"` when `< 2.2V` or `"zener"` when `>= 2.2V`, or `None`.
+    """
     m_vz = re.fullmatch(r"(\d{1,2})[vV](\d)", ctx.t_norm)
     if m_vz:
         v_num = float(f"{m_vz.group(1)}.{m_vz.group(2)}")
@@ -323,7 +400,12 @@ def _rule_rkm_voltage(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
 
 
 def _rule_dropped_micro(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
-    """OCR-dropped 'µ' electrolytic cap recovery: '100J', '100w', '22J', '+22W', '100/'."""
+    """Recover electrolytic microfarad values whose `'µ'` glyph OCR emitted as `'J'`, `'w'`, `'W'`, or `'/'`.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Ordered Rule Pipeline).
+    Inputs: `ctx` (`_TokenCtx`) normalized views of the token.
+    Outputs: `Optional[Dict[str, Any]]` `"value"` result with `comp_hint="polcap"`, `parsed_value` in farads, and `extra={"recovered_micro_unit": True}`, or `None`.
+    """
     m_micro_typo = re.fullmatch(r"\+?(\d{1,4}(?:\.\d+)?)[JwW/]", ctx.t_norm)
     if m_micro_typo:
         num_s = m_micro_typo.group(1)
@@ -341,7 +423,12 @@ def _rule_dropped_micro(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
 
 
 def _normalize_cap_voltage_candidate(t_norm: str) -> str:
-    """Strip multiplicity / low-leakage suffixes and repair O/Q/0 glitches in 'C/V' electrolytic ratings."""
+    """Strip multiplicity/grade suffixes and repair `O`/`Q`/`0` OCR glitches in `<C>/<V>` electrolytic ratings.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Value Normalization).
+    Inputs: `t_norm` (`str`) edge-cleaned token string.
+    Outputs: `str` normalized `<capacitance>/<voltage>` string (stripping `x<n>`, `L`/`NP`/`BP` grades and repairing forms such as `'Q1/35'`, `'1Q/35'`, `'000/6.3'`, `'047/10'`).
+    """
     cap_v_cand = re.sub(r"(?i)[x×]\d+$", "", t_norm)
     # Strip vintage low-leakage / non-polarized electrolytic suffix ('4.7/35L', '4.7/35/L', '10/25NP', '47/16BP')
     m_cap_grade = re.fullmatch(r"(.+?/(\d+(?:\.\d+)?)[Vv]?)/?(?:L|NP|BP)", cap_v_cand)
@@ -365,7 +452,12 @@ def _normalize_cap_voltage_candidate(t_norm: str) -> str:
 
 
 def _rule_cap_voltage_pair(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
-    """Electrolytic capacitance/voltage pairs: '47uF/25V', '100u/16V', '47/16', '4.7/35L', '0.1/35', '47/25x2'."""
+    """Parse combined electrolytic capacitance/voltage-rating tokens (`47uF/25V`, `47/16`, `0.1/35`, `47/25x2`).
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Ordered Rule Pipeline).
+    Inputs: `ctx` (`_TokenCtx`) normalized views of the token.
+    Outputs: `Optional[Dict[str, Any]]` `"value"` result with farad `parsed_value`, `comp_hint` (`"polcap"` for bare `uF/V` or `>= 1uF`, else `"cap"`), `multiplicity=ctx.mult`, and `extra={"voltage_rating": "<V>V"}`, or `None`.
+    """
     cap_v_cand = _normalize_cap_voltage_candidate(ctx.t_norm)
     m_cap_v = re.fullmatch(
         r"\+?(\d+(?:\.\d+)?)(u[Ff]?|n[Ff]?|p[Ff]?|[Vv])?/(\d+(?:\.\d+)?)([Vv])?",
@@ -395,7 +487,12 @@ def _rule_cap_voltage_pair(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
 
 
 def _rule_source_waveform(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
-    """SPICE source waveforms (SINE(...), PULSE(...))."""
+    """Classify SPICE source waveform expressions (`SIN`, `SINE`, `PULSE`) as voltage values.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Ordered Rule Pipeline).
+    Inputs: `ctx` (`_TokenCtx`) normalized views of the token.
+    Outputs: `Optional[Dict[str, Any]]` `"value"` result preserving `ctx.t_raw` with `comp_hint="voltage"`, or `None`.
+    """
     if re.search(r"(?i)\b(sin|sine|pulse)\b", ctx.t_raw):
         return _token_result(ctx.t_raw, role="value", comp_hint="voltage")
     return None
@@ -405,7 +502,12 @@ _C_TAPER_POT_VALUES = {1, 2, 5, 10, 20, 22, 25, 47, 50, 100, 200, 220, 250, 470,
 
 
 def _rule_crystal_frequency(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
-    """Crystal / ceramic filter frequencies ('10.7MHz', '10.7MC', '455KC'), keeping C-taper pots ('10KC', '1MC')."""
+    """Parse crystal and ceramic-filter frequency values (`10.7MHz`, `10.7MC`, `455KC`) while preserving C-taper pots.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Ordered Rule Pipeline).
+    Inputs: `ctx` (`_TokenCtx`) normalized views of the token.
+    Outputs: `Optional[Dict[str, Any]]` `"value"` result with `comp_hint="crystal"`, `parsed_value` in Hz, and `extra` (`raw_unit`, `frequency_hz`, `orig_freq_text`), excluding integer `_C_TAPER_POT_VALUES` with `KC`/`MC`, or `None`.
+    """
     t_norm = ctx.t_norm
     m_freq = re.fullmatch(r"(\d+(?:\.\d+)?)(GHz|MHz|kHz|Hz|MM|MC|KC)", t_norm, re.IGNORECASE)
     if m_freq:
@@ -433,7 +535,12 @@ def _rule_crystal_frequency(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
 
 
 def _rule_percentage(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
-    """Reject tolerance percentages like '5%', '48.25%'."""
+    """Intercept tolerance/percentage strings (`5%`, `48.25%`) so they are not parsed as component values.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Ordered Rule Pipeline).
+    Inputs: `ctx` (`_TokenCtx`) normalized views of the token.
+    Outputs: `Optional[Dict[str, Any]]` `"other"` result with `extra={"percentage": True}` when `ctx.t_raw.endswith("%")`, else `None`.
+    """
     if ctx.t_raw.endswith("%"):
         return _token_result(ctx.t_raw, extra={"percentage": True})
     return None
@@ -441,7 +548,10 @@ def _rule_percentage(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
 
 @dataclass
 class _ValueState:
-    """Mutable state of the component-value parsing stages."""
+    """Mutable working state threaded across component-value parsing stages in `_rule_component_value`.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Value Parsing).
+    """
 
     val_cand: str
     had_plus: bool
@@ -451,11 +561,22 @@ class _ValueState:
 
     @property
     def is_plain(self) -> bool:
-        """No '+' polarity, pot taper or power-resistor decoration."""
+        """Report whether the value candidate has no `'+'` polarity, pot-taper, or power-resistor decoration.
+
+        Stage: Stage 2 & Stage 7 (OCR Token Classification — Value Parsing).
+        Inputs: `self` (`_ValueState`) current value-parsing state.
+        Outputs: `bool` `True` when `had_plus`, `is_pot_taper`, and `is_power_res` are all `False`.
+        """
         return not self.had_plus and not self.is_pot_taper and not self.is_power_res
 
 
 def _init_value_state(t_norm: str) -> _ValueState:
+    """Initialize `_ValueState` from `t_norm`, stripping any leading `'+'` electrolytic polarity prefix.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Value Parsing).
+    Inputs: `t_norm` (`str`) edge-cleaned token string.
+    Outputs: `_ValueState` with `val_cand` stripped of a leading `'+'` before a digit and `had_plus` recorded.
+    """
     # Strip optional leading '+' on electrolytic value like '+22'
     val_cand = t_norm[1:] if (t_norm.startswith("+") and len(t_norm) >= 2 and t_norm[1].isdigit()) else t_norm
     had_plus = t_norm.startswith("+") and val_cand != t_norm
@@ -463,9 +584,11 @@ def _init_value_state(t_norm: str) -> _ValueState:
 
 
 def _repair_value_ocr(st: _ValueState) -> None:
-    """'IM'/'lM'/'1IM' -> '1M'; glued blurred resistor prefix + E24 value ('R220K'/'Rs22K' -> '220K').
+    """Repair `'IM'`/`'lM'`/`'1IM'` -> `'1M'` and 1–3 digit glued resistor values (`'R220K'` -> `'220K'`) in place.
 
-    The 1-3 digit mantissa limit keeps 4-digit glued RefDes+Value like 'R6430K' from becoming '6.43Meg'.
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Value Parsing).
+    Inputs: `st` (`_ValueState`) mutable value-parsing state.
+    Outputs: `None`; mutates `st.val_cand` in place when matched (the 1–3 digit limit prevents 4-digit glued RefDes+value tokens like `'R6430K'` from becoming `'6.43Meg'`).
     """
     if re.fullmatch(r"(?:1?[IlL]|[1IlL]{2})[Mm]", st.val_cand):
         st.val_cand = "1M"
@@ -476,7 +599,12 @@ def _repair_value_ocr(st: _ValueState) -> None:
 
 
 def _strip_pot_taper_or_tolerance(st: _ValueState) -> None:
-    """Strip pot taper suffix ('100K-A', '50K-B1', '10KB', '100KA2', '50KW') or k-ohm tolerance code ('15KM', '10KJ')."""
+    """Strip potentiometer taper suffixes (`100K-A`, `50K-B1`, `10KB`, `50KW`) or resistor `K`-ohm tolerances (`15KM`, `10KJ`).
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Value Parsing).
+    Inputs: `st` (`_ValueState`) mutable value-parsing state.
+    Outputs: `None`; mutates `st.val_cand`, `st.is_pot_taper`, and `st.extra` (`pot_taper`/`tolerance`, `explicit_unit=True`) in place.
+    """
     m_pot = re.fullmatch(r"(\d+(?:\.\d+)?(?:[KkMmRr])?)-([ABCW]\d?)", st.val_cand)
     if m_pot:
         st.val_cand = m_pot.group(1)
@@ -500,7 +628,12 @@ def _strip_pot_taper_or_tolerance(st: _ValueState) -> None:
 
 
 def _strip_paren_wattage(st: _ValueState, t_paren_cand: str) -> None:
-    """Parenthetical wattage ('150(5W)', '12(1/2W)', '1.5M(1/2)') and fusible shorthand 'S100(1)' / 'SI00(I)'."""
+    """Parse parenthetical resistor wattage (`150(5W)`, `12(1/2W)`) and fusible shorthand (`S100(1)`, `SI00(I)`).
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Value Parsing).
+    Inputs: `st` (`_ValueState`) mutable value-parsing state; `t_paren_cand` (`str`) parenthesis-preserving token candidate.
+    Outputs: `None`; mutates `st.val_cand`, sets `st.is_power_res = True`, and populates `st.extra` (`wattage`, `explicit_unit`, and `resistor_type="fusible"` when matched).
+    """
     m_watt = re.fullmatch(
         r"(\d+(?:\.\d+)?(?:[KkMmRrΩ])?)\((\d+/\d+[Ww]?|\d+[Ww])\)",
         t_paren_cand,
@@ -528,7 +661,12 @@ def _strip_paren_wattage(st: _ValueState, t_paren_cand: str) -> None:
 
 
 def _strip_fusible_resistor_bare(st: _ValueState, t_norm: str) -> None:
-    """Fusible/solid resistor shorthand with OCR-clipped wattage (strict: 'S1K'/'SIK' or 3-digit E24 like 'S330')."""
+    """Parse fusible/solid resistor shorthand whose wattage parenthesis was OCR-clipped (`S1K`, `SIK`, `S330`).
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Value Parsing).
+    Inputs: `st` (`_ValueState`) mutable value-parsing state; `t_norm` (`str`) edge-cleaned token string.
+    Outputs: `None`; mutates `st.val_cand`, sets `st.is_power_res = True`, and tags `st.extra` (`resistor_type="fusible"`, `explicit_unit=True`) when the stem is a valid `k`/`M` value or 3-digit `E24_BARE_RES_VALS` integer.
+    """
     m_fus_bare = re.fullmatch(r"S([0-9Il]+(?:\.[0-9Il]+)?[KkMm]|\d{3})", t_norm)
     if m_fus_bare:
         stem_b = m_fus_bare.group(1).replace("I", "1").replace("l", "1")
@@ -549,10 +687,11 @@ _SUBOHM_E24_DROPPED_DECIMAL = {15, 22, 27, 33, 39, 47, 56, 68, 82}
 
 
 def _strip_jp_wattage_prefix(st: _ValueState) -> Optional[Dict[str, Any]]:
-    """Japanese power-resistor wattage prefix: '5P0.47', '2P390', '1P4.7', '3P100', '1/2P2.2M', '5PO.47', '5p047'.
+    """Parse Japanese wattage-prefixed power-resistor codes (`5P0.47`, `2P390`, `1/2P2.2M`, `5p047`).
 
-    Keeps 1-digit RKM picofarads ('4p7', '2P2') as capacitors; returns a reject result for
-    invalid tails (nonexistent wattages like '9P010', test points 'TP104' -> '1P104').
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Value Parsing).
+    Inputs: `st` (`_ValueState`) mutable value-parsing state.
+    Outputs: `Optional[Dict[str, Any]]` `None` on no match or valid match (mutating `st.val_cand`, `st.is_power_res`, and `st.extra["wattage"]` while preserving 1-digit RKM picofarads like `'4p7'`), or an `"other"` reject `_token_result(st.val_cand)` for invalid tails.
     """
     m_jp_pwr = re.fullmatch(
         r"([12357]|10|1/[248])(?:P([0-9O]+\.\d+[KkMmRrΩ]?|[0O]\d{2}|\d+[KkMmRrΩ]|\d{2,4})|p([0O]\.\d+|[0O]\d{2}))",
@@ -579,7 +718,12 @@ def _strip_jp_wattage_prefix(st: _ValueState) -> Optional[Dict[str, Any]]:
 
 
 def _strip_power_resistor_notation(st: _ValueState, ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
-    """Strip power/fusible resistor wattage notations; may return a reject result."""
+    """Run parenthetical wattage, bare fusible, and Japanese wattage-prefix parsers for non-potentiometer values.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Value Parsing).
+    Inputs: `st` (`_ValueState`) mutable value-parsing state; `ctx` (`_TokenCtx`) normalized token views.
+    Outputs: `Optional[Dict[str, Any]]` reject result dict if `_strip_jp_wattage_prefix` rejects an invalid power-resistor tail, else `None` (mutating `st` in place on match).
+    """
     if st.is_pot_taper:
         return None
     _strip_paren_wattage(st, ctx.t_paren_cand)
@@ -595,7 +739,12 @@ _DC_BIAS_ONE_DECIMAL = ("0.2", "0.3", "0.4", "0.6", "0.7", "0.8", "0.9")
 
 
 def _match_decimal_uf_cap(val_cand: str, t_strip: str) -> Optional[str]:
-    """Extract a bare decimal-uF capacitor string ('0.047', 'Q.047', '0,022', '0.022D', 'T0.0039l')."""
+    """Extract a canonical `'0.<digits>'` decimal-uF capacitor string from raw/OCR-corrupted text.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Value Parsing).
+    Inputs: `val_cand` (`str`) current normalized value candidate; `t_strip` (`str`) whitespace-stripped raw token text.
+    Outputs: `Optional[str]` normalized `'0.<digits>'` decimal string for bare, tolerance-suffixed, comma-decimal, `O`/`Q`-corrupted, or edge-grazed forms, else `None`.
+    """
     if re.fullmatch(r"0\.\d{1,5}", val_cand):
         return val_cand
     if re.fullmatch(r"0\.\d{2,5}[DJKMNZ]", val_cand):
@@ -611,7 +760,12 @@ def _match_decimal_uf_cap(val_cand: str, t_strip: str) -> Optional[str]:
 
 
 def _classify_decimal_uf_cap(st: _ValueState, ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
-    """Vintage unitless decimal-uF ceramic/film caps; 1-decimal BJT bias values ('0.6', '0.7') are dc notes."""
+    """Classify plain unitless decimal-uF ceramic/film caps (`0.0001..0.68`) vs 1-decimal BJT bias notes.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Value Parsing).
+    Inputs: `st` (`_ValueState`) current value-parsing state; `ctx` (`_TokenCtx`) normalized token views.
+    Outputs: `Optional[Dict[str, Any]]` `"value"` result (`comp_hint="cap"`, `extra={"implied_uf": True}`), `"other"` DC-note result for `_DC_BIAS_ONE_DECIMAL` (`0.2..0.9`), or `None`.
+    """
     if not st.is_plain:
         return None
     dec_cap_cand = _match_decimal_uf_cap(st.val_cand, ctx.t_raw.strip())
@@ -629,7 +783,12 @@ def _classify_decimal_uf_cap(st: _ValueState, ctx: _TokenCtx) -> Optional[Dict[s
 
 
 def _classify_turns_meg_inductor(st: _ValueState) -> Optional[Dict[str, Any]]:
-    """Coil turn counts ('40t'), bare 'M' megohm ('2.2M'), and RKM / micro inductors ('4u7H', '560uL')."""
+    """Classify coil turn counts (`40t`), bare uppercase `M` megohm resistors (`2.2M`), and RKM/micro inductors (`4u7H`, `560uL`).
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Value Parsing).
+    Inputs: `st` (`_ValueState`) current value-parsing state.
+    Outputs: `Optional[Dict[str, Any]]` `"other"` turns result (`extra={"turns": int}`), `"value"` megohm resistor or henry inductor result, or `None`.
+    """
     val_cand = st.val_cand
     # Reject coil turn-count abbreviations like '40t', '60T' (so 't' is never parsed as Tera!)
     m_turns = re.fullmatch(r"(\d{1,4})[tT]", val_cand)
@@ -664,7 +823,12 @@ def _classify_turns_meg_inductor(st: _ValueState) -> Optional[Dict[str, Any]]:
 
 
 def _reject_fused_rkm(val_cand: str) -> Optional[Dict[str, Any]]:
-    """Reject fused '<num>R<3-digit-refdes>' ('104R404') and concatenated cap tokens ('1390P01')."""
+    """Reject fused `<num>R<refdes>` (`104R404`) and concatenated capacitor tokens (`1390P01`) before SPICE parsing.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Value Validation).
+    Inputs: `val_cand` (`str`) normalized value candidate string.
+    Outputs: `Optional[Dict[str, Any]]` `"other"` `_token_result(val_cand)` if a malformed fused RKM pattern matches, else `None`.
+    """
     m_bad_rkm = re.fullmatch(r"(\d+)[RrKkM](\d+)", val_cand)
     if m_bad_rkm and (len(m_bad_rkm.group(2)) >= 3 or (len(m_bad_rkm.group(1)) >= 3 and "r" in val_cand.lower())):
         return _token_result(val_cand)
@@ -679,11 +843,11 @@ def _reject_fused_rkm(val_cand: str) -> Optional[Dict[str, Any]]:
 
 
 def _reject_parsed_fragment(st: _ValueState, val: float) -> Optional[Dict[str, Any]]:
-    """Reject clipped / bare-number fragments that parse as values; tags bare E24 ints in `st.extra`.
+    """Reject clipped fragments, DC bias decimals, pins `1..9`, values `> 1000`, and non-E24 bare ints.
 
-    Leading-dot fragments ('.6K', '.64'), trailing-dot 1-2 digit bias voltages ('15.'), leading-zero ints,
-    single-digit pins 1..9, bare decimals (DC bias), bare numbers > 1000 and non-E24 bare integers.
-    Strips a stray trailing period ('470.' -> '470').
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Value Validation).
+    Inputs: `st` (`_ValueState`) mutable value-parsing state; `val` (`float`) positive parsed numeric value from `parse_spice_value`.
+    Outputs: `Optional[Dict[str, Any]]` `"other"` rejection result dict (with diagnostic `extra` flags) when rejected, else `None`; may strip a trailing dot on `st.val_cand` and set `bare_int`/`is_bare_e24` in `st.extra`.
     """
     if st.is_plain and re.fullmatch(r"\.\d+[KkMmRrΩ]?", st.val_cand):
         return _token_result(
@@ -715,7 +879,12 @@ def _reject_parsed_fragment(st: _ValueState, val: float) -> Optional[Dict[str, A
 
 
 def _infer_value_unit(st: _ValueState, val: float, low_v: str, has_ohm_sym: bool) -> Tuple[str, Optional[str], float]:
-    """Infer (raw_unit, comp_hint, value) from the unit suffix of the parsed value text."""
+    """Infer canonical unit symbol, component family hint, and adjusted SI value from parsed text.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Value Unit Inference).
+    Inputs: `st` (`_ValueState`) mutable value-parsing state; `val` (`float`) parsed SPICE value; `low_v` (`str`) lowercased `st.val_cand`; `has_ohm_sym` (`bool`) whether `Ω`/`ohm` appeared.
+    Outputs: `Tuple[str, Optional[str], float]` `(raw_unit, comp_hint, adjusted_val)`; may tag `dc_voltage_callout` or `explicit_unit` in `st.extra` and scale `+N` electrolytic values by `1e-6`.
+    """
     val_cand = st.val_cand
     raw_unit = ""
     hint: Optional[str] = None
@@ -759,7 +928,12 @@ def _infer_value_unit(st: _ValueState, val: float, low_v: str, has_ohm_sym: bool
 
 
 def _repair_e24_digit_confusion(val_cand: str) -> str:
-    """Snap non-E24 k/M resistor values whose single-digit OCR confusion neighbors uniquely hit an E24 mantissa."""
+    """Snap a non-E24 two-significant-digit `k`/`M` resistor value to its unique E24 OCR-confusion neighbor.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Value Normalization).
+    Inputs: `val_cand` (`str`) resistor value candidate string.
+    Outputs: `str` repaired value preserving decimal point, trailing zero, and unit case via `_E24_UNIQUE_OCR_MAP`, or `val_cand` unchanged.
+    """
     m = re.fullmatch(r"([1-9])(\.?)([0-9])(0?)([KkMm])", val_cand)
     if not m:
         return val_cand
@@ -775,7 +949,12 @@ def _repair_e24_digit_confusion(val_cand: str) -> str:
 
 
 def _rule_component_value(ctx: _TokenCtx) -> Optional[Dict[str, Any]]:
-    """Standard & RKM component values (100k, 4K7, 2u2, 47uF, 10n, 1Meg, 10mH, 12V, 300Ω, 100R, 47)."""
+    """Parse standard, RKM, power-resistor, potentiometer, decimal-uF, and bare-E24 component values.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification — Ordered Rule Pipeline).
+    Inputs: `ctx` (`_TokenCtx`) normalized views of the token.
+    Outputs: `Optional[Dict[str, Any]]` `"value"` result with normalized text, `comp_hint`, `parsed_value`, and metadata `extra` (or an `"other"` rejection result for turns, DC notes, clipped fragments, or non-finite/huge values), or `None`.
+    """
     st = _init_value_state(ctx.t_norm)
     _repair_value_ocr(st)
     _strip_pot_taper_or_tolerance(st)
@@ -837,10 +1016,11 @@ _CLASSIFY_RULES = (
 
 
 def classify_text_token(raw_text: str) -> Dict[str, Any]:
-    """
-    Classify a single cleaned OCR token into structured electronics semantics:
-    Returns a dict with keys:
-      text, role, comp_hint, parsed_value, orig_refdes, spice_model, multiplicity, extra
+    """Classify a single raw OCR token string into structured electronics semantics.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification; shared with Stage 3 verifiers/port labels and vision fusion).
+    Inputs: `raw_text` (`str`) raw OCR token string.
+    Outputs: `Dict[str, Any]` with keys `text`, `role`, `comp_hint`, `parsed_value`, `orig_refdes`, `spice_model`, `multiplicity`, and `extra`, returned by the bare-antenna check or first matching rule in `_CLASSIFY_RULES` (else `"other"`).
     """
     t_raw = raw_text.strip()
     if not t_raw or not _has_ascii_alnum(t_raw):
@@ -859,17 +1039,11 @@ def classify_text_token(raw_text: str) -> Dict[str, Any]:
 
 
 def parse_shared_legend(raw_text: str) -> Optional[Dict[str, Any]]:
-    """
-    Parse 1970s service-manual shared multi-device legends such as:
-      'Q1, Q2 2SK30AW'
-      'Q5, Q6 2SA726 x2'
-      'D1, D2 1S2473'
-      'Q3,4 2SA725'
-      'TR1, TR2 BC109'
-      'Q1, Q2: 2SC1312'
-      '0.4,25A725' (low-DPI SX-550 OCR for Q3,4 2SA725)
-    Returns dict with keys: refdes_list, part_number, comp_hint, spice_model, multiplicity
-    or None if not a shared legend.
+    """Parse vintage service-manual shared multi-device legends into a RefDes list and optional part number.
+
+    Stage: Stage 2 (OCR Token Classification — Shared-Legend Parsing; called by `raw_box.py` and `extract.py`).
+    Inputs: `raw_text` (`str`) raw OCR box text (e.g. `'Q1, Q2 2SK30AW'`, `'Q5, Q6 2SA726 x2'`, `'Ds, DeW06A'`, `'Q1, Q2'`).
+    Outputs: `Optional[Dict[str, Any]]` dict with keys `refdes_list`, `part_number`, `comp_hint`, `spice_model`, and `multiplicity` when `>= 2` RefDes items are parsed (whitespace-separated, glued, comma-separated, or standalone), else `None`.
     """
     s = raw_text.strip()
     if not s or not _has_ascii_alnum(s):
@@ -974,7 +1148,12 @@ def parse_shared_legend(raw_text: str) -> Optional[Dict[str, Any]]:
 
 
 def _is_prose_banner(raw_txt: str) -> bool:
-    """Detect descriptive multi-word titles/notes that are NOT schematic component annotations."""
+    """Detect descriptive multi-word titles or notes that are not schematic component annotations.
+
+    Stage: Stage 2 (OCR Token Classification — Prose Filtering; called by `raw_box.py` and `extract.py`).
+    Inputs: `raw_txt` (`str`) raw OCR text string.
+    Outputs: `bool` `True` for `>= 3`-word prose banners or 2-word phrases containing `_PROSE_STOPWORDS` (excluding shared legends, SPICE waveforms, `5v6 Z`, bare antennas, spaced part numbers, and `<= 8`-word part-number callouts), else `False`.
+    """
     words = [re.sub(r"^[^A-Za-z0-9]+|[^A-Za-z0-9]+$", "", w) for w in re.split(r"[\s=]+", raw_txt.strip())]
     words = [w for w in words if w]
     if len(words) < 2:
@@ -1013,7 +1192,12 @@ def _is_prose_banner(raw_txt: str) -> bool:
 
 
 def classify_token_category(tok: AnnotatedTextToken) -> str:
-    """Assign a rich semantic Text Layer category to an `AnnotatedTextToken`."""
+    """Assign a fine-grained Text Layer semantic category to an `AnnotatedTextToken`.
+
+    Stage: Stage 2, Stage 3 & Stage 7 (OCR Token Classification — Semantic Category Tagging).
+    Inputs: `tok` (`AnnotatedTextToken`) token carrying `role`, `comp_hint`, and `text`.
+    Outputs: `str` category name: one of `"transistor_code"`, `"ic_code"`, `"part_number"`, `"voltage_point"`, `"nominal_value"`, `"refdes"`, `"external_connection"`, `"net_label"`, or `"label"`.
+    """
     role = tok.role
     hint = tok.comp_hint
     txt_u = (tok.text or "").strip().upper()
@@ -1068,14 +1252,11 @@ def electronics_domain_bonus(
     classify_fn: Optional[Callable[[str], Dict[str, Any]]] = None,
     compact: bool = False,
 ) -> float:
-    """Score how strongly ``text`` matches valid electronics schematic grammar.
+    """Score how strongly OCR hypothesis `text` matches valid electronics schematic grammar.
 
-    - ``compact=False`` (default): full-range bonus in ``[-0.50, +0.48]`` using
-      ``classify_fn`` (defaulting to ``classify_text_token``) across raw,
-      compacted, and whitespace-split sub-tokens.
-    - ``compact=True``: lighter strict orientation/sub-view prior in ``[-0.25, +0.20]``
-      using canonical ``part_registry.match_part_number`` & ``RE_CLEAN_REFDES``
-      (no fuzzy repair, so clean reads strictly beat garbled ones).
+    Stage: Stage 1 & Stage 2 (Scan Orientation Scoring & OCR Engine Hypothesis Ranking).
+    Inputs: `text` (`str`) candidate OCR string; `classify_fn` (`Optional[Callable[[str], Dict[str, Any]]]`, default `classify_text_token`); `compact` (`bool`, default `False`) selects strict non-fuzzy orientation prior `[-0.25, +0.20]` via `match_part_number` & `RE_CLEAN_REFDES` vs full multi-token bonus `[-0.50, +0.48]`.
+    Outputs: `float` domain grammar bonus rewarding part numbers, RefDes, SI values, net tags, and schematic letters over empty or malformed text.
     """
     raw = (text or "").strip()
     compact_raw = re.sub(r"\s+", "", raw) if raw else ""

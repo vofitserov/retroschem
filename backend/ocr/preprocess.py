@@ -1,4 +1,8 @@
-"""Image preprocessing helpers for OCR (stipple cleanup, color resolution, red-ink detection)."""
+"""Image preprocessing and chromatic ink helpers for schematic OCR.
+
+Stage: Stage 2 (Offline OCR & Text Removal — Halftone Stipple Cleanup, Color BGR Resolution
+& Red-Ink DC Voltage Callout Tagging).
+"""
 
 from __future__ import annotations
 
@@ -16,10 +20,11 @@ from .common import _is_numeric_or_voltage_like, _set_token_extra
 
 
 def _clean_stipple_for_ocr(rgb: np.ndarray, binary: np.ndarray) -> np.ndarray:
-    """
-    Whiten isolated halftone stipple dot fields in a temporary OCR-only RGB copy so
-    RapidOCR cleanly reads labels sitting inside/beside vintage shading bands without
-    touching crisp GIFs or modifying `binary`.
+    """Whiten dense halftone stipple dot fields on a temporary RGB copy for OCR.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — OCR Image Preprocessing).
+    Inputs: `rgb` (`np.ndarray`, shape `(H, W, 3)` uint8 image in `work_px`), `binary` (`np.ndarray`, `(H, W)` uint8 ink mask).
+    Outputs: Copy of `rgb` with dilated tiny CCs (`area<=14`, `w,h<=5`, count>=40) whitened, or original `rgb` unchanged.
     """
     n_lbl, labels, stats, _ = cv2.connectedComponentsWithStats(binary, connectivity=8)
     if n_lbl < 45:
@@ -46,7 +51,12 @@ def _resolve_color_bgr(
     gray: np.ndarray,
     bgr: Optional[np.ndarray],
 ) -> Optional[np.ndarray]:
-    """Return a 3-channel color BGR image when available (preferring explicit `bgr`)."""
+    """Resolve an available 3-channel color BGR image for chromatic ink checks.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Color Channel Resolution).
+    Inputs: `gray` (`np.ndarray`, 2D grayscale or 3-channel BGR), `bgr` (`Optional[np.ndarray]`, preferred BGR source).
+    Outputs: Non-empty 3-channel BGR `np.ndarray` (`bgr` if valid, else `gray` if 3-channel), or `None`.
+    """
     if bgr is not None and isinstance(bgr, np.ndarray) and bgr.ndim == 3 and bgr.shape[2] >= 3 and bgr.size > 0:
         return bgr
     if gray is not None and isinstance(gray, np.ndarray) and gray.ndim == 3 and gray.shape[2] >= 3 and gray.size > 0:
@@ -64,11 +74,11 @@ def _is_red_ink_bbox(
     src_w: int,
     src_h: int,
 ) -> bool:
-    """
-    Detect red-ink DC bias voltage callouts on color service-manual schematics
-    (Yamaha CR-620, Toshiba SA-725, etc.): samples foreground ink (`gray < 215`)
-    and checks whether a clear majority of ink pixels are red-dominant
-    (`R - max(G, B) >= 35` and `R >= 110`). Always returns False on grayscale scans.
+    """Test whether dark foreground ink inside a bounding box is predominantly red ink.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Color-Scan Red-Ink Detection).
+    Inputs: `color_bgr` (`Optional[np.ndarray]`, BGR image), `bx0, by0, bx1, by1` (`int` xyxy box in `(src_w, src_h)` coords), `src_w, src_h` (`int`).
+    Outputs: `True` if >=8 foreground pixels (`gray < 215`) exist and the red-ink majority fraction threshold is met; `False` otherwise.
     """
     if color_bgr is None or src_w <= 0 or src_h <= 0:
         return False
@@ -110,10 +120,11 @@ def _apply_red_ink_dc_voltage_filter(
     src_w: int,
     src_h: int,
 ) -> bool:
-    """
-    If `tok` is a numeric/voltage-like string rendered in red ink on a color scan,
-    re-tag it in place as `role='other'`, `extra={'dc_voltage_note': True, 'is_red_ink': True}`
-    while preserving its clean text and bbox (so `ic_pin_extractor` can still read pin voltages).
+    """Re-tag red-ink numeric/voltage tokens as DC voltage notes in place.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Chromatic DC-Voltage Token Filtering).
+    Inputs: `tok` (`AnnotatedTextToken` with `(x, y, w, h)` bbox in `(src_w, src_h)`), `color_bgr` (`Optional[np.ndarray]`), `src_w, src_h` (`int`).
+    Outputs: `True` if matched (mutating `tok.text`, `role="other"`, clearing `comp_hint`/`parsed_value`, tagging `dc_voltage_note`/`is_red_ink`), else `False`.
     """
     if color_bgr is None:
         return False

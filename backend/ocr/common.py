@@ -1,4 +1,8 @@
-"""Shared OCR constants, regexes, token-extra accessors and small geometry helpers."""
+"""Shared OCR constants, regex patterns, token-extra accessors, and spatial geometry helpers.
+
+Stage: Stage 2 & Stage 7 (Shared OCR Schemas, Normalization Tables, RefDes/Family Rules &
+Token-to-Element Distance Metrics; also used in Stage 3 component reconciliation).
+"""
 
 from __future__ import annotations
 
@@ -27,7 +31,12 @@ _OCR_NORMALIZATIONS_JSON = Path(__file__).with_name("ocr_normalizations.json")
 
 @lru_cache(maxsize=1)
 def _load_ocr_normalizations() -> Dict[str, Any]:
-    """Load declarative OCR normalization and cross-family compatibility tables once."""
+    """Load declarative OCR normalization and cross-family compatibility tables once.
+
+    Stage: Stage 2 & Stage 7 (Shared OCR Configuration Loading).
+    Inputs: None (reads `backend/ocr/ocr_normalizations.json`, memoized via `lru_cache`).
+    Outputs: Parsed `Dict[str, Any]` containing normalization and compatibility lookup tables.
+    """
     return json.loads(_OCR_NORMALIZATIONS_JSON.read_text(encoding="utf-8"))
 
 
@@ -61,7 +70,12 @@ _RE_SPACE_DECIMAL_SI: re.Pattern[str] = re.compile(r"^([1-9])\s+([0-9])([KkMmUuP
 
 
 def _build_part_family_prefix_pattern() -> str:
-    """Derive a non-RefDes part-family stem alternation from ``backend.common.part_registry``."""
+    """Build a regex alternation of non-RefDes vintage part-family stems from `part_registry`.
+
+    Stage: Stage 2 & Stage 7 (Shared Part-Number Pattern Compilation).
+    Inputs: None (reads module-level `_KNOWN_PART_HINTS`, `_PART_FAMILY_RULES`, and `_REFDES_PREFIX_TO_HINT`).
+    Outputs: Regex alternation `str` matching known part prefixes plus `3SK\\d{2,}`, longest prefix first.
+    """
     pref_min_digs: Dict[str, int] = {}
     for key in _KNOWN_PART_HINTS:
         m = re.match(r"^([0-9]*[A-Z]{1,4})-?(\d+)", key)
@@ -133,23 +147,33 @@ _ELECTROLYTIC_VOLT_GUARD_INTS: Set[int] = {16, 25, 35, 50, 63}
 # ---------------------------------------------------------------------------
 
 def _has_ascii_alnum(s: str) -> bool:
+    """Return True if a string contains at least one ASCII letter or digit.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Token Text Sanity Check).
+    Inputs: `s` (`str`, raw or cleaned OCR text).
+    Outputs: `bool` indicating presence of an ASCII `[0-9A-Za-z]` character.
+    """
     return any(("0" <= c <= "9") or ("A" <= c <= "Z") or ("a" <= c <= "z") for c in (s or ""))
 
 
 def _strip_edge_noise(s: str) -> str:
-    """Strip stray non-ASCII/bracket/punctuation artifacts from ends while preserving +/- and Ω."""
+    """Normalize mu/ohm symbols and trim stray leading/trailing punctuation artifacts.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Text Normalization).
+    Inputs: `s` (`str`, raw OCR string).
+    Outputs: Cleaned `str` with `μ`/`µ` -> `u`, `Ω` -> `Ω`, and outer noise stripped while preserving `+`, `-`, `.`, `Ω`, `/`.
+    """
     t = s.strip().replace("μ", "u").replace("µ", "u").replace("Ω", "Ω")
     t = re.sub(r"^[^A-Za-z0-9+\-.]+|[^A-Za-z0-9+\-.Ω/]+$", "", t)
     return t
 
 
 def _canonicalize_refdes(pref: str, num: str) -> Tuple[str, Optional[str], str]:
-    """
-    Normalize a schematic reference designator.
-    Returns (canonical_refdes, orig_refdes_if_changed, comp_hint).
-    - TR1 -> Q1 (preserving orig_refdes='TR1')
-    - CR1 -> D1 (preserving orig_refdes='CR1')
-    - VR1, RV1, ZD1, IC1, U1A, ANT1, R2L, C1L, V1, B1, J1, M1, L1, T1 preserved cleanly.
+    """Canonicalize a schematic reference designator prefix and infer its component hint.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Classification & RefDes Normalization).
+    Inputs: `pref` (`str`, RefDes letter prefix), `num` (`str`, numeric/section suffix).
+    Outputs: `(canonical_refdes, orig_refdes_if_changed, comp_hint)` mapping `TR*` -> `Q*`, `CR*` -> `D*`, and preserving other prefixes.
     """
     p_up = pref.upper()
     n_up = num.upper()
@@ -170,10 +194,11 @@ _STD_CAP_P_VALS: Set[int] = {
 
 
 def _is_coil_loop_gibberish(raw_txt: str) -> bool:
-    """
-    Detect RapidOCR false reads on looped-helix inductor/transformer coils
-    (e.g. '00', '0000', '000000', '0000000', '0008000', '1000000', '88888', '0Q').
-    These must NEVER be emitted as tokens and NEVER erased from `no_text_bin`.
+    """Detect looped-helix coil OCR hallucinations that must be neither emitted nor erased.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Coil-Artifact Rejection Guard).
+    Inputs: `raw_txt` (`str`, raw recognized text from a candidate box).
+    Outputs: `True` for zero/eight/loop strings (`00`, `0000`, `88888`, `1000000`, `0Q`) without `.` or `/`; `False` otherwise.
     """
     s = raw_txt.strip()
     if not s or "." in s or "/" in s:
@@ -190,7 +215,12 @@ _RE_NUM_OR_VOLT_LIKE = re.compile(
 
 
 def _get_token_extra(tok: AnnotatedTextToken) -> Dict[str, Any]:
-    """Safely read optional semantic metadata dict attached to an AnnotatedTextToken."""
+    """Safely read the optional semantic metadata dictionary attached to a token.
+
+    Stage: Stage 2 & Stage 7 (Shared Token Metadata Accessor).
+    Inputs: `tok` (`AnnotatedTextToken`).
+    Outputs: Existing `tok.extra` `Dict[str, Any]` if present and dict-typed, else an empty dict `{}`.
+    """
     ext = getattr(tok, "extra", None)
     return ext if isinstance(ext, dict) else {}
 
@@ -199,7 +229,12 @@ def _set_token_extra(
     tok: AnnotatedTextToken,
     extra: Optional[Dict[str, Any]],
 ) -> AnnotatedTextToken:
-    """Attach/merge semantic metadata dict onto an AnnotatedTextToken without altering schema."""
+    """Attach or merge optional semantic metadata onto an `AnnotatedTextToken` in place.
+
+    Stage: Stage 2 & Stage 7 (Shared Token Metadata Mutator).
+    Inputs: `tok` (`AnnotatedTextToken`), `extra` (`Optional[Dict[str, Any]]` key-value pairs to merge).
+    Outputs: The mutated `tok` instance with `tok.extra` initialized and updated in place.
+    """
     if extra:
         cur = getattr(tok, "extra", None)
         if isinstance(cur, dict):
@@ -212,7 +247,12 @@ def _set_token_extra(
 
 
 def _is_numeric_or_voltage_like(raw_str: str) -> bool:
-    """True when a string looks like a DC bias voltage / numeric callout (e.g. '41.2', '-2.9', '30V', '0V', '0.6')."""
+    """Check whether a string matches a numeric or DC bias voltage callout pattern.
+
+    Stage: Stage 2 & Stage 7 (Chromatic Voltage Filtering & Value Classification).
+    Inputs: `raw_str` (`str`, raw OCR string).
+    Outputs: `True` if trimmed text matches `_RE_NUM_OR_VOLT_LIKE` (e.g., `41.2`, `-2.9`, `(30V)`, `0V`), else `False`.
+    """
     s = re.sub(r"^[,:;\s]+|[,:;\s]+$", "", (raw_str or "").strip())
     if not s:
         return False
@@ -263,6 +303,12 @@ _SOURCE_TYPES: Set[str] = {"voltage", "current"}
 
 
 def _family_of(comp_type: Optional[str]) -> Optional[str]:
+    """Map a granular component type name to its coarse semantic compatibility family.
+
+    Stage: Stage 7 (Semantic Labeling — Component Family Compatibility).
+    Inputs: `comp_type` (`Optional[str]`, e.g. `res`, `polcap`, `npn`, `zener`, `opamp2`).
+    Outputs: Canonical family key (`res`, `cap`, `transistor`, `diode`, `opamp`, `ic`, `mag`, `crystal`, `antenna`, `source`, `gnd`, `ext_port`) or `None`.
+    """
     if not comp_type:
         return None
     if comp_type in _RES_TYPES:
@@ -291,6 +337,12 @@ def _family_of(comp_type: Optional[str]) -> Optional[str]:
 
 
 def _hints_same_family(h1: Optional[str], h2: Optional[str]) -> bool:
+    """Test whether two optional component-type hints belong to compatible families.
+
+    Stage: Stage 7 (Semantic Labeling — Component Hint Compatibility).
+    Inputs: `h1`, `h2` (`Optional[str]`, component type names or hints).
+    Outputs: `True` if either resolves to `None`, both share a family, or they form an `{opamp, ic}` pair; else `False`.
+    """
     f1, f2 = _family_of(h1), _family_of(h2)
     if f1 is None or f2 is None:
         return True
@@ -308,6 +360,12 @@ _RE_RES_REFDES_NUM = re.compile(r"^(?:VR|RV|R)([1-9]\d{0,2})[A-Za-z]?$", re.IGNO
 
 
 def _extract_res_refdes_num(ref_str: Optional[str]) -> Optional[int]:
+    """Parse the numeric index from a resistor reference designator (`R*`, `VR*`, `RV*`).
+
+    Stage: Stage 7 (Semantic Labeling — Resistor Series Numbering Analysis).
+    Inputs: `ref_str` (`Optional[str]`, RefDes text such as `R104` or `VR2A`).
+    Outputs: Parsed positive `int` index (`1..999`) if matched, else `None`.
+    """
     if not ref_str:
         return None
     m = _RE_RES_REFDES_NUM.fullmatch(ref_str.strip())
@@ -315,9 +373,11 @@ def _extract_res_refdes_num(ref_str: Optional[str]) -> Optional[int]:
 
 
 def _extract_clipped_refdes_candidate_int(tok: AnnotatedTextToken) -> Optional[int]:
-    """
-    Return the integer `N` (10..999) if `tok` is a bare integer token eligible for
-    stage-local clipped-RefDes inspection (excluding red-ink DC voltages & cap voltage ratings).
+    """Extract a candidate 2-to-3-digit integer for clipped-RefDes rescue from a bare-number token.
+
+    Stage: Stage 7 (Semantic Labeling — Clipped-RefDes Candidate Extraction).
+    Inputs: `tok` (`AnnotatedTextToken` with role `'other'` or un-hinted `'value'`).
+    Outputs: Candidate `int` in `10..999` if eligible (excluding DC voltage notes, cap ratings, and E24 bare resistor values for `'other'`), else `None`.
     """
     ext = _get_token_extra(tok)
     if ext.get("dc_voltage_note") or ext.get("is_red_ink") or ext.get("cap_voltage_rating_fragment"):
@@ -344,6 +404,12 @@ def _extract_clipped_refdes_candidate_int(tok: AnnotatedTextToken) -> Optional[i
 
 
 def _tokens_bbox_overlap_ratio(t1: AnnotatedTextToken, t2: AnnotatedTextToken) -> float:
+    """Compute intersection-over-minimum-area overlap between two OCR token bounding boxes.
+
+    Stage: Stage 2 & Stage 7 (OCR Token Deduplication & Spatial Overlap Check).
+    Inputs: `t1`, `t2` (`AnnotatedTextToken` instances with `(x, y, w, h)` bboxes in `work_px`).
+    Outputs: `float` overlap ratio in `[0.0, 1.0]` normalized by `min(area1, area2)`.
+    """
     x0, y0, w1, h1 = t1.bbox
     kx0, ky0, w2, h2 = t2.bbox
     iw = max(0, min(x0 + w1, kx0 + w2) - max(x0, kx0))
@@ -356,10 +422,11 @@ def _token_element_distance(
     tok: AnnotatedTextToken,
     el: Element,
 ) -> Tuple[float, float, bool]:
-    """
-    Compute (edge_dist, weighted_geom_dist, is_inside_bbox) between a token and an element.
-    Includes a cardinal off-axis term (zero when aligned directly above/below/left/right
-    of the component) to prevent diagonal crossing swaps between side-by-side neighbors.
+    """Compute edge distance, axis-weighted geometric distance, and containment between a token and element.
+
+    Stage: Stage 3 & Stage 7 (Component-Anchored Reconciliation & Global Semantic Association).
+    Inputs: `tok` (`AnnotatedTextToken` in `work_px`), `el` (`Element` with `(x, y, w, h)` bbox in `work_px`).
+    Outputs: `(d_ce, geom_d, is_inside)` tuple where `geom_d` blends box gap, center-to-box, center-to-center, and cardinal off-axis penalty (0.55x when inside).
     """
     bx, by, bw, bh = el.bbox
     tx, ty, tw, th = tok.bbox
@@ -386,7 +453,12 @@ def _token_element_distance(
 
 
 def _median_element_span(elements: Sequence[Element]) -> float:
-    """Estimate typical component symbol span in pixels (preferring passives)."""
+    """Estimate the typical component symbol span in pixels for scale-adaptive search radii.
+
+    Stage: Stage 7 (Semantic Labeling — Scale-Adaptive Association Radius Estimation).
+    Inputs: `elements` (`Sequence[Element]` with `(x, y, w, h)` bboxes in `work_px`).
+    Outputs: Median `max(w, h)` `float` in pixels (preferring >=3 passives, else non-`gnd`, else all elements, defaulting to `50.0`).
+    """
     passive_spans = [
         float(max(el.bbox[2], el.bbox[3]))
         for el in elements
