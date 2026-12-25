@@ -878,6 +878,9 @@ export class SchematicEditor {
 
     // 4. Components
     const connectedPins = this._buildConnectedPinSet();
+    const netLabelPinSet = new Set(
+      (this.schematic.labels || []).map((l) => `${Math.round(l.x)},${Math.round(l.y)}`)
+    );
     for (const comp of this.schematic.components) {
       drawComponent(ctx, comp, this.symbolLib, {
         selected: this.selected?.kind === "comp" && this.selected.id === comp.id,
@@ -885,6 +888,7 @@ export class SchematicEditor {
         lightMode: this.lightMode,
         lowConf: (comp.confidence ?? 1.0) < 0.72,
         connectedPinSet: connectedPins,
+        netLabelPinSet,
       });
     }
 

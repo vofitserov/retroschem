@@ -286,7 +286,7 @@ def route_schematic_grid(
     )
     if ext_port_start_idx is not None:
         components, comp_elements = prune_disconnected_ext_ports(
-            components, comp_elements, ext_port_start_idx, wires, trace
+            components, comp_elements, ext_port_start_idx, wires, trace, labels=labels
         )
     bind_traced_nets_to_ic_pins(comp_elements, components, trace)
     return components, comp_elements, wires, junctions, labels

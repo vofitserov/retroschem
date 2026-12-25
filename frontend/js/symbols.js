@@ -796,6 +796,7 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
     lightMode = false,
     lowConf = false,
     connectedPinSet = null,
+    netLabelPinSet = null,
   } = opts;
 
   const p = (dx, dy) => {
@@ -884,7 +885,10 @@ export function drawComponent(ctx, comp, symbolLib, opts = {}) {
     hasDynIc: Boolean(dynIc),
   });
 
-  if (!renderedCenteredIcLabel) {
+  const hasCoincidentNetLabel =
+    comp.type === "ext_port" &&
+    Boolean(netLabelPinSet && netLabelPinSet.has(`${Math.round(comp.x)},${Math.round(comp.y)}`));
+  if (!renderedCenteredIcLabel && !hasCoincidentNetLabel) {
     drawComponentLabels(ctx, comp, bb, lightMode);
   }
 }

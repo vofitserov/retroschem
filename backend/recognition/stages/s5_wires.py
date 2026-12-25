@@ -320,12 +320,13 @@ def prune_disconnected_ext_ports(
     ext_port_start_idx: int,
     wire_models: Sequence[WireModel],
     trace_result: GraphTraceResult,
+    labels: Optional[List[Any]] = None,
 ) -> Tuple[List[ComponentModel], List[Element]]:
     """Drop orphan ``ext_port`` components whose schematic pin does not touch any routed wire.
 
     Algorithm stage: Stage 5 / Stage 6 (Wire Tracing & Schematic Layout — Orphan Port Pruning).
-    Inputs: ``components`` (``schematic_grid``), ``comp_elements``, ``ext_port_start_idx``, routed ``wire_models``, and ``trace_result``.
-    Outputs: Filtered ``(kept_components, kept_elements)`` lists; remaps ``trace_result.comp_touches`` and ``net_to_comp_indices`` in place.
+    Inputs: ``components`` (``schematic_grid``), ``comp_elements``, ``ext_port_start_idx``, routed ``wire_models``, ``trace_result``, and optional ``labels`` list to prune coincident orphan net flags.
+    Outputs: Filtered ``(kept_components, kept_elements)`` lists; remaps ``trace_result.comp_touches`` and ``net_to_comp_indices`` and prunes orphaned ``labels`` in place.
     """
     if ext_port_start_idx >= len(components) or not wire_models:
         return components, comp_elements
@@ -358,12 +359,24 @@ def prune_disconnected_ext_ports(
     kept_comps: List[ComponentModel] = []
     kept_els: List[Element] = []
     idx_remap: Dict[int, int] = {}
+    dropped_pts: set[Tuple[int, int]] = set()
     for old_i, (c_it, el_it) in enumerate(zip(components, comp_elements)):
         if c_it.type == "ext_port" and not _touches_wire(int(c_it.x), int(c_it.y)):
+            dropped_pts.add((int(c_it.x), int(c_it.y)))
             continue
         idx_remap[old_i] = len(kept_comps)
         kept_comps.append(c_it)
         kept_els.append(el_it)
+
+    if labels is not None and dropped_pts:
+        labels[:] = [
+            lbl
+            for lbl in labels
+            if not (
+                (int(lbl.x), int(lbl.y)) in dropped_pts
+                and not _touches_wire(int(lbl.x), int(lbl.y))
+            )
+        ]
 
     if len(kept_comps) != len(components):
         trace_result.comp_touches = {

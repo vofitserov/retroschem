@@ -539,12 +539,13 @@ def _detect_sheet_non_circuit_blocks(
     raw_tiler_plan: Any,
     elements_or_comps: Sequence[Any],
     R_eff: float = 1.0,
+    external_ports: Sequence[Any] = (),
 ) -> List[Tuple[int, int, int, int]]:
     """Identify legend/title non-circuit block rectangles on the full sheet from stitched components.
 
     Stage: Stage 0 (Adaptive Tiling — Non-Circuit Block Detection).
     Inputs: `raw_tiler_plan` (`LargeSheetTilePlan` or `None`), stitched `Element` or
-        `ComponentModel` sequence, and working scale factor `R_eff`.
+        `ComponentModel` sequence, working scale factor `R_eff`, and optional `external_ports`.
     Outputs: List of non-circuit `(x0, y0, x1, y1)` rectangles in native `orig_px`.
     """
     if raw_tiler_plan is None:
@@ -583,7 +584,25 @@ def _detect_sheet_non_circuit_blocks(
                 rotation=rot,
             )
         )
-    return _tiler_mod.detect_non_circuit_blocks(raw_tiler_plan, VisionResult(detections=dets))
+    sw_dets = []
+    for ep in external_ports:
+        if getattr(ep, "kind", "") not in ("switch_pin", "terminal_post", "square_pad"):
+            continue
+        ecx = float(getattr(ep, "center_x", 0.0) or getattr(ep, "x", 0.0)) * inv_r
+        ecy = float(getattr(ep, "center_y", 0.0) or getattr(ep, "y", 0.0)) * inv_r
+        er = max(8.0, float(getattr(ep, "radius", 12.0) or 12.0)) * inv_r
+        sw_dets.append(
+            VisionDetection(
+                class_id=26,
+                comp_type="switch_pin",
+                confidence=float(getattr(ep, "confidence", 0.8) or 0.8),
+                bbox=(int(round(ecx - er)), int(round(ecy - er)), max(4, int(round(2.0 * er))), max(4, int(round(2.0 * er)))),
+                cx=ecx,
+                cy=ecy,
+                rotation="R0",
+            )
+        )
+    return _tiler_mod.detect_non_circuit_blocks(raw_tiler_plan, VisionResult(detections=dets, switch_pins=sw_dets))
 
 
 def _collect_sheet_token_candidates(
@@ -972,8 +991,14 @@ def _collect_tile_entities(
             out.gnd_is_ic.append(spec.is_ic_tile)
 
         for ep in tr.external_ports:
-            if not _in_tile_core(spec.x0 + float(ep.x) / rs, spec.y0 + float(ep.y) / rs, spec.core_px, excl_px, W, H):
-                continue
+            gpx_ep, gpy_ep = spec.x0 + float(ep.x) / rs, spec.y0 + float(ep.y) / rs
+            if not _in_tile_core(gpx_ep, gpy_ep, spec.core_px, excl_px, W, H):
+                # Rescue seam-straddling switch/rotary pins whose center falls in a skipped (non-core) tile
+                if not (
+                    getattr(ep, "kind", "") == "switch_pin"
+                    and not any(_in_tile_core(gpx_ep, gpy_ep, ts.core_px, (), W, H) for ts in plan.tiles)
+                ):
+                    continue
             out.ext_ports.append(_shift_external_port(ep, dx_w, dy_w, sc_w))
             out.ep_owner.append(tr.idx)
             out.ep_is_ic.append(spec.is_ic_tile)
@@ -1035,18 +1060,25 @@ def _compute_median_stroke_widths(
 def _resolve_non_circuit_blocks(
     plan: TilePlan,
     global_elements: Sequence[Element],
+    global_external_ports: Sequence[Any] = (),
 ) -> List[Tuple[int, int, int, int]]:
     """Combine stitched-component non-circuit blocks with component-free coarse NCB regions.
 
     Stage: Stage 0 (Adaptive Tiling — Non-Circuit Block Resolution).
-    Inputs: `plan` (`TilePlan` with `raw_tiler_plan` and `coarse_ncb`) and stitched `global_elements` (`work_px`).
+    Inputs: `plan` (`TilePlan` with `raw_tiler_plan` and `coarse_ncb`), stitched `global_elements`,
+        and stitched `global_external_ports` (`work_px`).
     Outputs: List of native-`orig_px` `(x0, y0, x1, y1)` non-circuit rectangles.
     """
     R_eff = plan.resize_scale
-    non_circuit_blocks = _detect_sheet_non_circuit_blocks(plan.raw_tiler_plan, global_elements, R_eff=R_eff)
+    non_circuit_blocks = _detect_sheet_non_circuit_blocks(
+        plan.raw_tiler_plan, global_elements, R_eff=R_eff, external_ports=global_external_ports
+    )
     if plan.coarse_ncb:
         inv_r = 1.0 / max(1e-6, R_eff)
         comp_pts = [(el.cx * inv_r, el.cy * inv_r) for el in global_elements if el.comp_type != "ext_port"]
+        for ep in global_external_ports:
+            if getattr(ep, "kind", "") in ("switch_pin", "terminal_post", "square_pad"):
+                comp_pts.append((float(ep.x) * inv_r, float(ep.y) * inv_r))
         for blk in plan.coarse_ncb:
             bx0, by0, bx1, by1 = blk
             if not any(bx0 <= px <= bx1 and by0 <= py <= by1 for px, py in comp_pts):
@@ -1296,7 +1328,7 @@ def stitch_tiles(
     global_yolo_junctions = _dedupe_xyc_points(collected.yolo_junctions, radius=dedup_pt_r)
     global_yolo_crossings = _dedupe_xyc_points(collected.yolo_crossings, radius=dedup_pt_r)
 
-    non_circuit_blocks = _resolve_non_circuit_blocks(plan, global_elements)
+    non_circuit_blocks = _resolve_non_circuit_blocks(plan, global_elements, global_external_ports)
     sheet_tokens = _dedupe_sheet_tokens(tile_results, plan.tiles, plan.native_w, plan.native_h, non_circuit_blocks)
     work_bgr, work_gray, sheet_tokens = _build_work_rasters_and_ic_ocr(
         ctx, bgr, plan, global_elements, tile_results, non_circuit_blocks, sheet_tokens

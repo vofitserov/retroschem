@@ -274,17 +274,20 @@ def _detect_circled_number_posts(
         return []
     added: List[Dict[str, Any]] = []
     max_tok_dim = max(32.0, 0.56 * symbol_px)
-    max_circled_r = max(18.0, 0.35 * symbol_px)
+    max_num_r = max(18.0, 0.35 * symbol_px)
+    max_letter_r = max(22.0, 0.44 * symbol_px)
     mag_pad = max(12.0, 0.24 * symbol_px)
 
     for tok in ocr_tokens:
         if tok.assigned_element_id is not None or float(tok.score) < 0.50:
             continue
         raw_t = (tok.text or "").strip()
-        if not _BARE_PIN_NUM_RE.match(raw_t) or (len(raw_t) > 1 and raw_t.startswith("0")):
-            continue
-        if not (1 <= int(raw_t) <= 99):
-            continue
+        is_circled_letter = raw_t.upper() in ("L", "R", "E", "G")
+        if not is_circled_letter:
+            if not _BARE_PIN_NUM_RE.match(raw_t) or (len(raw_t) > 1 and raw_t.startswith("0")):
+                continue
+            if not (1 <= int(raw_t) <= 99):
+                continue
         tbx, tby, tbw, tbh = tok.bbox
         if max(tbw, tbh) > max_tok_dim or min(tbw, tbh) < 5:
             continue
@@ -296,14 +299,25 @@ def _detect_circled_number_posts(
             continue
         if any(
             math.hypot(cx - float(ec["cx"]), cy - float(ec["cy"])) <= max(14.0, float(ec["r"]) * 1.4)
-            for ec in (*existing_cands, *added)
+            for ec in added
         ):
             continue
 
-        best_r = _fit_circled_number_radius(gray, bin_u8, cx, cy, max(float(tbw), float(tbh)), max_circled_r, stroke_w)
+        max_r_tok = max_letter_r if is_circled_letter else max_num_r
+        best_r = _fit_circled_number_radius(gray, bin_u8, cx, cy, max(float(tbw), float(tbh)), max_r_tok, stroke_w)
         if best_r is None:
             continue
         rcov_f, r_f = best_r
+        if is_circled_letter and (rcov_f < 0.88 or r_f < max(12.0, 0.19 * symbol_px)):
+            continue
+        # Only skip against existing_cands that are comparable-size posts (or NN-confirmed),
+        # never against tiny interior holes of the printed character itself (e.g. top bowl of 'R', '8', '9').
+        if any(
+            math.hypot(cx - float(ec["cx"]), cy - float(ec["cy"])) <= max(14.0, float(ec["r"]) * 1.4)
+            and (float(ec["r"]) >= 0.65 * r_f or str(ec.get("source") or "") in ("vision", "fused"))
+            for ec in existing_cands
+        ):
+            continue
         wires = probe_wires_fn(wire_bin, cx, cy, r_f, stroke_w) or probe_wires_fn(bin_u8, cx, cy, r_f, stroke_w)
         if not (1 <= len(wires) <= 4):
             continue

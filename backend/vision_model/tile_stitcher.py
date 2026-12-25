@@ -1029,6 +1029,17 @@ def _stitch_tile_results(
                 win, res, img_w, img_h, ic_pin_candidates, point_candidates, cap_plus_candidates,
                 switch_pin_candidates=switch_pin_candidates,
             )
+        else:
+            ox_c, oy_c = win.x0, win.y0
+            for sp_det in getattr(res, "switch_pins", None) or ():
+                gcx_c, gcy_c = sp_det.cx + ox_c, sp_det.cy + oy_c
+                if not win.contains_core(gcx_c, gcy_c):
+                    continue
+                global_sp = _translate_detection(sp_det, ox_c, oy_c, img_w, img_h, include_keypoints=False)
+                centered = _tile_centeredness(gcx_c, gcy_c, win, img_w, img_h)
+                switch_pin_candidates.append(
+                    _TileDetectionCandidate(global_sp, win.tile_id, centered, sp_det.confidence * (0.5 + 0.5 * centered))
+                )
 
     stitched_detections = _stitch_component_candidates(
         comp_candidates,
@@ -1046,7 +1057,7 @@ def _stitch_tile_results(
         stitched_crossings: List[VisionCrossing] = []
         stitched_cap_plus: List[VisionCapPlus] = []
         stitched_ic_pins: List[VisionDetection] = []
-        stitched_switch_pins: List[VisionDetection] = []
+        stitched_switch_pins = _deduplicate_switch_pin_candidates(switch_pin_candidates, detector)
     else:
         stitched_junctions, stitched_crossings = _deduplicate_junctions_and_crossings(
             point_candidates, radius_px=jc_dedup_radius
@@ -1110,7 +1121,7 @@ def detect_non_circuit_blocks(
 
     det_boxes = [
         (float(d.bbox[0]), float(d.bbox[1]), float(d.bbox[0] + d.bbox[2]), float(d.bbox[1] + d.bbox[3]), d.cx, d.cy)
-        for d in vision_res.detections
+        for d in (*vision_res.detections, *(getattr(vision_res, "switch_pins", None) or ()))
     ]
 
     raw_blocks: List[Tuple[int, int, int, int]] = []

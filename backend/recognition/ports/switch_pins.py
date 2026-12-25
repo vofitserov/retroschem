@@ -29,7 +29,7 @@ _DIR_TO_VEC: Dict[str, Tuple[float, float]] = {
 _SWITCH_REFDES_RE = re.compile(
     r"^(?:S\d+[A-Za-z0-9_/\-,]*|SW\d+[A-Za-z0-9_/\-,]*|J\d+[A-Za-z0-9_/\-]*|"
     r"JK\d+[A-Za-z0-9_/\-]*|PJ\d+[A-Za-z0-9_/\-]*|DIN\d*|CN\d+[A-Za-z0-9_/\-]*|"
-    r"CON\d+[A-Za-z0-9_/\-]*|PHONO\d*|PHONES\d*|SP[\s\-]?SW\d*)$",
+    r"CON\d+[A-Za-z0-9_/\-]*|PHONO\d*|PHONES\d*|HEADPHONES?\d*|SP[\s\-]?SW\d*)$",
     re.IGNORECASE,
 )
 
@@ -368,6 +368,295 @@ def extract_nn_switch_pins(
     return accepted, replaced_board_indices
 
 
+def _fit_circle_kasa(pts: Sequence[Tuple[float, float]]) -> Optional[Tuple[float, float, float]]:
+    """Algebraic least-squares (Kåsa) circle fit returning `(cx, cy, radius)` or `None` if degenerate.
+
+    Stage: Stage 3 (Ports — Rotary Switch Ring Geometry).
+    Inputs: Sequence of `(x, y)` circle centers (`len >= 3`) in `work_px`.
+    Outputs: Tuple `(rcx, rcy, radius)` or `None` if points are nearly collinear.
+    """
+    if len(pts) < 3:
+        return None
+    arr = np.asarray(pts, dtype=np.float64)
+    A = np.column_stack([2.0 * arr[:, 0], 2.0 * arr[:, 1], np.ones(len(arr), dtype=np.float64)])
+    b = arr[:, 0] ** 2 + arr[:, 1] ** 2
+    try:
+        sol, _, rank, _ = np.linalg.lstsq(A, b, rcond=None)
+    except np.linalg.LinAlgError:
+        return None
+    if rank < 3:
+        return None
+    rcx, rcy, c = float(sol[0]), float(sol[1]), float(sol[2])
+    r2 = c + rcx * rcx + rcy * rcy
+    if r2 <= 1.0 or not math.isfinite(r2):
+        return None
+    return rcx, rcy, math.sqrt(r2)
+
+
+def _has_short_outward_ink_stub(
+    wire_bin: np.ndarray,
+    bin_u8: np.ndarray,
+    px: float,
+    py: float,
+    pr: float,
+    dn: str,
+    sw: float,
+) -> bool:
+    """Check whether a short outward wire stub (`~6–10 px`) exits the circle rim along `dn` (e.g. before a 90° bend).
+
+    Stage: Stage 3 (Ports — Switch/Socket Terminal Pins).
+    Inputs: `wire_bin`, `bin_u8` `(H, W)` in `work_px`, circle `(px, py, pr)`, cardinal `dn`, and `sw`.
+    Outputs: `True` if at least 75% of pixel steps immediately outside the rim carry ink in `wire_bin` or `bin_u8`.
+    """
+    dx, dy = _DIR_TO_VEC[dn]
+    h, w = bin_u8.shape[:2]
+    d0 = int(round(pr + max(2.0, 0.6 * sw)))
+    d1 = int(round(pr + max(9.0, 2.8 * sw)))
+    band = max(2, int(round(sw)))
+    src = wire_bin if wire_bin.shape[:2] == (h, w) else bin_u8
+    hits = 0
+    total = 0
+    for d in range(d0, d1 + 1):
+        sx = int(round(px + dx * d))
+        sy = int(round(py + dy * d))
+        if not (0 <= sx < w and 0 <= sy < h):
+            break
+        total += 1
+        if dx != 0:
+            y0, y1 = max(0, sy - band), min(h, sy + band + 1)
+            has_ink = bool(np.any(src[y0:y1, sx] > 0) or np.any(bin_u8[y0:y1, sx] > 0))
+        else:
+            x0, x1 = max(0, sx - band), min(w, sx + band + 1)
+            has_ink = bool(np.any(src[sy, x0:x1] > 0) or np.any(bin_u8[sy, x0:x1] > 0))
+        if has_ink:
+            hits += 1
+    return total >= 5 and (hits / float(total)) >= 0.75
+
+
+def extract_circled_rotary_switch_pins(
+    gray: np.ndarray,
+    bin_u8: np.ndarray,
+    wire_bin: np.ndarray,
+    sw: float,
+    ocr_tokens: Sequence[AnnotatedTextToken],
+    comp_boxes: Sequence[Tuple[int, int, int, int]],
+    mag_boxes: Sequence[Tuple[int, int, int, int]],
+    ic_boxes: Sequence[Tuple[int, int, int, int]],
+    ic_badges: Sequence[Tuple[float, float, float]],
+    gnd_boxes: Sequence[Tuple[int, int, int, int]],
+    *,
+    sym_px: float,
+    neural_probs_u8: Optional[np.ndarray],
+    external_port_cls: Any,
+    fit_circled_fn: Callable[[np.ndarray, np.ndarray, float, float, float, float, float], Optional[Tuple[float, float]]],
+    verify_circled_ring_fn: Optional[Callable[[np.ndarray, np.ndarray, float, float, float, float], Tuple[bool, float, float]]] = None,
+    probe_wires_fn: Optional[Callable[[np.ndarray, float, float, float, float], List[Tuple[str, float, float, float]]]] = None,
+    point_in_boxes_fn: Callable[..., bool],
+    point_near_gnd_fn: Callable[..., bool],
+    near_ic_fn: Callable[..., bool],
+) -> Tuple[List[Any], List[Tuple[float, float, float]]]:
+    """Detect wired-only terminal pins on circular circled-number rotary switches via Stage-4 `wire_field`.
+
+    Stage: Stage 3 (Ports — Switch/Socket Terminal Pins).
+    Inputs: `gray`, `bin_u8`, stroke width `sw`, `ocr_tokens`, component/IC/GND exclusions, `sym_px`,
+        Stage-4 `neural_probs_u8`, `external_port_cls`, circle-fitting callbacks, and exclusion guards.
+    Outputs: Tuple `(rotary_ports, ring_circles)` where `rotary_ports` are wired-only `ExternalPort`
+        records (`kind="switch_pin"`, `source="rotary_wf"`) with outward `wire_dir` and exact printed
+        `pin_number`, and `ring_circles` lists `(cx, cy, r)` for EVERY circle (wired & unwired) in all
+        detected rotary switch rings so unwired spare lugs are suppressed from legacy port detection.
+    """
+    if neural_probs_u8 is None or neural_probs_u8.ndim != 3 or neural_probs_u8.shape[0] < 2:
+        return [], []
+    h, w = bin_u8.shape[:2]
+    max_tok_dim = max(36.0, 0.62 * sym_px)
+    max_circled_r = max(24.0, 0.45 * sym_px)
+    mag_pad = max(12.0, 0.24 * sym_px)
+
+    # 1. Collect all unassigned circled numbers (1..24) outside component/IC/GND bodies
+    raw_circles: List[Tuple[float, float, float, str]] = []
+    for tok in ocr_tokens:
+        if tok.assigned_element_id is not None or float(tok.score) < 0.45:
+            continue
+        raw_t = (tok.text or "").strip()
+        if not raw_t.isdigit() or (len(raw_t) > 1 and raw_t.startswith("0")):
+            continue
+        val_i = int(raw_t)
+        if not (1 <= val_i <= 24):
+            continue
+        _, _, tbw, tbh = tok.bbox
+        if max(tbw, tbh) > max_tok_dim or min(tbw, tbh) < 5:
+            continue
+        cx, cy = float(tok.cx), float(tok.cy)
+        if (
+            point_in_boxes_fn(cx, cy, comp_boxes, pad=4.0)
+            or point_in_boxes_fn(cx, cy, mag_boxes, pad=mag_pad)
+            or (gnd_boxes and point_near_gnd_fn(cx, cy, gnd_boxes, margin_frac=0.30))
+            or near_ic_fn(cx, cy, ic_boxes, ic_badges, symbol_px=sym_px)
+        ):
+            continue
+        best_r = fit_circled_fn(gray, bin_u8, cx, cy, max(float(tbw), float(tbh)), max_circled_r, sw)
+        if best_r is None:
+            continue
+        _, r_f = best_r
+        if any(math.hypot(cx - ox, cy - oy) <= max(14.0, 0.85 * r_f) for ox, oy, _, _ in raw_circles):
+            continue
+        raw_circles.append((cx, cy, r_f, raw_t))
+
+    if len(raw_circles) < 4:
+        return [], []
+
+    # 2. Cluster circled numbers spatially and identify 2D circular rotary switch rings (rejecting 1D board strips)
+    link_step = max(95.0, 2.6 * sym_px)
+    n = len(raw_circles)
+    visited = [False] * n
+    rotary_ports: List[Any] = []
+    ring_circles: List[Tuple[float, float, float]] = []
+    ring_id = 0
+
+    for i in range(n):
+        if visited[i]:
+            continue
+        q = deque([i])
+        visited[i] = True
+        comp: List[int] = []
+        while q:
+            u = q.popleft()
+            comp.append(u)
+            ux, uy = raw_circles[u][0], raw_circles[u][1]
+            for v in range(n):
+                if visited[v]:
+                    continue
+                if math.hypot(ux - raw_circles[v][0], uy - raw_circles[v][1]) <= link_step:
+                    visited[v] = True
+                    q.append(v)
+        if len(comp) < 4:
+            continue
+
+        pts = [(raw_circles[k][0], raw_circles[k][1]) for k in comp]
+        arr = np.asarray(pts, dtype=np.float64)
+        centered = arr - arr.mean(axis=0, keepdims=True)
+        cov = (centered.T @ centered) / float(max(1, len(arr)))
+        eigvals = np.sort(np.linalg.eigvalsh(cov))
+        # Reject straight 1D board-edge terminal strips (e.g. collinear PIN 14..19)
+        if eigvals[1] <= 1.0 or math.sqrt(max(0.0, float(eigvals[0])) / float(eigvals[1])) < 0.28:
+            continue
+
+        fit = _fit_circle_kasa(pts)
+        if fit is None:
+            continue
+        rcx, rcy, R = fit
+        if not (max(105.0, 1.45 * sym_px) <= R <= max(280.0, 4.5 * sym_px)):
+            continue
+        dists = [abs(math.hypot(px - rcx, py - rcy) - R) for px, py in pts]
+        if float(np.median(dists)) > 0.18 * R:
+            continue
+        inliers = [comp[idx] for idx, d in enumerate(dists) if d <= 0.28 * R]
+        if len(inliers) < 4:
+            continue
+        # Compact 4-5 pin sockets (e.g. 5-pin DIN with R <= 115px) are handled by NN switch_pin + legacy
+        # circled-number posts; reserve rotary-wafer ring suppression for genuine >=6-pos or wide rings.
+        if len(inliers) <= 5 and R < max(125.0, 1.80 * sym_px):
+            continue
+
+        ring_id += 1
+        r_med = float(np.median([raw_circles[k][2] for k in inliers]))
+        ring_members: List[Tuple[float, float, float, Optional[str]]] = [
+            (raw_circles[k][0], raw_circles[k][1], raw_circles[k][2], raw_circles[k][3]) for k in inliers
+        ]
+
+        # Optional angular completion: recover any circle on the ring whose inner digit OCR missed
+        if verify_circled_ring_fn is not None and len(ring_members) >= 4:
+            angs = sorted(math.atan2(py - rcy, px - rcx) for px, py, _, _ in ring_members)
+            diffs = [
+                (angs[(j + 1) % len(angs)] - angs[j]) % (2.0 * math.pi)
+                for j in range(len(angs))
+            ]
+            pos_diffs = [d for d in diffs if d > 0.15]
+            if pos_diffs:
+                step_ang = float(np.percentile(pos_diffs, 25))
+                n_slots = int(round(2.0 * math.pi / step_ang)) if step_ang > 0.20 else 0
+                if 6 <= n_slots <= 24:
+                    base_ang = angs[0]
+                    for slot in range(n_slots):
+                        th = base_ang + slot * (2.0 * math.pi / float(n_slots))
+                        sx = rcx + R * math.cos(th)
+                        sy = rcy + R * math.sin(th)
+                        if not (r_med + 4 <= sx < w - r_med - 4 and r_med + 4 <= sy < h - r_med - 4):
+                            continue
+                        if any(math.hypot(sx - mx, sy - my) <= 1.25 * r_med for mx, my, _, _ in ring_members):
+                            continue
+                        ok_r, rcov_r, _ = verify_circled_ring_fn(gray, bin_u8, sx, sy, r_med, sw)
+                        if ok_r and rcov_r >= 0.80:
+                            ring_members.append((sx, sy, r_med, None))
+
+        for px, py, pr, _ in ring_members:
+            ring_circles.append((px, py, pr))
+
+        # 3. Verify each circle strictly along OUTWARD radial wire_field directions (A2: wired pins only!)
+        # For compact <=5-pin rings (e.g. 5-pin DIN sockets near tile edges where stubs can be short),
+        # allow outward binary wire fallback; larger 6..24-position rotary wafers stay strictly wire_field-gated.
+        is_compact_socket_ring = len(ring_members) <= 5 and R <= max(115.0, 1.75 * sym_px)
+        for px, py, pr, digit in ring_members:
+            ox, oy = px - rcx, py - rcy
+            onorm = max(1e-6, math.hypot(ox, oy))
+            ux, uy = ox / onorm, oy / onorm
+
+            best_dir: Optional[str] = None
+            best_score = 0.0
+            for dn, (dx, dy) in _DIR_TO_VEC.items():
+                dot_out = dx * ux + dy * uy
+                # Reject directions pointing inward into the central rotary wafer hub / arrows
+                if dot_out < -0.25:
+                    continue
+                m_d, n_d = _probe_wire_field_direction(neural_probs_u8, w, h, px, py, pr, dn)
+                strong_wf = (m_d >= 28.0 and n_d >= 85.0) or (m_d >= 75.0 and n_d >= 45.0)
+                if not strong_wf:
+                    # Short outward stub that bends 90° immediately (e.g. ~10px stub turning right):
+                    # near-rim wire_field is clearly non-zero (n_d >= 40 vs <= 2 on unwired lugs)
+                    # AND continuous binary ink exits the rim along this outward direction.
+                    if not (
+                        m_d >= 16.0
+                        and n_d >= 40.0
+                        and _has_short_outward_ink_stub(wire_bin, bin_u8, px, py, pr, dn, sw)
+                    ):
+                        continue
+                score_d = m_d + 0.5 * n_d + 30.0 * max(0.0, dot_out)
+                if score_d > best_score:
+                    best_score = score_d
+                    best_dir = dn
+
+            if best_dir is None and is_compact_socket_ring and probe_wires_fn is not None:
+                bwires = probe_wires_fn(wire_bin, px, py, pr, sw) or probe_wires_fn(bin_u8, px, py, pr, sw)
+                for wd, _, _, wlen in sorted(bwires, key=lambda it: -it[3]):
+                    dx, dy = _DIR_TO_VEC.get(wd, (0.0, 0.0))
+                    if dx * ux + dy * uy >= -0.20:
+                        best_dir = wd
+                        break
+
+            if best_dir is None:
+                continue
+
+            ep = external_port_cls(
+                x=round(px, 1),
+                y=round(py, 1),
+                pin_number=digit,
+                label_name="SW_PIN",
+                edge_side="SWITCH",
+                wire_dir=best_dir,
+                confidence=0.92,
+                kind="switch_pin",
+                raw_text=(digit or ""),
+                center_x=round(px, 1),
+                center_y=round(py, 1),
+                radius=round(pr, 1),
+                source=f"rotary_wf:{ring_id}",
+                base_label="",
+            )
+            rotary_ports.append(ep)
+
+    return rotary_ports, ring_circles
+
+
 def _find_cluster_switch_refdes(
     cluster_ports: Sequence[Any],
     ocr_tokens: Sequence[AnnotatedTextToken],
@@ -436,11 +725,19 @@ def label_switch_pin_clusters(
             u = q.popleft()
             comp.append(u)
             ux, uy = float(switch_ports[u].center_x or switch_ports[u].x), float(switch_ports[u].center_y or switch_ports[u].y)
+            u_src = str(getattr(switch_ports[u], "source", "") or "")
             for v in range(n):
                 if visited[v]:
                     continue
                 vx, vy = float(switch_ports[v].center_x or switch_ports[v].x), float(switch_ports[v].center_y or switch_ports[v].y)
-                if math.hypot(ux - vx, uy - vy) <= link_r:
+                v_src = str(getattr(switch_ports[v], "source", "") or "")
+                d_uv = math.hypot(ux - vx, uy - vy)
+                same_rotary_ring = (
+                    u_src.startswith("rotary_wf:")
+                    and u_src == v_src
+                    and d_uv <= max(380.0, 6.0 * sym_px)
+                )
+                if same_rotary_ring or d_uv <= link_r:
                     visited[v] = True
                     q.append(v)
         clusters.append(comp)
@@ -474,6 +771,10 @@ def label_switch_pin_clusters(
         # Match inner circled pin digits or adjacent single-char pin tags (1..24, a..d, L/R)
         pin_tags: List[Optional[str]] = []
         for p in c_ports:
+            preset_pin = str(getattr(p, "pin_number", None) or "").strip()
+            if preset_pin and _PIN_NUM_TAG_RE.match(preset_pin):
+                pin_tags.append(preset_pin.upper() if preset_pin.isalpha() else preset_pin)
+                continue
             px, py = float(p.center_x or p.x), float(p.center_y or p.y)
             pr = max(8.0, float(p.radius or 10.0))
             tag_max_d = max(22.0, min(42.0, pr * 1.45))

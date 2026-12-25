@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import math
+
 import cv2
 import numpy as np
 
+from backend.models import ComponentModel, NetLabelModel, WireModel
 from backend.recognition.core.types import Element, Pin
 from backend.recognition.core.vector_graph import AnnotatedTextToken, VectorGraph
+from backend.recognition.layout.placement import place_components_on_grid
 from backend.recognition.ports.nn_ports import ExternalPort, detect_external_edge_ports
 from backend.recognition.ports.switch_pins import label_switch_pin_clusters
+from backend.recognition.stages.s5_wires import prune_disconnected_ext_ports
 from backend.recognition.wires.body_masks import _build_component_body_masks
+from backend.recognition.wires.schema import GraphTraceResult, TraceSegment
 from backend.recognition.wires.tracer import trace_pin_connectivity
 from backend.vision_model.schema import (
     CLASS_NAMES,
@@ -238,3 +244,136 @@ def test_stage5_open_pin_isolation_across_closed_toggle_blade():
     assert pin_net["ext_port_1"]["1"] != pin_net["ext_port_2"]["1"], (
         f"A1 VIOLATION: S902_1 and S902_2 shorted across toggle blade! pin_net={pin_net}"
     )
+
+
+def test_extract_circled_rotary_switch_pins_wired_only_and_spare_lug_suppression():
+    # Synthetic 12-position rotary wafer (R=145px) with 3 wired contacts (3 -> R, 6 -> short B+90° R stub, 10 -> L)
+    # and 9 unwired spare lugs (plus inward rotor arrows pointing at unwired lugs).
+    h, w = 640, 640
+    gray = np.full((h, w), 255, dtype=np.uint8)
+    rcx, rcy, R, pr = 320.0, 320.0, 145.0, 20.0
+    # Central wafer hub + inward arrows toward unwired positions (1, 9) and wired position (3)
+    cv2.circle(gray, (int(rcx), int(rcy)), 42, 0, 3)
+    toks = [_make_tok("S1", 505.0, 345.0)]
+    wf = np.zeros((6, h // 2, w // 2), dtype=np.uint8)
+
+    centers = {}
+    for pos in range(1, 13):
+        # Clock-like arrangement: 12 at top (-90°), 3 at right (0°), 6 at bottom (+90°), 9 at left (180°)
+        ang = math.radians(-90.0 + (pos % 12) * 30.0)
+        cx = rcx + R * math.cos(ang)
+        cy = rcy + R * math.sin(ang)
+        centers[pos] = (cx, cy)
+        cv2.circle(gray, (int(round(cx)), int(round(cy))), int(pr), 0, 3)
+        # Draw crisp digit text inside circle + matching OCR token
+        lbl = str(pos)
+        tw = 18 if len(lbl) == 2 else 11
+        toks.append(
+            AnnotatedTextToken(
+                text=lbl,
+                raw_text=lbl,
+                bbox=(int(round(cx - tw * 0.5)), int(round(cy - 10)), tw, 20),
+                cx=cx,
+                cy=cy,
+                score=0.99,
+                role="other",
+            )
+        )
+        # Draw inward rotor pointer lines from central hub toward several circles (must NOT fool A2!)
+        if pos in (1, 3, 9, 10):
+            ux, uy = math.cos(ang), math.sin(ang)
+            cv2.line(
+                gray,
+                (int(round(rcx + 44 * ux)), int(round(rcy + 44 * uy))),
+                (int(round(cx - (pr + 4) * ux)), int(round(cy - (pr + 4) * uy))),
+                0,
+                3,
+            )
+
+    # Wire pin 3 outward RIGHT (long horizontal wire + strong wf ch 0 = wire_h)
+    c3x, c3y = centers[3]
+    cv2.line(gray, (int(round(c3x + pr)), int(round(c3y))), (w - 40, int(round(c3y))), 0, 3)
+    wf[0, int(c3y // 2) - 1 : int(c3y // 2) + 2, int((c3x + pr + 2) // 2) : (w - 40) // 2] = 255
+
+    # Wire pin 10 outward LEFT (long horizontal wire + strong wf ch 0 = wire_h)
+    c10x, c10y = centers[10]
+    cv2.line(gray, (40, int(round(c10y))), (int(round(c10x - pr)), int(round(c10y))), 0, 3)
+    wf[0, int(c10y // 2) - 1 : int(c10y // 2) + 2, 20 : int((c10x - pr - 2) // 2)] = 255
+
+    # Wire pin 6 with a SHORT 10px downward stub turning 90° RIGHT (tests short L-bend rotary support!)
+    c6x, c6y = centers[6]
+    y_bend = int(round(c6y + pr + 10))
+    cv2.line(gray, (int(round(c6x)), int(round(c6y + pr))), (int(round(c6x)), y_bend), 0, 3)
+    cv2.line(gray, (int(round(c6x)), y_bend), (w - 60, y_bend), 0, 3)
+    wf[1, int((c6y + pr + 2) // 2) : (y_bend + 2) // 2, int(c6x // 2) - 1 : int(c6x // 2) + 2] = 220
+
+    binary = (gray < 180).astype(np.uint8) * 255
+    ports = detect_external_edge_ports(
+        gray,
+        binary,
+        elements=[],
+        ocr_tokens=toks,
+        dotted_mask=np.zeros_like(binary),
+        border_tracks=[],
+        vision_ext_ports=[],
+        vision_switch_pins=[],
+        neural_probs_u8=wf,
+        enable_local_ocr=False,
+    )
+    assert len(ports) == 3, f"Expected strictly 3 wired rotary pins (0 unwired spare lugs), got {[p.label_name for p in ports]}"
+    by_lbl = {p.label_name: p for p in ports}
+    assert set(by_lbl.keys()) == {"S1_3", "S1_6", "S1_10"}
+    assert by_lbl["S1_3"].wire_dir == "R"
+    assert by_lbl["S1_6"].wire_dir == "B"
+    assert by_lbl["S1_10"].wire_dir == "L"
+    assert all(p.kind == "switch_pin" for p in ports)
+
+
+def test_stage6_switch_pin_stays_anchored_on_contact_circle():
+    # Regression guard: a switch_pin at (464, 240) with wire_dir='R' leading to a vertical wire bend
+    # +48u right at x=512 MUST stay anchored at x=464 (not slide +48u onto the wire corner!).
+    sw_el = ExternalPort(
+        x=464.0, y=240.0, pin_number="1", label_name="S3_1", edge_side="SWITCH",
+        wire_dir="R", kind="switch_pin", center_x=464.0, center_y=240.0, radius=11.0, source="vision",
+    ).to_element(1)
+    sw_comp = ComponentModel(
+        id="ext_port_1",
+        type="ext_port",
+        refdes="S3_1",
+        value="1",
+        x=464,
+        y=240,
+        rotation="R0",
+        annotations={"port_kind": "switch_pin", "wire_dir": "R"},
+    )
+    trace = GraphTraceResult(
+        element_pin_nets={"ext_port_1": {"1": "N001"}},
+        traced_segments=[
+            TraceSegment(id=0, orient="H", x1=464.0, y1=240.0, x2=512.0, y2=240.0, hw=1.5, net_name="N001"),
+            TraceSegment(id=1, orient="V", x1=512.0, y1=240.0, x2=512.0, y2=112.0, hw=1.5, net_name="N001"),
+        ],
+    )
+    place_components_on_grid(trace, [sw_el], [sw_comp], px_to_sch=lambda x, y: (int(round(x / 16.0) * 16), int(round(y / 16.0) * 16)))
+    assert sw_comp.x == 464, f"switch_pin slid off contact circle onto wire corner: x={sw_comp.x}"
+    assert sw_comp.y == 240
+
+
+def test_prune_disconnected_ext_ports_drops_orphan_net_labels():
+    ep_conn = ComponentModel(id="ext_port_1", type="ext_port", refdes="S1_3", value="3", x=160, y=160, rotation="R0")
+    ep_drop = ComponentModel(id="ext_port_2", type="ext_port", refdes="PIN_9", value="9", x=320, y=160, rotation="R0")
+    el_conn = ExternalPort(x=160.0, y=160.0, pin_number="3", label_name="S1_3").to_element(1)
+    el_drop = ExternalPort(x=320.0, y=160.0, pin_number="9", label_name="PIN_9").to_element(2)
+    wires = [WireModel(id="w1", x1=160, y1=160, x2=160, y2=64)]
+    labels = [
+        NetLabelModel(id="l1", name="S1_3", x=160, y=160),
+        NetLabelModel(id="l2", name="PIN_9", x=320, y=160),
+        NetLabelModel(id="l3", name="VCC", x=160, y=64),
+    ]
+    trace = GraphTraceResult()
+    kept_c, kept_e = prune_disconnected_ext_ports(
+        [ep_conn, ep_drop], [el_conn, el_drop], 0, wires, trace, labels=labels
+    )
+    assert [c.id for c in kept_c] == ["ext_port_1"]
+    assert [e.id for e in kept_e] == ["ext_port_1"]
+    assert [lbl.name for lbl in labels] == ["S1_3", "VCC"]
+

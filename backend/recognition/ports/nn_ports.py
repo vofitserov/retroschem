@@ -31,6 +31,7 @@ from backend.recognition.core.vector_graph import AnnotatedTextToken, VectorGrap
 from .legacy_ports import (
     _detect_circled_number_posts,
     _detect_terminal_post_candidates,
+    _fit_circled_number_radius,
     _verify_circled_number_ring,
     _verify_hollow_ring,
 )
@@ -43,7 +44,11 @@ from .port_labels import (
     _is_tp_token_text,
     _match_label_for_terminal,
 )
-from .switch_pins import extract_nn_switch_pins, label_switch_pin_clusters
+from .switch_pins import (
+    extract_circled_rotary_switch_pins,
+    extract_nn_switch_pins,
+    label_switch_pin_clusters,
+)
 
 _log = logging.getLogger(__name__)
 
@@ -513,9 +518,14 @@ def _verify_unmatched_vision_post(
             tk
             for tk in clean_ocr_tokens
             if tk.assigned_element_id is None
-            and _BARE_PIN_NUM_RE.match((tk.text or "").strip())
-            and not (len((tk.text or "").strip()) > 1 and (tk.text or "").strip().startswith("0"))
-            and 1 <= int((tk.text or "").strip()) <= 99
+            and (
+                (
+                    _BARE_PIN_NUM_RE.match((tk.text or "").strip())
+                    and not (len((tk.text or "").strip()) > 1 and (tk.text or "").strip().startswith("0"))
+                    and 1 <= int((tk.text or "").strip()) <= 99
+                )
+                or (len((tk.text or "").strip()) == 1 and (tk.text or "").strip().isalpha())
+            )
             and math.hypot(tk.cx - vcx, tk.cy - vcy) <= max(8.0, 0.55 * vr)
         ),
         None,
@@ -1039,8 +1049,11 @@ def _emit_external_port_from_candidate(
         ocr_budget=ocr_budget, claimed_tok_pts=claimed_tok_pts, symbol_px=sym_px,
     )
     if is_circled_num and lname is None:
-        cnum = str(c["circled_num"]).strip()
-        pnum, lname, raw_t, ocr_sc = cnum, f"PIN_{cnum}", cnum, 0.88
+        cnum = str(c["circled_num"]).strip().upper()
+        if cnum.isdigit():
+            pnum, lname, raw_t, ocr_sc = cnum, f"PIN_{cnum}", cnum, 0.88
+        else:
+            pnum, lname, raw_t, ocr_sc = cnum, cnum, cnum, 0.88
 
     if has_vision and cand_source == "deterministic" and not on_border and not is_circled_num:
         if not (lname and (lname.upper() == "TP" or lname.upper().startswith("TP_"))):
@@ -1203,8 +1216,41 @@ def detect_external_edge_ports(
             ports.append(ep)
 
     board_ports = _dedup_and_disambiguate_ports(ports, sym_px)
+    rotary_sw_ports, rotary_ring_circles = extract_circled_rotary_switch_pins(
+        gray,
+        bin_u8,
+        wire_bin,
+        sw,
+        clean_ocr_tokens,
+        comp_boxes,
+        mag_boxes,
+        ic_boxes,
+        ic_badges,
+        gnd_boxes,
+        sym_px=sym_px,
+        neural_probs_u8=neural_probs_u8,
+        external_port_cls=ExternalPort,
+        fit_circled_fn=_fit_circled_number_radius,
+        verify_circled_ring_fn=_verify_circled_number_ring,
+        probe_wires_fn=_probe_terminal_wires,
+        point_in_boxes_fn=_point_in_boxes,
+        point_near_gnd_fn=_point_near_gnd_box,
+        near_ic_fn=_near_ic_perimeter_or_badge,
+    )
+    if rotary_ring_circles:
+        # Remove any legacy/board port sitting on a detected rotary switch ring (including unwired spare lugs!)
+        board_ports = [
+            p
+            for p in board_ports
+            if not any(
+                math.hypot(float(p.center_x or p.x) - rx, float(p.center_y or p.y) - ry) <= max(18.0, rr * 1.35)
+                for rx, ry, rr in rotary_ring_circles
+            )
+        ]
+
+    sw_ports: List[ExternalPort] = list(rotary_sw_ports)
     if vision_switch_pins:
-        sw_ports, replaced_board_idxs = extract_nn_switch_pins(
+        nn_sw_ports, replaced_board_idxs = extract_nn_switch_pins(
             vision_switch_pins,
             gray,
             bin_u8,
@@ -1229,13 +1275,26 @@ def detect_external_edge_ports(
         )
         if replaced_board_idxs:
             board_ports = [p for i, p in enumerate(board_ports) if i not in replaced_board_idxs]
-        if sw_ports:
-            label_switch_pin_clusters(
-                sw_ports,
-                clean_ocr_tokens,
-                sym_px=sym_px,
-                existing_labels={p.label_name for p in board_ports},
-            )
-            board_ports.extend(sw_ports)
-            board_ports.sort(key=lambda p: (int(p.y // 32), int(p.x)))
+        # Avoid duplicating pins already emitted by rotary_wf
+        for sp in nn_sw_ports:
+            if any(
+                math.hypot(
+                    float(sp.center_x or sp.x) - float(rp.center_x or rp.x),
+                    float(sp.center_y or sp.y) - float(rp.center_y or rp.y),
+                )
+                <= max(18.0, 0.35 * sym_px)
+                for rp in rotary_sw_ports
+            ):
+                continue
+            sw_ports.append(sp)
+
+    if sw_ports:
+        label_switch_pin_clusters(
+            sw_ports,
+            clean_ocr_tokens,
+            sym_px=sym_px,
+            existing_labels={p.label_name for p in board_ports},
+        )
+        board_ports.extend(sw_ports)
+        board_ports.sort(key=lambda p: (int(p.y // 32), int(p.x)))
     return board_ports

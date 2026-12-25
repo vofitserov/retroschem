@@ -229,6 +229,8 @@ class _ElbowStraightener:
         comp_by_pin = self.comp_by_pin
         pin_coord_to_tnet = self.pin_coord_to_tnet
         for ep in self.ext_port_comps:
+            if (ep.annotations or {}).get("port_kind") == "switch_pin":
+                continue
             old_pt = (int(ep.x), int(ep.y))
             if len(comp_by_pin.get(old_pt, ())) > 1:
                 continue

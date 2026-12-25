@@ -847,6 +847,23 @@ def _align_ext_ports_to_tracks(
             al.lock_comp_pins(comp)
             continue
         cx_g, cy_g = int(comp.x), int(comp.y)
+        ann = comp.annotations or {}
+        if ann.get("port_kind") == "switch_pin" or (el.extras or {}).get("port_kind") == "switch_pin":
+            # Keep switch/socket pins anchored on their scanned contact circle:
+            # align only <= 16u perpendicular to wire_dir, never slide onto a distant wire bend.
+            wdir = str(ann.get("wire_dir") or (el.extras or {}).get("wire_dir") or "").upper()
+            dx, dy = 0, 0
+            if wdir in ("L", "R"):
+                h_hit = al.best_track_for_pin(tn, el.cx, el.cy, cy_g, want_v=False, max_img_d=24.0, max_grid_shift=16)
+                if h_hit is not None:
+                    dy = h_hit[0] - cy_g
+            elif wdir in ("T", "B"):
+                v_hit = al.best_track_for_pin(tn, el.cx, el.cy, cx_g, want_v=True, max_img_d=24.0, max_grid_shift=16)
+                if v_hit is not None:
+                    dx = v_hit[0] - cx_g
+            al.apply_best_shift(comp, dx, dy, pa)
+            al.lock_comp_pins(comp)
+            continue
         h_hit = al.best_track_for_pin(tn, el.cx, el.cy, cy_g, want_v=False, max_img_d=54.0, max_grid_shift=48)
         v_hit = al.best_track_for_pin(tn, el.cx, el.cy, cx_g, want_v=True, max_img_d=54.0, max_grid_shift=48)
         dx, dy = 0, 0
