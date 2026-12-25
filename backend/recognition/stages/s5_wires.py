@@ -43,8 +43,12 @@ def strip_red_annotation_ink(
     orig_bgr: Optional[np.ndarray],
     stroke_width: float,
 ) -> np.ndarray:
-    """On 2-colour (single-hue-annotated + black) sheets, strip chromatic annotation ink
-    from the wire mask and heal crossing black wires; return B&W and multi-colour images unchanged."""
+    """Strip single-hue chromatic annotation ink from the wire mask and heal crossing black wires.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Chromatic Annotation Cleanup).
+    Inputs: ``no_text_binary`` uint8 wire mask (``work_px``), optional ``orig_bgr`` scan, and estimated ``stroke_width``.
+    Outputs: Cleaned uint8 binary wire mask (returns ``no_text_binary`` unchanged on grayscale or multi-color sheets).
+    """
     wire_no_text_bin = no_text_binary
     if (
         orig_bgr is not None
@@ -81,7 +85,12 @@ def build_rail_and_port_flags(
     tokens: Sequence[AnnotatedTextToken],
     external_ports: Sequence[Any],
 ) -> List[Dict[str, Any]]:
-    """Build wire-anchoring rail, ground, and external-port flags with O(1) spatial dedup."""
+    """Build wire-anchoring rail, ground, and external-port net flags with spatial deduplication.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Net Flag Assembly).
+    Inputs: Stage 2 OCR ``tokens`` and Stage 3 ``external_ports`` in ``work_px`` coordinates.
+    Outputs: List of net-flag dicts (``name``, ``cx``, ``cy``, ``is_ground``, ``category``) consumed by wire tracing.
+    """
     flags: List[Dict[str, Any]] = []
     for tok in tokens:
         if tok.role != "net":
@@ -131,6 +140,55 @@ def build_rail_and_port_flags(
     return flags
 
 
+def _sync_coil_member_annotations(
+    el_m: Element,
+    comp_m: ComponentModel,
+    build_tapped_fn: Any,
+) -> None:
+    """Synchronize one magnetic-group member's coil metadata and tapped-inductor custom pins onto ``comp_m``.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Magnetic Grouping Sync).
+    Inputs: Coil ``Element`` ``el_m``, target ``ComponentModel`` ``comp_m``, and ``build_tapped_ind_custom_pins`` callable.
+    Outputs: Mutates ``comp_m.annotations``, ``comp_m.custom_pins``, and ``comp_m.custom_bbox`` in place.
+    """
+    if comp_m.annotations is None:
+        comp_m.annotations = {}
+    coil_m = el_m.coil
+    if coil_m is None:
+        return
+    for mk in ("magnetic_group_id", "core_type", "magnetic_axis", "coupling_k"):
+        val_m = getattr(coil_m, mk, None)
+        if val_m is not None:
+            comp_m.annotations[mk] = val_m
+    if comp_m.type == "ind" and coil_m.coil_taps:
+        taps_m = coil_m.coil_taps
+        cpins_m, cbbox_m = build_tapped_fn(taps_m)
+        comp_m.custom_pins = cpins_m
+        comp_m.custom_bbox = cbbox_m
+        comp_m.annotations["is_tapped_coil"] = True
+        comp_m.annotations["coil_taps"] = [dict(t) for t in taps_m]
+
+
+def _sync_magnetic_group_components(
+    comp_elements: Sequence[Element],
+    components: Sequence[ComponentModel],
+    groups: Sequence[Any],
+) -> None:
+    """Propagate detected magnetic-group annotations and tapped-coil pin layouts onto all member components.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Magnetic Grouping Sync).
+    Inputs: Stage 3 ``comp_elements``, initialized ``components`` list, and detected magnetic ``groups``.
+    Outputs: Mutates member ``ComponentModel`` objects in place.
+    """
+    from backend.vintage_library import build_tapped_ind_custom_pins
+
+    n_comps = len(components)
+    for grp in groups:
+        for m_idx in grp.member_indices:
+            if 0 <= m_idx < n_comps:
+                _sync_coil_member_annotations(comp_elements[m_idx], components[m_idx], build_tapped_ind_custom_pins)
+
+
 def apply_magnetic_grouping_and_sync_taps(
     comp_elements: Sequence[Element],
     components: Optional[Sequence[ComponentModel]] = None,
@@ -143,9 +201,11 @@ def apply_magnetic_grouping_and_sync_taps(
     stroke_w: float = 2.0,
     existing_core_bar_mask: Optional[np.ndarray] = None,
 ) -> Tuple[MagneticGroupingResult, Optional[np.ndarray]]:
-    """
-    Single source of truth for coupled magnetic winding grouping, core-bar mask fusion,
-    and tapped-coil `custom_pins` / `custom_bbox` synchronization onto `components`.
+    """Detect coupled magnetic windings, merge core-bar masks, and synchronize tapped-coil pins onto ``components``.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Magnetic Grouping & Core-Bar Blocking).
+    Inputs: ``comp_elements``, optional ``components`` to mutate, ink/dotted masks and ``bgr`` (``work_px``), ``ocr_tokens``, ``stroke_w``, and optional ``existing_core_bar_mask``.
+    Outputs: Tuple ``(mag_grouping, merged_core_bar_mask)``; updates member ``ComponentModel`` annotations/custom pins in place.
     """
     mag_grouping = detect_and_annotate_magnetic_groups(
         comp_elements,
@@ -158,28 +218,7 @@ def apply_magnetic_grouping_and_sync_taps(
     )
 
     if components is not None and mag_grouping.groups:
-        from backend.vintage_library import build_tapped_ind_custom_pins
-
-        for grp in mag_grouping.groups:
-            for m_idx in grp.member_indices:
-                if 0 <= m_idx < len(components):
-                    el_m = comp_elements[m_idx]
-                    comp_m = components[m_idx]
-                    if comp_m.annotations is None:
-                        comp_m.annotations = {}
-                    coil_m = el_m.coil
-                    if coil_m is not None:
-                        for mk in ("magnetic_group_id", "core_type", "magnetic_axis", "coupling_k"):
-                            val_m = getattr(coil_m, mk, None)
-                            if val_m is not None:
-                                comp_m.annotations[mk] = val_m
-                        if comp_m.type == "ind" and coil_m.coil_taps:
-                            taps_m = coil_m.coil_taps
-                            cpins_m, cbbox_m = build_tapped_ind_custom_pins(taps_m)
-                            comp_m.custom_pins = cpins_m
-                            comp_m.custom_bbox = cbbox_m
-                            comp_m.annotations["is_tapped_coil"] = True
-                            comp_m.annotations["coil_taps"] = [dict(t) for t in taps_m]
+        _sync_magnetic_group_components(comp_elements, components, mag_grouping.groups)
 
     merged_core_bar = existing_core_bar_mask
     new_cb = mag_grouping.core_bar_mask
@@ -211,9 +250,11 @@ def build_cached_neural_cost_field(
     el_masks: Optional[Any] = None,
     ctx: Optional[StageContext] = None,
 ) -> Optional[WireCostField]:
-    """
-    Build a cached hybrid neural `WireCostField` from precomputed 6-ch `probs_u8`
-    (ZERO redundant ONNX forward passes). Used identically by 1-tile and multi-tile runs.
+    """Build a hybrid neural ``WireCostField`` directly from precomputed 6-channel ``probs_u8`` with zero redundant ONNX calls.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Cached Neural Cost Field).
+    Inputs: Work-frame rasters (``bgr``, ``gray``, ``no_text_bin``), ``elements``/``grounds``, ``vg``, cached ``probs_u8``, priors, optional masks, and ``StageContext``.
+    Outputs: Constructed ``WireCostField`` or ``None`` when disabled/uncached/degraded (records degradation on ``ctx`` on failure).
     """
     if probs_u8 is None:
         return None
@@ -230,7 +271,10 @@ def build_cached_neural_cost_field(
 
     h, w = no_text_bin.shape[:2]
     try:
-        from backend.recognition.wires.neural_cost import build_neural_wire_cost_field
+        from backend.recognition.wires.neural_cost import (
+            NeuralWireCostOptions,
+            build_neural_wire_cost_field,
+        )
 
         sw = max(1.0, float(stroke_w or 1.8))
         cb_use = comp_body_mask
@@ -250,15 +294,17 @@ def build_cached_neural_cost_field(
             gray=gray,
             no_text_bin=no_text_bin,
             elements=elements,
-            el_masks=em_use,
-            probs_u8=probs_u8,
             stroke_w=sw,
-            comp_body_mask=cb_use,
-            ocr_tokens=ocr_tokens,
-            yolo_junctions=yolo_junctions,
-            yolo_crossings=yolo_crossings,
-            core_bar_mask=core_bar_mask,
-            dotted_mask=dotted_mask,
+            options=NeuralWireCostOptions(
+                el_masks=em_use,
+                probs_u8=probs_u8,
+                comp_body_mask=cb_use,
+                ocr_tokens=ocr_tokens,
+                yolo_junctions=yolo_junctions,
+                yolo_crossings=yolo_crossings,
+                core_bar_mask=core_bar_mask,
+                dotted_mask=dotted_mask,
+            ),
         )
     except Exception as exc:
         if ctx is not None:
@@ -275,7 +321,12 @@ def prune_disconnected_ext_ports(
     wire_models: Sequence[WireModel],
     trace_result: GraphTraceResult,
 ) -> Tuple[List[ComponentModel], List[Element]]:
-    """Drop orphan `ext_port` components whose pin did not connect to any routed wire (O(N+M))."""
+    """Drop orphan ``ext_port`` components whose schematic pin does not touch any routed wire.
+
+    Algorithm stage: Stage 5 / Stage 6 (Wire Tracing & Schematic Layout — Orphan Port Pruning).
+    Inputs: ``components`` (``schematic_grid``), ``comp_elements``, ``ext_port_start_idx``, routed ``wire_models``, and ``trace_result``.
+    Outputs: Filtered ``(kept_components, kept_elements)`` lists; remaps ``trace_result.comp_touches`` and ``net_to_comp_indices`` in place.
+    """
     if ext_port_start_idx >= len(components) or not wire_models:
         return components, comp_elements
 
@@ -288,6 +339,12 @@ def prune_disconnected_ext_ports(
             v_by_x[int(w.x1)].append((min(int(w.y1), int(w.y2)), max(int(w.y1), int(w.y2))))
 
     def _touches_wire(px: int, py: int) -> bool:
+        """Return ``True`` if schematic grid point ``(px, py)`` lies within 2u of any routed H/V wire.
+
+        Algorithm stage: Stage 5 / Stage 6 (Orphan Port Pruning — Grid Hit Test).
+        Inputs: Integer schematic coordinates ``px``, ``py`` (``schematic_grid``).
+        Outputs: Boolean hit-test result against indexed ``h_by_y`` and ``v_by_x`` segments.
+        """
         for yy in range(py - 2, py + 3):
             for lo, hi in h_by_y.get(yy, ()):
                 if lo - 2 <= px <= hi + 2:
@@ -344,7 +401,12 @@ def trace_wires(
     dotted_counts: Optional[Dict[str, int]] = None,
     cost_field: Optional[WireCostField] = None,
 ) -> GraphTraceResult:
-    """Run crossing-aware planar wire connectivity tracing across all elements & grounds."""
+    """Trace crossing-aware planar wire connectivity across all component and ground elements.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Stage Entrypoint).
+    Inputs: ``no_text_bin`` (``work_px``), ``VectorGraph``, ``comp_elements``, ``gnd_elements``, optional prebuilt ``cost_field``, rasters, priors, net flags, and masks.
+    Outputs: ``GraphTraceResult`` returned by :func:`trace_pin_connectivity`.
+    """
     _ = external_ports
     return trace_pin_connectivity(
         no_text_bin=no_text_bin,

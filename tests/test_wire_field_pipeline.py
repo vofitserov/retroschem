@@ -213,7 +213,10 @@ class TestNeuralCostFieldTracing(unittest.TestCase):
 
     def test_neural_cost_field_bridges_text_gap_and_insulates_bare_crossing(self) -> None:
         from backend.recognition.wires.tracer import trace_pin_connectivity
-        from backend.recognition.wires.neural_cost import build_neural_wire_cost_field
+        from backend.recognition.wires.neural_cost import (
+            NeuralWireCostOptions,
+            build_neural_wire_cost_field,
+        )
 
         bgr, gray, no_text_bin, elements, vg = self._make_cross_fixture()
         h, w = bgr.shape[:2]
@@ -223,7 +226,12 @@ class TestNeuralCostFieldTracing(unittest.TestCase):
         probs_u8[4, 57:64, 97:104] = 248   # bare crossing at (200, 120)
 
         cf = build_neural_wire_cost_field(
-            bgr, gray, no_text_bin, elements, None, probs_u8=probs_u8, stroke_w=2.0, stride=2
+            bgr,
+            gray,
+            no_text_bin,
+            elements,
+            stroke_w=2.0,
+            options=NeuralWireCostOptions(probs_u8=probs_u8, stride=2),
         )
         tr = trace_pin_connectivity(
             no_text_bin, vg, elements, gray=gray, bgr=bgr, cost_field=cf, promote_boundary_ports=False
@@ -236,7 +244,10 @@ class TestNeuralCostFieldTracing(unittest.TestCase):
 
     def test_neural_cost_field_unifies_connected_dot_junction(self) -> None:
         from backend.recognition.wires.tracer import trace_pin_connectivity
-        from backend.recognition.wires.neural_cost import build_neural_wire_cost_field
+        from backend.recognition.wires.neural_cost import (
+            NeuralWireCostOptions,
+            build_neural_wire_cost_field,
+        )
 
         bgr, gray, no_text_bin, elements, vg = self._make_cross_fixture()
         h, w = bgr.shape[:2]
@@ -246,7 +257,12 @@ class TestNeuralCostFieldTracing(unittest.TestCase):
         probs_u8[3, 57:64, 97:104] = 248   # connected dot junction at (200, 120)
 
         cf = build_neural_wire_cost_field(
-            bgr, gray, no_text_bin, elements, None, probs_u8=probs_u8, stroke_w=2.0, stride=2
+            bgr,
+            gray,
+            no_text_bin,
+            elements,
+            stroke_w=2.0,
+            options=NeuralWireCostOptions(probs_u8=probs_u8, stride=2),
         )
         tr = trace_pin_connectivity(
             no_text_bin, vg, elements, gray=gray, bgr=bgr, cost_field=cf, promote_boundary_ports=False

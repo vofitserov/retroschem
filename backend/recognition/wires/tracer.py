@@ -67,8 +67,11 @@ def _extend_board_tracks_across_terminal_posts(
     comp_body_mask: np.ndarray,
     stroke_w: float,
 ) -> Optional[np.ndarray]:
-    """Extend confirmed board-boundary dotted/dash-dot tracks locally across collinear
-    ``terminal_post`` elements so unmasked dashes strictly between posts never short ports.
+    """Extend confirmed board-boundary dotted tracks locally across collinear ``terminal_post`` elements.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Heuristic Outline Mask Refinement).
+    Inputs: Optional ``r_mask`` (``work_px``), ``resolved_tracks`` ``(orient, coord, s0, s1)``, ``comp_elements``, ``solid_bin``, ``comp_body_mask``, and ``stroke_w``.
+    Outputs: Updated ``(H, W)`` uint8 outline block mask (or ``None`` if no extension applies), preserving perpendicular crossing wires.
     """
     h, w = solid_bin.shape[:2]
     ext_posts_tr = [
@@ -165,7 +168,12 @@ def _resolve_heuristic_dotted_mask(
     dotted_tracks: Optional[Sequence[Tuple[str, float, float, float]]],
     dotted_counts: Optional[Dict[str, int]],
 ) -> Tuple[Optional[np.ndarray], Dict[str, int]]:
-    """Resolve non-neural dotted/dashed outline mask, border tracks, and counts."""
+    """Resolve non-neural dotted/dashed outline mask, vector border tracks, and outline counts.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Heuristic Dotted Outline Fallback).
+    Inputs: ``solid_bin`` and ``comp_body_mask`` (``work_px``), ``VectorGraph``, ``comp_elements``, ``stroke_w``, and optional precomputed dotted mask/tracks/counts.
+    Outputs: Tuple ``(resolved_mask_or_none, resolved_counts_dict)``.
+    """
     h, w = solid_bin.shape[:2]
     vg_tracks = _vg_border_tracks(vg)
     r_mask: Optional[np.ndarray] = (
@@ -212,7 +220,12 @@ def _resolve_wire_cost_field(
     dotted_tracks: Optional[Sequence[Tuple[str, float, float, float]]],
     dotted_counts: Optional[Dict[str, int]],
 ) -> Tuple[WireCostField, Dict[str, int]]:
-    """Build or return the active ``WireCostField`` (Stage-3 neural auto-select + Stage-1 fallback)."""
+    """Select or construct the active ``WireCostField`` using prebuilt cache, on-demand neural inference, or analytical fallback.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Cost Field Selection).
+    Inputs: Optional prebuilt ``cost_field``, ``no_text_bin``/``solid_bin``/``comp_body_mask``/``bgr``/``gray`` (``work_px``), ``vg``, elements, masks, priors, and dotted-outline metadata.
+    Outputs: Tuple ``(wire_cost_field, resolved_dotted_counts)``.
+    """
     resolved_dotted_counts: Dict[str, int] = dict(dotted_counts or {})
     if cost_field is not None:
         return cost_field, resolved_dotted_counts
@@ -243,11 +256,21 @@ def _resolve_wire_cost_field(
                     else cv2.cvtColor(gray, cv2.COLOR_GRAY2BGR)  # type: ignore[arg-type]
                 )
                 cf = _nc.build_neural_wire_cost_field(
-                    bgr=bgr_in, gray=gray, no_text_bin=no_text_bin, elements=comp_elements, el_masks=el_masks,
-                    stroke_w=stroke_w, comp_body_mask=comp_body_mask, ocr_tokens=ocr_tokens,
-                    yolo_junctions=yolo_junctions, yolo_crossings=yolo_crossings,
-                    core_bar_mask=core_bar_mask, dotted_mask=resolved_dotted_mask,
-                    solid_bin=solid_bin,
+                    bgr=bgr_in,
+                    gray=gray,
+                    no_text_bin=no_text_bin,
+                    elements=comp_elements,
+                    stroke_w=stroke_w,
+                    options=_nc.NeuralWireCostOptions(
+                        el_masks=el_masks,
+                        comp_body_mask=comp_body_mask,
+                        ocr_tokens=ocr_tokens,
+                        yolo_junctions=yolo_junctions,
+                        yolo_crossings=yolo_crossings,
+                        core_bar_mask=core_bar_mask,
+                        dotted_mask=resolved_dotted_mask,
+                        solid_bin=solid_bin,
+                    ),
                 )
         except Exception:
             if wf_mode in ("on", "1", "true", "force"):
@@ -275,7 +298,12 @@ def _clear_spurious_gnd_crossings(
     valid_gnds: Sequence[Element],
     stroke_w: float,
 ) -> None:
-    """Clear spurious ``bare_img`` crossings stamped right on a valid GND symbol anchor."""
+    """Suppress spurious ``bare_img`` crossings stamped directly on validated ground symbol anchors.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Ground Anchor Cleanup).
+    Inputs: Active ``WireCostField`` (``wire_lattice``/``work_px``), validated ground ``Element`` list, and ``stroke_w``.
+    Outputs: Zeroes affected ``cf.p_cross`` lattice cells and prunes ``cf.crossing_priors``/``cf.crossing_zones`` in place.
+    """
     if not (valid_gnds and cf.crossing_priors):
         return
     gnd_r = max(5.5, stroke_w * 2.0)
@@ -315,7 +343,12 @@ def _build_trace_env(
     el_masks: Sequence[_MaskLike],
     two_pin_is_horiz: Dict[int, bool],
 ) -> _TraceEnv:
-    """Materialize the immutable ``_TraceEnv`` bundle for terminal seeding, solving, and naming."""
+    """Materialize the immutable ``_TraceEnv`` context shared by terminal seeding, Voronoi-Kruskal, and net naming.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Trace Environment Assembly).
+    Inputs: ``WireCostField``, pixel ownership/body/solid masks (``work_px``), ``stroke_w``, ``comp_elements``, ``el_masks``, and two-pin orientation map.
+    Outputs: Populated ``_TraceEnv`` dataclass with normalized pixel and lattice arrays.
+    """
     h, w = cf.origin_hw
     lh, lw = cf.shape
     blocked_lat = cf.blocked_lat if cf.blocked_lat is not None else np.zeros((lh, lw), dtype=np.bool_)
@@ -359,7 +392,12 @@ def _build_component_free_trace_result(
     resolved_dotted_counts: Dict[str, int],
     prune_unanchored_segments: bool,
 ) -> GraphTraceResult:
-    """Fast-path result when an image has zero components, grounds, and net flags."""
+    """Build the fast-path ``GraphTraceResult`` when an image has zero components, grounds, and net flags.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Component-Free Fast Path).
+    Inputs: ``solid_bin`` (``work_px``), ``WireCostField``, two-pin orientation map, ``stroke_w``, ``resolved_dotted_counts``, and ``prune_unanchored_segments`` flag.
+    Outputs: ``GraphTraceResult`` containing either raw extracted wire segments or an empty trace when pruning is enabled.
+    """
     h, w = solid_bin.shape[:2]
     if not prune_unanchored_segments:
         blk_px = cf.blocked_px if cf.blocked_px is not None else np.zeros((h, w), dtype=np.bool_)
@@ -387,7 +425,12 @@ def _coalesce_accepted_paths(
     env: _TraceEnv,
     state: _SolveState,
 ) -> Tuple[List[TraceSegment], Dict[int, int]]:
-    """Simplify accepted lattice paths into coalesced orthogonal ``TraceSegment``s."""
+    """Convert accepted 2-layer lattice paths into simplified, coalesced orthogonal ``TraceSegment``s.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Segment Coalescing).
+    Inputs: ``_TraceEnv`` (cost field, body mask, stroke width) and ``_SolveState`` (union-find roots and accepted paths).
+    Outputs: Tuple ``(trace_segments, seg_to_root)`` mapping each segment index to its union-find net root.
+    """
     net_raw_segs: Dict[int, List[Tuple[str, float, float, float, float]]] = defaultdict(list)
     for ta_id, _, rcl_p in state.accepted_paths:
         r_net = state.uf.find(ta_id)
@@ -410,11 +453,22 @@ def _resolve_active_roots_and_promote_ports(
     promote_boundary_ports: bool,
     seam_margins_px: Optional[Tuple[int, int, int, int]],
 ) -> Tuple[Set[int], Set[int], List[Dict[str, Any]]]:
-    """Identify component-anchored net roots and promote border-exiting wires to boundary ports."""
+    """Identify component-anchored net roots and promote border-exiting leads into boundary port flags.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Active Root Resolution & Boundary Port Promotion).
+    Inputs: ``_TraceEnv``, ``_SolveState``, grounds, net flags, coalesced ``trace_segs``, root maps, ``gnd_node_id``, and boundary-promotion options.
+    Outputs: Tuple ``(active_term_ids, comp_roots, promoted_boundary_flags)``; may append promoted segments/flags in place.
+    """
     comp_elements = env.comp_elements
     has_non_port_comps = any(not get_component_wire_profile(el.comp_type).is_ext_port for el in comp_elements)
 
     def _is_anchor_comp(c_idx: int) -> bool:
+        """Return ``True`` if component ``c_idx`` qualifies as a valid net anchor (non-port or terminal post/pad).
+
+        Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Anchor Filtering).
+        Inputs: Component index ``c_idx`` into ``env.comp_elements``.
+        Outputs: Boolean anchor eligibility flag.
+        """
         if not has_non_port_comps:
             return True
         if c_idx < 0 or c_idx >= len(comp_elements):
@@ -494,7 +548,12 @@ def _finalize_trace_result(
     prune_unanchored_segments: bool,
     seam_margins_px: Optional[Tuple[int, int, int, int]],
 ) -> GraphTraceResult:
-    """Assign deterministic net names, prune unanchored segments, and assemble ``GraphTraceResult``."""
+    """Assign deterministic net names, optionally prune unanchored segments, and assemble ``GraphTraceResult``.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Net Naming & Result Assembly).
+    Inputs: ``_TraceEnv``, ``_SolveState``, grounds, active/component roots, coalesced segments, flag mappings, and pruning/seam options.
+    Outputs: Completed ``GraphTraceResult`` with pin-to-net bindings, traced segments, junctions, crossings, and repair telemetry.
+    """
     h, w = env.origin_hw
     all_flags_list = list(flags_list) + promoted_boundary_flags
     root_to_name = _assign_deterministic_net_names(
@@ -553,7 +612,12 @@ def trace_pin_connectivity(
     dotted_counts: Optional[Dict[str, int]] = None,
     cost_field: Optional[WireCostField] = None,
 ) -> GraphTraceResult:
-    """Soft-Cost 2-Layer (H/V + Diag) Pin-Seeded Graph Tracer."""
+    """Run the 2-layer (H/V + Diag) soft-cost pin-seeded wire connectivity tracer end to end.
+
+    Algorithm stage: Stage 5 (Hybrid Soft-Cost Wire Tracing — Top-Level Graph Tracer).
+    Inputs: Text-masked binary ``no_text_bin`` (``work_px``), ``VectorGraph``, detected ``elements`` (components + grounds), optional prebuilt ``cost_field``, rasters, priors, net flags, and masks.
+    Outputs: ``GraphTraceResult`` mapping every connected component pin and net flag to deterministic net names, segments, junctions, and crossings.
+    """
     h, w = no_text_bin.shape[:2]
     stroke_w = max(1.0, float(getattr(vg, "avg_stroke_width", 1.8) or 1.8))
 
