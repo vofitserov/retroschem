@@ -8,10 +8,7 @@ Provides calibrated axial pixel silhouette analysis for vintage analog schematic
 2. Canonical LTspice `diode` <-> `zener` 180-degree rotation synchronization
    (LTspice `diode` R0 points DOWN; `zener` R0 points UP).
 3. Generic non-neutral color-highlight stripping via `backend.common.color`.
-4. 45-degree diagonal diamond bridge rectifier diode detection (e.g. Toshiba
-   D901 M4C-41) by rotating the clean black-ink mask +45° and applying the same
-   calibrated axial diode verifier.
-5. Non-destructive pixel diode/polcap verdict annotation for downstream OCR guards.
+4. Non-destructive pixel diode/polcap verdict annotation for downstream OCR guards.
 """
 
 from __future__ import annotations
@@ -24,7 +21,7 @@ import cv2
 import numpy as np
 
 from backend.common.color import extract_clean_black_ink as _extract_clean_black_ink
-from backend.recognition.core.types import Element, Pin, PolarityInfo
+from backend.recognition.core.types import Element
 
 BBox = Tuple[int, int, int, int]
 
@@ -52,9 +49,6 @@ _FLIP_180_MAP: Dict[str, str] = {
     "M90": "M270",
     "M270": "M90",
 }
-
-_OPP_DIR: Dict[str, str] = {"U": "D", "D": "U", "L": "R", "R": "L"}
-_DIR_TO_SIDE: Dict[str, str] = {"U": "T", "D": "B", "L": "L", "R": "R"}
 
 
 def flip_rotation_180(rotation: str) -> str:
@@ -570,228 +564,9 @@ def classify_diode_or_polcap(
     return cands[0][1]
 
 
-# ---------------------------------------------------------------------------
-# 45-Degree Diagonal Bridge Rectifier Diode Detector
-# ---------------------------------------------------------------------------
-
-def _rotate_ink_plus_45(clean: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
-    """Rotate a binary mask +45° CCW onto a full bounding canvas and return ``(rot_bin, M_inv)``."""
-    h, w = clean.shape[:2]
-    cx_img, cy_img = 0.5 * w, 0.5 * h
-    M = cv2.getRotationMatrix2D((cx_img, cy_img), 45.0, 1.0)
-    cos_a, sin_a = abs(M[0, 0]), abs(M[0, 1])
-    new_w = int(math.ceil(h * sin_a + w * cos_a))
-    new_h = int(math.ceil(h * cos_a + w * sin_a))
-    M[0, 2] += (0.5 * new_w) - cx_img
-    M[1, 2] += (0.5 * new_h) - cy_img
-    rot_bin = cv2.warpAffine(clean, M, (new_w, new_h), flags=cv2.INTER_NEAREST, borderValue=0)
-    return rot_bin, cv2.invertAffineTransform(M)
-
-
-def _extract_diagonal_wire_blobs(
-    rot_bin: np.ndarray,
-    H: int,
-    W: int,
-) -> Optional[Tuple[np.ndarray, int, np.ndarray, np.ndarray]]:
-    """Extract thick candidate blobs sitting along long ±45° (rotated H/V) bridge wires."""
-    wire_k = max(21, min(65, int(round(0.025 * min(H, W))) | 1))
-    h_wires = cv2.morphologyEx(
-        rot_bin, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (wire_k, 1))
-    )
-    v_wires = cv2.morphologyEx(
-        rot_bin, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, wire_k))
-    )
-    diag_wires = cv2.bitwise_or(h_wires, v_wires)
-    if int(np.count_nonzero(diag_wires)) < wire_k * 2:
-        return None
-
-    dist_map = cv2.distanceTransform(rot_bin, cv2.DIST_L2, 5)
-    wire_d_vals = dist_map[diag_wires > 0]
-    wire_half_w = float(np.median(wire_d_vals)) if wire_d_vals.size > 20 else 2.5
-    blob_dist_thresh = max(4.5, min(14.0, 1.45 * wire_half_w + 1.0))
-    thick_blobs = (dist_map >= blob_dist_thresh).astype(np.uint8) * 255
-    wire_near = cv2.dilate(diag_wires, np.ones((9, 9), np.uint8))
-    n_lbl, labels, stats, _ = cv2.connectedComponentsWithStats(thick_blobs, connectivity=8)
-    return wire_near, n_lbl, labels, stats
-
-
-def _map_diagonal_bridge_pins(
-    analysis: DiodeAnalysis,
-    M_inv: np.ndarray,
-    rcx: float,
-    rcy: float,
-    rw: int,
-    rh: int,
-    H: int,
-    W: int,
-) -> Tuple[str, List[Pin]]:
-    """Transform rotated anode/cathode endpoints back to image space and return ``(canon_dir, pins)``."""
-    half_lead = 0.52 * max(analysis.body_length, max(rw, rh)) + 4.0
-    cd = analysis.cathode_dir
-    wc = analysis.wire_center_global
-    if cd == "R":
-        wy_r = wc if wc is not None else rcy
-        p_an_r, p_ca_r = (rcx - half_lead, wy_r), (rcx + half_lead, wy_r)
-    elif cd == "L":
-        wy_r = wc if wc is not None else rcy
-        p_an_r, p_ca_r = (rcx + half_lead, wy_r), (rcx - half_lead, wy_r)
-    elif cd == "D":
-        wx_r = wc if wc is not None else rcx
-        p_an_r, p_ca_r = (wx_r, rcy - half_lead), (wx_r, rcy + half_lead)
-    else:
-        wx_r = wc if wc is not None else rcx
-        p_an_r, p_ca_r = (wx_r, rcy + half_lead), (wx_r, rcy - half_lead)
-
-    def _inv_pt(pt: Tuple[float, float]) -> Tuple[float, float]:
-        ox = float(M_inv[0, 0] * pt[0] + M_inv[0, 1] * pt[1] + M_inv[0, 2])
-        oy = float(M_inv[1, 0] * pt[0] + M_inv[1, 1] * pt[1] + M_inv[1, 2])
-        return (round(max(0.0, min(W - 1.0, ox)), 1), round(max(0.0, min(H - 1.0, oy)), 1))
-
-    an_xy, ca_xy = _inv_pt(p_an_r), _inv_pt(p_ca_r)
-    dvx, dvy = ca_xy[0] - an_xy[0], ca_xy[1] - an_xy[1]
-    canon_dir = ("R" if dvx >= 0 else "L") if abs(dvx) >= abs(dvy) else ("D" if dvy >= 0 else "U")
-    pins = [
-        Pin(name="anode", side=_DIR_TO_SIDE[_OPP_DIR[canon_dir]], x=an_xy[0], y=an_xy[1], source="diagonal_bridge_detector"),
-        Pin(name="cathode", side=_DIR_TO_SIDE[canon_dir], x=ca_xy[0], y=ca_xy[1], source="diagonal_bridge_detector"),
-    ]
-    return canon_dir, pins
-
-
-def _build_diagonal_bridge_element(
-    analysis: DiodeAnalysis,
-    M_inv: np.ndarray,
-    rcx: float,
-    rcy: float,
-    rw: int,
-    rh: int,
-    H: int,
-    W: int,
-    exist_boxes: Sequence[BBox],
-    excl_boxes: Sequence[Tuple[int, int, int, int]],
-    found: Sequence[Element],
-) -> Optional[Element]:
-    """Map a verified rotated bridge diode back to original coordinates and build its ``Element``."""
-    orig_cx = float(M_inv[0, 0] * rcx + M_inv[0, 1] * rcy + M_inv[0, 2])
-    orig_cy = float(M_inv[1, 0] * rcx + M_inv[1, 1] * rcy + M_inv[1, 2])
-    if not (4.0 <= orig_cx < W - 4.0 and 4.0 <= orig_cy < H - 4.0):
-        return None
-
-    span_orig = int(round(max(analysis.body_length, analysis.w_max, max(rw, rh) * 1.6) * 1.15))
-    obx = max(0, int(round(orig_cx - 0.5 * span_orig)))
-    oby = max(0, int(round(orig_cy - 0.5 * span_orig)))
-    obw, obh = min(W - obx, span_orig), min(H - oby, span_orig)
-    obbox = (obx, oby, obw, obh)
-
-    if any(ex0 <= orig_cx <= ex1 and ey0 <= orig_cy <= ey1 for ex0, ey0, ex1, ey1 in excl_boxes):
-        return None
-    for ex, ey, ew, eh in list(exist_boxes) + [f.bbox for f in found]:
-        ix0, iy0 = max(obx, ex), max(oby, ey)
-        ix1, iy1 = min(obx + obw, ex + ew), min(oby + obh, ey + eh)
-        if ix1 > ix0 and iy1 > iy0:
-            inter = float((ix1 - ix0) * (iy1 - iy0))
-            if inter / max(1.0, float(min(obw * obh, ew * eh))) >= 0.25:
-                return None
-
-    canon_dir, pins = _map_diagonal_bridge_pins(analysis, M_inv, rcx, rcy, rw, rh, H, W)
-    return Element(
-        id="",
-        comp_type="diode",
-        bbox=obbox,
-        cx=round(orig_cx, 1),
-        cy=round(orig_cy, 1),
-        rotation=cathode_dir_to_rotation("diode", canon_dir),
-        confidence=min(0.94, round(0.76 + 0.045 * max(0.0, analysis.score - 2.5), 2)),
-        pins=pins,
-        polarity=PolarityInfo(
-            diagonal_bridge_diode=True,
-            diagonal_rot_dir=analysis.cathode_dir,
-            pixel_diode_score=round(analysis.score, 2),
-        ),
-        vector_evidence={
-            "source": "diagonal_bridge_detector",
-            "diagonal_bridge_diode": True,
-            "cathode_dir": canon_dir,
-            "pixel_diode_score": round(analysis.score, 2),
-            "pixel_diode_corr": round(analysis.corr, 3),
-        },
-        extras={"source": "diagonal_bridge_detector"},
-    )
-
-
-def detect_diagonal_bridge_diodes(
-    binary: np.ndarray,
-    existing_elements: Sequence[Element],
-    *,
-    bgr: Optional[np.ndarray] = None,
-    exclude_rects: Optional[Sequence[Tuple[int, int, int, int]]] = None,
-    min_dim: int = 16,
-    max_dim: int = 120,
-) -> List[Element]:
-    """
-    Detect 45-degree diagonal solid-triangle diodes arranged on diamond bridge
-    rectifiers (e.g. Toshiba D901 M4C-41) that axis-aligned YOLO & vector
-    detectors miss.
-    """
-    H, W = binary.shape[:2]
-    if H < 64 or W < 64:
-        return []
-
-    clean = extract_clean_black_ink(binary, bgr) * 255
-    rot_bin, M_inv = _rotate_ink_plus_45(clean)
-    blobs = _extract_diagonal_wire_blobs(rot_bin, H, W)
-    if blobs is None:
-        return []
-    wire_near, n_lbl, labels, stats = blobs
-    new_h, new_w = rot_bin.shape[:2]
-
-    exist_boxes = [el.bbox for el in existing_elements if el.comp_type != "gnd"]
-    excl_boxes = list(exclude_rects or ())
-    found: List[Element] = []
-
-    for cid in range(1, n_lbl):
-        rx = int(stats[cid, cv2.CC_STAT_LEFT])
-        ry = int(stats[cid, cv2.CC_STAT_TOP])
-        rw = int(stats[cid, cv2.CC_STAT_WIDTH])
-        rh = int(stats[cid, cv2.CC_STAT_HEIGHT])
-        area = int(stats[cid, cv2.CC_STAT_AREA])
-        if area < 35 or max(rw, rh) < max(8, int(min_dim * 0.40)) or max(rw, rh) > max_dim:
-            continue
-        if min(rw, rh) < 4 or (max(rw, rh) / max(1.0, float(min(rw, rh)))) > 2.6:
-            continue
-
-        sub_wire = wire_near[ry : ry + rh, rx : rx + rw]
-        sub_blob = labels[ry : ry + rh, rx : rx + rw] == cid
-        if not np.any(sub_wire[sub_blob] > 0):
-            continue
-
-        half_span = min(
-            max(int(round(max(rw, rh) * 0.85 + 8)), int(round(min_dim * 1.35))),
-            int(round(max_dim * 0.72)),
-        )
-        rcx_b, rcy_b = rx + 0.5 * rw, ry + 0.5 * rh
-        cand_rx0, cand_ry0 = max(0, int(round(rcx_b - half_span))), max(0, int(round(rcy_b - half_span)))
-        cand_rx1, cand_ry1 = min(new_w, int(round(rcx_b + half_span))), min(new_h, int(round(rcy_b + half_span)))
-        cand_box = (cand_rx0, cand_ry0, cand_rx1 - cand_rx0, cand_ry1 - cand_ry0)
-
-        analysis = classify_diode_or_polcap(rot_bin, cand_box)
-        if analysis.verdict != "diode" or not (
-            analysis.score >= 3.35
-            and analysis.corr >= 0.965
-            and analysis.mae <= 0.045
-            and analysis.pinch_sym <= 0.35
-            and analysis.tri_fill >= 0.94
-            and analysis.lead_score >= 1.25
-            and analysis.cathode_dir is not None
-        ):
-            continue
-
-        el = _build_diagonal_bridge_element(
-            analysis, M_inv, rcx_b, rcy_b, rw, rh, H, W, exist_boxes, excl_boxes, found
-        )
-        if el is not None:
-            found.append(el)
-
-    return found
+def detect_diagonal_bridge_diodes(*_args: Any, **_kwargs: Any) -> List[Element]:
+    """Retired compatibility stub (26-class YOLO natively detects 45° bridge diodes)."""
+    return []
 
 
 # ---------------------------------------------------------------------------

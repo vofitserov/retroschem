@@ -157,23 +157,8 @@ def test_vision_to_elements_is_pure_without_pixel_verifiers():
 
 
 def test_verifier_flag_diode_pixel_toggle(monkeypatch: pytest.MonkeyPatch):
-    """Toggling `VerifierFlags.diode_pixel` independently enables/skips pixel diode verification & bridge diodes."""
-    calls = {"diag": 0, "reconcile": 0}
-
-    def _spy_diag(binary: np.ndarray, **kw: Any) -> List[Element]:
-        calls["diag"] += 1
-        return [
-            Element(
-                id="",
-                comp_type="diode",
-                bbox=(80, 80, 32, 32),
-                cx=96.0,
-                cy=96.0,
-                rotation="R0",
-                confidence=0.85,
-                polarity=PolarityInfo(diagonal_bridge_diode=True),
-            )
-        ]
+    """Toggling `VerifierFlags.diode_pixel` independently enables/skips pixel diode verification."""
+    calls = {"reconcile": 0}
 
     def _spy_reconcile(binary: np.ndarray, elements: List[Element], **kw: Any) -> None:
         calls["reconcile"] += 1
@@ -181,23 +166,36 @@ def test_verifier_flag_diode_pixel_toggle(monkeypatch: pytest.MonkeyPatch):
             if el.comp_type == "diode":
                 el.ensure_polarity().pixel_verified_diode = True
 
-    monkeypatch.setattr(fusion_mod, "detect_diagonal_bridge_diodes", _spy_diag)
     monkeypatch.setattr(fusion_mod, "reconcile_diodes_and_polcaps_pixel", _spy_reconcile)
 
     binary = np.zeros((200, 200), dtype=np.uint8)
     vg = VectorGraph(width=200, height=200, avg_stroke_width=2.0)
+    vres = VisionResult(
+        detections=[
+            VisionDetection(
+                class_id=CLASS_TO_ID["diode"],
+                comp_type="diode",
+                bbox=(80, 80, 32, 32),
+                cx=96.0,
+                cy=96.0,
+                confidence=0.85,
+                rotation="R0",
+            )
+        ],
+        model_name="mock.onnx",
+    )
 
     res_off = fuse_vision_and_vector_geometry(
-        None, vg, binary=binary, verifiers=VerifierFlags(diode_pixel=False)
+        vres, vg, binary=binary, verifiers=VerifierFlags(diode_pixel=False)
     )
-    assert calls == {"diag": 0, "reconcile": 0}
+    assert calls == {"reconcile": 0}
     assert "diode_pixel" not in res_off.stats["verifiers_run"]
-    assert res_off.elements == []
+    assert res_off.elements[0].polarity is None
 
     res_on = fuse_vision_and_vector_geometry(
-        None, vg, binary=binary, verifiers=VerifierFlags(diode_pixel=True)
+        vres, vg, binary=binary, verifiers=VerifierFlags(diode_pixel=True)
     )
-    assert calls == {"diag": 1, "reconcile": 1}
+    assert calls == {"reconcile": 1}
     assert "diode_pixel" in res_on.stats["verifiers_run"]
     assert len(res_on.elements) == 1
     assert res_on.elements[0].polarity is not None

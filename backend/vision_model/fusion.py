@@ -31,7 +31,6 @@ from backend.recognition.core.types import CoilInfo, Element, Pin
 from backend.recognition.core.vector_graph import VectorGraph
 from backend.recognition.verifiers import transistor_arrow as _transistor_arrow_mod
 from backend.recognition.verifiers.diode import (
-    detect_diagonal_bridge_diodes,
     reconcile_diodes_and_polcaps_pixel,
     sync_diode_zener_rotation,
 )
@@ -1173,55 +1172,10 @@ def _verify_bjt_polarity_tta(vctx: VerifierContext) -> None:
 
 
 def _verify_diode_pixel(vctx: VerifierContext) -> None:
-    """Recover 45° diagonal bridge diodes and pixel-verify diode/zener/polcap orientation & class."""
+    """Pixel-verify diode/zener/polcap geometry for downstream OCR reconciliation."""
     binary = vctx.binary
     if binary is None:
         return
-    if not vctx.vg.is_dense_sheet:
-        if vctx.vision_active:
-            non_diode_existing = [el for el in vctx.elements if el.comp_type not in _DIODE_TYPES]
-            diag_diodes = detect_diagonal_bridge_diodes(
-                binary,
-                existing_elements=non_diode_existing,
-                bgr=vctx.bgr,
-            )
-            if diag_diodes:
-                new_diag_diodes: List[Element] = []
-                for bd in diag_diodes:
-                    matched_diode: Optional[Element] = None
-                    for el in vctx.elements:
-                        if el.comp_type not in _DIODE_TYPES:
-                            continue
-                        iou_d, contain_d, _ = _bbox_metrics(bd.bbox, el.bbox)
-                        if iou_d >= 0.20 or contain_d >= 0.25:
-                            matched_diode = el
-                            break
-                    if matched_diode is not None:
-                        mpol = matched_diode.ensure_polarity()
-                        mpol.diagonal_bridge_diode = True
-                        matched_diode.vector_evidence["diagonal_bridge_diode"] = True
-                        bd_rot_dir = bd.polarity.diagonal_rot_dir if bd.polarity is not None else None
-                        if bd_rot_dir and mpol.diagonal_rot_dir is None:
-                            mpol.diagonal_rot_dir = bd_rot_dir
-                        if bd.pins:
-                            matched_diode.pins = [copy.deepcopy(p) for p in bd.pins]
-                        matched_diode.rotation = bd.rotation
-                    else:
-                        new_diag_diodes.append(bd)
-
-                for idx_d, bd in enumerate(new_diag_diodes, start=1):
-                    bd.id = f"diag_{idx_d}"
-                    vctx.elements.append(bd)
-        else:
-            diag_diodes = detect_diagonal_bridge_diodes(
-                binary,
-                existing_elements=vctx.elements,
-                bgr=vctx.bgr,
-            )
-            for idx_d, bd in enumerate(diag_diodes, start=1):
-                bd.id = f"diag_{idx_d}"
-                vctx.elements.append(bd)
-
     reconcile_diodes_and_polcaps_pixel(
         binary,
         vctx.elements,

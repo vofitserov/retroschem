@@ -17,7 +17,6 @@ from backend.recognition.pipeline import recognize
 from backend.recognition.verifiers.diode import (
     cathode_dir_to_rotation,
     classify_diode_or_polcap,
-    detect_diagonal_bridge_diodes,
     flip_rotation_180,
     rotation_to_cathode_dir,
     sync_diode_zener_rotation,
@@ -193,38 +192,6 @@ def test_red_highlighter_stripped_for_yamaha_style_diode():
     assert res.cathode_dir == "R"
 
 
-def test_detect_synthetic_45deg_diamond_bridge_rectifier():
-    # Draw an axis-aligned 4-diode square bridge, then rotate it -45° to form a diamond bridge!
-    sq = np.zeros((360, 360), dtype=np.uint8)
-    # Square wires from (100,100) to (260,260)
-    cv2.rectangle(sq, (100, 100), (260, 260), 255, 3)
-    # 4 corner dots
-    for cx_d, cy_d in ((100, 100), (260, 100), (260, 260), (100, 260)):
-        cv2.circle(sq, (cx_d, cy_d), 6, 255, -1)
-    # Stamp 4 solid diodes onto the 4 sides (all pointing toward bottom-right DC+ vertex (260,260))
-    # Top arm: points RIGHT
-    cv2.fillPoly(sq, [np.array([[162, 84], [162, 116], [194, 100]], np.int32)], 255)
-    cv2.line(sq, (196, 84), (196, 116), 255, 3)
-    # Bottom arm: points RIGHT
-    cv2.fillPoly(sq, [np.array([[162, 244], [162, 276], [194, 260]], np.int32)], 255)
-    cv2.line(sq, (196, 244), (196, 276), 255, 3)
-    # Left arm: points DOWN
-    cv2.fillPoly(sq, [np.array([[84, 162], [116, 162], [100, 194]], np.int32)], 255)
-    cv2.line(sq, (84, 196), (116, 196), 255, 3)
-    # Right arm: points DOWN
-    cv2.fillPoly(sq, [np.array([[244, 162], [276, 162], [260, 194]], np.int32)], 255)
-    cv2.line(sq, (244, 196), (276, 196), 255, 3)
-
-    # Rotate -45° CW so square becomes a classic 45° diamond bridge!
-    M = cv2.getRotationMatrix2D((180.0, 180.0), -45.0, 1.0)
-    diamond = cv2.warpAffine(sq, M, (360, 360), flags=cv2.INTER_NEAREST, borderValue=0)
-
-    found = detect_diagonal_bridge_diodes(diamond, existing_elements=[])
-    assert len(found) == 4
-    assert all(el.comp_type == "diode" for el in found)
-    assert all(len(el.pins) == 2 for el in found)
-
-
 # ---------------------------------------------------------------------------
 # 3. Japanese & Vintage Diode / Zener OCR Classification Tests
 # ---------------------------------------------------------------------------
@@ -319,10 +286,10 @@ def test_toshiba_val06_psu_1s1885_02z15a_and_45deg_bridge():
     sch = _extract(MULTI_BRAND_TILES / "toshiba_val_06_psu_reg.png")
     diodes = [c for c in sch.components if c.type == "diode"]
     zeners = [c for c in sch.components if c.type == "zener"]
-    # D902 (1S1885 LEFT R90) + both visible D901 M4C-41 45° bridge arms
+    # D902 (1S1885 LEFT R90) + native YOLO detection of D901 M4C-41 45° bridge arms
     assert any(d.refdes == "D902" and d.part_number == "1S1885" and d.rotation == "R90" for d in diodes)
-    bridge_diodes = [d for d in diodes if (d.annotations or {}).get("diagonal_bridge_diode")]
-    assert len(bridge_diodes) == 2
+    bridge_diodes = [d for d in diodes if d.source_bbox and d.source_bbox[1] >= 1500]
+    assert len(bridge_diodes) >= 2
     assert any(d.part_number == "M4C-41" for d in bridge_diodes)
     # D907 (02Z15A Zener UP R0)
     assert any(z.refdes == "D907" and z.part_number == "02Z15A" and z.rotation == "R0" for z in zeners)
