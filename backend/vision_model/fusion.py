@@ -994,72 +994,51 @@ def _dedup_junctions_and_crossings(
     List[Tuple[float, float, float]],
 ]:
     """
-    Pure NN junction & insulated crossing deduplication (zero pixel access).
+    Pure NN junction & insulated crossing filtering and `cap_plus` suppression (zero pixel access).
 
     Suppresses any YOLO `junction` or `crossing` within `14px` of a confident YOLO
-    `cap_plus` detection (`conf >= 0.35`), then resolves overlapping junction/crossing
-    pairs by confidence priority.
+    `cap_plus` detection (`conf >= 0.35`). Skips redundant 3rd-pass spatial dedup when
+    `vision_res.postprocessed` is True (already deduped in `detector.py` / `tile_stitcher.py`).
     """
-    sw = max(1.0, float(vg.avg_stroke_width or 2.0))
-    merge_r = max(9.0, 2.8 * sw)
-    merge_r2 = merge_r * merge_r
+    if vision_res is None:
+        return [], []
 
-    # Confident native YOLO `cap_plus` marks suppress overlapping false junctions/crossings
-    cp_r2 = float(cap_plus_suppress_radius_px) * float(cap_plus_suppress_radius_px)
-    cap_plus_pts: List[Tuple[float, float]] = []
-    if vision_res is not None:
-        for pm in getattr(vision_res, "cap_plus_marks", None) or ():
-            pm_conf = float(getattr(pm, "confidence", getattr(pm, "conf", 0.0)))
-            if pm_conf >= cap_plus_suppress_conf:
-                cap_plus_pts.append((float(pm.x), float(pm.y)))
+    cp_r2 = float(cap_plus_suppress_radius_px) ** 2
+    cap_plus_pts = [
+        (float(pm.x), float(pm.y))
+        for pm in (getattr(vision_res, "cap_plus_marks", None) or ())
+        if float(getattr(pm, "confidence", getattr(pm, "conf", 0.0))) >= cap_plus_suppress_conf
+    ]
+    raw_j = [
+        (round(float(vj.x), 2), round(float(vj.y), 2), round(float(vj.confidence), 4))
+        for vj in sorted(vision_res.junctions, key=lambda item: item.confidence, reverse=True)
+        if vj.confidence >= junc_conf_thresh
+        and not any((float(vj.x) - px) ** 2 + (float(vj.y) - py) ** 2 <= cp_r2 for px, py in cap_plus_pts)
+    ]
+    raw_c = [
+        (round(float(vc.x), 2), round(float(vc.y), 2), round(float(vc.confidence), 4))
+        for vc in sorted(vision_res.crossings, key=lambda item: item.confidence, reverse=True)
+        if vc.confidence >= cross_conf_thresh
+        and not any((float(vc.x) - px) ** 2 + (float(vc.y) - py) ** 2 <= cp_r2 for px, py in cap_plus_pts)
+    ]
+    if vision_res.postprocessed:
+        return raw_j, raw_c
 
-    def _near_cap_plus(x: float, y: float) -> bool:
-        return any((x - px) ** 2 + (y - py) ** 2 <= cp_r2 for px, py in cap_plus_pts)
-
-    juncs: List[List[float]] = []
-    crosses: List[List[float]] = []
-
-    if vision_res is not None:
-        for vj in sorted(vision_res.junctions, key=lambda item: item.confidence, reverse=True):
-            if vj.confidence < junc_conf_thresh:
-                continue
-            if _near_cap_plus(float(vj.x), float(vj.y)):
-                continue
-            if all((vj.x - j[0]) ** 2 + (vj.y - j[1]) ** 2 > merge_r2 for j in juncs):
-                juncs.append([float(vj.x), float(vj.y), float(vj.confidence)])
-
-        for vc in sorted(vision_res.crossings, key=lambda item: item.confidence, reverse=True):
-            if vc.confidence < cross_conf_thresh:
-                continue
-            if _near_cap_plus(float(vc.x), float(vc.y)):
-                continue
-            if all((vc.x - c[0]) ** 2 + (vc.y - c[1]) ** 2 > merge_r2 for c in crosses):
-                crosses.append([float(vc.x), float(vc.y), float(vc.confidence)])
-
-    final_juncs: List[Tuple[float, float, float]] = []
-    final_crosses: List[Tuple[float, float, float]] = []
-
-    suppressed_cross: Set[int] = set()
-    for j in juncs:
-        jx, jy, jconf = j[0], j[1], j[2]
-        keep_j = True
-        for ci, c in enumerate(crosses):
-            if ci in suppressed_cross:
-                continue
-            if (jx - c[0]) ** 2 + (jy - c[1]) ** 2 <= merge_r2:
-                if jconf >= c[2]:
-                    suppressed_cross.add(ci)
-                else:
-                    keep_j = False
-                    break
-        if keep_j:
-            final_juncs.append((round(jx, 2), round(jy, 2), round(float(jconf), 4)))
-
-    for ci, c in enumerate(crosses):
-        if ci not in suppressed_cross:
-            final_crosses.append((round(c[0], 2), round(c[1], 2), round(float(c[2]), 4)))
-
-    return final_juncs, final_crosses
+    merge_r2 = max(9.0, 2.8 * max(1.0, float(vg.avg_stroke_width or 2.0))) ** 2
+    accepted: List[Tuple[float, float]] = []
+    final_j: List[Tuple[float, float, float]] = []
+    final_c: List[Tuple[float, float, float]] = []
+    combined = sorted(
+        [(True, *pt) for pt in raw_j] + [(False, *pt) for pt in raw_c],
+        key=lambda t: (t[3], t[0]),
+        reverse=True,
+    )
+    for is_j, x, y, conf in combined:
+        if any((x - ax) ** 2 + (y - ay) ** 2 <= merge_r2 for ax, ay in accepted):
+            continue
+        accepted.append((x, y))
+        (final_j if is_j else final_c).append((x, y, conf))
+    return final_j, final_c
 
 
 # ---------------------------------------------------------------------------
