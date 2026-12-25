@@ -34,28 +34,52 @@ from backend.recognition.core import (
 )
 from backend.recognition.ports import ExternalPort
 from backend.recognition.stages import s3_components, s5_wires
+from backend.recognition.stages.fusion import TYPE_FAMILY
 from backend.recognition.core.vector_graph import AnnotatedTextToken, VectorGraph
 from backend.vintage_library import GRID_SIZE
 from backend.vision_model import tiler as _tiler_mod
-from backend.vision_model.fusion import TYPE_FAMILY
 from backend.vision_model.schema import VisionDetection, VisionResult
 
 from .planner import TilePlan
 
 
 def _snap(v: float, grid_step: int = GRID_SIZE) -> int:
+    """Snap a scalar schematic coordinate to the nearest `grid_step` multiple.
+
+    Stage: Stage 0 (Adaptive Tiling — Tile Telemetry Projection).
+    Inputs: Float coordinate `v` and integer `grid_step` (default `GRID_SIZE` = 16u).
+    Outputs: Nearest integer multiple of `grid_step`.
+    """
     return int(round(v / grid_step) * grid_step)
 
 
 def _in_half_open(v: float, lo: float, hi: float, last: bool) -> bool:
+    """Test membership in a half-open interval `[lo, hi)`, closed on the right when `last` is True.
+
+    Stage: Stage 0 (Adaptive Tiling — Tile Core Ownership).
+    Inputs: Coordinate `v`, bounds `lo`/`hi`, and boolean `last` marking sheet-boundary intervals.
+    Outputs: `True` if `v` belongs to the interval, else `False`.
+    """
     return lo <= v < hi or (last and v == hi)
 
 
 def _pt_in_rect(x: float, y: float, r: Tuple[int, int, int, int], max_x: int, max_y: int) -> bool:
+    """Test whether native sheet point `(x, y)` lies in half-open rectangle `r`.
+
+    Stage: Stage 0 (Adaptive Tiling — Tile Core Ownership).
+    Inputs: Native sheet point `(x, y)`, rectangle `r` `(x0, y0, x1, y1)`, and sheet size `(max_x, max_y)`.
+    Outputs: `True` if `(x, y)` falls inside `r` using boundary-inclusive right/bottom edges.
+    """
     return _in_half_open(x, r[0], r[2], r[2] >= max_x) and _in_half_open(y, r[1], r[3], r[3] >= max_y)
 
 
 def _shift_port_dict(p: Dict[str, Any], dx: float, dy: float, sc: float) -> Dict[str, Any]:
+    """Copy a port/tap dictionary and shift its pixel coordinates into global `work_px`.
+
+    Stage: Stage 0 (Adaptive Tiling — Coordinate Stitching).
+    Inputs: Port dict `p` (`tile_px`), global origin offset `(dx, dy)`, and scale factor `sc`.
+    Outputs: New dict with `x`/`port_x`/`badge_x` and `y`/`port_y`/`badge_y` shifted and rounded.
+    """
     gp = dict(p)
     for kx in ("x", "port_x", "badge_x"):
         if kx in gp and gp[kx] is not None:
@@ -67,6 +91,12 @@ def _shift_port_dict(p: Dict[str, Any], dx: float, dy: float, sc: float) -> Dict
 
 
 def _shift_pin(p: Pin, dx: float, dy: float, sc: float) -> Pin:
+    """Deep-copy a typed `Pin` and shift its coordinates into global `work_px`.
+
+    Stage: Stage 0 (Adaptive Tiling — Coordinate Stitching).
+    Inputs: `p` (`Pin` in `tile_px`), global origin offset `(dx, dy)`, and scale factor `sc`.
+    Outputs: Deep-copied `Pin` with `x`, `y`, `port_x`, `port_y`, and extra coord keys shifted.
+    """
     gp = copy.deepcopy(p)
     if gp.x is not None:
         gp.x = round(dx + float(gp.x) * sc, 2)
@@ -93,7 +123,13 @@ def _shift_ic_and_coil(
     dy_w: float,
     sc_w: float,
 ) -> Tuple[Optional[Any], Optional[Any]]:
-    """Deep-copy and shift optional `ic` and `coil` sub-records into global working coords."""
+    """Deep-copy and shift optional `ic` and `coil` sub-records into global `work_px`.
+
+    Stage: Stage 0 (Adaptive Tiling — Coordinate Stitching).
+    Inputs: `el` (`Element` in `tile_px`), `tile_idx` namespace prefix for magnetic group IDs,
+        global origin `(dx_w, dy_w)`, and scale factor `sc_w`.
+    Outputs: Tuple `(shifted_ic_info, shifted_coil_info)` (either may be `None`).
+    """
     ic = copy.deepcopy(el.ic) if el.ic is not None else None
     if ic is not None:
         if ic.ic_pins:
@@ -125,7 +161,13 @@ def _shift_polarity(
     W_work: int,
     H_work: int,
 ) -> Optional[Any]:
-    """Deep-copy and shift optional `polarity` sub-record (`body_ring`, `plus_mark`, `arrow_anchors`)."""
+    """Deep-copy and shift optional `polarity` coordinates (`body_ring`, `plus_mark`, `arrow_anchors`).
+
+    Stage: Stage 0 (Adaptive Tiling — Coordinate Stitching).
+    Inputs: Optional `polarity_in` (`PolarityInfo` in `tile_px`), global origin `(dx_w, dy_w)`,
+        scale `sc_w`, and global working canvas dimensions `(W_work, H_work)`.
+    Outputs: Shifted `PolarityInfo` copy in `work_px`, or `None`.
+    """
     polarity = copy.deepcopy(polarity_in) if polarity_in is not None else None
     if polarity is None:
         return None
@@ -175,7 +217,13 @@ def _shift_element_to_global_work(
     W_work: int,
     H_work: int,
 ) -> Element:
-    """Copy `el` and shift ALL pixel coordinates cleanly into global working coordinates."""
+    """Copy a tile-local `Element` and transform every coordinate field into global `work_px`.
+
+    Stage: Stage 0 (Adaptive Tiling — Coordinate Stitching).
+    Inputs: `el` (`Element` in `tile_px`), owning `tile_idx`, global offset `(dx_w, dy_w)`,
+        scale `sc_w`, and global working canvas `(W_work, H_work)`.
+    Outputs: New `Element` with tile-namespaced ID and all geometry/sub-records in `work_px`.
+    """
     bx, by, bw, bh = el.bbox
     gbbox = (
         int(round(dx_w + bx * sc_w)),
@@ -235,7 +283,13 @@ def _dedupe_cross_seam_elements(
     owner_tile: List[int],
     is_ic_tile: List[bool],
 ) -> List[Element]:
-    """Drop duplicate `Element`s emitted by adjacent tiles across a core boundary."""
+    """Remove duplicate component elements emitted by neighboring tiles across a core seam.
+
+    Stage: Stage 0 (Adaptive Tiling — Cross-Seam Deduplication).
+    Inputs: Global-`work_px` `elements`, parallel `owner_tile` indices, and `is_ic_tile` flags.
+    Outputs: Deduplicated `List[Element]` preserving original relative order and prioritizing
+        IC tiles, richer pin counts, and higher detection confidence.
+    """
     if len(elements) < 2:
         return elements
 
@@ -300,7 +354,13 @@ def _dedupe_cross_seam_grounds(
     is_ic_tile: List[bool],
     min_dist: float = 24.0,
 ) -> List[Element]:
-    """Deduplicate ground symbols shifted slightly across a tile seam."""
+    """Deduplicate ground symbols detected on both sides of a tile boundary seam.
+
+    Stage: Stage 0 (Adaptive Tiling — Cross-Seam Deduplication).
+    Inputs: Global-`work_px` `grounds`, parallel `owner_tile` and `is_ic_tile` lists, and
+        center distance threshold `min_dist` in px.
+    Outputs: Deduplicated list of ground `Element`s in original index order.
+    """
     if len(grounds) < 2:
         return grounds
     order = sorted(
@@ -346,7 +406,13 @@ def _dedupe_external_ports(
     is_ic_tile: List[bool],
     min_dist: float = 24.0,
 ) -> List[Any]:
-    """Deduplicate ExternalPorts across adjacent tiles, preferring IC-tile / labeled / higher conf."""
+    """Deduplicate `ExternalPort` detections across adjacent tiles, preferring labeled/IC hits.
+
+    Stage: Stage 0 (Adaptive Tiling — Cross-Seam Deduplication).
+    Inputs: Global-`work_px` `ports`, parallel `owner_tile` and `is_ic_tile` lists, and
+        radius `min_dist` in px.
+    Outputs: Deduplicated list of `ExternalPort`s in original relative order.
+    """
     if len(ports) < 2:
         return ports
     order = sorted(
@@ -390,7 +456,12 @@ def _dedupe_xyc_points(
     pts: Sequence[Tuple[float, float, float]],
     radius: float,
 ) -> List[Tuple[float, float, float]]:
-    """Spatially deduplicate `(x, y, conf)` junction/crossing priors, keeping highest confidence."""
+    """Spatially deduplicate `(x, y, conf)` junction or crossing priors, retaining highest confidence.
+
+    Stage: Stage 0 (Adaptive Tiling — Cross-Seam Deduplication).
+    Inputs: Sequence `pts` of `(x, y, confidence)` tuples in `work_px` and merge `radius` in px.
+    Outputs: Deduplicated list of rounded `(x, y, confidence)` tuples.
+    """
     if len(pts) < 2:
         return list(pts)
     ordered = sorted(pts, key=lambda t: float(t[2]), reverse=True)
@@ -422,7 +493,12 @@ def _scale_tokens_to_work(
     sheet_tokens: Sequence[AnnotatedTextToken],
     R_eff: float,
 ) -> List[AnnotatedTextToken]:
-    """Project native-coordinate `sheet_tokens` into working coordinates `(W_work, H_work)`."""
+    """Project native-resolution sheet OCR tokens into global working pixel coordinates.
+
+    Stage: Stage 0 (Adaptive Tiling — Token Projection).
+    Inputs: `sheet_tokens` in native `orig_px` and effective sheet resize factor `R_eff`.
+    Outputs: New list of `AnnotatedTextToken`s scaled to global `work_px`.
+    """
     out: List[AnnotatedTextToken] = []
     for tk in sheet_tokens:
         bx, by, bw, bh = tk.bbox
@@ -463,6 +539,13 @@ def _detect_sheet_non_circuit_blocks(
     elements_or_comps: Sequence[Any],
     R_eff: float = 1.0,
 ) -> List[Tuple[int, int, int, int]]:
+    """Identify legend/title non-circuit block rectangles on the full sheet from stitched components.
+
+    Stage: Stage 0 (Adaptive Tiling — Non-Circuit Block Detection).
+    Inputs: `raw_tiler_plan` (`LargeSheetTilePlan` or `None`), stitched `Element` or
+        `ComponentModel` sequence, and working scale factor `R_eff`.
+    Outputs: List of non-circuit `(x0, y0, x1, y1)` rectangles in native `orig_px`.
+    """
     if raw_tiler_plan is None:
         return []
 
@@ -510,10 +593,22 @@ def _collect_sheet_token_candidates(
     non_circuit_blocks: Sequence[Tuple[int, int, int, int]],
     extra_tokens: Sequence[Any],
 ) -> List[Tuple[Tuple[int, int, int, int, float, float], AnnotatedTextToken]]:
-    """Project all tile & extra OCR tokens to native sheet coords with deduplication priorities."""
+    """Project tile-local and extra OCR tokens into native `orig_px` with dedup priority keys.
+
+    Stage: Stage 0 (Adaptive Tiling — Sheet Token Stitching).
+    Inputs: `tile_results`, `tile_specs`, native sheet size `(W, H)`, `non_circuit_blocks`,
+        and sheet-level `extra_tokens`.
+    Outputs: List of `(priority_tuple, native_token)` candidates filtered against non-circuit blocks.
+    """
     cands: List[Tuple[Tuple[int, int, int, int, float, float], AnnotatedTextToken]] = []
 
     def _add_tok(tok: AnnotatedTextToken, edge_margin: float) -> None:
+        """Filter one native token against non-circuit blocks and append it with its dedup priority.
+
+        Stage: Stage 0 (Adaptive Tiling — Sheet Token Stitching).
+        Inputs: `tok` (`AnnotatedTextToken` in `orig_px`) and distance `edge_margin` from tile borders.
+        Outputs: None (appends `(priority_tuple, tok)` to enclosing `cands` list when kept).
+        """
         ncb_inset = 120.0 if tok.role in ("part_number", "multi_refdes") else 0.0
         if any(
             (x0 + ncb_inset) <= tok.cx <= (x1 - ncb_inset)
@@ -585,7 +680,13 @@ def _dedupe_sheet_tokens(
     non_circuit_blocks: Sequence[Tuple[int, int, int, int]],
     extra_tokens: Sequence[Any] = (),
 ) -> List[AnnotatedTextToken]:
-    """Merge OCR tokens from all tiles in sheet native coords, preferring untruncated semantic tokens."""
+    """Merge and spatially deduplicate OCR tokens across all tiles in native `orig_px`.
+
+    Stage: Stage 0 (Adaptive Tiling — Sheet Token Stitching).
+    Inputs: `tile_results`, `tile_specs`, native dimensions `(W, H)`, `non_circuit_blocks`,
+        and optional `extra_tokens`.
+    Outputs: Deduplicated list of native-sheet `AnnotatedTextToken`s preferring unclipped semantic hits.
+    """
     cands = _collect_sheet_token_candidates(tile_results, tile_specs, W, H, non_circuit_blocks, extra_tokens)
     cands.sort(key=lambda it: it[0], reverse=True)
     cell = 64
@@ -649,7 +750,13 @@ def _stitch_single_tile_passthrough(
     plan: Optional[TilePlan],
     meta_dict: Dict[str, Any],
 ) -> SheetState:
-    """Zero-cost passthrough assembling a 1-tile `TileResult` directly into `SheetState`."""
+    """Assemble a single-tile `TileResult` directly into `SheetState` with zero canvas copying.
+
+    Stage: Stage 0 (Adaptive Tiling — Single-Tile Passthrough).
+    Inputs: `ctx` (`StageContext`), single `tr` (`TileResult`), optional `plan` (`TilePlan`),
+        and image metadata dict `meta_dict`.
+    Outputs: Populated `SheetState` (with `ctx.frames` set when `_single_tile_bundle` is present).
+    """
     bundle = getattr(tr, "_single_tile_bundle", None)
     if bundle is not None:
         bg_layer = bundle["bg_layer"]
@@ -742,7 +849,13 @@ def _paste_tile_core_rasters(
     H_work: int,
     W_work: int,
 ) -> Tuple[List[TileResult], np.ndarray, np.ndarray, bool]:
-    """Paste tile core `no_text_bin` and `dotted_mask` onto the full-sheet working canvas."""
+    """Composite per-tile core `no_text_bin` and `dotted_mask` rasters onto the global canvas.
+
+    Stage: Stage 0 (Adaptive Tiling — Raster Stitching).
+    Inputs: `tile_results` sequence and global working canvas dimensions `(H_work, W_work)`.
+    Outputs: Tuple `(paste_order, global_no_text_bin, global_dotted_mask, has_dotted_mask)`;
+        releases per-tile mask refs on `tr.masks` after pasting (IC tiles paste on top).
+    """
     global_no_text_bin = np.zeros((H_work, W_work), dtype=np.uint8)
     global_dotted_mask = np.zeros((H_work, W_work), dtype=np.uint8)
     has_dotted_mask = False
@@ -775,7 +888,13 @@ def _in_tile_core(
     W: int,
     H: int,
 ) -> bool:
-    """Return True if native point `(gx_nat, gy_nat)` belongs to `core_px` and not `excl_px`."""
+    """Check whether a native-sheet point falls inside a tile's core and outside excluded IC cores.
+
+    Stage: Stage 0 (Adaptive Tiling — Tile Core Ownership).
+    Inputs: Native point `(gx_nat, gy_nat)`, tile `core_px` `(x0, y0, x1, y1)`, excluded
+        rectangles `excl_px`, and sheet dimensions `(W, H)`.
+    Outputs: `True` if owned by this tile core, else `False`.
+    """
     cx0, cy0, cx1, cy1 = core_px
     if not (_in_half_open(gx_nat, cx0, cx1, cx1 >= W) and _in_half_open(gy_nat, cy0, cy1, cy1 >= H)):
         return False
@@ -783,7 +902,12 @@ def _in_tile_core(
 
 
 def _shift_external_port(ep: ExternalPort, dx_w: float, dy_w: float, sc_w: float) -> ExternalPort:
-    """Shift an `ExternalPort` into global working coordinates."""
+    """Shift a tile-local `ExternalPort` into global working pixel coordinates.
+
+    Stage: Stage 0 (Adaptive Tiling — Coordinate Stitching).
+    Inputs: `ep` (`ExternalPort` in `tile_px`), global offset `(dx_w, dy_w)`, and scale `sc_w`.
+    Outputs: New `ExternalPort` positioned in global `work_px`.
+    """
     return ExternalPort(
         x=dx_w + float(ep.x) * sc_w,
         y=dy_w + float(ep.y) * sc_w,
@@ -806,7 +930,12 @@ def _collect_tile_entities(
     tile_results: Sequence[TileResult],
     plan: TilePlan,
 ) -> _CollectedSheetEntities:
-    """Filter per-tile elements, grounds, ports, junctions, crossings to cores and shift to work coords."""
+    """Filter per-tile elements, grounds, ports, junctions, and crossings to cores and shift to `work_px`.
+
+    Stage: Stage 0 (Adaptive Tiling — Entity Collection).
+    Inputs: `tile_results` sequence and multi-tile `plan` (`TilePlan`).
+    Outputs: `_CollectedSheetEntities` holding shifted raw entities, owner metadata, and `tile_stats`.
+    """
     W, H = plan.native_w, plan.native_h
     R_eff = plan.resize_scale
     W_work, H_work = plan.work_w, plan.work_h
@@ -880,7 +1009,12 @@ def _compute_median_stroke_widths(
     tile_results: Sequence[TileResult],
     tile_stats: Sequence[Dict[str, Any]],
 ) -> Tuple[float, float]:
-    """Compute sheet-level median stroke width and component-weighted VG stroke width."""
+    """Aggregate sheet-level median stroke width and component-weighted `VectorGraph` stroke width.
+
+    Stage: Stage 0 (Adaptive Tiling — Global Scale Aggregation).
+    Inputs: `tile_results` sequence and per-tile `tile_stats` rows containing `kept` counts.
+    Outputs: Tuple `(median_stroke_w, median_vg_stroke_w)` in `work_px`.
+    """
     sws = [float(tr.stroke_width or 2.0) for tr in tile_results if tr.stroke_width]
     median_stroke_w = round(float(np.median(sws)), 2) if sws else 2.2
     comp_vg_sws = [
@@ -901,7 +1035,12 @@ def _resolve_non_circuit_blocks(
     plan: TilePlan,
     global_elements: Sequence[Element],
 ) -> List[Tuple[int, int, int, int]]:
-    """Detect non-circuit blocks from stitched elements and merge empty coarse NCB regions."""
+    """Combine stitched-component non-circuit blocks with component-free coarse NCB regions.
+
+    Stage: Stage 0 (Adaptive Tiling — Non-Circuit Block Resolution).
+    Inputs: `plan` (`TilePlan` with `raw_tiler_plan` and `coarse_ncb`) and stitched `global_elements` (`work_px`).
+    Outputs: List of native-`orig_px` `(x0, y0, x1, y1)` non-circuit rectangles.
+    """
     R_eff = plan.resize_scale
     non_circuit_blocks = _detect_sheet_non_circuit_blocks(plan.raw_tiler_plan, global_elements, R_eff=R_eff)
     if plan.coarse_ncb:
@@ -924,7 +1063,13 @@ def _build_work_rasters_and_ic_ocr(
     non_circuit_blocks: Sequence[Tuple[int, int, int, int]],
     sheet_tokens: List[AnnotatedTextToken],
 ) -> Tuple[Optional[np.ndarray], Optional[np.ndarray], List[AnnotatedTextToken]]:
-    """Build working-scale BGR/gray sheet rasters and run global oversized-IC OCR rescue."""
+    """Construct full-sheet working BGR/gray rasters and run sheet-level oversized-IC OCR rescue.
+
+    Stage: Stage 0 & Stage 3 (Adaptive Tiling — Global Raster & Oversized IC OCR).
+    Inputs: `ctx`, optional native `bgr` scan, `plan`, stitched `global_elements` (`work_px`),
+        `tile_results`, `non_circuit_blocks`, and deduplicated native `sheet_tokens`.
+    Outputs: Tuple `(work_bgr, work_gray, updated_sheet_tokens)`.
+    """
     if bgr is None:
         return None, None, sheet_tokens
 
@@ -969,30 +1114,61 @@ def _build_work_rasters_and_ic_ocr(
     return work_bgr, work_gray, sheet_tokens
 
 
-def _assemble_multi_tile_sheet_state(
-    ctx: StageContext,
-    plan: TilePlan,
-    tile_results: Sequence[TileResult],
-    meta_dict: Dict[str, Any],
-    *,
-    global_elements: List[Element],
-    global_grounds: List[Element],
-    global_external_ports: List[ExternalPort],
-    global_yolo_junctions: List[Tuple[float, float, float]],
-    global_yolo_crossings: List[Tuple[float, float, float]],
-    sheet_tokens: List[AnnotatedTextToken],
-    non_circuit_blocks: List[Tuple[int, int, int, int]],
-    work_bgr: Optional[np.ndarray],
-    work_gray: Optional[np.ndarray],
-    global_no_text_bin: np.ndarray,
-    global_dotted_mask: np.ndarray,
-    median_stroke_w: float,
-    median_vg_stroke_w: float,
-    collected: _CollectedSheetEntities,
-    paste_order: List[TileResult],
-    has_dotted_mask: bool,
-) -> SheetState:
-    """Finalize global scale, `CoordFrames`, `SheetState`, and `_multi_tile_bundle`."""
+@dataclass(frozen=True)
+class SheetAssemblyInputs:
+    """Typed parameter bundle for assembling a stitched multi-tile `SheetState`."""
+
+    ctx: StageContext
+    plan: TilePlan
+    tile_results: Sequence[TileResult]
+    meta_dict: Dict[str, Any]
+    global_elements: List[Element]
+    global_grounds: List[Element]
+    global_external_ports: List[ExternalPort]
+    global_yolo_junctions: List[Tuple[float, float, float]]
+    global_yolo_crossings: List[Tuple[float, float, float]]
+    sheet_tokens: List[AnnotatedTextToken]
+    non_circuit_blocks: List[Tuple[int, int, int, int]]
+    work_bgr: Optional[np.ndarray]
+    work_gray: Optional[np.ndarray]
+    global_no_text_bin: np.ndarray
+    global_dotted_mask: np.ndarray
+    median_stroke_w: float
+    median_vg_stroke_w: float
+    collected: _CollectedSheetEntities
+    paste_order: List[TileResult]
+    has_dotted_mask: bool
+
+
+def _assemble_multi_tile_sheet_state(inputs: SheetAssemblyInputs) -> SheetState:
+    """Finalize global scale, `CoordFrames`, `SheetState`, and `_multi_tile_bundle`.
+
+    Stage: Stage 0 (Adaptive Tiling — Multi-Tile Sheet State Assembly).
+    Inputs: `inputs` (`SheetAssemblyInputs` bundling `ctx`, `plan`, deduplicated global
+        entities/priors in `work_px`, native `sheet_tokens`, global rasters, and tile telemetry).
+    Outputs: Populated multi-tile `SheetState` with `ctx.frames` and `_multi_tile_bundle` attached.
+    """
+    ctx = inputs.ctx
+    plan = inputs.plan
+    tile_results = inputs.tile_results
+    meta_dict = inputs.meta_dict
+    global_elements = inputs.global_elements
+    global_grounds = inputs.global_grounds
+    global_external_ports = inputs.global_external_ports
+    global_yolo_junctions = inputs.global_yolo_junctions
+    global_yolo_crossings = inputs.global_yolo_crossings
+    sheet_tokens = inputs.sheet_tokens
+    non_circuit_blocks = inputs.non_circuit_blocks
+    work_bgr = inputs.work_bgr
+    work_gray = inputs.work_gray
+    global_no_text_bin = inputs.global_no_text_bin
+    global_dotted_mask = inputs.global_dotted_mask
+    median_stroke_w = inputs.median_stroke_w
+    median_vg_stroke_w = inputs.median_vg_stroke_w
+    collected = inputs.collected
+    paste_order = inputs.paste_order
+    has_dotted_mask = inputs.has_dotted_mask
+
     W, H = plan.native_w, plan.native_h
     R_eff = plan.resize_scale
     W_work, H_work = plan.work_w, plan.work_h
@@ -1075,12 +1251,13 @@ def stitch_tiles(
     bgr: Optional[np.ndarray] = None,
     img_meta: Optional[Dict[str, Any]] = None,
 ) -> SheetState:
-    """Stitch perceived tiles into a unified `SheetState`.
+    """Stitch perceived single-tile or multi-tile results into a unified `SheetState`.
 
-    - For 1-tile runs (`len(tile_results) == 1` and `not plan.is_tiled`): zero-cost passthrough!
-    - For multi-tile runs (`plan.is_tiled` or `len(tile_results) > 1`): stitches core rasters,
-      shifts & deduplicates elements/grounds/ports/junctions/crossings/tokens, and populates
-      global `SheetState` ready for `s4_outlines`, `s5_wires`, `s6_layout`, and `s7_values`.
+    Stage: Stage 0 (Adaptive Tiling — Global Sheet Stitcher).
+    Inputs: `ctx` (`StageContext`), `tile_results` sequence, `plan` (`TilePlan`), optional
+        native `bgr` scan image, and optional `img_meta` dictionary.
+    Outputs: Unified `SheetState` ready for Stage 4 outlines, Stage 5 global wire tracing,
+        Stage 6 schematic layout, and Stage 7 global OCR labeling.
     """
     meta_dict = dict(img_meta or {})
     is_tiled = bool(plan.is_tiled) if plan is not None else (len(tile_results) > 1)
@@ -1115,30 +1292,33 @@ def stitch_tiles(
     )
 
     return _assemble_multi_tile_sheet_state(
-        ctx,
-        plan,
-        tile_results,
-        meta_dict,
-        global_elements=global_elements,
-        global_grounds=global_grounds,
-        global_external_ports=global_external_ports,
-        global_yolo_junctions=global_yolo_junctions,
-        global_yolo_crossings=global_yolo_crossings,
-        sheet_tokens=sheet_tokens,
-        non_circuit_blocks=non_circuit_blocks,
-        work_bgr=work_bgr,
-        work_gray=work_gray,
-        global_no_text_bin=global_no_text_bin,
-        global_dotted_mask=global_dotted_mask,
-        median_stroke_w=median_stroke_w,
-        median_vg_stroke_w=median_vg_stroke_w,
-        collected=collected,
-        paste_order=paste_order,
-        has_dotted_mask=has_dotted_mask,
+        SheetAssemblyInputs(
+            ctx=ctx,
+            plan=plan,
+            tile_results=tile_results,
+            meta_dict=meta_dict,
+            global_elements=global_elements,
+            global_grounds=global_grounds,
+            global_external_ports=global_external_ports,
+            global_yolo_junctions=global_yolo_junctions,
+            global_yolo_crossings=global_yolo_crossings,
+            sheet_tokens=sheet_tokens,
+            non_circuit_blocks=non_circuit_blocks,
+            work_bgr=work_bgr,
+            work_gray=work_gray,
+            global_no_text_bin=global_no_text_bin,
+            global_dotted_mask=global_dotted_mask,
+            median_stroke_w=median_stroke_w,
+            median_vg_stroke_w=median_vg_stroke_w,
+            collected=collected,
+            paste_order=paste_order,
+            has_dotted_mask=has_dotted_mask,
+        )
     )
 
 
 __all__ = [
+    "SheetAssemblyInputs",
     "_dedupe_cross_seam_elements",
     "_dedupe_cross_seam_grounds",
     "_dedupe_external_ports",

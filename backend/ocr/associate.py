@@ -11,10 +11,10 @@ import numpy as np
 
 from backend.recognition.core.types import Element
 from backend.recognition.verifiers.diode import sync_diode_zener_rotation
+from backend.recognition.verifiers.polarity_tta import part_number_overrides_polarity
 from backend.recognition.verifiers.transistor_pins import rotation_preserving_roles
 from ..vintage_library import format_frequency_hz, format_si_value, parse_crystal_frequency_hz
 from backend.recognition.core.vector_graph import AnnotatedTextToken
-from ..vision_model.polarity_tta import part_number_overrides_polarity
 from .associate_cost import (
     _AssignParams,
     _AssignRow,
@@ -65,8 +65,12 @@ _RE_MULT_SUFFIX = r"(?i)[x×]\s*[2-6]\s*$"
 
 
 def _merge_detached_multiplicity_suffixes(tokens: List[AnnotatedTextToken]) -> None:
-    """Merge detached multiplicity suffixes ('x2', '×4') directly right of a part_number, and
-    preserve implicit x2 multiplicity when raw_text starts with an unreadable 2-item comma header."""
+    """Merge detached multiplicity suffixes (`x2`..`x6`) right of a part number into `raw_text`.
+
+    Stage: Stage 7 (Semantic Labeling — Multi-Device Callout Linking).
+    Inputs: Mutable `tokens` list (`AnnotatedTextToken` in `work_px` or `orig_px`).
+    Outputs: None (updates `pt.raw_text` and marks absorbed suffix tokens as `merged_mult`).
+    """
     for pt in tokens:
         if pt.role != "part_number":
             continue
@@ -104,7 +108,12 @@ def _merge_detached_multiplicity_suffixes(tokens: List[AnnotatedTextToken]) -> N
 
 
 def _link_clean_multi_refdes_headers(tokens: List[AnnotatedTextToken]) -> None:
-    """Link clean standalone `multi_refdes` tokens (e.g. 'Q1, Q2') to an adjacent `part_number`."""
+    """Link standalone `multi_refdes` headers (e.g. `'Q1, Q2'`) to their adjacent `part_number`.
+
+    Stage: Stage 7 (Semantic Labeling — Multi-Device Callout Linking).
+    Inputs: Mutable `tokens` list (`AnnotatedTextToken`).
+    Outputs: None (copies `mt.refdes_list` onto the matched `part_number` token in place).
+    """
     for mt in tokens:
         if mt.role != "multi_refdes" or len(mt.refdes_list) < 2:
             continue
@@ -155,6 +164,12 @@ def _best_noisy_pair_match(
     *,
     max_dist: float = 140.0,
 ) -> List[str]:
+    """Find the closest compatible repaired RefDes pair header near a `part_number` token.
+
+    Stage: Stage 7 (Semantic Labeling — Multi-Device Callout Linking).
+    Inputs: Target `pt` (`part_number` token), candidate `(cx, cy, raw_text)` tuples, and `max_dist` px.
+    Outputs: Repaired RefDes list (length >= 2) for the nearest match, or `[]`.
+    """
     best_refs: List[str] = []
     best_d = max_dist
     for cx, cy, raw in candidates:
@@ -169,8 +184,12 @@ def _best_noisy_pair_match(
 
 
 def _link_noisy_pair_headers(tokens: List[AnnotatedTextToken]) -> None:
-    """Link noisy vintage subscript pair/range headers (single box like 'Qs, Q6' / 'Dr~ D10' /
-    'Q14, Qt5', or two side-by-side fragments like 'Qn,' + 'Q12') sitting above/left of a part_number."""
+    """Link noisy vintage pair/range headers (single box or adjacent fragments) to a `part_number`.
+
+    Stage: Stage 7 (Semantic Labeling — Multi-Device Callout Linking).
+    Inputs: Mutable `tokens` list (`AnnotatedTextToken`).
+    Outputs: None (populates `pt.refdes_list` on matched `part_number` tokens in place).
+    """
     for pt in tokens:
         if pt.role != "part_number" or len(pt.refdes_list) >= 2:
             continue
@@ -211,8 +230,12 @@ def _link_noisy_pair_headers(tokens: List[AnnotatedTextToken]) -> None:
 
 
 def _link_single_refdes_callout_headers(tokens: List[AnnotatedTextToken]) -> None:
-    """Link single-device `<RefDes>` sitting right above/left of an unlinked `part_number`
-    (e.g. 'Q3' above '2SC945A', 'Q101' beside '2SC1923-O', 'Q401' above 'RC4558P')."""
+    """Link a single-device `refdes` sitting above or left of an unlinked `part_number` callout.
+
+    Stage: Stage 7 (Semantic Labeling — Multi-Device Callout Linking).
+    Inputs: Mutable `tokens` list (`AnnotatedTextToken`).
+    Outputs: None (sets `pt.refdes_list = [best_rt.text]` on matched callout tokens in place).
+    """
     for pt in tokens:
         if pt.role != "part_number" or pt.refdes_list:
             continue
@@ -253,11 +276,11 @@ def _link_single_refdes_callout_headers(tokens: List[AnnotatedTextToken]) -> Non
 
 
 def _link_stacked_multi_refdes(tokens: List[AnnotatedTextToken]) -> None:
-    """
-    Link detached multiplicity suffixes ('x2', '×4'), standalone `multi_refdes`
-    (e.g. 'Q1, Q2'), noisy subscript callout headers ('Qs, Q6', 'Q14, Qt5',
-    'Dr~ D10', 'Qn,' + 'Q12'), AND single-device callout `refdes` ('Q3' above
-    '2SC945A', 'Q3' beside '2SC461') with their companion `part_number` token.
+    """Link multiplicity suffixes, multi-RefDes, noisy pair headers, and single callouts to part numbers.
+
+    Stage: Stage 7 (Semantic Labeling — Multi-Device Callout Linking).
+    Inputs: Mutable `tokens` list (`AnnotatedTextToken`).
+    Outputs: None (mutates companion `part_number` tokens' `raw_text` and `refdes_list` in place).
     """
     _merge_detached_multiplicity_suffixes(tokens)
     _link_clean_multi_refdes_headers(tokens)
@@ -269,14 +292,32 @@ _TransitionGuard = Callable[[Element, str, str], bool]
 
 
 def _guard_always(_el: Element, _old: str, _hint: str) -> bool:
+    """Unconditionally approve a declarative component-type transition entry.
+
+    Stage: Stage 3 & Stage 7 (Semantic Labeling — Component Type Transition Table).
+    Inputs: Element `_el`, prior type `_old`, and target type `_hint`.
+    Outputs: Always returns `True`.
+    """
     return True
 
 
 def _guard_bjt_polarity(el: Element, old: str, hint: str) -> bool:
+    """Check whether a part-number hint may flip BJT polarity (`npn <-> pnp`) over pixel TTA votes.
+
+    Stage: Stage 3 & Stage 7 (Semantic Labeling — Component Type Transition Table).
+    Inputs: BJT `el` (`Element`), current type `old`, and part-number `hint`.
+    Outputs: `True` when `part_number_overrides_polarity` approves the polarity change.
+    """
     return part_number_overrides_polarity(el.polarity, old, hint)
 
 
 def _guard_non_triangle_ic(el: Element, _old: str, _hint: str) -> bool:
+    """Prevent triangular op-amp symbols from being downgraded to rectangular `ic` by part numbers.
+
+    Stage: Stage 3 & Stage 7 (Semantic Labeling — Component Type Transition Table).
+    Inputs: Element `el` (with optional `el.ic.ic_shape` / `vector_evidence["ic_shape"]`), `_old`, `_hint`.
+    Outputs: `True` unless the symbol's detected outline shape is `'triangle'`.
+    """
     shape = (el.ic.ic_shape if el.ic is not None else None) or (el.vector_evidence or {}).get("ic_shape") or ""
     return str(shape).lower() != "triangle"
 
@@ -321,8 +362,12 @@ def apply_comp_type_transition(
     *,
     preserve_transistor_roles: bool = False,
 ) -> bool:
-    """Apply a component-type transition to `el`, recording `type_refined_from` and
-    preserving diode/zener (and optionally transistor) pin rotations."""
+    """Apply a component-type change while preserving diode/zener and optional transistor pin roles.
+
+    Stage: Stage 3 & Stage 7 (Semantic Labeling — Component Type Transition).
+    Inputs: Mutable `el` (`Element`), target `new_type`, and `preserve_transistor_roles` flag.
+    Outputs: `True` if `el.comp_type` changed (recording `el.labels.type_refined_from`), else `False`.
+    """
     old = el.comp_type
     if not new_type or new_type == old:
         return False
@@ -346,9 +391,12 @@ def _refine_comp_type_from_evidence(
     *,
     preserve_transistor_roles: bool = False,
 ) -> bool:
-    """
-    Refine `el.comp_type` when OCR provides strong, unambiguous domain evidence.
-    Records `el.labels.type_refined_from` whenever `comp_type` changes.
+    """Refine `el.comp_type` when OCR evidence satisfies the guarded transition table.
+
+    Stage: Stage 3 & Stage 7 (Semantic Labeling — Component Type Transition).
+    Inputs: Mutable `el` (`Element`), OCR `hint`, evidence `source` (`'part_number'|'refdes'|'value'|'cross_family'`),
+        and `preserve_transistor_roles` flag.
+    Outputs: `True` if `el.comp_type` was refined, else `False`.
     """
     old = el.comp_type
     if not hint or hint == old or old in ("gnd", "ext_port"):
@@ -367,7 +415,12 @@ def _apply_part_number_to_element(
     *,
     shared_legend: Optional[str] = None,
 ) -> None:
-    """Attach a part_number token to `el`, refine `el.comp_type`, and populate metadata."""
+    """Attach a `part_number` token to `el`, refine its type, and record SPICE/legend metadata.
+
+    Stage: Stage 7 (Semantic Labeling — Part-Number Attachment).
+    Inputs: Mutable `el` (`Element`), `tok` (`AnnotatedTextToken`), and optional `shared_legend` string.
+    Outputs: None (mutates `el.part_number`, `el.comp_type`, and `el.labels` in place).
+    """
     el.part_number = tok.text
     _refine_comp_type_from_evidence(el, tok.comp_hint, source="part_number")
 
@@ -400,10 +453,22 @@ class _AnnotateCtx:
 
     @property
     def is_single_stage(self) -> bool:
+        """Return whether the current solve covers a standalone single-stage schematic (`<= 85` elements).
+
+        Stage: Stage 7 (Semantic Labeling — Association Context).
+        Inputs: Instance `is_large_sheet_cluster` and `elements` count.
+        Outputs: `True` for single-stage tiles, `False` for large-sheet clusters.
+        """
         return (not self.is_large_sheet_cluster) and (len(self.elements) <= 85)
 
 
 def _add_token_role(el: Element, role: str) -> None:
+    """Append a matched OCR token role tag onto `el.labels.token_roles` without duplicates.
+
+    Stage: Stage 7 (Semantic Labeling — Provenance Tracking).
+    Inputs: `el` (`Element`) and `role` string (`'refdes'`, `'value'`, `'part_number'`).
+    Outputs: None (mutates `el.labels.token_roles` in place).
+    """
     lbl = el.ensure_labels()
     if lbl.token_roles is None:
         lbl.token_roles = []
@@ -414,7 +479,12 @@ def _add_token_role(el: Element, role: str) -> None:
 def _auto_scale_search_radius(
     elements: List[Element], search_radius: float, is_large_sheet_cluster: bool
 ) -> float:
-    """Continuous scale-relative search radius with zero step-function discontinuities."""
+    """Scale the OCR association search radius continuously with median non-IC symbol span.
+
+    Stage: Stage 7 (Semantic Labeling — Search Radius Calibration).
+    Inputs: `elements` list, base `search_radius` in px, and `is_large_sheet_cluster` flag.
+    Outputs: Effective float search radius in pixels (clamped up to `340.0` px on standalone tiles).
+    """
     if not is_large_sheet_cluster and elements and search_radius <= 100.0:
         non_ic_spans = [
             float(max(el.bbox[2], el.bbox[3]))
@@ -431,8 +501,12 @@ def _auto_scale_search_radius(
 def _suppress_dc_voltage_callouts(
     elements: List[Element], tokens: List[AnnotatedTextToken]
 ) -> None:
-    """Demote DC bias voltage callouts ('3.1V', '2.4V', ...) near IC/transistor nodes
-    rather than a genuine voltage/zener symbol."""
+    """Demote DC bias voltage annotations near active devices so they do not label passive parts.
+
+    Stage: Stage 7 (Semantic Labeling — Pre-Pass Token Filtering).
+    Inputs: `elements` and mutable `tokens` list in shared pixel coordinates.
+    Outputs: None (demotes qualifying `dc_voltage_callout` tokens to `role="other"` in place).
+    """
     volt_zener_els = [el for el in elements if el.comp_type in ("voltage", "zener")]
     ic_bjt_els = [
         el
@@ -450,7 +524,12 @@ def _suppress_dc_voltage_callouts(
 
 
 def _pass1_assign_refdes(ctx: _AnnotateCtx) -> None:
-    """Pass 1: single-device RefDes global assignment (with joint (RefDes, Value) pair scoring)."""
+    """Assign single-device RefDes tokens globally via Hungarian matching with value-pair affinity.
+
+    Stage: Stage 7 (Semantic Labeling — Pass 1: RefDes Assignment).
+    Inputs: `ctx` (`_AnnotateCtx` holding elements, tokens, search radius, and anchor maps).
+    Outputs: None (mutates matched elements' `refdes`/`labels`/`comp_type` and `ctx.refdes_anchor`).
+    """
     elements, tokens = ctx.elements, ctx.tokens
     ref_to_val_pair, _ = _find_res_refdes_value_pairs(
         tokens,
@@ -492,7 +571,12 @@ def _pass1_assign_refdes(ctx: _AnnotateCtx) -> None:
 
 
 def _pass1b_recover_refdes(ctx: _AnnotateCtx) -> None:
-    """Pass 1b: stage-local clipped resistor RefDes recovery, post-Pass-1 sub-ohm RKM, and confused diode RefDes."""
+    """Recover clipped resistor RefDes, post-Pass-1 sub-ohm RKM values, and confused diode RefDes.
+
+    Stage: Stage 7 (Semantic Labeling — Pass 1b: RefDes Recovery).
+    Inputs: `ctx` (`_AnnotateCtx` updated by Pass 1).
+    Outputs: None (mutates elements, tokens, and `ctx.refdes_anchor` / `ctx.assigned_scores`).
+    """
     _recover_clipped_resistor_refdes(
         ctx.elements,
         ctx.tokens,
@@ -515,8 +599,12 @@ def _pass1b_recover_refdes(ctx: _AnnotateCtx) -> None:
 
 
 def _recover_confused_diode_refdes(ctx: _AnnotateCtx) -> None:
-    """Recover diode/zener RefDes where leading 'D' suffered OCR glyph confusion ('0'/'O' -> 'D'),
-    across standard numeric diode RefDes (e.g. '0807' -> 'D807', 'O12' -> 'D12', 'O5' -> 'D5')."""
+    """Recover diode/zener RefDes whose leading `'D'` was misread as `'0'` or `'O'` by OCR.
+
+    Stage: Stage 7 (Semantic Labeling — Pass 1b: Confused Diode RefDes Recovery).
+    Inputs: `ctx` (`_AnnotateCtx` with unassigned `'other'` tokens and unlabeled diodes).
+    Outputs: None (assigns repaired `'D...'` RefDes and records `orig_refdes` in place).
+    """
     elements, tokens = ctx.elements, ctx.tokens
     used_refs_upper = {e.refdes.upper() for e in elements if e.refdes}
     has_zero_padded_refs = any(
@@ -571,7 +659,12 @@ def _recover_confused_diode_refdes(ctx: _AnnotateCtx) -> None:
 def _bind_named_legend_refs(
     ctx: _AnnotateCtx, pn_tok: AnnotatedTextToken, target_refs: List[str]
 ) -> Tuple[List[Element], List[str], List[AnnotatedTextToken]]:
-    """2a. Bind a shared legend to elements whose already-assigned refdes is in `target_refs`."""
+    """Bind a shared multi-device legend to elements whose assigned RefDes matches `target_refs`.
+
+    Stage: Stage 7 (Semantic Labeling — Pass 2a: Shared Legend Named Binding).
+    Inputs: `ctx` (`_AnnotateCtx`), shared `pn_tok` (`part_number`), and `target_refs` list.
+    Outputs: Tuple `(matched_elements, remaining_unmatched_refs, single_pn_tokens)`.
+    """
     elements, tokens, search_radius = ctx.elements, ctx.tokens, ctx.search_radius
     matched_els: List[Element] = []
     remaining_refs: List[str] = []
@@ -613,7 +706,12 @@ def _bind_unnamed_legend_refs(
     remaining_refs: List[str],
     single_pn_all: List[AnnotatedTextToken],
 ) -> None:
-    """2b. Match remaining legend refdes names to nearest compatible elements in reading order."""
+    """Bind remaining shared-legend RefDes names to nearest compatible unlabeled elements.
+
+    Stage: Stage 7 (Semantic Labeling — Pass 2b: Shared Legend Proximity Binding).
+    Inputs: `ctx`, shared `pn_tok`, mutable `matched_els`, `remaining_refs`, and `single_pn_all`.
+    Outputs: None (stamps missing `el.refdes` in reading order and appends to `matched_els`).
+    """
     search_radius = ctx.search_radius
     legend_radius = max(search_radius * 5.8, 560.0) if ctx.is_single_stage else max(search_radius * 2.2, 210.0)
     cands: List[Tuple[float, Element]] = []
@@ -648,10 +746,11 @@ def _bind_unnamed_legend_refs(
 
 
 def _pass2_shared_multi_device_legends(ctx: _AnnotateCtx) -> None:
-    """Pass 2: shared multi-device legends ('Q1, Q2 2SK30AW', 'D1, D2 1S2473', ...).
+    """Assign shared multi-device part-number legends (`Q1, Q2 2SK30AW`, etc.) on single-stage tiles.
 
-    On large multi-stage sheets these are deferred to `annotate_large_sheet_elements`'s global
-    solver so bisected sub-clusters never greedily steal another legend's devices.
+    Stage: Stage 7 (Semantic Labeling — Pass 2: Shared Multi-Device Legends).
+    Inputs: `ctx` (`_AnnotateCtx`; skipped when `is_large_sheet_cluster` is True).
+    Outputs: None (attaches shared part numbers and `shared_refdes_group` metadata in place).
     """
     if ctx.is_large_sheet_cluster:
         return
@@ -679,8 +778,12 @@ def _pass2_shared_multi_device_legends(ctx: _AnnotateCtx) -> None:
 
 
 def _pass2_multiplicity_part_numbers(ctx: _AnnotateCtx) -> None:
-    """Multiplicity-tagged part numbers whose companion 'Q10, Q11' line was missed by OCR
-    (e.g. 'TA7136p1x2', '2SA726 x2') -> propagate to up to N nearest compatible devices."""
+    """Propagate multiplicity-tagged part numbers (`x2`..`x6`) to the nearest compatible devices.
+
+    Stage: Stage 7 (Semantic Labeling — Pass 2: Multiplicity Part-Number Legends).
+    Inputs: `ctx` (`_AnnotateCtx`; skipped when `is_large_sheet_cluster` is True).
+    Outputs: None (attaches part numbers and marks tokens assigned in place).
+    """
     if ctx.is_large_sheet_cluster:
         return
     elements, tokens, search_radius = ctx.elements, ctx.tokens, ctx.search_radius
@@ -729,6 +832,12 @@ def _pass2_multiplicity_part_numbers(ctx: _AnnotateCtx) -> None:
 
 
 def _find_callout_target(ctx: _AnnotateCtx, pn_tok: AnnotatedTextToken) -> Optional[Element]:
+    """Locate the unique compatible element referenced by a single-device callout part number.
+
+    Stage: Stage 7 (Semantic Labeling — Pass 2: Single-Device Callouts).
+    Inputs: `ctx` (`_AnnotateCtx`) and callout `pn_tok` carrying a 1-item `refdes_list`.
+    Outputs: Matched `Element` (stamping its missing RefDes if inferred uniquely), or `None`.
+    """
     elements = ctx.elements
     r_name = pn_tok.refdes_list[0].upper()
     ref_hits = [
@@ -761,8 +870,12 @@ def _find_callout_target(ctx: _AnnotateCtx, pn_tok: AnnotatedTextToken) -> Optio
 
 
 def _pass2_single_device_callouts(ctx: _AnnotateCtx) -> None:
-    """Single-device callout legends ('Q1 2SK55', 'Q3 2SC945A', 'D2 1S2473') printed in stage
-    whitespace away from the component symbol (single-stage schematics only)."""
+    """Attach whitespace single-device callout legends (`Q3 2SC945A`) on single-stage schematics.
+
+    Stage: Stage 7 (Semantic Labeling — Pass 2: Single-Device Callouts).
+    Inputs: `ctx` (`_AnnotateCtx`; active only when `ctx.is_single_stage` is True).
+    Outputs: None (attaches matched callout part numbers and updates `assigned_scores` in place).
+    """
     if not ctx.is_single_stage:
         return
     callout_pn_toks = [
@@ -780,7 +893,12 @@ def _pass2_single_device_callouts(ctx: _AnnotateCtx) -> None:
 def _pass3_assign_part_numbers(
     ctx: _AnnotateCtx, unassigned_refs: List[AnnotatedTextToken]
 ) -> None:
-    """Pass 3: single-device part-number global assignment."""
+    """Assign single-device part-number tokens globally using Hungarian cost minimization.
+
+    Stage: Stage 7 (Semantic Labeling — Pass 3: Part-Number Assignment).
+    Inputs: `ctx` (`_AnnotateCtx`) and list of still-unassigned RefDes tokens `unassigned_refs`.
+    Outputs: None (attaches part numbers, refines types, and records confidence scores in place).
+    """
     elements = ctx.elements
     single_pn_toks = [
         t for t in ctx.tokens
@@ -812,7 +930,12 @@ def _pass3_assign_part_numbers(
 
 
 def _pass3_margin_bjt_part_numbers(ctx: _AnnotateCtx) -> List[Tuple[float, float]]:
-    """Margin-callout BJT/FET part-number fallback (strictly after the Pass-3 solve)."""
+    """Assign distant high-confidence margin BJT/FET part-number callouts after Pass 3.
+
+    Stage: Stage 7 (Semantic Labeling — Pass 3: Margin BJT/FET Fallback).
+    Inputs: `ctx` (`_AnnotateCtx` post-Pass-3).
+    Outputs: Updated list of `(cx, cy)` locations of all assigned part-number tokens.
+    """
     tokens = ctx.tokens
     assigned_pn_locs = [
         (t.cx, t.cy)
@@ -867,6 +990,12 @@ def _pass3_margin_bjt_part_numbers(ctx: _AnnotateCtx) -> List[Tuple[float, float
 
 
 def _refdes_prefix_and_int(rf: Optional[str]) -> Optional[Tuple[str, int]]:
+    """Split a canonical RefDes like `'Q102'` into `(prefix, integer_index)`.
+
+    Stage: Stage 7 (Semantic Labeling — Pass 3b: Shared Stage-Pair Propagation).
+    Inputs: Optional RefDes string `rf`.
+    Outputs: `(letters, number)` tuple when matching `[A-Z]+[0-9]+`, else `None`.
+    """
     if not rf:
         return None
     m_ri = re.fullmatch(r"([A-Z]+)(\d+)", rf.strip().upper())
@@ -879,7 +1008,12 @@ def _find_shared_bjt_pn_source(
     pn_tok_by_el: Dict[str, AnnotatedTextToken],
     unassigned_bjt_pns: List[AnnotatedTextToken],
 ) -> Optional[Tuple[float, Element, Optional[AnnotatedTextToken]]]:
-    """Best same-polarity neighbour (rank_d, element, its PN token) sharing a part number with `el_b`."""
+    """Find the closest same-polarity neighboring BJT/FET eligible to share its part number with `el_b`.
+
+    Stage: Stage 7 (Semantic Labeling — Pass 3b: Shared Stage-Pair Propagation).
+    Inputs: `ctx`, unlabeled target `el_b`, map `pn_tok_by_el`, and `unassigned_bjt_pns`.
+    Outputs: Best `(rank_distance, donor_element, donor_pn_token)` tuple, or `None`.
+    """
     search_radius = ctx.search_radius
     rb = _refdes_prefix_and_int(el_b.refdes)
     best_src: Optional[Tuple[float, Element, Optional[AnnotatedTextToken]]] = None
@@ -923,7 +1057,12 @@ def _find_shared_bjt_pn_source(
 def _pass3b_propagate_shared_bjt_part_numbers(
     ctx: _AnnotateCtx, assigned_pn_locs: List[Tuple[float, float]]
 ) -> None:
-    """Pass 3b: shared BJT/FET stage-pair part-number propagation (strictly same polarity)."""
+    """Propagate part numbers across consecutive or midpoint-labeled same-polarity BJT/FET pairs.
+
+    Stage: Stage 7 (Semantic Labeling — Pass 3b: Shared Stage-Pair Propagation).
+    Inputs: `ctx` (`_AnnotateCtx`) and `assigned_pn_locs` coordinates of already-placed part numbers.
+    Outputs: None (copies donor part number / SPICE model onto partner devices and sets `propagated_part_from`).
+    """
     tokens = ctx.tokens
     pn_tok_by_el: Dict[str, AnnotatedTextToken] = {}
     for t_pn in tokens:
@@ -965,7 +1104,12 @@ def _pass3b_propagate_shared_bjt_part_numbers(
 
 
 def _apply_value_to_element(el: Element, tok: AnnotatedTextToken) -> None:
-    """Attach a Pass-4 value token to `el` (with polcap µ / crystal Hz / resistor Ω normalization)."""
+    """Attach a matched value token to `el` with polcap microfarad, crystal Hz, and resistor normalization.
+
+    Stage: Stage 7 (Semantic Labeling — Pass 4: Value Assignment).
+    Inputs: Mutable `el` (`Element`) and matched value `tok` (`AnnotatedTextToken`).
+    Outputs: None (sets `el.value`, `el.labels.parsed_value`, and refines `cap -> polcap` when indicated).
+    """
     val_str = tok.text
     parsed_v = tok.parsed_value
 
@@ -997,7 +1141,12 @@ def _apply_value_to_element(el: Element, tok: AnnotatedTextToken) -> None:
 def _pass4_assign_values(
     ctx: _AnnotateCtx, unassigned_refs: List[AnnotatedTextToken]
 ) -> None:
-    """Pass 4: component value global assignment."""
+    """Assign component value tokens globally via Hungarian matching with RefDes-anchor affinity.
+
+    Stage: Stage 7 (Semantic Labeling — Pass 4: Value Assignment).
+    Inputs: `ctx` (`_AnnotateCtx`) and still-unassigned RefDes tokens `unassigned_refs`.
+    Outputs: None (attaches values, updates `tok.assigned_element_id`, and records confidence scores).
+    """
     _, val_to_ref_pair = _find_res_refdes_value_pairs(
         ctx.tokens,
         allow_assigned_refdes=True,
@@ -1027,6 +1176,12 @@ def _pass4_assign_values(
 
 
 def _set_value_from_token(el: Element, tok: AnnotatedTextToken) -> None:
+    """Copy `tok.text` and optional `tok.parsed_value` directly onto `el`.
+
+    Stage: Stage 7 (Semantic Labeling — Pass 4b: Cross-Family Refinement).
+    Inputs: Mutable `el` (`Element`) and value token `tok`.
+    Outputs: None (mutates `el.value` and `el.labels.parsed_value` in place).
+    """
     el.value = tok.text
     if tok.parsed_value is not None:
         el.ensure_labels().parsed_value = tok.parsed_value
@@ -1035,6 +1190,12 @@ def _set_value_from_token(el: Element, tok: AnnotatedTextToken) -> None:
 def _nearest_unassigned_refdes(
     tokens: List[AnnotatedTextToken], el: Element, comp_hint: str, max_d: float
 ) -> Optional[Tuple[float, AnnotatedTextToken]]:
+    """Find the closest unassigned `refdes` token with matching `comp_hint` within `max_d` px.
+
+    Stage: Stage 7 (Semantic Labeling — Pass 4b: Cross-Family Refinement).
+    Inputs: `tokens` list, target `el`, expected `comp_hint`, and pixel cutoff `max_d`.
+    Outputs: `(distance_px, token)` tuple for the nearest match, or `None`.
+    """
     best: Optional[Tuple[float, AnnotatedTextToken]] = None
     for rt in tokens:
         if rt.assigned_element_id is None and rt.role == "refdes" and rt.comp_hint == comp_hint:
@@ -1045,7 +1206,12 @@ def _nearest_unassigned_refdes(
 
 
 def _cross_family_polcap_rating(ctx: _AnnotateCtx, el: Element) -> bool:
-    """Misclassified voltage/cap right next to an electrolytic 'uF/V' rating -> polcap."""
+    """Reclassify an unlabeled `voltage`/`cap` beside an electrolytic `uF/V` rating to `polcap`.
+
+    Stage: Stage 7 (Semantic Labeling — Pass 4b: Cross-Family Refinement).
+    Inputs: `ctx` (`_AnnotateCtx`) and unlabeled target `el`.
+    Outputs: `True` if matched and refined (binding value and optional `C*` RefDes), else `False`.
+    """
     if el.comp_type not in ("voltage", "cap"):
         return False
     best_pol: Optional[Tuple[float, AnnotatedTextToken]] = None
@@ -1073,7 +1239,12 @@ def _cross_family_polcap_rating(ctx: _AnnotateCtx, el: Element) -> bool:
 
 
 def _cross_family_zener_evidence(ctx: _AnnotateCtx, el: Element) -> bool:
-    """Misclassified cap/diode/res next to an unambiguous Zener/Diode part_number or ZD* refdes."""
+    """Reclassify an unlabeled passive/diode beside an unambiguous Zener/diode part number or `ZD*` RefDes.
+
+    Stage: Stage 7 (Semantic Labeling — Pass 4b: Cross-Family Refinement).
+    Inputs: `ctx` (`_AnnotateCtx`) and unlabeled target `el`.
+    Outputs: `True` if matched and refined (binding RefDes/part number), else `False`.
+    """
     if el.comp_type not in ("cap", "polcap", "diode", "res", "voltage"):
         return False
     best_zd: Optional[Tuple[float, AnnotatedTextToken]] = None
@@ -1108,8 +1279,12 @@ def _cross_family_zener_evidence(ctx: _AnnotateCtx, el: Element) -> bool:
 
 
 def _cross_family_resistor_evidence(ctx: _AnnotateCtx, el: Element) -> bool:
-    """Misclassified cap/polcap/voltage/ind beside BOTH an unassigned R*/VR* refdes AND an
-    unambiguous resistor value (*K/*M), or a single very tight resistor value."""
+    """Reclassify an unlabeled non-resistor beside unambiguous resistor RefDes/value tokens.
+
+    Stage: Stage 7 (Semantic Labeling — Pass 4b: Cross-Family Refinement).
+    Inputs: `ctx` (`_AnnotateCtx`) and unlabeled target `el`.
+    Outputs: `True` if matched and refined to `res`/`varres`, else `False`.
+    """
     if el.comp_type not in ("cap", "polcap", "voltage", "ind"):
         return False
     near_r_ref: Optional[Tuple[float, AnnotatedTextToken]] = None
@@ -1153,7 +1328,12 @@ def _cross_family_resistor_evidence(ctx: _AnnotateCtx, el: Element) -> bool:
 
 
 def _cross_family_inductor_evidence(ctx: _AnnotateCtx, el: Element) -> bool:
-    """Misclassified cap/res right beside an unambiguous *uH/*mH value (+ optional L*) -> ind."""
+    """Reclassify an unlabeled `cap`/`res` right beside an unambiguous `*uH`/`*mH` value to `ind`.
+
+    Stage: Stage 7 (Semantic Labeling — Pass 4b: Cross-Family Refinement).
+    Inputs: `ctx` (`_AnnotateCtx`) and unlabeled target `el`.
+    Outputs: `True` if matched and refined (binding inductance value and optional `L*` RefDes), else `False`.
+    """
     if el.comp_type not in ("cap", "res"):
         return False
     near_l_val: Optional[Tuple[float, AnnotatedTextToken]] = None
@@ -1185,7 +1365,12 @@ _CROSS_FAMILY_RULES = (
 
 
 def _pass4b_cross_family_refinement(ctx: _AnnotateCtx) -> None:
-    """Pass 4b: high-confidence cross-family semantic type refinement on unlabeled elements."""
+    """Run high-confidence cross-family semantic type rescues on remaining unlabeled elements.
+
+    Stage: Stage 7 (Semantic Labeling — Pass 4b: Cross-Family Refinement).
+    Inputs: `ctx` (`_AnnotateCtx`).
+    Outputs: None (mutates eligible unlabeled elements via `_CROSS_FAMILY_RULES`).
+    """
     for el in ctx.elements:
         if el.comp_type in ("gnd", "ic", "opamp", "opamp2", "transformer", "crystal"):
             continue
@@ -1197,7 +1382,12 @@ def _pass4b_cross_family_refinement(ctx: _AnnotateCtx) -> None:
 
 
 def _pass4c_bare_microhenry_values(ctx: _AnnotateCtx) -> None:
-    """Pass 4c: bare microhenry integer recovery for labeled inductors ('L05' + '560' -> '560uH')."""
+    """Recover bare 2–3 digit microhenry values for `L*`-labeled inductors lacking a value.
+
+    Stage: Stage 7 (Semantic Labeling — Pass 4c: Bare Microhenry Recovery).
+    Inputs: `ctx` (`_AnnotateCtx`).
+    Outputs: None (sets normalized `*uH` `value` and `recovered_micro_unit` on matched inductors).
+    """
     elements = ctx.elements
     for el in elements:
         if el.comp_type != "ind" or el.value is not None:
@@ -1241,6 +1431,12 @@ def _pass4c_bare_microhenry_values(ctx: _AnnotateCtx) -> None:
 
 
 def _summarize_ocr_confidence(elements: List[Element], assigned_scores: Dict[str, List[float]]) -> None:
+    """Compute and store the mean OCR confidence of all tokens bound to each element.
+
+    Stage: Stage 7 (Semantic Labeling — Pass 5: Confidence Summary).
+    Inputs: `elements` list and `assigned_scores` mapping `element.id -> List[score]`.
+    Outputs: None (sets `el.labels.ocr_confidence` in place for elements with assigned tokens).
+    """
     for el in elements:
         scs = assigned_scores.get(el.id)
         if scs:
@@ -1250,6 +1446,12 @@ def _summarize_ocr_confidence(elements: List[Element], assigned_scores: Dict[str
 def _refdes_claim_rank(
     e: Element, ref_key: str, refdes_anchor: Dict[str, AnnotatedTextToken]
 ) -> Tuple[int, float, float]:
+    """Score an element's claim to a contested RefDes by raw exactness, OCR confidence, and proximity.
+
+    Stage: Stage 7 (Semantic Labeling — Pass 5b: Unique RefDes Arbitration).
+    Inputs: Contending element `e`, normalized `ref_key`, and `refdes_anchor` map.
+    Outputs: Lexicographic rank tuple `(exact_raw_match, ocr_score, -distance_px)`.
+    """
     anch = refdes_anchor.get(e.id)
     if anch is not None:
         exact_raw = int((anch.raw_text or "").strip().upper() == ref_key)
@@ -1264,7 +1466,12 @@ def _refdes_claim_rank(
 def _release_and_rebind_duplicate_refdes(
     ctx: _AnnotateCtx, el: Element, all_taken_refs: Set[str]
 ) -> None:
-    """Release a weaker duplicate RefDes claim and try an unused compatible neighbour RefDes."""
+    """Release a losing duplicate RefDes claim and rebind `el` to an unused nearby compatible RefDes.
+
+    Stage: Stage 7 (Semantic Labeling — Pass 5b: Unique RefDes Arbitration).
+    Inputs: `ctx` (`_AnnotateCtx`), losing `el`, and mutable `all_taken_refs` set of uppercase RefDes.
+    Outputs: None (clears duplicate RefDes and optionally binds an unused compatible neighbor RefDes).
+    """
     anch = ctx.refdes_anchor.pop(el.id, None)
     if anch is not None and anch.assigned_element_id == el.id:
         anch.assigned_element_id = None
@@ -1295,7 +1502,12 @@ def _release_and_rebind_duplicate_refdes(
 
 
 def _pass5b_enforce_unique_refdes(ctx: _AnnotateCtx) -> None:
-    """Pass 5b: never stamp duplicate RefDes onto two components in the same schematic region."""
+    """Deduplicate identical RefDes assignments within the same schematic region.
+
+    Stage: Stage 7 (Semantic Labeling — Pass 5b: Unique RefDes Enforcement).
+    Inputs: `ctx` (`_AnnotateCtx`).
+    Outputs: None (retains highest-ranked claim per duplicate group and releases/rebinds losers).
+    """
     ref_groups: Dict[str, List[Element]] = {}
     for el in ctx.elements:
         if el.comp_type in ("gnd", "ext_port") or not el.refdes or not el.refdes.strip():
@@ -1316,7 +1528,12 @@ def _pass5b_enforce_unique_refdes(ctx: _AnnotateCtx) -> None:
 
 
 def _collect_net_flags(tokens: Sequence[AnnotatedTextToken]) -> List[Dict[str, Any]]:
-    """Pass 6: collect remaining unclaimed net / rail / port labels."""
+    """Collect remaining unassigned net, power-rail, and port label tokens into net-flag dicts.
+
+    Stage: Stage 7 (Semantic Labeling — Pass 6: Net Flag Collection).
+    Inputs: Annotated `tokens` sequence (`AnnotatedTextToken`).
+    Outputs: List of net-flag dictionaries (`name`, `raw_text`, `cx`, `cy`, `bbox`, `score`, `is_ground`).
+    """
     net_flags: List[Dict[str, Any]] = []
     for tok in tokens:
         if tok.role == "net" and tok.assigned_element_id is None:
@@ -1342,14 +1559,12 @@ def annotate_elements_with_ocr(
     _is_large_sheet_cluster: bool = False,
     _stage_res_refdes_context: Optional[Sequence[Tuple[float, float, int, str]]] = None,
 ) -> Tuple[List[Element], List[AnnotatedTextToken], List[Dict[str, Any]]]:
-    """
-    Jointly annotate every Element with:
-      - refdes (Schematic Number, canonicalizing TR1 -> Q1 while storing labels.orig_refdes)
-      - value (SPICE-normalized value + bare polcap µ recovery)
-      - part_number (ICs, Op-Amps, US/European/Japanese Transistors, FETs, Diodes, Zeners,
-                     including shared multi-device legends like 'Q1, Q2 2SK30AW')
-      - labels (structured provenance & refinement metadata)
-    Returns (elements, tokens, net_flags).
+    """Jointly annotate circuit elements with RefDes, values, part numbers, and provenance metadata.
+
+    Stage: Stage 7 (Semantic Labeling — Multi-Pass Proximity OCR Associator).
+    Inputs: Mutable `elements` and `tokens` in shared pixel coordinates, `search_radius` in px,
+        `_is_large_sheet_cluster` flag, and optional `_stage_res_refdes_context` series anchors.
+    Outputs: Tuple `(elements, tokens, net_flags)` after Passes 1–6 (mutates inputs in place).
     """
     med_span = _median_element_span(elements)
     search_radius = _auto_scale_search_radius(elements, search_radius, _is_large_sheet_cluster)

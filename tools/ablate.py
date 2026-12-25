@@ -37,7 +37,7 @@ def _empty(*_a: Any, **_k: Any) -> list:
 ABLATIONS: Dict[str, List[Tuple[str, str, Callable]]] = {
     "baseline": [],
     "diode_polcap_pixel": [
-        ("backend.vision_model.fusion", "reconcile_diodes_and_polcaps_pixel", _noop),
+        ("backend.recognition.stages.fusion", "reconcile_diodes_and_polcaps_pixel", _noop),
     ],
     "refdes_rescue": [("backend.ocr.subscript_refdes", "rescue_missing_component_refdes", _empty)],
 }

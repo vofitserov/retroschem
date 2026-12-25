@@ -21,7 +21,7 @@ from backend.vision_model.detector import (
     compute_crystal_cross_class_suppressed,
     suppress_crystal_cross_class_conflicts,
 )
-from backend.vision_model.fusion import (
+from backend.recognition.stages.fusion import (
     _filter_and_dedup_vision_detections,
     fuse_vision_and_vector_geometry,
 )

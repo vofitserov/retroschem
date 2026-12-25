@@ -21,7 +21,7 @@ from backend.ocr.common import _set_token_extra
 from backend.recognition.core.vector_graph import AnnotatedTextToken
 from backend.recognition.core import Element
 from backend.recognition.core.vector_graph import VectorGraph
-from backend.vision_model.fusion import _filter_and_dedup_vision_detections
+from backend.recognition.stages.fusion import _filter_and_dedup_vision_detections
 from backend.vision_model.schema import CLASS_TO_ID, VisionDetection, VisionKeypoint
 
 

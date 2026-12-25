@@ -38,6 +38,7 @@ from backend.recognition.ic.nn_pins import (
     _strip_chromatic_red_pink,
     enrich_ic_elements_with_pins,
 )
+from backend.recognition.stages.fusion import detection_to_pins
 from backend.vision_model.detector import VisionDetector, get_detector
 from training.pipeline.utils import sha256_file as _sha256_file
 from training.datagen.extract_tiles_geometry import (
@@ -927,7 +928,7 @@ def _extract_vision_detections(
                 cy=float(d.cy),
                 rotation=d.rotation,
                 confidence=float(d.confidence),
-                pins=d.to_pins(),
+                pins=detection_to_pins(d),
                 extras={"source": "vision"},
                 vector_evidence={"vision_class": d.comp_type},
             )

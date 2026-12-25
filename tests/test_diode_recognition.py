@@ -24,7 +24,7 @@ from backend.recognition.verifiers.diode import (
 from backend.ocr.associate import _refine_comp_type_from_evidence
 from backend.ocr.classify import classify_text_token
 from backend.recognition.core import Element
-from backend.vision_model.fusion import _reconcile_borderline_classes_with_ocr
+from backend.recognition.stages.s7_values import _reconcile_borderline_classes_with_ocr
 
 ROOT = Path(__file__).resolve().parent.parent
 HIRES_TILES = ROOT / "tests" / "tile_benchmark" / "tiles_sx550_hires"

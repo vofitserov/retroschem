@@ -52,7 +52,7 @@ from backend.vision_model.detector import (
     VisionDetector,
     infer_rotation_from_keypoints,
 )
-from backend.vision_model.fusion import fuse_vision_and_vector_geometry
+from backend.recognition.stages.fusion import fuse_vision_and_vector_geometry
 from backend.vision_model.schema import (
     CAP_PLUS_CLASS_ID,
     CLASS_NAMES,

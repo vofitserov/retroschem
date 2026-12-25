@@ -2,6 +2,7 @@
 Pure geometry leaf for keypoint-based symbol rotation inference, overlapping
 tile-window layout / Keep-Core geometry, and collinear IC fragment merging.
 
+Stage: Stage 0/3 (Adaptive Tiling & Rotation Geometry).
 Dependencies: Python stdlib + backend.vision_model.schema ONLY (zero cv2,
 onnxruntime, detector, or tiler imports) so both `detector.py` and `tiler.py`
 share this leaf without any circular dependency.
@@ -29,7 +30,14 @@ from backend.vision_model.schema import (
 class DetectorLike(Protocol):
     """Structural protocol satisfied by VisionDetector and mock test detectors."""
 
-    def detect(self, image: Any, **kwargs: Any) -> Optional[VisionResult]: ...
+    def detect(self, image: Any, **kwargs: Any) -> Optional[VisionResult]:
+        """Run symbol detection on a schematic image or tile crop.
+
+        Stage: Stage 0/3 (Adaptive Tiling — Detector Structural Interface).
+        Inputs: ``image`` ndarray crop/sheet in ``tile_px``/``work_px`` and optional threshold ``kwargs``.
+        Outputs: ``VisionResult`` in ``image`` coordinates, or ``None`` if unavailable.
+        """
+        ...
 
 
 # ---------------------------------------------------------------------------
@@ -43,10 +51,12 @@ _TRANSISTOR_ROT_CLASSES = frozenset({"npn", "pnp", "njf", "pjf", "nmos", "pmos"}
 
 
 def _vector_to_rot_from_down(dx: float, dy: float) -> str:
-    """
-    Map a 2D vector (dx, dy) to LTspice rotation when canonical R0 vector is (0, +1) (down).
-    Matches backend.vintage_library.transform_point(0, 1, rot):
-      R0 -> (0, +1), R90 -> (-1, 0), R180 -> (0, -1), R270 -> (+1, 0).
+    """Map a 2D pin vector to LTspice rotation when canonical ``R0`` points down ``(0, +1)``.
+
+    Stage: Stage 3 (Rotation Geometry — Keypoint Orientation).
+    Inputs: ``dx, dy`` vector components in ``orig_px``/``work_px`` matching
+        ``transform_point(0, 1, rot)`` (``R0->(0,+1), R90->(-1,0), R180->(0,-1), R270->(+1,0)``).
+    Outputs: Nearest cardinal LTspice rotation string (``"R0"``, ``"R90"``, ``"R180"``, or ``"R270"``).
     """
     if abs(dx) >= abs(dy):
         return "R270" if dx >= 0.0 else "R90"
@@ -54,10 +64,12 @@ def _vector_to_rot_from_down(dx: float, dy: float) -> str:
 
 
 def _vector_to_rot_from_up(dx: float, dy: float) -> str:
-    """
-    Map a 2D vector (dx, dy) to LTspice rotation when canonical R0 vector is (0, -1) (up).
-    Matches backend.vintage_library.transform_point(0, -1, rot) (used by zener A -> K):
-      R0 -> (0, -1), R90 -> (+1, 0), R180 -> (0, +1), R270 -> (-1, 0).
+    """Map a 2D pin vector to LTspice rotation when canonical ``R0`` points up ``(0, -1)``.
+
+    Stage: Stage 3 (Rotation Geometry — Keypoint Orientation).
+    Inputs: ``dx, dy`` vector components in ``orig_px``/``work_px`` matching
+        ``transform_point(0, -1, rot)`` (used by zener anode -> cathode).
+    Outputs: Nearest cardinal LTspice rotation string (``"R0"``, ``"R90"``, ``"R180"``, or ``"R270"``).
     """
     if abs(dx) >= abs(dy):
         return "R90" if dx >= 0.0 else "R270"
@@ -65,10 +77,12 @@ def _vector_to_rot_from_up(dx: float, dy: float) -> str:
 
 
 def _vector_to_rot_from_right(dx: float, dy: float) -> str:
-    """
-    Map a 2D vector (dx, dy) to LTspice rotation when canonical R0 vector is (+1, 0) (right).
-    Matches backend.vintage_library.transform_point(1, 0, rot) (used by B->C/E, in->out, pri->sec):
-      R0 -> (+1, 0), R90 -> (0, +1), R180 -> (-1, 0), R270 -> (0, -1).
+    """Map a 2D pin vector to LTspice rotation when canonical ``R0`` points right ``(+1, 0)``.
+
+    Stage: Stage 3 (Rotation Geometry — Keypoint Orientation).
+    Inputs: ``dx, dy`` vector components in ``orig_px``/``work_px`` matching
+        ``transform_point(1, 0, rot)`` (used by B->C/E, in->out, wiper, and ic_pin exit).
+    Outputs: Nearest cardinal LTspice rotation string (``"R0"``, ``"R90"``, ``"R180"``, or ``"R270"``).
     """
     if abs(dx) >= abs(dy):
         return "R0" if dx >= 0.0 else "R180"
@@ -80,7 +94,13 @@ def _infer_two_pin_rotation(
     kp_map: Dict[str, VisionKeypoint],
     bbox: Tuple[int, int, int, int],
 ) -> str:
-    """Infer rotation for 2-pin components and 2-to-4-pin `ind` windings from kp0 -> kp1."""
+    """Infer rotation for 2-pin symbols and 2-to-4-pin ``ind`` windings from ``kp0 -> kp1``.
+
+    Stage: Stage 3 (Rotation Geometry — Keypoint Orientation).
+    Inputs: ``comp_type`` class name in ``_TWO_PIN_ROT_CLASSES``, confident ``kp_map``
+        mapping pin names to ``VisionKeypoint`` in image px, and ``bbox`` ``(x, y, w, h)``.
+    Outputs: Cardinal LTspice rotation string (falls back to ``"R90"`` if ``w > 1.15 * h`` else ``"R0"``).
+    """
     _, _, w, h = bbox
     pin_names = CLASS_PIN_NAMES[comp_type]
     k0 = kp_map.get(pin_names[0])
@@ -99,7 +119,13 @@ def _infer_varres_rotation(
     kp_map: Dict[str, VisionKeypoint],
     bbox: Tuple[int, int, int, int],
 ) -> str:
-    """Infer rotation for 3-pin `varres` (canonical R0 wiper W points right (+1, 0))."""
+    """Infer rotation for 3-pin ``varres`` using wiper ``W`` direction (canonical ``R0`` right).
+
+    Stage: Stage 3 (Rotation Geometry — Keypoint Orientation).
+    Inputs: Confident ``kp_map`` (``p0``, ``p1``, ``W``) in image px and ``bbox`` ``(x, y, w, h)``.
+    Outputs: Cardinal LTspice rotation string, falling back from wiper vector to ``p0 -> p1``
+        and then bbox aspect ratio.
+    """
     x, y, w, h = bbox
     k0 = kp_map.get("p0")
     k1 = kp_map.get("p1")
@@ -128,7 +154,14 @@ def _infer_transistor_or_opamp_rotation(
     kp_map: Dict[str, VisionKeypoint],
     bbox: Tuple[int, int, int, int],
 ) -> str:
-    """Infer rotation for BJT/FET (ctrl -> mid(p1, p2)) and op-amp (mid(in+, in-) -> out)."""
+    """Infer rotation for BJT/FET (``ctrl -> mid(p1, p2)``) and ``opamp`` (``mid(in+, in-) -> out``).
+
+    Stage: Stage 3 (Rotation Geometry — Keypoint Orientation).
+    Inputs: ``comp_type`` transistor or ``"opamp"`` class name, confident ``kp_map`` in
+        image px, and ``bbox`` ``(x, y, w, h)``.
+    Outputs: Cardinal LTspice rotation string (defaults to ``"R0"`` if reference pin is missing
+        or vector length is under 2 px).
+    """
     x, y, w, h = bbox
     if comp_type == "opamp":
         k_ref = kp_map.get("out")
@@ -167,7 +200,13 @@ def _infer_crystal_rotation(
     kp_map: Dict[str, VisionKeypoint],
     bbox: Tuple[int, int, int, int],
 ) -> str:
-    """Infer rotation for 2-pin quartz crystal (`p0`, `p1`) or 3-pin ceramic filter (`p0`, `p1`, `gnd`)."""
+    """Infer rotation for 2-pin quartz crystals (``p0, p1``) or 3-pin ceramic filters (``p0, p1, gnd``).
+
+    Stage: Stage 3 (Rotation Geometry — Keypoint Orientation).
+    Inputs: Confident ``kp_map`` in image px and ``bbox`` ``(x, y, w, h)``.
+    Outputs: Cardinal LTspice rotation string from ``mid(p0, p1) -> gnd``, falling back to
+        ``p0 -> p1`` and then bbox aspect ratio.
+    """
     x, y, w, h = bbox
     k0 = kp_map.get("p0")
     k1 = kp_map.get("p1")
@@ -201,10 +240,12 @@ def infer_rotation_from_keypoints(
     bbox: Tuple[int, int, int, int],
     min_kp_conf: float = 0.25,
 ) -> str:
-    """
-    Infer LTspice component rotation ('R0', 'R90', 'R180', 'R270') directly from
-    predicted keypoint geometry, falling back to bbox aspect ratio when keypoints
-    are low-confidence.
+    """Infer LTspice symbol rotation from predicted keypoints with bbox aspect-ratio fallback.
+
+    Stage: Stage 3 (Rotation Geometry — Keypoint Orientation).
+    Inputs: ``comp_type`` schema class name, ``keypoints`` sequence of ``VisionKeypoint``
+        in image px, ``bbox`` ``(x, y, w, h)``, and ``min_kp_conf`` visibility cutoff.
+    Outputs: Cardinal LTspice rotation string (``"R0"``, ``"R90"``, ``"R180"``, or ``"R270"``).
     """
     x, y, w, h = bbox
     kp_map = {kp.name: kp for kp in keypoints if kp.conf >= min_kp_conf}
@@ -278,29 +319,61 @@ class TileWindow:
 
     @property
     def width(self) -> int:
+        """Compute non-negative pixel width of the tile window.
+
+        Stage: Stage 0 (Adaptive Tiling — Tile Geometry).
+        Inputs: ``self.x0``, ``self.x1`` in global sheet px.
+        Outputs: Non-negative integer tile width ``max(0, x1 - x0)``.
+        """
         return max(0, self.x1 - self.x0)
 
     @property
     def height(self) -> int:
+        """Compute non-negative pixel height of the tile window.
+
+        Stage: Stage 0 (Adaptive Tiling — Tile Geometry).
+        Inputs: ``self.y0``, ``self.y1`` in global sheet px.
+        Outputs: Non-negative integer tile height ``max(0, y1 - y0)``.
+        """
         return max(0, self.y1 - self.y0)
 
     @property
     def rect(self) -> Tuple[int, int, int, int]:
-        """Full tile rectangle as (x0, y0, x1, y1)."""
+        """Return full tile bounds as an ``(x0, y0, x1, y1)`` xyxy tuple.
+
+        Stage: Stage 0 (Adaptive Tiling — Tile Geometry).
+        Inputs: ``self`` tile window coordinates in global sheet px.
+        Outputs: ``(x0, y0, x1, y1)`` integer rectangle in global sheet px.
+        """
         return (self.x0, self.y0, self.x1, self.y1)
 
     @property
     def core_rect(self) -> Tuple[int, int, int, int]:
-        """Keep-Core interior rectangle as (core_x0, core_y0, core_x1, core_y1)."""
+        """Return Keep-Core interior bounds as ``(core_x0, core_y0, core_x1, core_y1)``.
+
+        Stage: Stage 0 (Adaptive Tiling — Tile Geometry).
+        Inputs: ``self`` Keep-Core bounds in global sheet px.
+        Outputs: ``(core_x0, core_y0, core_x1, core_y1)`` integer rectangle in global sheet px.
+        """
         return (self.core_x0, self.core_y0, self.core_x1, self.core_y1)
 
     @property
     def bbox(self) -> Tuple[int, int, int, int]:
-        """Full tile bounding box as (x, y, w, h)."""
+        """Return full tile bounding box as ``(x, y, w, h)``.
+
+        Stage: Stage 0 (Adaptive Tiling — Tile Geometry).
+        Inputs: ``self`` origin and dimensions in global sheet px.
+        Outputs: ``(x0, y0, width, height)`` integer tuple in global sheet px.
+        """
         return (self.x0, self.y0, self.width, self.height)
 
     def contains_core(self, x: float, y: float) -> bool:
-        """Return True if global point (x, y) lies inside this tile's Keep-Core region."""
+        """Test whether global point ``(x, y)`` lies inclusively inside this tile's Keep-Core.
+
+        Stage: Stage 0/3 (Adaptive Tiling — Keep-Core Membership).
+        Inputs: Global sheet coordinates ``(x, y)`` in ``orig_px``/``work_px``.
+        Outputs: ``True`` iff ``core_x0 <= x <= core_x1`` and ``core_y0 <= y <= core_y1``.
+        """
         return (
             self.core_x0 <= x <= self.core_x1
             and self.core_y0 <= y <= self.core_y1
@@ -324,15 +397,33 @@ class LargeSheetTilePlan:
 
     @property
     def total_tiles(self) -> int:
+        """Return total number of planned tile windows (active plus skipped).
+
+        Stage: Stage 0 (Adaptive Tiling — Tile Geometry).
+        Inputs: ``self.windows`` list of ``TileWindow``.
+        Outputs: Integer count ``len(self.windows)``.
+        """
         return len(self.windows)
 
     @property
     def skip_ratio(self) -> float:
+        """Return the fraction of planned tiles deactivated by ink gating.
+
+        Stage: Stage 0 (Adaptive Tiling — Tile Geometry).
+        Inputs: ``self.skipped_count`` and ``self.windows``.
+        Outputs: Float skip fraction in ``[0.0, 1.0]`` (``0.0`` when plan has no windows).
+        """
         total = len(self.windows)
         return (self.skipped_count / float(total)) if total > 0 else 0.0
 
     @property
     def active_windows(self) -> List[TileWindow]:
+        """Return the subset of planned tile windows marked active for inference.
+
+        Stage: Stage 0 (Adaptive Tiling — Tile Geometry).
+        Inputs: ``self.windows`` list of ``TileWindow``.
+        Outputs: New list containing every ``TileWindow`` with ``active == True``.
+        """
         return [w for w in self.windows if w.active]
 
 
@@ -347,11 +438,13 @@ def compute_tile_windows(
     default_edge_density: float = 0.0,
     default_active: bool = True,
 ) -> Tuple[int, int, List[TileWindow]]:
-    """Lay out an overlapping tile grid covering `(img_w, img_h)` with Keep-Core bounds.
+    """Lay out an overlapping tile grid covering ``(img_w, img_h)`` with Keep-Core bounds.
 
-    Returns `(rows, cols, windows)`. Single canonical window-grid generator shared by
-    `detector._compute_tile_windows`, `estimate_symbol_scale_and_plan_tiles`, and
-    `build_medium_tile_plan`.
+    Stage: Stage 0 (Adaptive Tiling — Tile Geometry).
+    Inputs: Sheet dimensions ``(img_w, img_h)`` in native px, ``tile_size`` in px,
+        ``overlap`` fraction, ``id_prefix``, and default density/active flags.
+    Outputs: ``(rows, cols, windows)`` tuple of grid shape and ``TileWindow`` list with
+        ``0.45 * overlap`` interior Keep-Core insets (shared by ``detector`` and ``tile_planner``).
     """
     tw = min(tile_size, img_w)
     th = min(tile_size, img_h)
@@ -419,9 +512,12 @@ def tile_centeredness(
     img_w: int,
     img_h: int,
 ) -> float:
-    """
-    Score in [0, 1] reflecting how safely interior (gx, gy) sits within ``win``.
-    Outer image boundaries (x0==0, y0==0, x1==img_w, y1==img_h) are not penalized.
+    """Score how safely interior global point ``(gx, gy)`` sits inside ``win``.
+
+    Stage: Stage 0/3 (Adaptive Tiling — Tile Geometry).
+    Inputs: Global point ``(gx, gy)``, ``win`` (``TileWindow``), and full sheet size
+        ``(img_w, img_h)`` in native px; outer sheet edges are not penalized.
+    Outputs: Normalized centeredness score in ``[0.0, 1.0]`` used to weight cross-tile fusion.
     """
     half_w = max(1.0, 0.5 * float(win.x1 - win.x0))
     half_h = max(1.0, 0.5 * float(win.y1 - win.y0))
@@ -443,9 +539,12 @@ def is_unclipped_in_tile(
     img_h: int,
     edge_clearance: float = 12.0,
 ) -> bool:
-    """
-    Return True if the full global bbox stays at least ``edge_clearance`` pixels
-    inside every cut interior edge of ``win`` (outer sheet edges are not cut).
+    """Test whether a global bbox stays clear of every cut interior edge of ``win``.
+
+    Stage: Stage 0/3 (Adaptive Tiling — Tile Geometry).
+    Inputs: Global xyxy bounds ``(gx0, gy0, gx1, gy1)``, ``win`` (``TileWindow``), sheet
+        size ``(img_w, img_h)``, and minimum interior ``edge_clearance`` in px.
+    Outputs: ``True`` iff the box clears all non-outer tile boundaries by ``edge_clearance``.
     """
     if win.x0 > 0 and gx0 < win.x0 + edge_clearance:
         return False
@@ -470,6 +569,13 @@ def _has_component_in_gap(
     gx1: float,
     gy1: float,
 ) -> bool:
+    """Check whether any non-IC component center lies inside the gap rectangle between ICs.
+
+    Stage: Stage 0/3 (Tile Stitching — Collinear IC Merging).
+    Inputs: ``other_centers`` sequence of ``(cx, cy)`` centers and gap xyxy bounds
+        ``(gx0, gy0, gx1, gy1)`` in global sheet px.
+    Outputs: ``True`` if any center falls inclusively inside the non-empty gap, else ``False``.
+    """
     if gx1 <= gx0 or gy1 <= gy0:
         return False
     for ocx, ocy in other_centers:
@@ -484,6 +590,14 @@ def _can_merge_collinear_ics(
     other_centers: Sequence[Tuple[float, float]],
     max_gap_px: float,
 ) -> bool:
+    """Test whether two ``ic`` detections are aligned collinear fragments of one split IC.
+
+    Stage: Stage 0/3 (Tile Stitching — Collinear IC Merging).
+    Inputs: Two ``ic`` ``VisionDetection`` boxes ``a``, ``b``, non-IC ``other_centers``
+        for intervening-component guards, and ``max_gap_px`` separation limit in sheet px.
+    Outputs: ``True`` if horizontally or vertically aligned within tolerances with no
+        intervening component in the gap, else ``False``.
+    """
     ax0, ay0, aw, ah = a.bbox
     bx0, by0, bw, bh = b.bbox
     ax1, ay1 = ax0 + aw, ay0 + ah
@@ -538,6 +652,13 @@ def _union_ic_detections(
     img_w: int,
     img_h: int,
 ) -> VisionDetection:
+    """Combine two collinear ``ic`` fragment detections into one unified ``VisionDetection``.
+
+    Stage: Stage 0/3 (Tile Stitching — Collinear IC Merging).
+    Inputs: Two ``ic`` ``VisionDetection`` objects ``a``, ``b`` and sheet bounds ``(img_w, img_h)``.
+    Outputs: Unified ``ic`` ``VisionDetection`` with clamped union bbox, max confidence,
+        aspect-based rotation, and four synthesized corner keypoints (``p0``..``p3``).
+    """
     ax0, ay0, aw, ah = a.bbox
     bx0, by0, bw, bh = b.bbox
     ux0 = max(0, min(ax0, bx0))
@@ -570,10 +691,13 @@ def merge_collinear_ic_detections(
     img_h: int,
     max_gap_px: float = 22.0,
 ) -> List[VisionDetection]:
-    """
-    Unify co-linear horizontal or vertical `ic` box fragments (e.g. a wide 750px DIP-16 IC
-    that straddled a tile seam or was split across left/right halves) into ONE single `ic`
-    detection without ever merging distinct adjacent ICs separated by wires/components.
+    """Iteratively unify collinear horizontal or vertical ``ic`` fragments into single ICs.
+
+    Stage: Stage 0/3 (Tile Stitching — Collinear IC Merging).
+    Inputs: ``detections`` sequence in global sheet px, sheet bounds ``(img_w, img_h)``,
+        and ``max_gap_px`` maximum gap between split fragments.
+    Outputs: New list containing all non-IC detections unchanged plus merged ``ic`` detections
+        (never merges across intervening non-``gnd`` component centers).
     """
     ics = [d for d in detections if d.comp_type == "ic"]
     others = [d for d in detections if d.comp_type != "ic"]
@@ -610,7 +734,13 @@ def _merge_rects_along_axis(
     perp_hi: int,
     gap_px: int,
 ) -> List[Tuple[int, int, int, int]]:
-    """Iteratively merge rects aligned on ``(perp_lo, perp_hi)`` within 4px and touching within ``gap_px``."""
+    """Iteratively merge axis-aligned rects aligned on one axis and touching within ``gap_px``.
+
+    Stage: Stage 0/2 (Adaptive Tiling — Rectangle Merging).
+    Inputs: ``rects`` list of ``(x0, y0, x1, y1)`` boxes in sheet px, axis index selectors
+        ``(main_lo, main_hi, perp_lo, perp_hi)``, and max merge gap ``gap_px`` (4 px perp tol).
+    Outputs: New list of merged ``(x0, y0, x1, y1)`` rectangles along the selected axis.
+    """
     cur = rects
     changed = True
     while changed:
@@ -648,7 +778,13 @@ def merge_adjacent_rects(
     rects: Sequence[Tuple[int, int, int, int]],
     gap_px: int = 32,
 ) -> List[Tuple[int, int, int, int]]:
-    """Merge touching/overlapping axis-aligned (x0, y0, x1, y1) rectangles cleanly."""
+    """Merge touching or overlapping axis-aligned rectangles via horizontal then vertical passes.
+
+    Stage: Stage 0/2 (Adaptive Tiling — Rectangle Merging).
+    Inputs: ``rects`` sequence of ``(x0, y0, x1, y1)`` boxes in sheet px and ``gap_px``
+        adjacency tolerance.
+    Outputs: Merged ``(x0, y0, x1, y1)`` rectangle list sorted by ``(y0, x0)``.
+    """
     if not rects:
         return []
     cur = list(rects)

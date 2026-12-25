@@ -522,7 +522,7 @@ def test_empty_vision_fusion_guard_and_hard_negatives_zero_leakage():
          - Strictly empty 0-byte `.txt` labels and 0px overlap with Frozen Golden exclusions.
     """
     from backend.recognition.core.vector_graph import VectorGraph
-    from backend.vision_model.fusion import fuse_vision_and_vector_geometry
+    from backend.recognition.stages.fusion import fuse_vision_and_vector_geometry
     from backend.vision_model.schema import VisionDetection, VisionJunction, VisionResult
 
     # --- 1. Empty-vision / vision-disabled geometry fusion ---

@@ -58,9 +58,21 @@ class JunctionPoint:
     source: str = "fused"  # "vision" | "vector" | "fused"
 
     def to_tuple(self) -> Tuple[float, float, float]:
+        """Serialize this junction/crossing point into a rounded `(x, y, confidence)` tuple.
+
+        Stage: Stage 3 (Components Layer — Data Serialization).
+        Inputs: Instance `x`, `y` (`work_px`), and `confidence`.
+        Outputs: Rounded 3-tuple `(x, y, confidence)`.
+        """
         return (round(float(self.x), 2), round(float(self.y), 2), round(float(self.confidence), 4))
 
     def to_dict(self) -> Dict[str, Any]:
+        """Serialize this junction/crossing point into a JSON-safe metadata dictionary.
+
+        Stage: Stage 3 & Stage 8 (Components Layer — Data Serialization).
+        Inputs: Instance `x`, `y` (`work_px`), `kind`, `confidence`, and `source`.
+        Outputs: Dict with rounded coordinates, `kind`, `confidence`, and `source`.
+        """
         return {
             "x": round(float(self.x), 2),
             "y": round(float(self.y), 2),
@@ -90,17 +102,41 @@ class ComponentsLayer:
 
     @property
     def all_elements(self) -> List[Element]:
+        """Return combined non-ground component elements followed by ground elements.
+
+        Stage: Stage 3 (Components Layer — Accessor).
+        Inputs: Instance `elements` and `grounds` lists in `work_px`.
+        Outputs: New flat `List[Element]` combining `elements + grounds`.
+        """
         return list(self.elements) + list(self.grounds)
 
     @property
     def junction_tuples(self) -> List[Tuple[float, float, float]]:
+        """Return all dot and T-junction points as `(x, y, conf)` tuples.
+
+        Stage: Stage 3 (Components Layer — Accessor).
+        Inputs: Instance `dot_junctions` and `t_junctions` lists in `work_px`.
+        Outputs: List of `(x, y, confidence)` tuples.
+        """
         return [j.to_tuple() for j in self.dot_junctions] + [j.to_tuple() for j in self.t_junctions]
 
     @property
     def crossing_tuples(self) -> List[Tuple[float, float, float]]:
+        """Return all insulated 4-way crossing points as `(x, y, conf)` tuples.
+
+        Stage: Stage 3 (Components Layer — Accessor).
+        Inputs: Instance `plain_crossings` list in `work_px`.
+        Outputs: List of `(x, y, confidence)` tuples.
+        """
         return [c.to_tuple() for c in self.plain_crossings]
 
     def to_summary_dict(self) -> Dict[str, Any]:
+        """Summarize detected component counts, junctions, crossings, ports, and vision stats.
+
+        Stage: Stage 3 & Stage 8 (Components Layer — Telemetry Summary).
+        Inputs: Instance elements, grounds, junctions, crossings, ports, and `fusion_stats`.
+        Outputs: JSON-safe summary dictionary of per-class and entity counts.
+        """
         type_counts = Counter(el.comp_type for el in self.elements)
         return {
             "component_count": len(self.elements),
@@ -128,7 +164,14 @@ def _run_tile_vision_detection(
     ctx: Optional[StageContext],
     log: Optional[logging.Logger],
 ) -> Tuple[Optional[Any], Optional[Any]]:
-    """Run YOLOv11n-pose detection on text-free grayscale, returning `(vision_res, detector)`."""
+    """Run scale-normalized YOLOv11n-pose detection on text-free grayscale canvas.
+
+    Stage: Stage 3 (Component Detection — Neural Symbol Inference).
+    Inputs: Text-masked grayscale image `no_text_gray` (`work_px`), `is_tiled_crop` flag,
+        optional detector factory `get_detector_fn`, optional `ctx` (`StageContext`), and `log`.
+    Outputs: Tuple `(vision_res, detector)` where `vision_res` is a `VisionResult` or `None`
+        on unavailability/degradation.
+    """
     active_log = log if log is not None else _log
     try:
         if get_detector_fn is not None:
@@ -145,6 +188,12 @@ def _run_tile_vision_detection(
         t_trig = int(getattr(detector, "tile_trigger_px", 1100))
 
         def _run_detector(img: np.ndarray) -> Any:
+            """Invoke the ONNX detector with crop-aware tiling and confidence-floor settings.
+
+            Stage: Stage 3 (Component Detection — Neural Symbol Inference).
+            Inputs: Rescaled or native grayscale/BGR array `img` for detector evaluation.
+            Outputs: `VisionResult` (or `None`) returned by `detector.detect`.
+            """
             im_h, im_w = img.shape[:2]
             if is_tiled_crop:
                 if base_conf > 0.18:
@@ -182,7 +231,13 @@ def _build_components_layer_result(
     external_ports: List[ExternalPort],
     vision_res: Optional[Any],
 ) -> ComponentsLayer:
-    """Partition fused elements into non-ground/ground lists and assemble `ComponentsLayer`."""
+    """Partition fused elements into non-ground and ground lists and build `ComponentsLayer`.
+
+    Stage: Stage 3 (Component Detection — Layer Assembly).
+    Inputs: `vg` (`VectorGraph`), `geom` (`GeometryFusionResult`), `external_ports` list,
+        and raw `vision_res` (`VisionResult` or `None`) in `work_px`.
+    Outputs: Populated `ComponentsLayer` dataclass ready for Stages 5–7.
+    """
     non_gnd: List[Element] = []
     grounds: List[Element] = []
     for el in geom.elements:
@@ -226,7 +281,14 @@ def _run_post_fusion_enrichment(
     seam_edges: Optional[Tuple[bool, bool, bool, bool]],
     ctx: Optional[StageContext],
 ) -> List[ExternalPort]:
-    """Execute Steps 4–6 in strict order: IC pin enrichment, post-YOLO outlines, and external edge ports."""
+    """Run IC pin extraction, post-YOLO Stage-4 outlines, and external edge port detection in order.
+
+    Stage: Stage 3 & Stage 4 (Post-Fusion Enrichment — IC Pins, Outlines & External Ports).
+    Inputs: `bg_layer`, `text_layer`, `vg`, mutable `elements` list (`work_px`), `vision_res`,
+        feature flags (`use_vision_model`, `enable_local_ocr`), `seam_edges`, and optional `ctx`.
+    Outputs: Detected `List[ExternalPort]`; also mutates `elements` with IC pins and `bg_layer`
+        with `dotted_mask`, `dotted_tracks`, and cached `neural_probs_u8`.
+    """
     update_scale(symbol_px=median_symbol_span(elements))
     vision_ic_pins = (
         list(vision_res.ic_pins)
@@ -286,24 +348,22 @@ def extract_components_layer(
     log: Optional[logging.Logger] = None,
     **_deprecated_kwargs: Any,
 ) -> ComponentsLayer:
-    """
-    Stage 3 — Components, IC Pins, Post-YOLO Outlines, and External Ports.
+    """Execute Stage 3 component detection, fusion, IC pins, outlines, and external ports.
 
-    Preserves exact execution ordering:
-      1. Lightweight `VectorGraph` (stroke width & borders)
-      2. YOLOv11n-pose detection on `text_layer.no_text_gray`
-      3. `fuse_vision_and_vector_geometry`
-      4. `enrich_ic_elements_with_pins` on untouched `bg_layer.orig_gray` / `orig_binary`
-      5. `s4_outlines.extract_tile_outlines` (caches 6-ch `neural_probs_u8` onto `bg_layer`
-         and populates `bg_layer.dotted_mask` & `bg_layer.dotted_tracks`)
-      6. `detect_external_edge_ports` consuming `bg_layer.dotted_mask` & `bg_layer.dotted_tracks`
+    Stage: Stage 3 (Component Detection & Post-Fusion Enrichment).
+    Inputs: `bg_layer` (`BackgroundLayer`), `text_layer` (`TextLayer`), sheet/tile flags
+        (`is_dense_sheet`, `use_vision_model`, `enable_local_ocr`, `is_tiled_crop`,
+        `seam_edges`), optional `verifiers` (`VerifierFlags`), optional `ctx`, detector hook
+        `get_detector_fn`, and optional logger `log`.
+    Outputs: `ComponentsLayer` containing components, grounds, dot/T junctions, crossings,
+        external ports, and fusion telemetry in `work_px`.
     """
     _unexpected = set(_deprecated_kwargs) - {"min_wire_length", "gap_bridge"}
     if _unexpected:
         raise TypeError(
             f"extract_components_layer() got unexpected keyword argument(s): {', '.join(sorted(_unexpected))}"
         )
-    from backend.vision_model.fusion import fuse_vision_and_vector_geometry
+    from backend.recognition.stages.fusion import fuse_vision_and_vector_geometry
 
     sym_bin = text_layer.no_text_binary
     h_sym, w_sym = (sym_bin.shape[:2] if sym_bin is not None and sym_bin.size else text_layer.no_text_gray.shape[:2])
@@ -366,9 +426,14 @@ def ocr_oversized_ic_tokens(
     *,
     ctx: Optional[StageContext] = None,
 ) -> List[AnnotatedTextToken]:
-    """
-    Downscaled interior OCR for huge shaded ICs/op-amps (`max(bw, bh) >= 350`) whose
-    display part numbers exceed native single-scale YOLO-Text receptive fields.
+    """Run downscaled interior OCR on oversized ICs/op-amps (`max(bw, bh) >= 350`).
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Oversized IC Interior OCR).
+    Inputs: Untouched scan `gray` and optional `bgr` (`work_px` or native `orig_px`),
+        candidate `ic_bboxes` `(x, y, w, h)`, `existing_tokens` to skip already-labeled ICs,
+        and optional `ctx` (`StageContext`).
+    Outputs: List of newly rescued `AnnotatedTextToken`s with `part_number`, `refdes`, or
+        `multi_refdes` roles.
     """
     if not ic_bboxes:
         return []
@@ -433,6 +498,13 @@ def ocr_oversized_ic_tokens(
 
 
 def _refresh_text_layer_counts(text_layer: TextLayer) -> None:
+    """Recompute `counts_by_category` and `counts_by_direction` after appending rescued tokens.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Token Accounting).
+    Inputs: `text_layer` (`TextLayer`) whose `tokens` list was updated.
+    Outputs: None (mutates `text_layer.counts_by_category`, `counts_by_direction`, and
+        missing `tok.category` fields in place).
+    """
     cat_c: Counter[str] = Counter()
     dir_c: Counter[str] = Counter()
     for t in text_layer.tokens:
@@ -450,7 +522,13 @@ def _classify_rescue_overlap(
     *,
     role_mode: str,
 ) -> str:
-    """Return 'keep', 'drop', or 'skip_new' for an existing token `ot` overlapping rescued `rtok`."""
+    """Decide whether an existing token overlapping a rescued token should be kept, dropped, or win.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Token Deduplication).
+    Inputs: Rescued token `rtok`, existing token `ot` (`work_px` bboxes), and `role_mode`
+        (`"refdes"` or `"vertical"`).
+    Outputs: Action string `'keep'`, `'drop'`, or `'skip_new'`.
+    """
     _, cov_r, cov_o = iou_cover_xywh(rtok.bbox, ot.bbox)
     cov = max(cov_r, cov_o)
     if cov <= 0.0:
@@ -487,7 +565,13 @@ def _merge_rescued_tokens(
     *,
     role_mode: str,
 ) -> Tuple[List[AnnotatedTextToken], int]:
-    """Merge rescued tokens into `tokens`, dropping weak overlaps or skipping covered candidates."""
+    """Merge component-anchored rescued tokens into an existing token list with overlap arbitration.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Token Deduplication).
+    Inputs: Existing `tokens` list, candidate `rescued` tokens (`work_px`), and `role_mode`
+        (`"refdes"` or `"vertical"`).
+    Outputs: Tuple `(merged_tokens, added_count)`.
+    """
     work = list(tokens)
     added = 0
     for rtok in rescued:
@@ -508,6 +592,13 @@ def _run_guarded_rescue(
     ctx: Optional[StageContext],
     default: Any = None,
 ) -> Any:
+    """Execute one OCR rescue callable while routing recoverable errors through `ctx.degrade`.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Error Boundary).
+    Inputs: Zero-arg callable `fn`, human-readable `label`, optional `ctx` (`StageContext`),
+        and fallback `default` value returned on failure (defaults to `[]`).
+    Outputs: Return value of `fn()`, or `default` when an exception is caught in lenient mode.
+    """
     try:
         return fn()
     except Exception as exc:
@@ -525,7 +616,13 @@ def _run_batched_component_rescues(
     *,
     ctx: Optional[StageContext],
 ) -> Tuple[List[AnnotatedTextToken], int]:
-    """Run vertical flanking-strip and missing-RefDes rescues sharing ONE wire-cleaned image and ONE CRNN batch."""
+    """Run vertical flanking-strip and missing-RefDes rescues with one cleaned image and one CRNN batch.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Shared Batched CRNN).
+    Inputs: `bg_layer` (`orig_gray`/`orig_bgr`/`orig_binary` in `work_px`), target `rescue_elements`,
+        current `tokens_work` list, and optional `ctx` (`StageContext`).
+    Outputs: Tuple `(updated_tokens, total_added_count)`.
+    """
     if not _electronics_ocr.is_electronics_ocr_available():
         return tokens_work, 0
 
@@ -620,13 +717,13 @@ def rescue_component_anchored_tokens(
     core_bbox_px: Optional[Tuple[int, int, int, int]] = None,
     ctx: Optional[StageContext] = None,
 ) -> int:
-    """
-    Run pixel-level component-anchored OCR rescues (oversized IC interior OCR,
-    vertical flanking-strip OCR, and subscript RefDes rescue) on the untouched
-    tile scan and append rescued tokens onto `text_layer.tokens`.
+    """Run pixel-level component-anchored OCR rescues and append recovered tokens to `text_layer`.
 
-    Performs pure token extraction ONLY — never stamps `refdes`/`value`/`part_number`
-    on elements and never sets `tok.assigned_element_id`.
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Orchestrator).
+    Inputs: `bg_layer`, `text_layer`, `comp_layer`, `circuit_elements` (`work_px`), `is_dense_sheet`,
+        optional tile `core_bbox_px` `(x0, y0, x1, y1)`, and optional `ctx` (`StageContext`).
+    Outputs: Integer count of vertical/RefDes tokens merged into `text_layer.tokens` (never
+        stamps element labels or `assigned_element_id`; sets `text_layer._anchored_rescues_done`).
     """
     if not circuit_elements:
         text_layer._anchored_rescues_done = True  # type: ignore[attr-defined]
@@ -679,6 +776,13 @@ def _closest_element_dist(
     *,
     exclude: Optional[Element] = None,
 ) -> float:
+    """Find minimum token-to-element distance from `tok` across `pool`, excluding one element.
+
+    Stage: Stage 3 (Pre-Wire OCR Type Reconciliation — Mutual-Nearest Guard).
+    Inputs: `tok` (`AnnotatedTextToken`), candidate `pool` (`Sequence[Element]` in `work_px`),
+        and optional `exclude` `Element` to skip.
+    Outputs: Minimum float distance in pixels (or `1e9` if no other elements exist).
+    """
     best = 1e9
     for other in pool:
         if other is exclude:
@@ -697,18 +801,12 @@ def ocr_type_reconcile(
     ctx: Optional[StageContext] = None,
     search_radius: float = 95.0,
 ) -> int:
-    """
-    Lightweight, explicit pre-wire OCR type-reconciliation verifier (gated by
-    `VerifierFlags.ocr_type_reconcile`).
+    """Disambiguate borderline component types from nearby OCR tokens ahead of wire tracing.
 
-    Inspects nearby OCR tokens strictly to disambiguate visual component classes
-    before wire tracing (`cap <-> polcap`, `polcap <-> diode`, `diode <-> zener`,
-    `res -> varres`, `cap -> varcap`, tight cross-family `res`/`ind`, and
-    `npn <-> pnp`/`njf`/`nmos`), preserving pin roles and orientations.
-
-    Does NOT assign `refdes`, `value`, `part_number`, or `tok.assigned_element_id`
-    — full global OCR labeling runs ONCE in Stage 7 (`s7_values`).
-    Returns the number of component types refined.
+    Stage: Stage 3 (Pre-Wire OCR Type Reconciliation — Verifier Flag `ocr_type_reconcile`).
+    Inputs: `elements` and `tokens` in `work_px`, optional `verifiers` (`VerifierFlags`),
+        optional `ctx` (`StageContext`), and maximum `search_radius` in px.
+    Outputs: Count of elements whose `comp_type` changed in place (does not stamp RefDes/value/PN).
     """
     flags = verifiers if verifiers is not None else (ctx.config.verifiers if ctx is not None else VerifierFlags())
     if not flags.ocr_type_reconcile:
@@ -729,6 +827,12 @@ def ocr_type_reconcile(
 
 
 def _el_tok_bbox_dist(el: Element, tok: AnnotatedTextToken) -> float:
+    """Compute Euclidean edge-to-edge distance between an element bbox and a token bbox.
+
+    Stage: Stage 3 & Stage 7 (Spatial Polcap/Diode Reconciliation).
+    Inputs: `el` (`Element`) and `tok` (`AnnotatedTextToken`) sharing the same pixel frame.
+    Outputs: Non-negative float gap distance in pixels (`0.0` when overlapping).
+    """
     ex, ey, ew, eh = el.bbox
     tx, ty, tw, th = tok.bbox
     dx = max(0.0, ex - (tx + tw), tx - (ex + ew))
@@ -737,6 +841,12 @@ def _el_tok_bbox_dist(el: Element, tok: AnnotatedTextToken) -> float:
 
 
 def _grid_nearby(grid: Dict[Tuple[int, int], List[Any]], x: float, y: float, cell: int) -> List[Any]:
+    """Query all items stored in the 3x3 spatial-hash neighborhood around `(x, y)`.
+
+    Stage: Stage 3 & Stage 7 (Spatial Polcap/Diode Reconciliation).
+    Inputs: Cell-indexed dict `grid`, query point `(x, y)`, and integer `cell` size in px.
+    Outputs: Flat list of items across the 9 neighboring grid cells.
+    """
     gx, gy = int(x // cell), int(y // cell)
     return [item for dy in (-1, 0, 1) for dx in (-1, 0, 1) for item in grid.get((gx + dx, gy + dy), ())]
 
@@ -751,6 +861,12 @@ def _build_polcap_diode_grids(
     Dict[Tuple[int, int], List[int]],
     Dict[Tuple[int, int], List[int]],
 ]:
+    """Index polcap/diode OCR tokens and capacitor/diode element indices into uniform hash grids.
+
+    Stage: Stage 3 & Stage 7 (Spatial Polcap/Diode Reconciliation).
+    Inputs: `elements` sequence, `ocr_tokens` sequence, and spatial hash `cell` size in px.
+    Outputs: 4-tuple `(polcap_grid, diode_grid, cap_grid, dio_el_grid)`.
+    """
     polcap_grid: Dict[Tuple[int, int], List[AnnotatedTextToken]] = defaultdict(list)
     diode_grid: Dict[Tuple[int, int], List[AnnotatedTextToken]] = defaultdict(list)
     for tok in ocr_tokens:
@@ -787,6 +903,13 @@ def _reconcile_diode_as_polcap(
     cap_grid: Dict[Tuple[int, int], List[int]],
     cell: int,
 ) -> None:
+    """Promote an unverified diode/zener to `polcap` when a closer exclusive electrolytic token exists.
+
+    Stage: Stage 3 & Stage 7 (Spatial Polcap/Diode Reconciliation).
+    Inputs: Element index `idx`, diode `el`, full `elements` sequence, spatial hash grids
+        (`polcap_grid`, `diode_grid`, `cap_grid`), and `cell` size in px.
+    Outputs: None (mutates `el.comp_type` to `'polcap'` and updates `cap_grid` in place).
+    """
     if el.polarity is not None and el.polarity.pixel_verified_diode:
         return
     if min((_el_tok_bbox_dist(el, t) for t in _grid_nearby(diode_grid, el.cx, el.cy, cell)), default=1e9) <= 52.0:
@@ -811,6 +934,13 @@ def _reconcile_polcap_as_diode(
     dio_el_grid: Dict[Tuple[int, int], List[int]],
     cell: int,
 ) -> None:
+    """Reclassify an unverified `polcap` to `diode`/`zener` when an exclusive diode token is closer.
+
+    Stage: Stage 3 & Stage 7 (Spatial Polcap/Diode Reconciliation).
+    Inputs: Element index `idx`, `polcap` element `el`, vision confidence `vis_conf`, `elements`,
+        spatial hash grids (`polcap_grid`, `diode_grid`, `dio_el_grid`), and `cell` size in px.
+    Outputs: None (mutates `el.comp_type` and updates `dio_el_grid` in place).
+    """
     if el.polarity is not None and el.polarity.pixel_diode_verdict == "polcap":
         return
     if min((_el_tok_bbox_dist(el, t) for t in _grid_nearby(polcap_grid, el.cx, el.cy, cell)), default=1e9) <= 48.0:
@@ -831,9 +961,11 @@ def reconcile_polcap_diode_spatial(
     elements: List[Element],
     ocr_tokens: Sequence[AnnotatedTextToken],
 ) -> None:
-    """
-    Spatially indexed O(N) disambiguation between compact hatched polcaps and solid
-    diodes using nearby OCR tokens (e.g. electrolytic 'uF/V' vs diode '1S...'/D-RefDes).
+    """Disambiguate compact hatched polcaps vs solid diodes via O(N) spatial token lookup.
+
+    Stage: Stage 3 & Stage 7 (Spatial Polcap/Diode Reconciliation).
+    Inputs: Mutable `elements` list and `ocr_tokens` sequence in shared pixel coordinates.
+    Outputs: None (mutates borderline `diode`/`zener`/`polcap` elements' `comp_type` in place).
     """
     if not elements or not ocr_tokens:
         return
@@ -881,6 +1013,12 @@ def _nearest_reconcile_tok(
     *,
     max_d: float,
 ) -> Optional[Tuple[float, AnnotatedTextToken]]:
+    """Find the closest token in `pool` within `max_d` pixels of `el`.
+
+    Stage: Stage 3 (Pre-Wire OCR Type Reconciliation — Local Neighbor Lookup).
+    Inputs: Target `el` (`Element`), candidate token `pool`, and pixel cutoff `max_d`.
+    Outputs: `(distance_px, token)` tuple for the nearest hit, or `None`.
+    """
     best: Optional[Tuple[float, AnnotatedTextToken]] = None
     for t in pool:
         d = _ocr_common._token_element_distance(t, el)[0]
@@ -896,6 +1034,12 @@ def _build_reconcile_pools(
     local_r: float,
     pn_r: float,
 ) -> _ReconcilePools:
+    """Partition OCR tokens and circuit elements into role/family lookup pools for reconciliation.
+
+    Stage: Stage 3 (Pre-Wire OCR Type Reconciliation — Pool Construction).
+    Inputs: Non-ground `circuit_els`, OCR `tokens` (`work_px`), and search radii `local_r`, `pn_r`.
+    Outputs: Populated `_ReconcilePools` container.
+    """
     ref_toks = [t for t in tokens if t.role == "refdes" and t.score >= 0.40]
     val_toks = [t for t in tokens if t.role == "value" and t.score >= 0.40]
     pn_toks = [
@@ -933,7 +1077,12 @@ def _build_reconcile_pools(
 
 
 def _reconcile_cap_and_var_passive(el: Element, rctx: _ReconcilePools) -> None:
-    """Reconcile `cap`/`voltage -> polcap` and `res -> varres` / `cap -> varcap` on mutual-nearest tokens."""
+    """Reconcile `cap`/`voltage -> polcap` and `res -> varres` / `cap -> varcap` via mutual-nearest tokens.
+
+    Stage: Stage 3 (Pre-Wire OCR Type Reconciliation — Passive Subtype Rules).
+    Inputs: Target `el` (`Element`) and shared `rctx` (`_ReconcilePools`).
+    Outputs: None (mutates `el.comp_type` and updates `rctx` family pools in place).
+    """
     if el.comp_type == "cap":
         hit = _nearest_reconcile_tok(el, rctx.cap_val_toks, max_d=min(rctx.local_r, 52.0))
         if hit is not None:
@@ -975,7 +1124,12 @@ def _reconcile_cap_and_var_passive(el: Element, rctx: _ReconcilePools) -> None:
 
 
 def _reconcile_diode_subtype(el: Element, rctx: _ReconcilePools) -> None:
-    """Reconcile `diode <-> zener` via mutual-nearest part number, ZD* RefDes, or zener keyword."""
+    """Reconcile `diode <-> zener` via mutual-nearest part number, ZD* RefDes, or zener keyword.
+
+    Stage: Stage 3 (Pre-Wire OCR Type Reconciliation — Diode Subtype Rules).
+    Inputs: Target `el` (`Element`) and shared `rctx` (`_ReconcilePools`).
+    Outputs: None (mutates `el.comp_type` and cathode-preserving `el.rotation` in place).
+    """
     if el.comp_type not in _DIODE_TYPES:
         return
     for pool, max_d, source in (
@@ -993,7 +1147,12 @@ def _reconcile_diode_subtype(el: Element, rctx: _ReconcilePools) -> None:
 
 
 def _reconcile_cross_family_passive(el: Element, rctx: _ReconcilePools) -> None:
-    """Tight cross-family passive rescue (`cap`/`polcap`/`voltage`/`ind` -> `res`/`varres`/`ind`)."""
+    """Apply tight cross-family passive rescue (`cap`/`polcap`/`voltage`/`ind` -> `res`/`varres`/`ind`).
+
+    Stage: Stage 3 (Pre-Wire OCR Type Reconciliation — Cross-Family Passive Rules).
+    Inputs: Target `el` (`Element`) and shared `rctx` (`_ReconcilePools`).
+    Outputs: None (mutates `el.comp_type` and updates `rctx.res_pool` / `rctx.ind_pool` in place).
+    """
     ct = el.comp_type
     if ct not in ("cap", "polcap", "voltage", "ind"):
         return
@@ -1027,7 +1186,12 @@ def _reconcile_cross_family_passive(el: Element, rctx: _ReconcilePools) -> None:
 
 
 def _reconcile_transistor_subtype(el: Element, rctx: _ReconcilePools) -> None:
-    """Reconcile transistor subtype / BJT polarity on mutual-nearest part number or FET RefDes."""
+    """Reconcile transistor subtype and BJT polarity via mutual-nearest part number or FET RefDes.
+
+    Stage: Stage 3 (Pre-Wire OCR Type Reconciliation — Transistor Subtype Rules).
+    Inputs: Target `el` (`Element`) and shared `rctx` (`_ReconcilePools`).
+    Outputs: None (mutates `el.comp_type` and role-preserving `el.rotation` in place).
+    """
     if el.comp_type not in TRANSISTOR_TYPES:
         return
     hit_tpn = _nearest_reconcile_tok(el, rctx.tx_pn_toks, max_d=rctx.pn_r)
@@ -1049,14 +1213,11 @@ def _run_ocr_type_reconcile(
     *,
     search_radius: float = 95.0,
 ) -> int:
-    """
-    Strictly local mutual-nearest-neighbor pre-wire type reconciliation.
+    """Run local mutual-nearest-neighbor pre-wire type reconciliation across circuit elements.
 
-    A token `tok` only reconciles `el.comp_type` when:
-      1. `tok` sits within a tight local radius of `el`
-      2. `tok` is the closest same-role/family token to `el` (never overrides a closer
-         same-family label such as `R3` at 16px vs `VR2A` at 88px, or `47n` vs `47u`)
-      3. `el` is strictly the closest compatible element to `tok`
+    Stage: Stage 3 (Pre-Wire OCR Type Reconciliation — Core Solver).
+    Inputs: Non-ground `circuit_els`, OCR `tokens` (`work_px`), and max `search_radius` in px.
+    Outputs: Integer count of elements whose `comp_type` was refined in place.
     """
     non_ic_spans = [
         float(max(el.bbox[2], el.bbox[3]))
@@ -1094,13 +1255,13 @@ def reconcile_pre_wire_ocr_types(
     verifiers: Optional[VerifierFlags] = None,
     ctx: Optional[StageContext] = None,
 ) -> Tuple[int, int]:
-    """
-    Stage-3 pre-wire OCR step: runs pixel-anchored token rescues
-    (`rescue_component_anchored_tokens`) followed by lightweight type-only
-    reconciliation (`ocr_type_reconcile`, gated by `VerifierFlags.ocr_type_reconcile`).
+    """Run Stage-3 component-anchored token rescues followed by pre-wire type reconciliation.
 
-    Does NOT perform full multi-pass value/RefDes association — global labeling runs
-    ONCE in Stage 7 (`s7_values`). Returns `(rescued_token_count, types_refined)`.
+    Stage: Stage 3 (Component-Anchored OCR Rescue & Pre-Wire Type Reconciliation).
+    Inputs: `bg_layer`, `text_layer`, `comp_layer`, mutable `circuit_elements` (`work_px`),
+        sheet flags (`is_dense_sheet`, `search_radius`, `core_bbox_px`, `skip_global_assign`),
+        optional `verifiers` (`VerifierFlags`), and optional `ctx` (`StageContext`).
+    Outputs: Tuple `(rescued_token_count, types_refined)` (full RefDes/value labeling waits for Stage 7).
     """
     if not circuit_elements:
         return 0, 0

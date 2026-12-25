@@ -1,6 +1,6 @@
 """Diagnostic preview renderer for `VectorGraph`.
 
-Recognition is NN-first (`backend.recognition.stages` + `backend.vision_model.fusion` +
+Recognition is NN-first (`backend.recognition.stages` + `backend.recognition.stages.fusion` +
 `backend.recognition.wires.tracer`); the legacy symbol-shape and orthogonal-wire
 vectorizers were removed after measurement showed skipping them improves connection &
 pin-net F1 while cutting per-tile runtime. This module retains:
@@ -16,7 +16,12 @@ from backend.recognition.core.vector_graph import VectorGraph
 
 
 def render_vector_preview(vg: VectorGraph) -> np.ndarray:
-    """Render a dark-slate BGR OpenCV preview of a `VectorGraph`."""
+    """Render a dark-slate BGR OpenCV diagnostic preview of a `VectorGraph`.
+
+    Stage: Stage 8 (Reporting & Diagnostic Previews — Vector Preview Renderer).
+    Inputs: `vg` (`VectorGraph` containing wire segments, rectangles, and junctions in `work_px`).
+    Outputs: uint8 BGR image `(H, W, 3)` drawing wire segments, rects, and junctions over dark slate.
+    """
     w = max(1, int(vg.width))
     h = max(1, int(vg.height))
     canvas = np.full((h, w, 3), (26, 19, 13), dtype=np.uint8)

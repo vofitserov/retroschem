@@ -1,12 +1,13 @@
 """Pixel-level semiconductor and polarity verifier package.
 
-Provides diode/Zener/polcap axial silhouette verification, BJT emitter arrowhead
-pixel verification, and role-preserving transistor pin identity & orientation rules.
+Provides diode/Zener/polcap axial silhouette verification, capacitor `+` mark
+attachment & pin ordering, BJT emitter arrowhead pixel verification, multi-view
+BJT polarity TTA refinement, and role-preserving transistor pin rules.
 """
 
 from __future__ import annotations
 
-from . import diode, transistor_arrow, transistor_pins
+from . import diode, polcap_plus, polarity_tta, transistor_arrow, transistor_pins
 from .diode import (
     BBox,
     DIODE_DIR_TO_ROT,
@@ -21,6 +22,15 @@ from .diode import (
     reconcile_diodes_and_polcaps_pixel,
     rotation_to_cathode_dir,
     sync_diode_zener_rotation,
+)
+from .polcap_plus import (
+    PLUS_SIDE_TO_POLCAP_ROT,
+    attach_vision_cap_plus_marks,
+    order_and_set_polcap_pins,
+)
+from .polarity_tta import (
+    part_number_overrides_polarity,
+    refine_bjt_polarity,
 )
 from .transistor_arrow import (
     ArrowVerdict,
@@ -51,6 +61,7 @@ __all__ = [
     "DIODE_DIR_TO_ROT",
     "DIODE_ROT_TO_DIR",
     "DiodeAnalysis",
+    "PLUS_SIDE_TO_POLCAP_ROT",
     "Pt",
     "ROLES",
     "TRANSISTOR_TYPES",
@@ -58,6 +69,7 @@ __all__ = [
     "ZENER_ROT_TO_DIR",
     "anchor_points",
     "annotate_transistor_pixels",
+    "attach_vision_cap_plus_marks",
     "best_rotation",
     "bjt_arrow_verdict",
     "body_ring",
@@ -68,8 +80,13 @@ __all__ = [
     "diode",
     "extract_clean_black_ink",
     "flip_rotation_180",
+    "order_and_set_polcap_pins",
+    "part_number_overrides_polarity",
     "pin_name",
+    "polcap_plus",
+    "polarity_tta",
     "reconcile_diodes_and_polcaps_pixel",
+    "refine_bjt_polarity",
     "resolve_transistor_pins",
     "role_of",
     "rotation_preserving_roles",

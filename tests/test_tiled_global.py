@@ -398,3 +398,15 @@ def test_extract_tiled_layered_global_v2_end_to_end_zero_seams(monkeypatch):
     assert shared_v, f"Vertical branch failed to connect R_top <-> R_bot: {n_top} vs {n_bot}"
     assert shared_h.isdisjoint(shared_v), f"Insulated dotless '+' crossing shorted H & V buses: {shared_h} vs {shared_v}"
     assert "0" in n_left and "0" in n_right, f"Expected unified ground net '0' on both outer pins: {n_left}, {n_right}"
+
+
+def test_sheet_assembly_inputs_dataclass_replaces_20_param_signature():
+    """`stitch._assemble_multi_tile_sheet_state` accepts a single frozen `SheetAssemblyInputs` dataclass."""
+    import dataclasses
+    import inspect
+    from backend.recognition.tiling import stitch as stitch_mod
+
+    assert dataclasses.is_dataclass(stitch_mod.SheetAssemblyInputs)
+    assert stitch_mod.SheetAssemblyInputs.__dataclass_params__.frozen is True
+    sig = inspect.signature(stitch_mod._assemble_multi_tile_sheet_state)
+    assert list(sig.parameters) == ["inputs"]

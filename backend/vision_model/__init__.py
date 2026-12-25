@@ -1,8 +1,9 @@
-"""
-Offline YOLOv11n-pose vision recognition + hybrid vector/OCR fusion package.
+"""Pure offline ONNX vision inference package (zero recognition/OCR dependencies).
 
-Provides zero-PyTorch ONNX Runtime inference (`VisionDetector`), unified class
-& pin-keypoint schema (`schema`), and hybrid vision+vector+OCR fusion (`fusion`).
+Provides zero-PyTorch ONNX Runtime symbol/keypoint/junction/crossing inference
+(`detector`, `tiler`, `tile_planner`, `tile_stitcher`, `scale_norm`), 6-channel
+wire-field inference (`wire_field_infer`), and the pure-stdlib detection schema
+(`schema`).
 """
 
 from __future__ import annotations
@@ -47,13 +48,16 @@ _LAZY_EXPORTS = {
     "detect_schematic": ("backend.vision_model.detector", "detect_schematic"),
     "get_detector": ("backend.vision_model.detector", "get_detector"),
     "infer_rotation_from_keypoints": ("backend.vision_model.tile_geometry", "infer_rotation_from_keypoints"),
-    # Fusion
-    "GeometryFusionResult": ("backend.vision_model.fusion", "GeometryFusionResult"),
-    "fuse_vision_and_vector_geometry": ("backend.vision_model.fusion", "fuse_vision_and_vector_geometry"),
 }
 
 
 def __getattr__(name: str) -> Any:
+    """Lazily resolve heavy ONNX detector symbols on first attribute access (PEP 562).
+
+    Stage: Shared ONNX Runtime Infrastructure (Package Facade).
+    Inputs: Requested attribute `name` string from `_LAZY_EXPORTS`.
+    Outputs: Resolved attribute value cached into module globals; raises `AttributeError` if unknown.
+    """
     spec = _LAZY_EXPORTS.get(name)
     if spec is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
@@ -64,6 +68,12 @@ def __getattr__(name: str) -> Any:
 
 
 def __dir__() -> list[str]:
+    """Return sorted public and already-bound symbol names for `backend.vision_model`.
+
+    Stage: Shared ONNX Runtime Infrastructure (Package Facade).
+    Inputs: None.
+    Outputs: Sorted list of exported attribute names.
+    """
     return sorted(set(globals()) | set(__all__))
 
 __all__ = [
@@ -101,7 +111,4 @@ __all__ = [
     "detect_schematic",
     "get_detector",
     "infer_rotation_from_keypoints",
-    # Fusion
-    "GeometryFusionResult",
-    "fuse_vision_and_vector_geometry",
 ]
