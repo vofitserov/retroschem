@@ -8,6 +8,8 @@ Each sample provides:
   (zig-zag resistors, circled transistors, curved electrolytics, junction dots,
    vintage cream paper & scan texture) that can be fed directly into our local
    OpenCV + RapidOCR pipeline or downloaded by the user to test uploads!
+
+Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Reference Circuits & Vintage GIF Renderer).
 """
 
 from __future__ import annotations
@@ -28,7 +30,12 @@ from .vintage_library import get_world_pins, transform_point
 
 
 def _build_ce_preamp() -> SchematicModel:
-    """1974 Common-Emitter Audio Preamp (2N2222 NPN, +12V, voltage-divider bias)."""
+    """Build the 1974 2N2222 common-emitter audio preamp reference schematic.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Reference Circuits & Vintage GIF Renderer).
+    Inputs: None.
+    Outputs: Verified SchematicModel with +12V voltage-divider bias, coupling/bypass caps, wires, junctions, and net labels.
+    """
     # Key tracks (16-unit LTspice grid):
     # VCC rail: y = 80
     # GND rail: y = 448
@@ -120,7 +127,12 @@ def _build_ce_preamp() -> SchematicModel:
 
 
 def _build_opamp_lpf() -> SchematicModel:
-    """1976 uA741 Active Inverting Low-Pass Filter (Gain = -10 / +20 dB, fc = 1.59 kHz)."""
+    """Build the 1976 uA741 active inverting low-pass filter reference schematic.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Reference Circuits & Vintage GIF Renderer).
+    Inputs: None.
+    Outputs: Verified SchematicModel for a -10 (+20 dB) gain, 1.59 kHz corner uA741 inverting filter.
+    """
     # V1 (input SINE + AC) at (112, 224) R0 -> '+'(112, 240), '-'(112, 320)
     # R1 (10k, R90): res R90 pins (-16,16) and (-96,16)
     #   Place R1 at (288, 224) R90 -> pins (272, 240) and (192, 240)!
@@ -188,7 +200,12 @@ def _build_opamp_lpf() -> SchematicModel:
 
 
 def _build_zener_psu() -> SchematicModel:
-    """1972 Half-Wave Rectified + 5.1V Zener Regulated Power Supply (1N4007 + 1N4733A)."""
+    """Build the 1972 half-wave rectified 5.1V Zener regulated power supply schematic.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Reference Circuits & Vintage GIF Renderer).
+    Inputs: None.
+    Outputs: Verified SchematicModel combining 1N4007 rectification, 47uF filtering, and 1N4733A regulation.
+    """
     # V1 (14Vpeak 500Hz AC) at (112, 224) R0 -> '+'(112,240), '-'(112,320)
     # D1 (1N4007, R270): diode R0 A=(16,0), K=(16,64); R270 -> A=(0,-16), K=(64,-16)
     #   Place D1 at (176, 176) R270 -> A=(176,160), K=(240,160)!
@@ -246,7 +263,12 @@ def _build_zener_psu() -> SchematicModel:
 
 
 def _build_jfet_clipper() -> SchematicModel:
-    """1978 Vintage 2N5457 JFET Preamp + Symmetric 1N4148 Overdrive Clipper."""
+    """Build the 1978 2N5457 JFET preamp and symmetric 1N4148 overdrive clipper schematic.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Reference Circuits & Vintage GIF Renderer).
+    Inputs: None.
+    Outputs: Verified SchematicModel with a +9V self-biased N-JFET stage driving anti-parallel clipping diodes.
+    """
     # V2 (signal) at (96, 256) -> '+'(96,272), '-'(96,352)
     # C1 (100n, R270) at (144, 288) -> (144,272) to (208,272)
     # R1 (1Meg gate bias, R0) at (240, 288) -> (256,304) to (256,384)
@@ -375,7 +397,10 @@ SAMPLE_CIRCUITS: Dict[str, Dict[str, Any]] = {
 
 @dataclass
 class _GifCanvas:
-    """Drawing context holding lazily imported `cv2`/`np` handles and pixel buffer."""
+    """Drawing context holding lazily imported `cv2`/`np` handles and pixel buffer.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Reference Circuits & Vintage GIF Renderer).
+    """
 
     img: Any
     ink: Tuple[int, int, int]
@@ -385,12 +410,23 @@ class _GifCanvas:
     np: Any
 
     def pt(self, comp: ComponentModel, dx: float, dy: float) -> Tuple[int, int]:
+        """Transform a component-local offset into integer canvas pixel coordinates.
+
+        Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Reference Circuits & Vintage GIF Renderer).
+        Inputs: comp (ComponentModel) with origin (x, y) and rotation; dx, dy (float) local symbol coordinates.
+        Outputs: Tuple (x, y) of integer canvas pixel coordinates after rotation/mirroring and translation.
+        """
         tx, ty = transform_point(int(round(dx)), int(round(dy)), comp.rotation)
         return comp.x + tx, comp.y + ty
 
 
 def _draw_gif_frame_and_net_geometry(canvas: _GifCanvas, schematic: SchematicModel) -> None:
-    """Draw schematic border frame, title, wires, junction dots, GND symbols, and net labels."""
+    """Render the sheet border, uppercase title, wires, junction dots, GND symbols, and net labels.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Reference Circuits & Vintage GIF Renderer).
+    Inputs: canvas (_GifCanvas) BGR pixel buffer and OpenCV handles; schematic (SchematicModel) geometry.
+    Outputs: None (mutates canvas.img in place).
+    """
     cv2, img, ink = canvas.cv2, canvas.img, canvas.ink
     cv2.rectangle(img, (10, 10), (canvas.w - 11, canvas.h - 11), (130, 138, 145), 1)
     cv2.putText(
@@ -431,7 +467,12 @@ def _draw_gif_frame_and_net_geometry(canvas: _GifCanvas, schematic: SchematicMod
 
 
 def _draw_gif_res(canvas: _GifCanvas, comp: ComponentModel) -> None:
-    """Classic US 6-peak zig-zag resistor from (16,16) to (16,96)."""
+    """Draw a US-style 6-peak zig-zag resistor symbol between local pins (16, 16) and (16, 96).
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Reference Circuits & Vintage GIF Renderer).
+    Inputs: canvas (_GifCanvas) drawing context; comp (ComponentModel) resistor placement and rotation.
+    Outputs: None (mutates canvas.img in place).
+    """
     cv2, img, ink, pt = canvas.cv2, canvas.img, canvas.ink, canvas.pt
     pts = [
         (16, 16), (16, 28),
@@ -443,7 +484,12 @@ def _draw_gif_res(canvas: _GifCanvas, comp: ComponentModel) -> None:
 
 
 def _draw_gif_cap(canvas: _GifCanvas, comp: ComponentModel) -> None:
-    """Parallel-plate or curved-plate electrolytic capacitor."""
+    """Draw a parallel-plate capacitor or curved-plate polarized electrolytic capacitor symbol.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Reference Circuits & Vintage GIF Renderer).
+    Inputs: canvas (_GifCanvas) drawing context; comp (ComponentModel) with type 'cap' or 'polcap'.
+    Outputs: None (mutates canvas.img in place).
+    """
     cv2, img, ink, pt = canvas.cv2, canvas.img, canvas.ink, canvas.pt
     cv2.line(img, pt(comp, 16, 0), pt(comp, 16, 27), ink, 2)
     cv2.line(img, pt(comp, 16, 37), pt(comp, 16, 64), ink, 2)
@@ -459,7 +505,12 @@ def _draw_gif_cap(canvas: _GifCanvas, comp: ComponentModel) -> None:
 
 
 def _draw_gif_ind(canvas: _GifCanvas, comp: ComponentModel) -> None:
-    """4-loop vintage inductor coil."""
+    """Draw a 4-loop vintage inductor coil symbol between local pins (16, 16) and (16, 96).
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Reference Circuits & Vintage GIF Renderer).
+    Inputs: canvas (_GifCanvas) drawing context; comp (ComponentModel) inductor placement and rotation.
+    Outputs: None (mutates canvas.img in place).
+    """
     cv2, img, ink, pt = canvas.cv2, canvas.img, canvas.ink, canvas.pt
     cv2.line(img, pt(comp, 16, 16), pt(comp, 16, 24), ink, 2)
     for k in range(4):
@@ -474,7 +525,12 @@ def _draw_gif_ind(canvas: _GifCanvas, comp: ComponentModel) -> None:
 
 
 def _draw_gif_diode(canvas: _GifCanvas, comp: ComponentModel) -> None:
-    """Diode (points DOWN in R0) or Zener diode (points UP in R0)."""
+    """Draw a standard diode (pointing down in R0) or Zener diode (pointing up with wings in R0).
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Reference Circuits & Vintage GIF Renderer).
+    Inputs: canvas (_GifCanvas) drawing context; comp (ComponentModel) with type 'diode' or 'zener'.
+    Outputs: None (mutates canvas.img in place).
+    """
     cv2, np, img, ink, pt = canvas.cv2, canvas.np, canvas.img, canvas.ink, canvas.pt
     cv2.line(img, pt(comp, 16, 0), pt(comp, 16, 20), ink, 2)
     cv2.line(img, pt(comp, 16, 44), pt(comp, 16, 64), ink, 2)
@@ -491,7 +547,12 @@ def _draw_gif_diode(canvas: _GifCanvas, comp: ComponentModel) -> None:
 
 
 def _draw_gif_bjt(canvas: _GifCanvas, comp: ComponentModel) -> None:
-    """Classic circled vintage NPN / PNP bipolar junction transistor."""
+    """Draw a circled vintage NPN or PNP bipolar junction transistor symbol.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Reference Circuits & Vintage GIF Renderer).
+    Inputs: canvas (_GifCanvas) drawing context; comp (ComponentModel) with type 'npn' or 'pnp'.
+    Outputs: None (mutates canvas.img in place).
+    """
     cv2, img, ink, pt = canvas.cv2, canvas.img, canvas.ink, canvas.pt
     cv2.circle(img, pt(comp, 48, 48), 28, ink, 2, cv2.LINE_AA)
     cv2.line(img, pt(comp, 0, 48), pt(comp, 36, 48), ink, 2)
@@ -507,7 +568,12 @@ def _draw_gif_bjt(canvas: _GifCanvas, comp: ComponentModel) -> None:
 
 
 def _draw_gif_fet(canvas: _GifCanvas, comp: ComponentModel) -> None:
-    """Circled vintage JFET or MOSFET symbol."""
+    """Draw a circled vintage JFET or MOSFET symbol with channel, leads, and gate arrow.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Reference Circuits & Vintage GIF Renderer).
+    Inputs: canvas (_GifCanvas) drawing context; comp (ComponentModel) with type njf/pjf/nmos/pmos.
+    Outputs: None (mutates canvas.img in place).
+    """
     cv2, img, ink, pt = canvas.cv2, canvas.img, canvas.ink, canvas.pt
     cv2.circle(img, pt(comp, 38, 48), 26, ink, 2, cv2.LINE_AA)
     cv2.line(img, pt(comp, 32, 24), pt(comp, 32, 72), ink, 3)
@@ -522,7 +588,12 @@ def _draw_gif_fet(canvas: _GifCanvas, comp: ComponentModel) -> None:
 
 
 def _draw_gif_opamp(canvas: _GifCanvas, comp: ComponentModel) -> None:
-    """Triangular operational amplifier symbol with '-' and '+' inputs."""
+    """Draw a triangular operational amplifier symbol with '-' and '+' input markings.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Reference Circuits & Vintage GIF Renderer).
+    Inputs: canvas (_GifCanvas) drawing context; comp (ComponentModel) opamp placement and rotation.
+    Outputs: None (mutates canvas.img in place).
+    """
     cv2, np, img, ink, pt = canvas.cv2, canvas.np, canvas.img, canvas.ink, canvas.pt
     tri = np.array([pt(comp, -32, 30), pt(comp, -32, 98), pt(comp, 32, 64)], dtype=np.int32)
     cv2.polylines(img, [tri], True, ink, 2, cv2.LINE_AA)
@@ -531,7 +602,12 @@ def _draw_gif_opamp(canvas: _GifCanvas, comp: ComponentModel) -> None:
 
 
 def _draw_gif_source(canvas: _GifCanvas, comp: ComponentModel) -> None:
-    """Circled independent voltage or current source symbol."""
+    """Draw a circled independent voltage or current source symbol with '+' and '-' polarity marks.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Reference Circuits & Vintage GIF Renderer).
+    Inputs: canvas (_GifCanvas) drawing context; comp (ComponentModel) voltage/current source placement.
+    Outputs: None (mutates canvas.img in place).
+    """
     cv2, img, ink, pt = canvas.cv2, canvas.img, canvas.ink, canvas.pt
     cv2.circle(img, pt(comp, 0, 56), 24, ink, 2, cv2.LINE_AA)
     cv2.line(img, pt(comp, 0, 16), pt(comp, 0, 32), ink, 2)
@@ -561,7 +637,12 @@ _GIF_SYMBOL_DRAWERS: Dict[str, Callable[[_GifCanvas, ComponentModel], None]] = {
 
 
 def _draw_gif_component_label(canvas: _GifCanvas, comp: ComponentModel) -> None:
-    """Draw crisp component RefDes + Value labels neatly beside the symbol."""
+    """Render component reference designator and shortened value text beside its symbol pins.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Reference Circuits & Vintage GIF Renderer).
+    Inputs: canvas (_GifCanvas) drawing context; comp (ComponentModel) whose refdes and value/model are drawn.
+    Outputs: None (mutates canvas.img in place).
+    """
     cv2, img, ink = canvas.cv2, canvas.img, canvas.ink
     wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
     pxs = [p["x"] for p in wpins]
@@ -587,10 +668,12 @@ def _draw_gif_component_label(canvas: _GifCanvas, comp: ComponentModel) -> None:
 
 
 def render_vintage_schematic_gif(schematic: SchematicModel, add_scan_grain: bool = True) -> bytes:
-    """
-    Render a SchematicModel into an authentic 1970s technical-manual palette-indexed .gif
-    diagram (warm paper tint, US zig-zag resistors, circled BJTs/JFETs, curved electrolytics,
-    filled junction dots, crisp vintage monospace RefDes & values).
+    """Render a SchematicModel into an authentic 1970s-style palette-indexed GIF image.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Reference Circuits & Vintage GIF Renderer).
+    Inputs: schematic (SchematicModel) circuit to draw; add_scan_grain (bool) whether to add
+        deterministic paper noise (seed 42) before 32-color adaptive GIF quantization.
+    Outputs: Raw palette-indexed GIF image bytes suitable for download or CV pipeline testing.
     """
     import cv2
     import numpy as np

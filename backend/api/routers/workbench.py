@@ -1,4 +1,7 @@
-"""FastAPI router for Workbench endpoints (extract, validate, autofix, simulate, export, samples, assets)."""
+"""FastAPI router for Workbench endpoints (extract, validate, autofix, simulate, export, samples, assets).
+
+Algorithm stage: Web API Layer / Storefront & Workbench (interactive workbench router).
+"""
 
 from __future__ import annotations
 
@@ -50,7 +53,15 @@ def _register_workbench_session(
     crop_box: Optional[Tuple[float, float, float, float]] = None,
     extra: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Register a full-res workbench asset session and assemble the response payload."""
+    """Register a full-resolution workbench asset session and build its JSON payload.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (interactive workbench router).
+    Inputs: Raw image bytes, `filename`, `content_type`, `schematic`, recognition `meta`,
+        `ocr_tokens`, `previews`, `vector_summary`, `vector_svg`, `gif_b64` underlay URI,
+        `erc` report, `asc`/`cir` exports, optional `crop_box`, and optional `extra` keys.
+    Outputs: Workbench API response dict containing `asset_id`, `preview_urls`, serialized
+        `schematic` and `erc`, previews, vector data, exports, and merged `extra` fields.
+    """
     sch_dict = schematic.model_dump()
     cache = get_asset_cache()
     asset_id = cache.register_session(
@@ -82,11 +93,24 @@ def _register_workbench_session(
 
 @router.get("/api/samples")
 def list_samples_endpoint() -> Dict[str, Any]:
+    """Return metadata for all built-in vintage sample circuits.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (interactive workbench router).
+    Inputs: None.
+    Outputs: JSON dictionary `{"samples": [...]}` produced by `list_samples()`.
+    """
     return list_samples()
 
 
 @router.get("/api/samples/{sample_id}/gif")
 def get_sample_gif_endpoint(sample_id: str) -> Response:
+    """Serve an inline rendered vintage GIF image for a built-in sample circuit.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (interactive workbench router).
+    Inputs: Path parameter `sample_id` naming an entry in `SAMPLE_CIRCUITS`.
+    Outputs: `image/gif` `Response` with inline `Content-Disposition`; raises HTTP 404
+        when `sample_id` is unknown.
+    """
     try:
         gif_bytes = render_sample_gif(sample_id)
     except KeyError as exc:
@@ -109,6 +133,15 @@ def load_sample_endpoint(
     auto_deskew: bool = True,
     enable_ocr: bool = True,
 ) -> Dict[str, Any]:
+    """Load a built-in sample circuit into a Workbench session in reference or CV mode.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (interactive workbench router).
+    Inputs: Path `sample_id`, `mode` (`"cv"` or `"reference"`), and CV pipeline parameters
+        (`threshold_offset`, `denoise_strength`, `min_wire_length`, `gap_bridge`,
+        `auto_deskew`, `enable_ocr`).
+    Outputs: Registered Workbench session payload including sample probe/transient metadata;
+        raises `HTTPException(404)` if `sample_id` is not registered.
+    """
     info = SAMPLE_CIRCUITS.get(sample_id)
     if not info:
         raise HTTPException(status_code=404, detail="Sample circuit not found")
@@ -201,7 +234,15 @@ async def extract_from_upload_endpoint(
     crop_w: Optional[float] = Form(None),
     crop_h: Optional[float] = Form(None),
 ) -> Dict[str, Any]:
-    """Upload a vintage circuit GIF (or PNG/JPG/BMP) and run local offline recognition."""
+    """Convert an uploaded schematic image using local offline recognition for Workbench.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (interactive workbench router).
+    Inputs: Multipart `file` (`UploadFile`), CV form parameters (`threshold_offset`,
+        `denoise_strength`, `min_wire_length`, `gap_bridge`, `auto_deskew`, `enable_ocr`,
+        `grid_scale`), and optional crop box (`crop_x`, `crop_y`, `crop_w`, `crop_h`).
+    Outputs: Registered Workbench session JSON dictionary including `asy_files`; raises
+        HTTP 400 on empty/unreadable uploads or HTTP 413 when exceeding `MAX_UPLOAD_BYTES`.
+    """
     raw = await file.read()
     if not raw:
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
@@ -260,7 +301,13 @@ async def extract_from_upload_endpoint(
 
 @router.get("/api/assets/{asset_id}/{layer}")
 def get_workbench_asset_layer_endpoint(asset_id: str, layer: str) -> Response:
-    """Serve 100% full-native-resolution image bytes for any Workbench session layer."""
+    """Serve full-native-resolution image bytes for a cached Workbench session layer.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (interactive workbench router).
+    Inputs: Path parameters `asset_id` and `layer` name in `FullResAssetCache`.
+    Outputs: Binary image `Response` with private `Cache-Control`, `X-Image-Width`,
+        `X-Image-Height`, and `X-Full-Resolution` headers; raises HTTP 404 or 400 on error.
+    """
     try:
         content, media_type, w, h = get_asset_cache().get_layer(asset_id, layer)
     except KeyError as exc:
@@ -281,34 +328,77 @@ def get_workbench_asset_layer_endpoint(asset_id: str, layer: str) -> Response:
 
 @router.post("/api/validate")
 def validate_schematic_endpoint(schematic: SchematicModel) -> Dict[str, Any]:
+    """Validate a Workbench schematic via ERC and return regenerated exports.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (interactive workbench router).
+    Inputs: JSON request body parsed into `schematic` (`SchematicModel`).
+    Outputs: JSON dictionary with `erc`, `asc`, `asy_files`, and `cir` from `validate_schematic()`.
+    """
     return validate_schematic(schematic)
 
 
 @router.post("/api/autofix")
 def autofix_schematic_endpoint(schematic: SchematicModel) -> Dict[str, Any]:
+    """Auto-fix common ERC issues in a Workbench schematic and re-validate it.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (interactive workbench router).
+    Inputs: JSON request body parsed into `schematic` (`SchematicModel`).
+    Outputs: JSON dictionary with `changes`, repaired `schematic`, `erc`, and exports
+        from `autofix_schematic()`.
+    """
     return autofix_schematic(schematic)
 
 
 @router.post("/api/simulate")
 def simulate_circuit_endpoint(req: SimulationRequest) -> Dict[str, Any]:
+    """Run SPICE circuit simulation for a Workbench `SimulationRequest`.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (interactive workbench router).
+    Inputs: JSON request body parsed into `req` (`SimulationRequest`).
+    Outputs: Serialized simulation result dictionary from `simulate_circuit()`.
+    """
     return simulate_circuit(req)
 
 
 @router.post("/api/export/asc")
 def export_asc_endpoint(req: ExportRequest) -> PlainTextResponse:
+    """Export a Workbench schematic as plain-text LTspice `.asc` content.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (interactive workbench router).
+    Inputs: JSON request body parsed into `req` (`ExportRequest`).
+    Outputs: UTF-8 `PlainTextResponse` containing the `.asc` text from `export_asc()`.
+    """
     return PlainTextResponse(export_asc(req), media_type="text/plain; charset=utf-8")
 
 
 @router.post("/api/export/asy")
 def export_asy_endpoint(req: ExportRequest) -> Dict[str, Any]:
+    """Export custom LTspice `.asy` symbol definitions for a Workbench schematic.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (interactive workbench router).
+    Inputs: JSON request body parsed into `req` (`ExportRequest`).
+    Outputs: JSON dictionary `{"asy_files": ...}` produced by `export_asy()`.
+    """
     return export_asy(req)
 
 
 @router.post("/api/export/cir")
 def export_cir_endpoint(req: ExportRequest) -> PlainTextResponse:
+    """Export a Workbench schematic as a plain-text SPICE `.cir` netlist.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (interactive workbench router).
+    Inputs: JSON request body parsed into `req` (`ExportRequest`).
+    Outputs: UTF-8 `PlainTextResponse` containing the `.cir` netlist from `export_cir()`.
+    """
     return PlainTextResponse(export_cir(req), media_type="text/plain; charset=utf-8")
 
 
 @router.post("/api/import/asc")
 def import_asc_endpoint(req: ImportAscRequest) -> Dict[str, Any]:
+    """Import an LTspice `.asc` schematic into Workbench model, ERC, and export formats.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (interactive workbench router).
+    Inputs: JSON request body parsed into `req` (`ImportAscRequest`).
+    Outputs: JSON dictionary with `schematic`, `erc`, `asc`, and `cir` from `import_asc()`.
+    """
     return import_asc(req)

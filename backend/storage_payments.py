@@ -13,6 +13,8 @@ Responsibilities:
    - Built-in local Test Checkout mode when `STRIPE_SECRET_KEY` is absent so the
      full upload -> store -> render -> $1 checkout -> download flow works locally
      with zero external keys.
+
+Algorithm stage: Web API Layer / Storefront & Workbench (Training Archive & Payment Store).
 """
 
 from __future__ import annotations
@@ -50,16 +52,34 @@ DEFAULT_DATA_DIR = _REPO_ROOT / "data"
 
 
 def _utc_now_iso() -> str:
+    """Return the current UTC timestamp formatted as an ISO-8601 Z string.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (Training Archive & Payment Store).
+    Inputs: None.
+    Outputs: Timestamp string in '%Y-%m-%dT%H:%M:%SZ' format.
+    """
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _safe_stem(filename: str) -> str:
+    """Sanitize a filename stem to alphanumeric, hyphen, and underscore characters (max 64 chars).
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (Training Archive & Payment Store).
+    Inputs: filename (str) original upload name or schematic title.
+    Outputs: Filesystem-safe non-empty stem string, defaulting to 'schematic'.
+    """
     stem = Path(filename or "schematic").stem
     cleaned = "".join(ch if (ch.isalnum() or ch in ("-", "_")) else "_" for ch in stem).strip("_")
     return (cleaned or "schematic")[:64]
 
 
 def _safe_ext(filename: str) -> str:
+    """Extract a whitelisted lowercase image extension from a filename, defaulting to '.png'.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (Training Archive & Payment Store).
+    Inputs: filename (str) uploaded filename.
+    Outputs: Lowercase extension in {'.png', '.jpg', '.jpeg', '.gif', '.bmp', '.webp'}.
+    """
     ext = Path(filename or "").suffix.lower()
     if ext in {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp"}:
         return ext
@@ -67,10 +87,12 @@ def _safe_ext(filename: str) -> str:
 
 
 def _build_yolo_pose_labels(recognition: Any) -> Tuple[str, int]:
-    """
-    Export detected components + junctions + crossings in standard YOLOv11n-pose
-    format (`class cx cy w h kp0x kp0y v0 ... kp3x kp3y v3`) so stored uploads
-    can be dropped directly into future training rounds.
+    """Export recognized schematic components into YOLOv11n-pose pseudo-label text lines.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (Training Archive & Payment Store).
+    Inputs: recognition (RecognitionResult-like) exposing .meta (orig_width/orig_height) and
+        .schematic components with source_bbox and optional annotation port coordinates.
+    Outputs: Tuple (yolo_txt, label_count) with normalized box and 4-keypoint pose lines.
     """
     from .vision_model.schema import CLASS_TO_ID, NUM_KEYPOINTS
 
@@ -118,9 +140,18 @@ def _build_yolo_pose_labels(recognition: Any) -> Tuple[str, int]:
 
 
 class SchematicStore:
-    """SQLite + filesystem store for uploaded training schematics and $1 payment orders."""
+    """SQLite + filesystem store for uploaded training schematics and $1 payment orders.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (Training Archive & Payment Store).
+    """
 
     def __init__(self, data_dir: Optional[Path] = None) -> None:
+        """Initialize archive directories and ensure the SQLite schema exists.
+
+        Algorithm stage: Web API Layer / Storefront & Workbench (Training Archive & Payment Store).
+        Inputs: data_dir (Optional[Path]) root data directory; defaults to DEFAULT_DATA_DIR.
+        Outputs: None (creates data/training_store directories and initializes store.db).
+        """
         self.data_dir = Path(data_dir) if data_dir else DEFAULT_DATA_DIR
         self.training_dir = self.data_dir / "training_store"
         self.db_path = self.data_dir / "store.db"
@@ -129,11 +160,23 @@ class SchematicStore:
         self._init_db()
 
     def _connect(self) -> sqlite3.Connection:
+        """Open a SQLite connection to store.db with sqlite3.Row dict-like row access.
+
+        Algorithm stage: Web API Layer / Storefront & Workbench (Training Archive & Payment Store).
+        Inputs: None (uses self.db_path).
+        Outputs: Configured sqlite3.Connection instance.
+        """
         conn = sqlite3.connect(str(self.db_path))
         conn.row_factory = sqlite3.Row
         return conn
 
     def _init_db(self) -> None:
+        """Create the jobs and payment_orders SQLite tables and indexes if absent.
+
+        Algorithm stage: Web API Layer / Storefront & Workbench (Training Archive & Payment Store).
+        Inputs: None.
+        Outputs: None (executes idempotent DDL script against store.db).
+        """
         with self._connect() as conn:
             conn.executescript(
                 """
@@ -187,16 +230,34 @@ class SchematicStore:
 
     @property
     def stripe_secret_key(self) -> Optional[str]:
+        """Read the trimmed STRIPE_SECRET_KEY environment variable when configured.
+
+        Algorithm stage: Web API Layer / Storefront & Workbench (Training Archive & Payment Store).
+        Inputs: None (reads os.environ['STRIPE_SECRET_KEY']).
+        Outputs: Non-empty Stripe API secret key string, or None when unset.
+        """
         key = os.environ.get("STRIPE_SECRET_KEY", "").strip()
         return key or None
 
     @property
     def stripe_webhook_secret(self) -> Optional[str]:
+        """Read the trimmed STRIPE_WEBHOOK_SECRET environment variable when configured.
+
+        Algorithm stage: Web API Layer / Storefront & Workbench (Training Archive & Payment Store).
+        Inputs: None (reads os.environ['STRIPE_WEBHOOK_SECRET']).
+        Outputs: Non-empty Stripe webhook signing secret string, or None when unset.
+        """
         sec = os.environ.get("STRIPE_WEBHOOK_SECRET", "").strip()
         return sec or None
 
     @property
     def payment_mode(self) -> str:
+        """Return the active payment mode ('stripe' when key is configured, else 'demo').
+
+        Algorithm stage: Web API Layer / Storefront & Workbench (Training Archive & Payment Store).
+        Inputs: None.
+        Outputs: Mode string 'stripe' or 'demo'.
+        """
         return "stripe" if self.stripe_secret_key else "demo"
 
     def save_conversion_job(
@@ -213,7 +274,15 @@ class SchematicStore:
         crop_box: Optional[Tuple[float, float, float, float]] = None,
         asy_files: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
-        """Persist uploaded image, training archive artifacts, and conversion outputs."""
+        """Persist uploaded image, training archive artifacts, gated exports, and SQLite job row.
+
+        Algorithm stage: Web API Layer / Storefront & Workbench (Training Archive & Payment Store).
+        Inputs: raw_bytes (bytes), filename (str), recognition result, erc_dict (dict),
+            asc_text/cir_text/underlay_b64 (str), store_for_training (bool), optional
+            normalized crop_box tuple, and optional custom .asy symbol files mapping.
+        Outputs: Storefront job response dict built by build_job_response (writes artifacts under
+            data/training_store/<job_id>/ and inserts an unpaid row in jobs).
+        """
         job_id = secrets.token_hex(8)
         created_at = _utc_now_iso()
         sha256 = hashlib.sha256(raw_bytes).hexdigest()
@@ -376,6 +445,12 @@ class SchematicStore:
         )
 
     def get_job_row(self, job_id: str) -> Optional[sqlite3.Row]:
+        """Fetch a single job metadata row from SQLite by job_id.
+
+        Algorithm stage: Web API Layer / Storefront & Workbench (Training Archive & Payment Store).
+        Inputs: job_id (str) unique hex job identifier.
+        Outputs: sqlite3.Row for the matching job, or None if not found.
+        """
         with self._connect() as conn:
             return conn.execute("SELECT * FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
 
@@ -387,6 +462,14 @@ class SchematicStore:
         include_download_token: bool = False,
         include_inline_previews: Optional[bool] = None,
     ) -> Dict[str, Any]:
+        """Assemble the storefront API payload for a stored conversion job and its payment status.
+
+        Algorithm stage: Web API Layer / Storefront & Workbench (Training Archive & Payment Store).
+        Inputs: job_id (str); optional in-memory preview_payload dict; include_download_token (bool)
+            gating token/URL exposure when paid; include_inline_previews (Optional[bool]).
+        Outputs: Response dict with payment metadata, download_options, training_archive summary,
+            schematic/ERC/meta/OCR data, and full-res preview URLs; raises KeyError if missing.
+        """
         row = self.get_job_row(job_id)
         if row is None:
             raise KeyError(f"Job not found: {job_id}")
@@ -480,7 +563,12 @@ class SchematicStore:
         return resp
 
     def get_job_image_layer(self, job_id: str, layer: str) -> Tuple[bytes, str, int, int]:
-        """Return 100% full-native-resolution image bytes for any diagnostic layer of a stored job."""
+        """Return full native-resolution image bytes for a diagnostic layer of a stored job.
+
+        Algorithm stage: Web API Layer / Storefront & Workbench (Training Archive & Payment Store).
+        Inputs: job_id (str) stored job identifier; layer (str) full-res layer name.
+        Outputs: Tuple (image_bytes, media_type, width, height); raises KeyError if job is absent.
+        """
         row = self.get_job_row(job_id)
         if row is None:
             raise KeyError(f"Job not found: {job_id}")
@@ -493,7 +581,14 @@ class SchematicStore:
         base_url: str,
         buyer_email: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Start a $1.00 payment checkout (live Stripe Checkout if configured, else local test mode)."""
+        """Create a $1.00 payment checkout order via live Stripe Checkout or local demo mode.
+
+        Algorithm stage: Web API Layer / Storefront & Workbench (Training Archive & Payment Store).
+        Inputs: job_id (str); base_url (str) origin for Stripe success/cancel redirects;
+            buyer_email (Optional[str]) prefilled customer email.
+        Outputs: Checkout status dict with already_paid flag, mode, order_id, optional session_id
+            and checkout_url, and price metadata; inserts a pending payment_orders row.
+        """
         row = self.get_job_row(job_id)
         if row is None:
             raise KeyError(f"Job not found: {job_id}")
@@ -596,6 +691,13 @@ class SchematicStore:
         buyer_email: Optional[str] = None,
         order_id: Optional[str] = None,
     ) -> str:
+        """Mark a job and optional order as paid in SQLite and issue a download token.
+
+        Algorithm stage: Web API Layer / Storefront & Workbench (Training Archive & Payment Store).
+        Inputs: job_id (str), provider ('stripe' or 'demo'), payment_ref (str), optional
+            buyer_email (str), and optional order_id (str) to update in payment_orders.
+        Outputs: URL-safe download token string (idempotent if already paid); raises KeyError if missing.
+        """
         row = self.get_job_row(job_id)
         if row is None:
             raise KeyError(f"Job not found: {job_id}")
@@ -632,7 +734,13 @@ class SchematicStore:
         order_id: Optional[str] = None,
         buyer_email: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Confirm a $1.00 test-mode order when STRIPE_SECRET_KEY is not configured."""
+        """Confirm a local $1.00 test-mode order and unlock downloads when Stripe is unconfigured.
+
+        Algorithm stage: Web API Layer / Storefront & Workbench (Training Archive & Payment Store).
+        Inputs: job_id (str); optional order_id (str) and buyer_email (str).
+        Outputs: Unlocked job response dict with download_token; raises PermissionError in live Stripe
+            mode or KeyError if job_id is unknown.
+        """
         if self.stripe_secret_key:
             raise PermissionError("Demo payment confirmation is disabled when live STRIPE_SECRET_KEY is configured.")
 
@@ -669,7 +777,13 @@ class SchematicStore:
         return self.build_job_response(job_id, include_download_token=True)
 
     def verify_stripe_session(self, job_id: str, session_id: str) -> Dict[str, Any]:
-        """Verify a returning Stripe Checkout session server-side and unlock downloads if paid."""
+        """Verify a returning Stripe Checkout session server-side and unlock the job if paid.
+
+        Algorithm stage: Web API Layer / Storefront & Workbench (Training Archive & Payment Store).
+        Inputs: job_id (str) target job identifier; session_id (str) Stripe Checkout session ID.
+        Outputs: Job response dict (including download_token when payment_status == 'paid');
+            raises PermissionError or RuntimeError on config, mismatch, or API errors.
+        """
         if not self.stripe_secret_key:
             raise PermissionError("STRIPE_SECRET_KEY is not configured.")
 
@@ -702,7 +816,13 @@ class SchematicStore:
         return self.build_job_response(job_id, include_download_token=False)
 
     def handle_stripe_webhook(self, payload: bytes, sig_header: Optional[str]) -> Dict[str, Any]:
-        """Verify Stripe-Signature HMAC-SHA256 header and process checkout.session.completed."""
+        """Verify Stripe-Signature HMAC-SHA256 header and fulfill checkout.session.completed events.
+
+        Algorithm stage: Web API Layer / Storefront & Workbench (Training Archive & Payment Store).
+        Inputs: payload (bytes) raw webhook HTTP body; sig_header (Optional[str]) Stripe-Signature header.
+        Outputs: Acknowledgement dict with 'received': True and unlocked_job_id or event_type;
+            raises PermissionError if signature or timestamp validation fails.
+        """
         secret = self.stripe_webhook_secret
         if secret:
             if not sig_header:
@@ -748,10 +868,13 @@ class SchematicStore:
         fmt: str,
         token: Optional[str],
     ) -> Tuple[bytes, str, str]:
-        """
-        Strictly enforce $1.00 payment before returning downloadable schematic files.
-        Returns (content_bytes, media_type, download_filename).
-        Raises KeyError (404), PermissionError (402), or ValueError (400).
+        """Enforce $1.00 payment verification and return requested schematic download bytes.
+
+        Algorithm stage: Web API Layer / Storefront & Workbench (Training Archive & Payment Store).
+        Inputs: job_id (str), fmt (str) in {'asc', 'cir', 'json', 'svg', 'zip'}, and
+            token (Optional[str]) matching the job's stored download_token.
+        Outputs: Tuple (content_bytes, media_type, download_filename); raises KeyError (404),
+            PermissionError (402 unpaid/bad token), or ValueError (400 unsupported format).
         """
         row = self.get_job_row(job_id)
         if row is None:
@@ -823,6 +946,12 @@ class SchematicStore:
         raise ValueError(f"Unsupported download format: {fmt}")
 
     def list_training_archive(self, limit: int = 30) -> Dict[str, Any]:
+        """Summarize archive totals and list recent uploaded conversion jobs from SQLite.
+
+        Algorithm stage: Web API Layer / Storefront & Workbench (Training Archive & Payment Store).
+        Inputs: limit (int) maximum number of recent job rows to return (clamped to 1..100).
+        Outputs: Dict containing payment_mode, pricing, aggregate counters, and recent job items.
+        """
         with self._connect() as conn:
             totals = conn.execute(
                 """

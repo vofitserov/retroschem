@@ -2,6 +2,8 @@
 Vintage solid-state electronic component symbol definitions, LTspice pin geometry,
 SPICE value parsing (including vintage European notation like 4K7, 2u2, 100p),
 and authentic vintage SPICE device models (BJTs, JFETs, MOSFETs, diodes, op-amps).
+
+Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
 """
 
 from __future__ import annotations
@@ -19,6 +21,10 @@ GRID_SIZE = 16
 
 @dataclass(frozen=True)
 class PinDef:
+    """Immutable definition of a symbol pin's name, local R0 grid offset, and 1-based SPICE order.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    """
     name: str
     dx: int
     dy: int
@@ -27,6 +33,10 @@ class PinDef:
 
 @dataclass(frozen=True)
 class SymbolDef:
+    """Immutable metadata, pin layout, and local R0 bounding box for a schematic component symbol.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    """
     comp_type: str
     ltspice_symbol: str
     display_name: str
@@ -388,9 +398,11 @@ SYMBOL_LIBRARY: Dict[str, SymbolDef] = {
 
 
 def transform_point(dx: int, dy: int, rotation: str) -> Tuple[int, int]:
-    """
-    Apply authentic LTspice symbol orientation transform (R0..R270, M0..M270)
-    in schematic coordinates where +X is right and +Y is down.
+    """Apply an LTspice symbol rotation or mirror (`R0..R270`, `M0..M270`) to a local offset.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: dx, dy (local R0 integer offsets in +X right, +Y down coordinates), rotation (orientation string).
+    Outputs: Transformed `(tx, ty)` integer offset tuple (identity fallback for unrecognized rotation).
     """
     r = (rotation or "R0").upper()
     if r == "R0":
@@ -422,7 +434,12 @@ _VEC_TO_SIDE: Dict[Tuple[int, int], str] = {v: k for k, v in _SIDE_TO_VEC.items(
 
 
 def transform_side(side: str, rotation: str = "R0") -> str:
-    """Rotate/mirror a cardinal pin side ('T'|'B'|'L'|'R') through LTspice `rotation`."""
+    """Rotate or mirror a cardinal pin side (`T`/`B`/`L`/`R`) through an LTspice orientation.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: side (cardinal side string) and rotation (LTspice rotation/mirror string, default "R0").
+    Outputs: Transformed cardinal side string, or stripped uppercase input when not in `T`/`B`/`L`/`R`.
+    """
     su = (side or "").strip().upper()
     vec = _SIDE_TO_VEC.get(su)
     if vec is None:
@@ -437,12 +454,11 @@ def get_world_pins(
     rotation: str = "R0",
     custom_pins: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
-    """
-    Return world coordinates of every pin of a component on the schematic grid.
-    When `custom_pins` is provided (e.g. dynamic multi-pin DIP/SIP ICs, 3-pin crystals,
-    or inline-collector/emitter BJTs), transforms each per-instance `(dx, dy)` offset
-    and cardinal `side` through `transform_point(..., rotation)` while preserving exact
-    backwards compatibility when `custom_pins` is omitted or empty.
+    """Compute world schematic grid coordinates for every pin of a component placement.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: comp_type (symbol key), x, y (world origin ints), rotation (default "R0"), optional custom_pins sequence.
+    Outputs: List of pin dicts containing `name`, `order`, `x`, `y` (plus transformed `side` and `connected` for custom pins).
     """
     if custom_pins:
         result: List[Dict[str, Any]] = []
@@ -479,7 +495,12 @@ def get_world_pins(
 
 
 def get_component_world_pins(comp: Any) -> List[Dict[str, Any]]:
-    """Return world coordinates of every pin for a `ComponentModel` (honoring `custom_pins` and 3-pin crystals)."""
+    """Return world grid pin dictionaries for a component instance, honoring `custom_pins` and 3-pin crystals.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: comp (ComponentModel or compatible object exposing type, x, y, rotation, and optional custom_pins).
+    Outputs: List of world pin dictionaries returned by `get_world_pins`.
+    """
     cpins = getattr(comp, "custom_pins", None)
     if not cpins and is_3pin_crystal(comp):
         cpins, _ = build_crystal_3pin_custom_pins()
@@ -493,7 +514,12 @@ def get_component_world_pins(comp: Any) -> List[Dict[str, Any]]:
 
 
 def get_component_world_bbox(comp: Any) -> Optional[Tuple[int, int, int, int]]:
-    """Return world `(x0, y0, x1, y1)` bounding box for a `ComponentModel` (honoring `custom_bbox` and `custom_pins`)."""
+    """Compute the rotated world bounding box `(x0, y0, x1, y1)` for a component instance.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: comp (ComponentModel or compatible object with type, x, y, rotation, and optional custom_bbox/custom_pins).
+    Outputs: World `(min_x, min_y, max_x, max_y)` integer 4-tuple, or None if `comp.type` is unknown.
+    """
     cb = getattr(comp, "custom_bbox", None)
     ctype = getattr(comp, "type", None) or getattr(comp, "comp_type", "")
     cpins = getattr(comp, "custom_pins", None) or ()
@@ -537,15 +563,11 @@ def build_inline_transistor_custom_pins(
     inline_c: bool = False,
     inline_e: bool = False,
 ) -> Tuple[List[Dict[str, Any]], List[int]]:
-    """
-    Build canonical 16-unit LTspice grid `(custom_pins, custom_bbox)` for an inline-collector
-    and/or inline-emitter transistor (e.g. Toshiba/Pioneer/Yamaha `BL CR ED`, `BL CU ER`,
-    `BL CR ER`, `BR CL ED`, `BL CD ER`):
-      - Keeps the vintage body circle centered at `(48, 48)` (BJT) or `(38, 48)` (JFET)
-        and the control pin at `(0, 48)` (`B`) / `(0, 64)` (`G`), identical to the stock symbol.
-      - Routes an inline top leg horizontally out the right side to `(80, 32)` instead of `(64, 0)`/`(48, 0)`.
-      - Routes an inline bottom leg horizontally out the right side to `(80, 64)` instead of `(64, 96)`/`(48, 96)`.
-      - Preserves strict rotational `|dx| > |dy|` / `|dy| > |dx|` margins across all 8 LTspice transforms.
+    """Build grid-aligned custom pin definitions and bounding box for an inline-lead transistor.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: comp_type (`npn`, `pnp`, `njf`, `pjf`, or fallback type), inline_c (bool), inline_e (bool).
+    Outputs: Tuple of (custom_pins list of pin dicts, custom_bbox `[x0, y0, x1, y1]` int list).
     """
     ct = (comp_type or "").lower()
     if ct == "npn":
@@ -590,7 +612,12 @@ def build_inline_transistor_custom_pins(
 
 
 def is_inline_transistor(comp: Any) -> bool:
-    """Return True if `comp` is a transistor carrying inline-collector or inline-emitter custom pins."""
+    """Check whether a BJT or JFET component carries inline-collector or inline-emitter custom pins.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: comp (ComponentModel or compatible object inspected for type, annotations, and custom_pins).
+    Outputs: True if `comp` is an `npn`/`pnp`/`njf`/`pjf` with inline annotations or `dx >= 80` custom pins, else False.
+    """
     ctype = (getattr(comp, "type", None) or getattr(comp, "comp_type", "") or "").lower()
     if ctype not in ("npn", "pnp", "njf", "pjf"):
         return False
@@ -602,13 +629,11 @@ def is_inline_transistor(comp: Any) -> bool:
 
 
 def build_crystal_3pin_custom_pins() -> Tuple[List[Dict[str, Any]], List[int]]:
-    """
-    Build canonical 16-unit LTspice grid `(custom_pins, custom_bbox)` for a 3-pin
-    ceramic crystal filter / resonator (`Z101 10.7MM` style):
-      - Pin "1"   at (16, 0)  (TOP-LEFT in R0)
-      - Pin "2"   at (48, 0)  (TOP-RIGHT in R0)
-      - Pin "GND" at (32, 64) (BOTTOM-CENTER in R0)
-      - Local bbox `[0, 0, 64, 64]` (rotates cleanly through R0/R90/R180/R270).
+    """Build canonical 16-unit grid pins (`1`, `2`, `GND`) and bbox for a 3-pin ceramic crystal filter.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: None.
+    Outputs: Tuple of (3-pin list with offsets (16,0), (48,0), (32,64), local bbox `[0, 0, 64, 64]`).
     """
     pins: List[Dict[str, Any]] = [
         {"name": "1", "dx": 16, "dy": 0, "order": 1, "side": "T", "connected": True},
@@ -619,7 +644,12 @@ def build_crystal_3pin_custom_pins() -> Tuple[List[Dict[str, Any]], List[int]]:
 
 
 def is_3pin_crystal(comp: Any) -> bool:
-    """Return True if `comp` is a 3-terminal crystal / ceramic resonator (`Z101` style)."""
+    """Detect whether a crystal component represents a 3-terminal ceramic resonator or filter.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: comp (ComponentModel or compatible object inspected for type, params, custom_pins, annotations, and pins).
+    Outputs: True if `comp` is a `crystal` with 3-terminal metadata or a `GND`/`3` pin, else False.
+    """
     ctype = getattr(comp, "type", None) or getattr(comp, "comp_type", "")
     if ctype != "crystal":
         return False
@@ -651,11 +681,11 @@ def is_3pin_crystal(comp: Any) -> bool:
 
 
 def parse_crystal_frequency_hz(text: str) -> Optional[float]:
-    """
-    Parse crystal / ceramic filter frequency strings into Hz:
-      '10.7MHz', '10.7MM', '10.7MC', '10.7M' -> 10.7e6
-      '455kHz', '455KC', '455K', '19K' -> 455e3 / 19e3
-      '3.58M', '4.5M', '32.768kHz', '100Hz', '1.2GHz'
+    """Parse vintage and SI crystal/filter frequency labels (e.g. `10.7MM`, `455KC`, `10.7MHz`) into Hz.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: text (str) raw frequency text.
+    Outputs: Positive float frequency in Hz, or None if the text is empty, non-positive, or unmatched.
     """
     if not text:
         return None
@@ -681,7 +711,12 @@ def parse_crystal_frequency_hz(text: str) -> Optional[float]:
 
 
 def format_frequency_hz(freq_hz: float) -> str:
-    """Format a frequency in Hz into crisp schematic notation (e.g. '10.7MHz', '455kHz', '3.58MHz')."""
+    """Format a frequency in Hz into concise `GHz`/`MHz`/`kHz`/`Hz` schematic notation.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: freq_hz (float) frequency in Hertz.
+    Outputs: Formatted string such as `'10.7MHz'` or `'455kHz'` (`'0Hz'` for non-positive inputs).
+    """
     if freq_hz <= 0:
         return "0Hz"
     for factor, unit in ((1e9, "GHz"), (1e6, "MHz"), (1e3, "kHz"), (1.0, "Hz")):
@@ -699,11 +734,11 @@ _TAPPED_IND_DY_SLOTS: Tuple[int, ...] = (32, 48, 64, 80)
 
 
 def _assign_tap_dys_for_side(fractions: Sequence[float]) -> List[int]:
-    """
-    Assign strictly increasing 16-unit grid `dy` slots in `[32, 48, 64, 80]` for
-    taps on the same side sorted by fractional axial position `t in [0.1, 0.9]`.
-    Avoids duplicate `dy` on the same side while minimizing snapping error
-    (tie-breaking toward `dy=48` so `t=0.5` maps to canonical `48`).
+    """Assign grid `dy` slots in `(32, 48, 64, 80)` for sorted tap fractions on one inductor side.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: fractions (sorted sequence of axial tap fractions in `[0.1, 0.9]`).
+    Outputs: List of integer `dy` grid slots minimizing snap error (strictly increasing when `len(fractions) <= 4`).
     """
     m = len(fractions)
     if m == 0:
@@ -730,17 +765,11 @@ def _assign_tap_dys_for_side(fractions: Sequence[float]) -> List[int]:
 def build_tapped_ind_custom_pins(
     coil_taps: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> Tuple[List[Dict[str, Any]], List[int]]:
-    """
-    Build canonical 16-unit LTspice grid `(custom_pins, custom_bbox)` for a tapped
-    inductor (`comp.type == "ind"` with 1+ verified middle taps):
-      - Pin "1" at (16, 16) (TOP in R0)
-      - Pin "2" at (16, 96) (BOTTOM in R0)
-      - Each middle tap supports local `side` (`"L"` -> `dx=-16` spine side,
-        `"R"` -> `dx=48` bulge side, default `"R"` for backwards compatibility)
-        and fractional position `t` (`"t"` or `"tap_fraction"`, `dy` snapped to
-        `[32, 48, 64, 80]` without duplicates on the same side).
-      - Pin names: `"TAP"` for 1 tap; `"TAP1"`, `"TAP2"`, ... in axial order for 2+ taps.
-      - Dynamic `custom_bbox`: `[-16, 16, 48, 96]` if any left tap, else `[0, 16, 48, 96]`.
+    """Build grid-aligned `(custom_pins, custom_bbox)` for a single- or multi-tap inductor.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: coil_taps (optional sequence of tap dicts/values specifying axial fraction `t` and side `L`/`R`).
+    Outputs: Tuple of (pin dicts for `1`, `2`, and axially ordered `TAP`/`TAP1..N`, local bbox `[x0, 16, 48, 96]`).
     """
     raw_taps: List[Dict[str, Any]] = list(coil_taps) if coil_taps else [{"t": 0.5, "side": "R"}]
     n_taps = len(raw_taps)
@@ -810,7 +839,12 @@ def build_tapped_ind_custom_pins(
 
 
 def is_tapped_inductor(comp: Any) -> bool:
-    """Return True if `comp` represents a tapped inductor (`ind_tapped` or `ind` with TAP pin/annotation)."""
+    """Detect whether a component is an `ind_tapped` or an `ind` with tap pins or `is_tapped_coil`.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: comp (ComponentModel or compatible object inspected for type, custom_pins, and annotations).
+    Outputs: True if `comp` represents a tapped inductor, else False.
+    """
     ctype = getattr(comp, "type", None) or getattr(comp, "comp_type", "")
     if ctype == "ind_tapped":
         return True
@@ -827,9 +861,11 @@ def is_tapped_inductor(comp: Any) -> bool:
 
 
 def get_tapped_ind_ordered_tap_pins(comp: Any) -> List[Dict[str, Any]]:
-    """
-    Return the middle-tap pin definitions for a tapped inductor ordered axially
-    from Pin `"1"` (`dy=16`) toward Pin `"2"` (`dy=96`).
+    """Return middle-tap pin dicts (`TAP*`/`CT`) for a tapped inductor ordered from pin `1` to pin `2`.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: comp (ComponentModel or compatible tapped inductor instance).
+    Outputs: Axially sorted list of tap pin dicts, a default right-center `TAP` dict if tapped without custom pins, or `[]`.
     """
     cpins = getattr(comp, "custom_pins", None) or ()
     tap_pins = [
@@ -856,7 +892,12 @@ def get_tapped_ind_ordered_tap_pins(comp: Any) -> List[Dict[str, Any]]:
 
 
 def _clean_sorted_tap_fractions(raw_values: Sequence[Any]) -> List[float]:
-    """Clamp valid numeric tap fractions into `[0.1, 0.9]`, sort ascending, and deduplicate."""
+    """Filter finite numeric tap fractions, clamp to `[0.1, 0.9]`, sort ascending, and deduplicate.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: raw_values (sequence of candidate numeric/convertible tap fraction values).
+    Outputs: Sorted list of unique floats in `[0.1, 0.9]` separated by more than `1e-4`.
+    """
     vals: List[float] = []
     for item in raw_values:
         try:
@@ -875,13 +916,11 @@ def _clean_sorted_tap_fractions(raw_values: Sequence[Any]) -> List[float]:
 
 
 def get_tapped_ind_tap_fractions(comp: Any) -> List[float]:
-    """
-    Return sorted unique fractional tap positions in `[0.1, 0.9]` from pin 1 toward pin 2.
-    Checks (in priority order):
-      1. `comp.params["tap_fractions"]`
-      2. `comp.annotations["coil_taps"]` (when 2+ taps, or when `params["tap_fraction"]` is unset)
-      3. `comp.params["tap_fraction"]` (legacy single-tap scalar)
-      4. `comp.custom_pins` middle-tap `dy` coordinates (`(dy - 16) / 80`, with single `dy=48` -> `0.5`)
+    """Resolve sorted unique axial tap fractions in `[0.1, 0.9]` from params, annotations, or pin geometry.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: comp (ComponentModel or compatible tapped inductor object).
+    Outputs: Sorted list of unique tap fractions in `[0.1, 0.9]` (`[0.5]` default for tapped coils, `[]` otherwise).
     """
     params = getattr(comp, "params", None) or {}
     if isinstance(params.get("tap_fractions"), (list, tuple)) and params["tap_fractions"]:
@@ -926,7 +965,12 @@ def get_tapped_ind_tap_fractions(comp: Any) -> List[float]:
 
 
 def get_tapped_ind_tap_fraction(comp: Any) -> float:
-    """Return fractional tap position `t in [0.1, 0.9]` from pin 1 toward pin 2 (default 0.5)."""
+    """Return the primary fractional tap position in `[0.1, 0.9]` from pin 1 toward pin 2.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: comp (ComponentModel or compatible tapped inductor object).
+    Outputs: Clamped float tap fraction (prioritizing `params["tap_fraction"]`, defaulting to `0.5`).
+    """
     params = getattr(comp, "params", None) or {}
     if "tap_fraction" in params and params["tap_fraction"] is not None:
         try:
@@ -942,11 +986,11 @@ def split_multi_tapped_inductance(
     tap_fractions: Sequence[float],
     k: float = 0.99,
 ) -> Tuple[List[float], float]:
-    """
-    Split total inductance `total_l` across `N` sorted unique taps in `[0.1, 0.9]`
-    into `N + 1` mutually coupled sub-inductors with turns fractions `dt_i`
-    (`sum(dt_i) == 1.0`, `L_i = dt_i^2 * total_l`), satisfying:
-        `sum(L_i) + 2*k*sum_{i<j} sqrt(L_i * L_j) ≈ total_l`.
+    """Split total inductance across `N` taps into `N + 1` coupled sub-inductances proportional to `dt^2`.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: total_l (float Henrys), tap_fractions (sequence in `[0.1, 0.9]`), k (mutual coupling factor, default 0.99).
+    Outputs: Tuple of (list of `N + 1` sub-inductance floats >= 1e-12, clamped coupling coefficient `k` in `[0.0, 0.999]`).
     """
     ltot = max(1e-12, float(total_l))
     k_clamped = max(0.0, min(0.999, float(k)))
@@ -966,10 +1010,11 @@ def split_tapped_inductance(
     tap_fraction: float = 0.5,
     k: float = 0.99,
 ) -> Tuple[float, float, float]:
-    """
-    Split total inductance `total_l` at winding turns ratio `tap_fraction` (`N1/N = t`, `N2/N = 1-t`)
-    into mutually coupled half-windings `(L1, L2, k)` such that `L1 = t^2 * L`, `L2 = (1-t)^2 * L`,
-    and `L1 + L2 + 2*k*sqrt(L1*L2) ≈ total_l` with AC tap ratio `V_tap / V_total ≈ (1 - t)`.
+    """Split total inductance at a single turns ratio into coupled half-windings `(L1, L2, k)`.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: total_l (float Henrys), tap_fraction (float in `[0.1, 0.9]`, default 0.5), k (coupling factor, default 0.99).
+    Outputs: 3-tuple `(L1, L2, k_clamped)` where `L1 = t^2 * L` and `L2 = (1 - t)^2 * L`.
     """
     ltot = max(1e-12, float(total_l))
     t = max(0.1, min(0.9, float(tap_fraction)))
@@ -980,7 +1025,12 @@ def split_tapped_inductance(
 
 
 def get_magnetic_group_id(comp: Any) -> Optional[str]:
-    """Return stripped `magnetic_group_id` annotation if present on `comp`, else `None`."""
+    """Return the stripped `magnetic_group_id` annotation string on a component when present.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: comp (ComponentModel or compatible object carrying optional `annotations`).
+    Outputs: Non-empty stripped group ID string, or None when unset or blank.
+    """
     ann = getattr(comp, "annotations", None) or {}
     raw = ann.get("magnetic_group_id")
     if raw is None:
@@ -990,7 +1040,12 @@ def get_magnetic_group_id(comp: Any) -> Optional[str]:
 
 
 def get_magnetic_group_core_type(comps: Sequence[Any]) -> str:
-    """Return canonical magnetic core style (`iron`/`ferrite`/`tuning_slug`/`air`, default `iron`)."""
+    """Resolve the canonical magnetic core style for a sequence of coupled winding components.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: comps (sequence of component objects with optional `annotations["core_type"]`).
+    Outputs: First recognized core type in `{"iron", "ferrite", "tuning_slug", "air"}`, defaulting to `"iron"`.
+    """
     valid = {"iron", "ferrite", "tuning_slug", "air"}
     for c in comps:
         ann = getattr(c, "annotations", None) or {}
@@ -1001,10 +1056,11 @@ def get_magnetic_group_core_type(comps: Sequence[Any]) -> str:
 
 
 def get_magnetic_group_coupling_k(comps: Sequence[Any]) -> float:
-    """
-    Return mutual coupling coefficient `k` for a coupled magnetic group:
-      - Uses explicit `annotations["coupling_k"]` if present on any member (clamped to `(0, 0.9999]`),
-      - Otherwise defaults to `0.95` for `air` cores and `0.99` for `iron`/`ferrite`/`tuning_slug`.
+    """Determine the mutual coupling coefficient `k` for a coupled magnetic group.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: comps (sequence of component objects inspected for `annotations["coupling_k"]` and core type).
+    Outputs: Explicit clamped `k` in `(0, 0.9999]` when annotated, else `0.95` for `air` cores and `0.99` otherwise.
     """
     for c in comps:
         ann = getattr(c, "annotations", None) or {}
@@ -1020,6 +1076,12 @@ def get_magnetic_group_coupling_k(comps: Sequence[Any]) -> float:
 
 
 def snap_to_grid(val: float, grid: int = GRID_SIZE) -> int:
+    """Round a coordinate value to the nearest integer multiple of the schematic grid pitch.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: val (float coordinate) and grid (integer pitch, default `GRID_SIZE = 16`).
+    Outputs: Grid-snapped integer coordinate.
+    """
     return int(round(val / grid) * grid)
 
 
@@ -1040,13 +1102,11 @@ _SPICE_MULTIPLIERS: Dict[str, float] = {
 
 
 def parse_spice_value(text: str) -> Optional[float]:
-    """
-    Parse SPICE and vintage European component values into SI floats:
-    Examples:
-      '10k', '4.7k', '4K7' -> 4700.0
-      '100uF', '2u2', '0.1u', '47µF' -> farads
-      '22pF', '470p', '10nF' -> farads
-      '1Meg', '2M2' (resistor/general), '10mH', '100R', '4R7', '12V', '10mV'
+    """Parse standard SPICE and vintage European RKM component values (e.g. `4K7`, `2u2`, `1Meg`) into SI floats.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: text (str) raw component value string with optional unit or RKM decimal multiplier.
+    Outputs: Scaled SI float value, or None when empty or unparseable.
     """
     if text is None:
         return None
@@ -1092,7 +1152,12 @@ def parse_spice_value(text: str) -> Optional[float]:
 
 
 def normalize_vintage_value(text: str, comp_type: str = "res") -> str:
-    """Convert European/vintage notations like '4K7', '100uF', '100Ω' into clean LTspice values."""
+    """Normalize vintage European passive notation (e.g. `4K7`, `100uF`) into clean LTspice values.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: text (str) component value and comp_type (component type key, default `"res"`).
+    Outputs: Clean SI value string (with `H` suffix for `ind`), or stripped original text for models/waveforms/unparseables.
+    """
     if not text:
         return ""
     s = text.strip()
@@ -1110,7 +1175,12 @@ def normalize_vintage_value(text: str, comp_type: str = "res") -> str:
 
 
 def format_si_value(val: float) -> str:
-    """Format a float into crisp LTspice engineering notation (e.g. 4.7k, 100n, 10u)."""
+    """Format a numeric value into crisp LTspice engineering notation (e.g. `4.7k`, `100n`, `10u`).
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: val (float) SI quantity to format.
+    Outputs: Engineering-suffix string (`G`, `Meg`, `k`, `m`, `u`, `n`, `p`, `f`) or scientific notation fallback.
+    """
     if val == 0:
         return "0"
     av = abs(val)
@@ -1138,7 +1208,12 @@ def format_si_value(val: float) -> str:
 
 
 def parse_transformer_value(val: str) -> Tuple[float, float, float]:
-    """Parse transformer spec like '10m:10m k=0.99' or '100m:25m k=0.98' -> (Lp, Ls, k)."""
+    """Parse a transformer value string (e.g. `'10m:10m k=0.99'`) into `(Lp, Ls, k)`.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: val (str) transformer specification containing optional `Lp:Ls` inductances and `k=<val>`.
+    Outputs: 3-tuple of floats `(lp, ls, k)` defaulting to `(10e-3, 10e-3, 0.99)`.
+    """
     lp, ls, k = 10e-3, 10e-3, 0.99
     if not val:
         return lp, ls, k
@@ -1159,13 +1234,11 @@ def parse_transformer_value(val: str) -> Tuple[float, float, float]:
 
 
 def parse_source_spec(value: str, extra: Optional[Dict] = None) -> Dict:
-    """
-    Parse LTspice-compatible Voltage/Current source specification:
-    Supports:
-      - Plain DC: '12', '9V', '-15'
-      - AC small-signal: 'AC 1', 'DC 0 AC 1', 'SINE(0 0.05 1k) AC 1'
-      - SINE / SIN: 'SINE(Voff Vamp Freq [Td Theta Phi])'
-      - PULSE: 'PULSE(V1 V2 Td Tr Tf Ton Per)'
+    """Parse an LTspice-compatible voltage or current source specification into a normalized waveform dict.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: value (str) containing DC, AC, `SINE`/`SIN(...)`, and/or `PULSE(...)` tokens, plus optional `extra` overrides dict.
+    Outputs: Dict with normalized waveform parameters (`wave`, `dc`, `ac_mag`, `ac_phase`, sine and pulse timings/levels).
     """
     spec = {
         "dc": 0.0,
@@ -1257,7 +1330,12 @@ def parse_source_spec(value: str, extra: Optional[Dict] = None) -> Dict:
 
 
 def eval_source_at_time(spec: Dict, t: float) -> float:
-    """Evaluate voltage or current source waveform at time t (seconds)."""
+    """Evaluate a parsed DC, sine, or periodic pulse source waveform at time `t` seconds.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (Vintage Symbol Library, Value Parsing & Magnetic Helpers).
+    Inputs: spec (dict produced by `parse_source_spec`) and t (float time in seconds).
+    Outputs: Instantaneous source amplitude (Volts or Amps) at time `t`.
+    """
     wave = spec.get("wave", "dc")
     if wave == "sine":
         td = spec.get("td", 0.0)

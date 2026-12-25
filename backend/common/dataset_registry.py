@@ -1,5 +1,7 @@
 """Canonical training dataset & brand metadata registry (pure Python stdlib).
 
+Algorithm stage: Shared Common Infrastructure (training dataset and brand registry).
+
 Single source of truth shared across `backend.training_browser` and training
 catalog tooling with zero heavy ML/CV imports and zero filesystem I/O at import.
 """
@@ -149,7 +151,12 @@ TEXT_CLASS_ID_TO_NAME: Dict[int, str] = {
 
 
 def clean_str(val: Any) -> Optional[str]:
-    """Normalize an optional string field, treating empty strings and literal ``'null'`` as ``None``."""
+    """Normalize an optional metadata value to a stripped string or `None`.
+
+    Algorithm stage: Shared Common Infrastructure (training dataset and brand registry).
+    Inputs: Arbitrary `val` (string, `None`, or stringifiable scalar).
+    Outputs: Stripped non-empty string, or `None` for `None`, blank strings, or literal `"null"`.
+    """
     if val is None:
         return None
     s = str(val).strip()
@@ -163,7 +170,12 @@ def dedupe_preserve(
     *,
     limit: Optional[int] = None,
 ) -> List[str]:
-    """Clean and deduplicate string values while preserving first-seen order."""
+    """Clean and deduplicate string values while preserving first-seen order.
+
+    Algorithm stage: Shared Common Infrastructure (training dataset and brand registry).
+    Inputs: `items` sequence of optional strings and optional `limit` max output length.
+    Outputs: List of unique normalized non-empty strings in original encounter order.
+    """
     seen: Set[str] = set()
     out: List[str] = []
     for raw in items:

@@ -1,4 +1,7 @@
-"""Thin public API package wrapping RetroSchem backend recognition, validation, export, and simulation."""
+"""Thin public API package wrapping RetroSchem backend recognition, validation, export, and simulation.
+
+Algorithm stage: Web API Layer / Storefront & Workbench (public package exports).
+"""
 
 from __future__ import annotations
 

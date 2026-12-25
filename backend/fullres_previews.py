@@ -1,11 +1,13 @@
 """
 Full-Native-Resolution Preview & Diagnostic Layer Engine for RetroSchem.
 
+Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews & Diagnostic Layers.
+
 Serves 100% native-resolution schematic images and diagnostic inspection layers
 (`original`, `preprocessed`, `vectors`, `wires`, `detections`, `layer_background`,
-`layer_text`, `layer_components`, `layer_lines`) with ZERO 2400px
-downscaling across Storefront (`/api/jobs/{job_id}/image/{layer}`) and Workbench
-(`/api/assets/{asset_id}/{layer}`) views.
+`layer_text`, `layer_text_removed`, `layer_components`, `layer_lines`) with ZERO
+2400px downscaling across Storefront (`/api/jobs/{job_id}/image/{layer}`) and
+Workbench (`/api/assets/{asset_id}/{layer}`) views.
 
 Key design properties:
 - `original` serves bit-exact native bytes directly (zero re-encoding for uncropped
@@ -49,18 +51,36 @@ if TYPE_CHECKING:
 
 
 def _get_cv2():
+    """Lazily import OpenCV (`cv2`) to keep module cold-start lightweight.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: None.
+    Outputs: Imported `cv2` module object.
+    """
     import cv2
 
     return cv2
 
 
 def _get_np():
+    """Lazily import NumPy (`numpy`) to defer heavy numerical imports until rendering.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: None.
+    Outputs: Imported `numpy` module object.
+    """
     import numpy as np
 
     return np
 
 
 def _get_pil_image():
+    """Lazily import Pillow's `Image` module and raise its pixel limit for large scans.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: None.
+    Outputs: Imported `PIL.Image` module with `MAX_IMAGE_PIXELS` raised to at least 300M.
+    """
     from PIL import Image
 
     # Support ultra-high-resolution vintage service-manual scans (e.g. 10200x13200 = 134.6 MP)
@@ -71,7 +91,12 @@ def _get_pil_image():
 
 
 def _get_overlay_draw():
-    """Lazily load shared pure OpenCV overlay primitives (preserves cold-start isolation)."""
+    """Lazily import shared OpenCV overlay drawing primitives for diagnostic rendering.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: None.
+    Outputs: Imported `backend.recognition.report.overlay_draw` module object.
+    """
     from backend.recognition.report import overlay_draw
 
     return overlay_draw
@@ -112,18 +137,34 @@ _SVG_ATTR_RE = re.compile(r'([a-zA-Z0-9_-]+)="([^"]*)"')
 
 
 def build_job_preview_urls(job_id: str) -> Dict[str, str]:
-    """Return canonical full-resolution HTTP image URLs for all 9 Storefront job layers."""
+    """Build canonical full-resolution HTTP URLs for every Storefront job layer.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `job_id` (str) persistent Storefront job identifier.
+    Outputs: Dict mapping each layer name in `VALID_LAYERS` to `/api/jobs/{job_id}/image/{layer}`.
+    """
     return {layer: f"/api/jobs/{job_id}/image/{layer}" for layer in VALID_LAYERS}
 
 
 def build_asset_preview_urls(asset_id: str) -> Dict[str, str]:
-    """Return canonical full-resolution HTTP image URLs for all 9 Workbench asset layers."""
+    """Build canonical full-resolution HTTP URLs for every Workbench asset layer.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `asset_id` (str) ephemeral Workbench asset cache session identifier.
+    Outputs: Dict mapping each layer name in `VALID_LAYERS` to `/api/assets/{asset_id}/{layer}`.
+    """
     return {layer: f"/api/assets/{asset_id}/{layer}" for layer in VALID_LAYERS}
 
 
 def _normalize_crop_box(
     crop_box: Optional[Sequence[Any]],
 ) -> Optional[Tuple[float, float, float, float]]:
+    """Validate and convert a raw 4-element normalized ROI crop box to floats.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `crop_box` optional sequence `(cx, cy, cw, ch)` in normalized `[0, 1]` coordinates.
+    Outputs: Validated `(cx, cy, cw, ch)` float tuple when `cw > 0.02` and `ch > 0.02`, else `None`.
+    """
     if not crop_box or len(crop_box) != 4:
         return None
     try:
@@ -139,6 +180,12 @@ def _apply_crop_bgr(
     bgr: np.ndarray,
     crop_box: Optional[Tuple[float, float, float, float]],
 ) -> np.ndarray:
+    """Slice a native-resolution BGR image to the requested normalized ROI crop box.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `bgr` `(H, W, 3)` uint8 BGR image; `crop_box` optional `(cx, cy, cw, ch)` in `[0, 1]`.
+    Outputs: Cropped contiguous `(H', W', 3)` uint8 BGR copy, or the original array if `crop_box` is `None`.
+    """
     if crop_box is None:
         return bgr
     cx, cy, cw, ch = crop_box
@@ -151,7 +198,12 @@ def _apply_crop_bgr(
 
 
 def _apply_page_rotation_bgr(bgr: np.ndarray, page_rotation_deg: int) -> np.ndarray:
-    """Apply CCW 90°/180°/270° page orientation correction matching cv_pipeline."""
+    """Rotate a native-resolution BGR image CCW by 0, 90, 180, or 270 degrees.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `bgr` `(H, W, 3)` uint8 BGR image; `page_rotation_deg` (int) CCW rotation angle in degrees.
+    Outputs: Rotated uint8 BGR image matching the recognition pipeline page orientation.
+    """
     d = int(page_rotation_deg or 0) % 360
     if d == 0:
         return bgr
@@ -170,9 +222,15 @@ def decode_native_bgr(
     crop_box: Optional[Tuple[float, float, float, float]] = None,
     page_rotation_deg: int = 0,
 ) -> np.ndarray:
-    """
-    Decode raw uploaded bytes at 100% native resolution into an OpenCV BGR array
-    (flattening any alpha transparency onto white), applying optional normalized ROI crop.
+    """Decode raw schematic image bytes at native resolution into an opaque OpenCV BGR array.
+
+    Uses OpenCV decoding for non-GIF rasters and falls back to Pillow (picking the highest-contrast
+    frame up to 5 frames for animated GIFs), compositing alpha channels over white before applying
+    optional ROI cropping and CCW page rotation.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `raw_bytes` (bytes) encoded image; optional `crop_box` `(cx, cy, cw, ch)`; `page_rotation_deg` (int).
+    Outputs: Decoded `(H, W, 3)` uint8 BGR NumPy array at full native resolution.
     """
     cv2 = _get_cv2()
     np = _get_np()
@@ -219,6 +277,14 @@ def decode_native_bgr(
 
 
 def _native_gray_from_bgr(bgr: np.ndarray) -> np.ndarray:
+    """Convert a native-resolution BGR schematic to bright-background grayscale.
+
+    Inverts dark-background blueprints automatically when the subsampled median intensity is below 115.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `bgr` `(H, W, 3)` uint8 BGR image array.
+    Outputs: `(H, W)` uint8 grayscale image normalized to dark ink on light paper.
+    """
     cv2 = _get_cv2()
     np = _get_np()
     gray = cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
@@ -228,6 +294,12 @@ def _native_gray_from_bgr(bgr: np.ndarray) -> np.ndarray:
 
 
 def _encode_bgr_jpeg(bgr: np.ndarray, quality: int = 94) -> bytes:
+    """Encode a BGR NumPy array into JPEG bytes at the requested quality level.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `bgr` `(H, W, 3)` uint8 BGR image; `quality` (int) JPEG quality factor (default 94).
+    Outputs: Encoded JPEG `bytes`; raises `RuntimeError` if OpenCV encoding fails.
+    """
     cv2 = _get_cv2()
     ok, buf = cv2.imencode(".jpg", bgr, [cv2.IMWRITE_JPEG_QUALITY, int(quality)])
     if not ok:
@@ -236,7 +308,14 @@ def _encode_bgr_jpeg(bgr: np.ndarray, quality: int = 94) -> bytes:
 
 
 def _parse_image_dimensions(img_bytes: bytes) -> Optional[Tuple[int, int]]:
-    """Read image (width, height) from PNG IHDR, JPEG SOF, or PIL header without pixel decoding."""
+    """Extract `(width, height)` from image header bytes without decoding full pixel buffers.
+
+    Checks fast PNG IHDR and JPEG SOF parsers first, falling back to Pillow header inspection.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `img_bytes` (bytes) raw encoded image payload.
+    Outputs: `(width, height)` integer tuple, or `None` if unrecognized or corrupt.
+    """
     pdims = parse_png_dimensions(img_bytes)
     if pdims is not None:
         return pdims
@@ -253,6 +332,12 @@ def _parse_image_dimensions(img_bytes: bytes) -> Optional[Tuple[int, int]]:
 
 
 def _encode_bgr_png(bgr: np.ndarray, compress_level: int = 1) -> bytes:
+    """Encode a full-color BGR NumPy array into lossless PNG bytes via OpenCV.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `bgr` `(H, W, 3)` uint8 BGR image; `compress_level` (int) zlib compression level 0..9.
+    Outputs: Encoded PNG `bytes`; raises `RuntimeError` if OpenCV encoding fails.
+    """
     cv2 = _get_cv2()
     ok, buf = cv2.imencode(".png", bgr, [cv2.IMWRITE_PNG_COMPRESSION, compress_level])
     if not ok:
@@ -261,9 +346,11 @@ def _encode_bgr_png(bgr: np.ndarray, compress_level: int = 1) -> bytes:
 
 
 def _encode_palette_png(index_map: np.ndarray, rgb_palette: Sequence[Tuple[int, int, int]]) -> bytes:
-    """
-    Encode a single-channel uint8 palette index image into an ultra-fast, compact
-    lossless indexed PNG via PIL (encodes 9527x6806 in ~60-80ms at ~1-3 MB!).
+    """Encode a uint8 palette-index image into a compact lossless 8-bit indexed PNG via Pillow.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `index_map` `(H, W)` uint8 index array; `rgb_palette` sequence of `(r, g, b)` tuples.
+    Outputs: Encoded lossless palette PNG `bytes`.
     """
     Image = _get_pil_image()
     flat: List[int] = []
@@ -283,10 +370,13 @@ def _inspect_raw_passthrough(
     filename: str,
     content_type: Optional[str],
 ) -> Optional[Tuple[bytes, str, int, int]]:
-    """
-    If `raw_bytes` is already a browser-safe single-frame image (PNG/JPEG/WebP or
-    opaque single-frame GIF), return `(raw_bytes, media_type, width, height)` with
-    ZERO pixel decoding or re-encoding overhead.
+    """Check whether raw image bytes can be served verbatim without decoding or re-encoding.
+
+    Accepts PNG, JPEG, WebP, or single-frame opaque GIF files after inspecting header dimensions.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `raw_bytes` (bytes) uploaded image; `filename` (str); `content_type` optional MIME type.
+    Outputs: `(raw_bytes, media_type, width, height)` if safe for direct passthrough, else `None`.
     """
     png_dims = parse_png_dimensions(raw_bytes)
     if png_dims is not None:
@@ -317,6 +407,11 @@ def _inspect_raw_passthrough(
 
 @dataclass
 class _ParsedSvgPrimitives:
+    """Container of vector primitives parsed from RetroSchem `vector_svg` scaled to native pixels.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    """
+
     wire_lines: List[Tuple[float, float, float, float]] = field(default_factory=list)
     symbol_lines: List[Tuple[float, float, float, float]] = field(default_factory=list)
     rects: List[Tuple[float, float, float, float, str]] = field(default_factory=list)
@@ -327,6 +422,12 @@ class _ParsedSvgPrimitives:
 
 
 def _parse_svg_points(pts_str: str, sx: float, sy: float) -> List[Tuple[float, float]]:
+    """Parse an SVG `points` attribute string into scaled `(x, y)` coordinate tuples.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `pts_str` (str) whitespace-separated `x,y` pairs; `sx`, `sy` (float) axis scale factors.
+    Outputs: List of scaled `(x, y)` float tuples, silently skipping malformed tokens.
+    """
     out: List[Tuple[float, float]] = []
     for pair in pts_str.strip().split():
         if "," not in pair:
@@ -340,7 +441,15 @@ def _parse_svg_points(pts_str: str, sx: float, sy: float) -> List[Tuple[float, f
 
 
 def _parse_vector_svg(vector_svg: str, target_w: int, target_h: int) -> _ParsedSvgPrimitives:
-    """Parse RetroSchem vector_svg primitives scaled cleanly to `(target_w, target_h)`."""
+    """Parse RetroSchem `vector_svg` geometry tags and scale them to native pixel dimensions.
+
+    Classifies lines into wire vs. symbol strokes, extracts rectangles, junctions, circles,
+    polylines, and polygons using the SVG `viewBox` scale ratio.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `vector_svg` (str) SVG markup; `target_w`, `target_h` (int) native image dimensions.
+    Outputs: Populated `_ParsedSvgPrimitives` dataclass in native pixel coordinates.
+    """
     prims = _ParsedSvgPrimitives()
     if not vector_svg:
         return prims
@@ -408,9 +517,14 @@ def _derive_insulated_crossings(
     junctions: Sequence[Tuple[float, float]],
     comp_bboxes: Sequence[Tuple[int, int, int, int]],
 ) -> List[Tuple[int, int]]:
-    """
-    Fast vectorized derivation of orthogonal insulated wire crossings from native-scale
-    traced wire segments: interior H×V intersections away from junction dots & component bodies.
+    """Derive orthogonal non-connecting wire crossing points via chunked NumPy intersection tests.
+
+    Finds interior horizontal-by-vertical intersections among traced wire segments, then filters
+    out hits near junction dots or inside component bounding boxes and deduplicates within 12 px.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `wire_lines` `(x1, y1, x2, y2)` segments; `junctions` `(x, y)` dots; `comp_bboxes` `(x, y, w, h)` boxes.
+    Outputs: Deduplicated list of `(x, y)` integer crossing coordinates in native pixel space.
     """
     h_segs: List[Tuple[float, float, float]] = []  # (x0, x1, y)
     v_segs: List[Tuple[float, float, float]] = []  # (x, y0, y1)
@@ -511,6 +625,12 @@ def _derive_insulated_crossings(
 
 
 def _find_catalog_entry(meta: Dict[str, Any], layer_id: str) -> Optional[Dict[str, Any]]:
+    """Look up a layer catalog entry by `layer_id` inside recognition metadata.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `meta` (dict) recognition metadata containing optional `layers.catalog`; `layer_id` (str).
+    Outputs: Matching layer catalog entry dict, or `None` if absent.
+    """
     layers_meta = meta.get("layers")
     if not isinstance(layers_meta, dict):
         return None
@@ -527,6 +647,12 @@ def _resolve_ocr_tokens(
     meta: Dict[str, Any],
     ocr_tokens: Optional[Sequence[Dict[str, Any]]],
 ) -> List[Dict[str, Any]]:
+    """Resolve valid OCR token dicts from explicit tokens or fallback `layer_text` catalog metadata.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `meta` (dict) recognition metadata; `ocr_tokens` optional sequence of OCR token dicts.
+    Outputs: Filtered list of OCR token dicts ready for text overlay or masking.
+    """
     tokens = [t for t in (ocr_tokens or ()) if isinstance(t, dict)]
     if not tokens:
         cat_txt = _find_catalog_entry(meta, "layer_text")
@@ -539,7 +665,12 @@ def _render_preprocessed_fullres(
     gray: np.ndarray,
     meta: Dict[str, Any],
 ) -> bytes:
-    """Render full-native-resolution blueprint phosphor binarized view as compact palette PNG."""
+    """Render the full-resolution blueprint-phosphor binarized view with excluded-block outlines.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `gray` `(H, W)` uint8 grayscale schematic; `meta` (dict) with optional `non_circuit_blocks`.
+    Outputs: Indexed palette PNG `bytes` at native `(W, H)` resolution.
+    """
     cv2 = _get_cv2()
     od = _get_overlay_draw()
     h, w = gray.shape[:2]
@@ -559,7 +690,12 @@ def _render_vectors_fullres(
     prims: _ParsedSvgPrimitives,
     components: Sequence[Dict[str, Any]],
 ) -> bytes:
-    """Render full-native-resolution vector decomposition primitives as compact palette PNG."""
+    """Render full-resolution vector decomposition primitives onto a blank palette canvas.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `orig_w`, `orig_h` (int) native dimensions; `prims` (`_ParsedSvgPrimitives`); `components` dicts.
+    Outputs: Indexed palette PNG `bytes` depicting wires, symbols, polygons, rects, and junctions.
+    """
     np = _get_np()
     od = _get_overlay_draw()
     idx = np.zeros((orig_h, orig_w), dtype=np.uint8)
@@ -589,7 +725,12 @@ def _render_wires_or_lines_fullres(
     meta: Optional[Dict[str, Any]] = None,
     include_external_ports: bool = False,
 ) -> bytes:
-    """Render full-native-resolution Wire Graph (`wires`) or Layer 4 (`layer_lines`) palette PNG."""
+    """Render either the Wire Graph (`wires`) or Layer 4 (`layer_lines`) palette PNG at native scale.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `gray` `(H, W)` uint8 schematic; `prims` (`_ParsedSvgPrimitives`); `crossings` `(x, y)` list; optional `meta` and `include_external_ports` flag.
+    Outputs: Indexed palette PNG `bytes` with traced wires, junctions, crossings, and optional ports.
+    """
     od = _get_overlay_draw()
     h, w = gray.shape[:2]
     idx = od.binarize_to_index(gray)
@@ -617,7 +758,12 @@ def _render_wires_fullres(
     prims: _ParsedSvgPrimitives,
     crossings: Sequence[Tuple[int, int]],
 ) -> bytes:
-    """Render full-native-resolution Wire Graph (wires, green junctions, red crossings) as palette PNG."""
+    """Render the full-resolution Wire Graph overlay without external-port squares.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `gray` `(H, W)` uint8 schematic; `prims` (`_ParsedSvgPrimitives`); `crossings` `(x, y)` list.
+    Outputs: Indexed palette PNG `bytes` showing wires, green junctions, and red crossings.
+    """
     return _render_wires_or_lines_fullres(gray, prims, crossings, include_external_ports=False)
 
 
@@ -628,10 +774,14 @@ def _render_detections_fullres(
     components: Sequence[Dict[str, Any]],
     meta: Dict[str, Any],
 ) -> bytes:
-    """
-    Render full-native-resolution AI Detections & Pins overlay directly on crisp
-    native-resolution grayscale schematic pixels (e.g. 9527x6806) with properly
-    scaled boxes, pin keypoints, numbered IC pins, junctions, crossings, and modules.
+    """Render the full-resolution AI Detections & Pins overlay onto native grayscale pixels.
+
+    Draws wire segments, junction dots, crossing markers, component bounding boxes, pin keypoints,
+    numbered IC pins, polarity plus-marks, and detected module frames scaled to native resolution.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `gray` `(H, W)` uint8 schematic; `prims`; `crossings`; `components` dicts; `meta` dict.
+    Outputs: Full-color lossless PNG `bytes` at native `(W, H)` resolution.
     """
     cv2 = _get_cv2()
     od = _get_overlay_draw()
@@ -700,10 +850,14 @@ def _render_layer_background_fullres(
     gray: np.ndarray,
     meta: Dict[str, Any],
 ) -> bytes:
-    """
-    Render full-native-resolution Layer 1 (Background & Dotted Outlines) as compact
-    indexed palette PNG: clean ink in mint-white, dotted/dashed tracks in amber-orange,
-    and excluded non-circuit blocks in slate-crimson outline + subtle hatch.
+    """Render full-resolution Layer 1 (Background & Dotted Outlines) as an indexed palette PNG.
+
+    Draws clean ink, dashed/dotted outline tracks from the background catalog, and hatched
+    excluded non-circuit blocks scaled to native image resolution.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `gray` `(H, W)` uint8 schematic; `meta` (dict) with `non_circuit_blocks` and layer catalog.
+    Outputs: Indexed palette PNG `bytes` at native `(W, H)` resolution.
     """
     od = _get_overlay_draw()
     h, w = gray.shape[:2]
@@ -742,9 +896,13 @@ def _render_layer_text_fullres(
     meta: Dict[str, Any],
     ocr_tokens: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> bytes:
-    """
-    Render full-native-resolution Layer 2 (Text & OCR Labels) directly on crisp
-    grayscale schematic pixels with category-colored bounding boxes and H/V badges.
+    """Render full-resolution Layer 2 (Text & OCR Labels) onto native grayscale pixels.
+
+    Draws category-colored OCR token bounding boxes and labels (capped when over 2,500 tokens).
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `gray` `(H, W)` uint8 schematic; `meta` (dict); optional `ocr_tokens` sequence of dicts.
+    Outputs: Full-color lossless PNG `bytes` at native `(W, H)` resolution.
     """
     cv2 = _get_cv2()
     od = _get_overlay_draw()
@@ -776,9 +934,11 @@ def _render_layer_text_removed_fullres(
     meta: Dict[str, Any],
     ocr_tokens: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> bytes:
-    """
-    Render full-native-resolution clean text-masked grayscale schematic — the text-free,
-    dotted-lines-intact image fed into YOLOv11n-pose component recognition (zero overlay boxes).
+    """Render the full-resolution clean text-masked schematic with OCR boxes erased to white.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `gray` `(H, W)` uint8 schematic; `meta` (dict); optional `ocr_tokens` sequence of dicts.
+    Outputs: Lossless PNG `bytes` showing the text-free grayscale canvas used by symbol detection.
     """
     cv2 = _get_cv2()
     od = _get_overlay_draw()
@@ -797,10 +957,14 @@ def _render_layer_components_fullres(
     meta: Dict[str, Any],
     ocr_tokens: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> bytes:
-    """
-    Render full-native-resolution Layer 3 (Components, Polarity & Topology) on text-masked
-    grayscale pixels with component boxes (`varres`/`varcap`/`polcap` distinct colors),
-    pin keypoints, capacitor (+) polarity badges, dot/T junctions, crossings & external ports.
+    """Render full-resolution Layer 3 (Components, Polarity & Topology) on text-masked pixels.
+
+    Masks OCR text regions, then overlays component bounding boxes, pin keypoints, deduplicated
+    capacitor polarity `+` marks, dot/T junctions, crossings, and external ports.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `gray` `(H, W)` uint8 schematic; `prims`; `crossings`; `components`; `meta`; optional `ocr_tokens`.
+    Outputs: Full-color lossless PNG `bytes` at native `(W, H)` resolution.
     """
     cv2 = _get_cv2()
     od = _get_overlay_draw()
@@ -895,9 +1059,11 @@ def _render_layer_lines_fullres(
     crossings: Sequence[Tuple[int, int]],
     meta: Dict[str, Any],
 ) -> bytes:
-    """
-    Render full-native-resolution Layer 4 (Connected Wire Lines & Nets) as a fast
-    indexed palette PNG with wires, green junctions, red crossings & magenta external ports.
+    """Render full-resolution Layer 4 (Connected Wire Lines & Nets) including external ports.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `gray` `(H, W)` uint8 schematic; `prims` (`_ParsedSvgPrimitives`); `crossings`; `meta` dict.
+    Outputs: Indexed palette PNG `bytes` with wires, junctions, crossings, and external port markers.
     """
     return _render_wires_or_lines_fullres(gray, prims, crossings, meta=meta, include_external_ports=True)
 
@@ -915,9 +1081,15 @@ def render_fullres_layer(
     crop_box: Optional[Sequence[Any]] = None,
     ocr_tokens: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> Tuple[bytes, str, int, int]:
-    """
-    Produce a 100% full-native-resolution image for `layer` (zero 2400px downscaling).
-    Returns `(image_bytes, media_type, width, height)`.
+    """Produce a 100% native-resolution image payload for any requested diagnostic layer.
+
+    Uses zero-copy raw passthrough for uncropped/unrotated `original` uploads, reuses existing
+    native-scale previews for small/medium sheets, and lazily renders full-scale PNG/JPEG layers
+    for large tiled schematics.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `layer` name in `VALID_LAYERS`; `raw_bytes`; `filename`; optional `content_type`, `schematic`, `meta`, `vector_svg`, `previews`, `crop_box`, `ocr_tokens`.
+    Outputs: Tuple `(image_bytes, media_type, width, height)`; raises `ValueError` for unknown layers.
     """
     layer_clean = layer.strip().lower()
     if layer_clean not in VALID_LAYERS:
@@ -1023,6 +1195,15 @@ def render_fullres_layer(
 # ---------------------------------------------------------------------------
 
 def _find_job_original_path(job_dir: Path, filename: str, manifest: Dict[str, Any]) -> Path:
+    """Locate the stored original schematic image file inside a persistent Storefront job directory.
+
+    Checks manifest `files.original`, extension-matched `original.<ext>`, globbed `original.*`,
+    and `training_input.png` fallback in priority order.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `job_dir` (`Path`); `filename` (str) uploaded filename; `manifest` (dict) job metadata.
+    Outputs: Existing `Path` to the original image; raises `FileNotFoundError` if none exists.
+    """
     orig_name = (manifest.get("files") or {}).get("original")
     if orig_name:
         cand = job_dir / orig_name
@@ -1047,9 +1228,14 @@ def get_job_fullres_layer(
     filename: str,
     layer: str,
 ) -> Tuple[bytes, str, int, int]:
-    """
-    Resolve and cache a 100% native-resolution layer for a stored Storefront job.
-    Rendered diagnostic layers are cached under `job_dir/fullres_cache/{layer}.png`.
+    """Resolve, render on demand, and atomically disk-cache a native-resolution Storefront job layer.
+
+    Uses zero-copy passthrough for uncropped/unrotated `original`, serves cached PNG/JPEG files
+    from `job_dir/fullres_cache/`, or reconstructs the layer from persisted job artifacts.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    Inputs: `job_dir` (`Path`) job directory; `filename` (str); `layer` (str) in `VALID_LAYERS`.
+    Outputs: `(image_bytes, media_type, width, height)` tuple; writes disk cache atomically on miss.
     """
     layer_clean = layer.strip().lower()
     if layer_clean not in VALID_LAYERS:
@@ -1141,6 +1327,11 @@ def get_job_fullres_layer(
 
 @dataclass
 class _AssetSession:
+    """In-memory descriptor for one ephemeral Workbench full-resolution asset cache session.
+
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+    """
+
     asset_id: str
     session_dir: Path
     original_path: Path
@@ -1156,15 +1347,21 @@ class _AssetSession:
 
 
 class FullResAssetCache:
-    """
-    Thread-safe bounded LRU cache backing `/api/assets/{asset_id}/{layer}` for
-    Workbench `/api/extract` and `/api/samples/{id}/load` sessions.
+    """Thread-safe bounded temp-disk LRU cache backing Workbench `/api/assets/{asset_id}/{layer}` routes.
 
-    Stores original bytes and lazily rendered full-scale PNGs in a dedicated temp
-    directory so Python heap stays small even with multiple 65MP schematics.
+    Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+
+    Stores original bytes and lazily rendered full-scale PNG/JPEG files in a dedicated temp
+    directory so Python heap stays small even with multiple high-megapixel schematics.
     """
 
     def __init__(self, max_sessions: int = 16, base_dir: Optional[Path] = None) -> None:
+        """Initialize the bounded LRU asset cache with optional explicit backing directory.
+
+        Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+        Inputs: `max_sessions` (int, clamped >= 2) LRU capacity; optional `base_dir` (`Path`).
+        Outputs: Initializes cache state; creates `base_dir` eagerly only when explicitly supplied.
+        """
         self.max_sessions = max(2, int(max_sessions))
         self._lock = threading.Lock()
         self._sessions: "OrderedDict[str, _AssetSession]" = OrderedDict()
@@ -1178,6 +1375,12 @@ class FullResAssetCache:
 
     @property
     def base_dir(self) -> Path:
+        """Return the cache root directory, lazily creating a temporary directory on first access.
+
+        Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+        Inputs: None.
+        Outputs: `Path` to the existing cache root directory on disk.
+        """
         if self._base_dir is None:
             with self._lock:
                 if self._base_dir is None:
@@ -1196,6 +1399,12 @@ class FullResAssetCache:
         previews: Optional[Dict[str, str]] = None,
         crop_box: Optional[Sequence[Any]] = None,
     ) -> str:
+        """Persist a new Workbench upload into the temp-disk LRU cache and evict oldest overflow.
+
+        Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+        Inputs: `raw_bytes`, `filename`, `content_type`, `schematic`, `meta`, and optional `vector_svg`, `previews`, `crop_box`.
+        Outputs: Newly generated 16-hex-char `asset_id` string; writes original bytes to disk and removes evicted dirs.
+        """
         asset_id = secrets.token_hex(8)
         sess_dir = self.base_dir / asset_id
         sess_dir.mkdir(parents=True, exist_ok=True)
@@ -1233,9 +1442,21 @@ class FullResAssetCache:
 
     @staticmethod
     def build_preview_urls(asset_id: str) -> Dict[str, str]:
+        """Delegate to `build_asset_preview_urls` to build full-resolution URLs for a cached asset.
+
+        Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+        Inputs: `asset_id` (str) cache session identifier.
+        Outputs: Dict mapping each layer name in `VALID_LAYERS` to its Workbench HTTP endpoint.
+        """
         return build_asset_preview_urls(asset_id)
 
     def get_layer(self, asset_id: str, layer: str) -> Tuple[bytes, str, int, int]:
+        """Fetch or lazily render and cache a native-resolution layer for an active asset session.
+
+        Algorithm stage: Stage 8: Circuit Domain / Full-Resolution Debug Previews.
+        Inputs: `asset_id` (str) registered session ID; `layer` (str) layer name in `VALID_LAYERS`.
+        Outputs: `(image_bytes, media_type, width, height)` tuple; raises `ValueError` or `KeyError` on invalid layer/ID.
+        """
         layer_clean = layer.strip().lower()
         if layer_clean not in VALID_LAYERS:
             raise ValueError(f"Unsupported visualization layer: {layer!r}")

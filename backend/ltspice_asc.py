@@ -1,6 +1,8 @@
 """
 Authentic LTspice IV / XVII / 24 (.asc) Schematic Exporter and Importer.
 
+Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+
 Handles:
 - Exact LTspice Version 4 SHEET headers, WIRE segments, FLAG ground/net labels,
   SYMBOL placements (R0..R270, M0..M270), SYMATTR InstName/Value attributes,
@@ -62,10 +64,11 @@ from .vintage_library import (
 def _split_wires_at_junctions(
     wires: List[WireModel], junctions: List[JunctionModel]
 ) -> List[Tuple[int, int, int, int]]:
-    """
-    In LTspice .asc, two crossing wires ONLY connect if split at the intersection.
-    Split any wire passing strictly through an explicit junction dot.
-    Uses O(W + J) coordinate-bucket indexing so 10,000-wire sheets export in <10ms.
+    """Split grid-snapped wires passing through explicit junction dots and deduplicate segments.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: wires (list of WireModel) and junctions (list of JunctionModel) to index in O(W + J).
+    Outputs: Deduplicated list of (x1, y1, x2, y2) integer wire segments preserving LTspice crossing rules.
     """
     raw_segments: List[Tuple[int, int, int, int]] = [
         (snap_to_grid(w.x1), snap_to_grid(w.y1), snap_to_grid(w.x2), snap_to_grid(w.y2))
@@ -142,7 +145,12 @@ def _split_wires_at_junctions(
 
 
 def _sanitize_ltspice_symbol_name(raw: str) -> str:
-    """Return a clean filesystem- and LTspice-safe `.asy` symbol stem."""
+    """Return a filesystem- and LTspice-safe `.asy` symbol stem capped at 48 characters.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: raw (str) part number, model, or reference label.
+    Outputs: Sanitized `[A-Za-z0-9_-]` symbol stem, defaulting to "IC" when empty.
+    """
     cleaned = re.sub(r"[^A-Za-z0-9_-]+", "_", (raw or "").strip()).strip("_")
     return cleaned[:48] or "IC"
 
@@ -150,11 +158,11 @@ def _sanitize_ltspice_symbol_name(raw: str) -> str:
 def _resolve_custom_symbol_specs(
     schematic: SchematicModel,
 ) -> Tuple[Dict[str, str], Dict[str, Dict[str, Any]]]:
-    """
-    Assign deterministic, collision-free LTspice `.asy` symbol names to every
-    component carrying `custom_pins`. Components with identical part name AND
-    identical pin/bbox geometry share one `.asy` symbol; instances with distinct
-    pinouts (e.g. mirrored dual op-amp packages) receive distinct suffixed names.
+    """Assign deterministic collision-free `.asy` symbol names and normalized specs for custom-pin components.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: schematic (SchematicModel) whose non-inductor/non-transistor `custom_pins` instances are inspected.
+    Outputs: Tuple of (comp_id_to_sym dict, sym_specs dict keyed by symbol stem with bbox, pins, shape, and apex_dir).
     """
     comp_id_to_sym: Dict[str, str] = {}
     sym_specs: Dict[str, Dict[str, Any]] = {}
@@ -273,14 +281,11 @@ def _resolve_custom_symbol_specs(
 
 
 def export_ltspice_asy_files(schematic: SchematicModel) -> Dict[str, str]:
-    """
-    Generate authentic LTspice `Version 4` / `SymbolType BLOCK` `.asy` symbol files
-    for every multi-pin IC (rectangular DIP/SIP) and multi-pin triangular op-amp
-    carrying `custom_pins`.
+    """Generate LTspice Version 4 `SymbolType BLOCK` `.asy` files for custom-pin ICs, op-amps, and 3-pin crystals.
 
-    Returns `{ "<symbol_name>.asy": asy_content }` whose `PIN dx dy` coordinates
-    match the corresponding `SYMBOL <symbol_name> <cx> <cy> <rot>` placements in
-    `export_ltspice_asc(schematic)` bit-for-bit.
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: schematic (SchematicModel) containing components with `custom_pins`.
+    Outputs: Dict mapping `"<symbol_name>.asy"` filenames to newline-terminated `.asy` file text matching `.asc` placements.
     """
     _, sym_specs = _resolve_custom_symbol_specs(schematic)
     justify_map = {"T": "TOP", "B": "BOTTOM", "L": "LEFT", "R": "RIGHT"}
@@ -405,9 +410,11 @@ export_ltspice_asy_map = export_ltspice_asy_files
 def _ind_origin_and_rot_for_pins(
     ax: int, ay: int, bx: int, by: int
 ) -> Tuple[int, int, str]:
-    """
-    Compute exact LTspice `SYMBOL ind` origin `(ox, oy)` and rotation (`R0`/`R90`/`R180`/`R270`)
-    so Pin 1 lands on `(ax, ay)` and Pin 2 lands on `(bx, by)` (axis-aligned, 80 units apart).
+    """Compute grid-snapped LTspice `SYMBOL ind` origin and rotation placing pins at `(ax, ay)` and `(bx, by)`.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: ax, ay (Pin 1 coordinates) and bx, by (Pin 2 coordinates, axis-aligned 80 units apart).
+    Outputs: Tuple of (ox, oy, rotation) where rotation is one of "R0", "R90", "R180", or "R270".
     """
     dx = bx - ax
     dy = by - ay
@@ -426,10 +433,11 @@ def _tapped_ind_ltspice_geometry(
     rot: str,
     tap_local: Tuple[int, int] = (48, 48),
 ) -> Dict[str, Tuple[int, int]]:
-    """
-    Map local R0 single-tap inductor anchor points through `rot` onto the 16-unit LTspice grid:
-      - Right/bulge tap (`tdx >= 16`): W1=(16,16), W2=(16,96), WT=(tdx,tdy), M1=(96,16), M2=(96,96), MT=(96,tdy).
-      - Left/spine tap (`tdx < 16`):  W1=(16,16), W2=(16,96), WT=(tdx,tdy), M1=(-64,16), M2=(-64,96), MT=(-64,tdy).
+    """Map local R0 single-tap inductor anchor points through `rot` onto the 16-unit LTspice grid.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: cx, cy (symbol origin ints), rot (LTspice orientation string), tap_local (local R0 (dx, dy) tap offset).
+    Outputs: Dict mapping anchor keys ("W1", "W2", "WT", "M1", "M2", "MT") to snapped world (x, y) tuples.
     """
     tdx, tdy = snap_to_grid(tap_local[0]), snap_to_grid(tap_local[1])
     mx = 96 if tdx >= 16 else -64
@@ -453,14 +461,19 @@ def _build_local_tapped_ind_plan(
     rot: str,
     ordered_taps: List[Dict[str, Any]],
 ) -> Tuple[List[Tuple[Tuple[int, int], Tuple[int, int]]], List[Tuple[int, int, int, int]]]:
-    """
-    Build local-to-world `(inductor_pin_pairs, wire_segments)` for a 1-tap or multi-tap
-    inductor with `M = len(ordered_taps)` middle taps in canonical axial order:
-      - `M == 1`: compact 2-half horizontal split on the tap's side (`R` or `L`).
-      - `M >= 2`: non-colliding vertical ladder of `M + 1` series-aiding 80-unit `ind`
-        symbols with private per-tap routing tracks for both left and right taps.
+    """Build world inductor pin pairs and routing wires for a local 1-tap or multi-tap coil split.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: cx, cy (origin ints), rot (LTspice orientation), ordered_taps (axially ordered tap pin dicts).
+    Outputs: Tuple of (list of ((x1, y1), (x2, y2)) sub-inductor pin pairs, list of (x1, y1, x2, y2) wire segments).
     """
     def _tw(lx: int, ly: int) -> Tuple[int, int]:
+        """Transform a local R0 grid offset into snapped world coordinates for this tapped inductor.
+
+        Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+        Inputs: lx, ly (local R0 integer offsets relative to `(cx, cy)`).
+        Outputs: Snapped world coordinate tuple `(wx, wy)`.
+        """
         tx, ty = transform_point(lx, ly, rot)
         return (snap_to_grid(cx + tx), snap_to_grid(cy + ty))
 
@@ -517,7 +530,12 @@ def _local_tapped_plan_collides(
     other_pts: Set[Tuple[int, int]],
     other_wires: List[Tuple[int, int, int, int]],
 ) -> bool:
-    """Return True if a local tapped-inductor split would collide with any external pin or wire."""
+    """Check whether a local tapped-inductor layout collides with any external pin, label, or wire.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: own_orig_pins (set), ind_pairs (sub-inductor endpoints), cand_wires (candidate segments), other_pts (external points), other_wires (existing segments).
+    Outputs: True if any external point intersects candidate geometry or a new endpoint touches an existing wire, else False.
+    """
     all_segs: List[Tuple[int, int, int, int]] = list(cand_wires)
     new_pts: Set[Tuple[int, int]] = set()
     for pa, pb in ind_pairs:
@@ -554,7 +572,10 @@ def _local_tapped_plan_collides(
 
 @dataclass
 class _AscExportState:
-    """Mutable accumulator shared across LTspice `.asc` per-device-family emitters."""
+    """Mutable accumulator shared across LTspice `.asc` per-device-family emitters.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    """
 
     lines: List[str]
     comp_id_to_sym: Dict[str, str]
@@ -572,6 +593,12 @@ class _AscExportState:
     max_y: int = 64
 
     def unique_k_name(self, base_tag: str) -> str:
+        """Generate a unique LTspice `K_<tag>` mutual-coupling directive name.
+
+        Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+        Inputs: base_tag (str) raw tag sanitized to alphanumeric/underscore characters.
+        Outputs: Unique `K_*` identifier string; registers its uppercase form in `self.used_k_upper`.
+        """
         safe = re.sub(r"[^A-Za-z0-9_]+", "_", str(base_tag).strip()).strip("_") or "MG"
         cand = f"K_{safe}"
         idx_k = 2
@@ -598,7 +625,12 @@ def _collect_base_flags_and_bounds(
     Dict[str, List[Dict[str, Any]]],
     int,
 ]:
-    """Collect deduplicated base FLAG lines, world pin coordinates, and sheet max Y."""
+    """Collect deduplicated base `FLAG` lines, world pin coordinates, and sheet lower Y bound.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: schematic (SchematicModel) and base_wires (list of grid-snapped wire 4-tuples).
+    Outputs: 5-tuple of (emitted_flags set, base_flag_lines, label_pts set, comp_world_pins_map, sheet_max_y).
+    """
     emitted_flags: Set[Tuple[int, int, str]] = set()
     base_flag_lines: List[str] = []
     label_pts: Set[Tuple[int, int]] = set()
@@ -630,7 +662,12 @@ def _resolve_tapped_ind_segments(
     comp: ComponentModel,
     val: str,
 ) -> Tuple[List[Dict[str, Any]], List[float], List[float], float]:
-    """Resolve canonical tap pin list, tap fractions, split inductances, and coupling k."""
+    """Resolve canonical tap pins, turns fractions, split sub-inductances, and coupling factor `k`.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: comp (ComponentModel tapped inductor) and val (total inductance SPICE value string).
+    Outputs: 4-tuple of (ordered_taps list, tap_fracs list, seg_ls inductance floats, k_val float).
+    """
     l_tot = parse_spice_value(val)
     l_tot = max(1e-12, l_tot if (l_tot is not None and l_tot > 0) else 10e-3)
 
@@ -675,7 +712,12 @@ def _plan_tapped_inductor_aux_strip(
     aux_y: int,
     plan_max_y: int,
 ) -> Tuple[List[Tuple[int, int, str, str, float]], List[str], int]:
-    """Place a colliding tapped inductor cleanly on the auxiliary strip using topology FLAGs."""
+    """Place a colliding tapped inductor on the auxiliary bottom strip wired via topology `FLAG`s.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: comp, l_base, ordered_taps, seg_ls, own_wps, topo, mutable emitted_flags/extra_flag_lines, aux_x, aux_y, plan_max_y.
+    Outputs: 3-tuple of (sub_symbols list, seg_names list, updated plan_max_y); appends deduplicated FLAG lines in place.
+    """
     pin_map = topo.component_pin_nets.get(comp.id, {})
     wp_by_name = {
         str(p["name"]): (snap_to_grid(p["x"]), snap_to_grid(p["y"]))
@@ -726,7 +768,12 @@ def _plan_all_tapped_inductors(
     emitted_flags: Set[Tuple[int, int, str]],
     sheet_max_y: int,
 ) -> Tuple[Dict[str, Dict[str, Any]], List[Tuple[int, int, int, int]], List[str]]:
-    """Pre-plan local or collision-free auxiliary-strip splits for every tapped inductor."""
+    """Pre-plan local or collision-free auxiliary-strip splits for every tapped inductor in the schematic.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: schematic, comp_inst_names, base_wires, label_pts, comp_world_pins_map, mutable emitted_flags, sheet_max_y.
+    Outputs: 3-tuple of (tapped_plans dict keyed by comp.id, tapped_wires list, extra_flag_lines list).
+    """
     tapped_plans: Dict[str, Dict[str, Any]] = {}
     tapped_wires: List[Tuple[int, int, int, int]] = []
     extra_flag_lines: List[str] = []
@@ -826,7 +873,12 @@ def _plan_all_tapped_inductors(
 
 
 def _emit_varres_wiper_wires(schematic: SchematicModel, lines: List[str]) -> None:
-    """Emit short wiper-to-body bridge wires for `varres` components."""
+    """Emit short LTspice `WIRE` bridges from each `varres` wiper pin to its resistor body midpoint.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: schematic (SchematicModel) and lines (mutable list of `.asc` output lines).
+    Outputs: None; appends rotated, grid-snapped `WIRE` lines in place.
+    """
     for comp in schematic.components:
         if comp.type == "varres":
             cx = snap_to_grid(comp.x)
@@ -855,7 +907,12 @@ def _emit_asc_tapped_inductor(
     val: str,
     model_name: str,
 ) -> None:
-    """Emit planned coupled sub-inductors for a tapped coil."""
+    """Emit pre-planned coupled `SYMBOL ind` sub-inductors, coupling directive, and tap comment.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: state (_AscExportState with `tapped_plans[comp.id]`), comp, sym, inst, cx, cy, rot, val, model_name.
+    Outputs: None; mutates `state.lines`, `magnetic_groups`/`k_directives`, `extra_comments`, and `max_y`.
+    """
     _ = (sym, inst, rot, val, model_name)
     plan = state.tapped_plans[comp.id]
     for ox, oy, srot, sname, seg_l in plan["sub_symbols"]:
@@ -883,7 +940,12 @@ def _emit_asc_inductor(
     val: str,
     model_name: str,
 ) -> None:
-    """Emit a standard 2-pin inductor and register any magnetic group coupling."""
+    """Emit a standard 2-pin `SYMBOL ind` placement and record magnetic group membership.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: state (_AscExportState), comp, sym, inst, cx, cy, rot, val, model_name.
+    Outputs: None; appends `SYMBOL`/`SYMATTR` lines to `state.lines` and updates `state.magnetic_groups` when grouped.
+    """
     _ = model_name
     mag_gid = get_magnetic_group_id(comp)
     emitted_l = (inst if inst.upper().startswith("L") else f"L_{inst}") if mag_gid else inst
@@ -905,7 +967,12 @@ def _emit_asc_transformer(
     val: str,
     model_name: str,
 ) -> None:
-    """Emit two coupled LTspice inductors aligned to exact P1/P2 and S1/S2 pins."""
+    """Emit paired LTspice primary/secondary inductors (`R0`/`M0`) and a mutual-coupling `K_` card.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: state (_AscExportState), comp, sym, inst, cx, cy, rot, val (transformer spec), model_name.
+    Outputs: None; appends two `SYMBOL ind` blocks, a `K_` directive, and an optional winding/core comment.
+    """
     _ = (sym, rot, model_name)
     lp, ls, k = parse_transformer_value(val)
     lp_name = f"L_{inst}_P"
@@ -941,7 +1008,12 @@ def _emit_asc_antenna(
     val: str,
     model_name: str,
 ) -> None:
-    """Emit RF FLAG at the antenna mast pin + annotation."""
+    """Emit an RF net `FLAG` at the antenna pin and an `;ANT` annotation comment.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: state (_AscExportState), comp, sym, inst, cx, cy, rot, val, model_name.
+    Outputs: None; appends a `FLAG` line to `state.lines` and an annotation entry to `state.extra_comments`.
+    """
     _ = (comp, sym, model_name)
     pins = get_world_pins("antenna", cx, cy, rot)
     rf_x = snap_to_grid(pins[0]["x"]) if pins else cx
@@ -961,7 +1033,12 @@ def _emit_asc_ext_port(
     val: str,
     model_name: str,
 ) -> None:
-    """Emit authentic LTspice external port FLAG + BiDir IOPIN at pin 1."""
+    """Emit an LTspice external port `FLAG` and bidirectional `IOPIN` marker at pin 1.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: state (_AscExportState), comp, sym, inst, cx, cy, rot, val, model_name.
+    Outputs: None; appends deduplicated `FLAG` and `IOPIN ... BiDir` lines to `state.lines`.
+    """
     _ = (sym, val, model_name)
     pins = get_world_pins("ext_port", cx, cy, rot)
     px = snap_to_grid(pins[0]["x"]) if pins else cx
@@ -990,7 +1067,12 @@ def _emit_asc_varres(
     val: str,
     model_name: str,
 ) -> None:
-    """Emit a variable resistor symbol + wiper percentage comment."""
+    """Emit a `SYMBOL res` placement and wiper-percentage comment for a variable resistor.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: state (_AscExportState), comp (optional `params["wiper"]`), sym, inst, cx, cy, rot, val, model_name.
+    Outputs: None; appends `SYMBOL res` lines to `state.lines` and a `;VarRes` entry to `state.extra_comments`.
+    """
     _ = (sym, model_name)
     try:
         wiper = float((comp.params or {}).get("wiper", 0.5))
@@ -1016,7 +1098,12 @@ def _emit_asc_crystal(
     val: str,
     model_name: str,
 ) -> None:
-    """Emit a 2-pin `xtal` or custom 3-pin ceramic crystal filter symbol."""
+    """Emit a stock 2-pin `xtal` symbol or custom 3-pin ceramic filter BLOCK symbol and subckt stub.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: state (_AscExportState), comp, sym, inst, cx, cy, rot, val, model_name.
+    Outputs: None; appends `SYMBOL`/`SYMATTR` lines, a crystal comment, and optional 3-pin `ic_subckts` entry.
+    """
     _ = (sym, model_name)
     if is_3pin_crystal(comp) and comp.id in state.comp_id_to_sym:
         custom_sym = state.comp_id_to_sym[comp.id]
@@ -1045,7 +1132,12 @@ def _emit_asc_varcap(
     val: str,
     model_name: str,
 ) -> None:
-    """Emit a variable / trimmer capacitor symbol + comment."""
+    """Emit a `SYMBOL cap` placement and `;VarCap` comment for a variable or trimmer capacitor.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: state (_AscExportState), comp, sym, inst, cx, cy, rot, val, model_name.
+    Outputs: None; appends `SYMBOL cap` lines to `state.lines` and a `;VarCap` comment to `state.extra_comments`.
+    """
     _ = (comp, sym, model_name)
     state.lines.append(f"SYMBOL cap {cx} {cy} {rot}")
     state.lines.append(f"SYMATTR InstName {inst}")
@@ -1064,7 +1156,12 @@ def _emit_asc_ic_or_custom_opamp(
     val: str,
     model_name: str,
 ) -> None:
-    """Emit a multi-pin IC or custom-pin triangular op-amp BLOCK symbol + subckt stub."""
+    """Emit a multi-pin IC or custom-pin op-amp BLOCK symbol, pin summary comment, and subckt pin list.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: state (_AscExportState), comp, sym, inst, cx, cy, rot, val, model_name.
+    Outputs: None; appends `SYMBOL`/`SYMATTR` lines, updates `extra_comments`, `ic_subckts`, and `max_y`.
+    """
     _ = model_name
     ic_label = (comp.part_number or comp.model or val or sym.default_model or "IC").strip()
     custom_sym = state.comp_id_to_sym.get(comp.id)
@@ -1109,7 +1206,12 @@ def _emit_asc_opamp_family(
     val: str,
     model_name: str,
 ) -> None:
-    """Emit a custom-pin triangular op-amp BLOCK or standard LTspice `opamp`/`opamp2`."""
+    """Emit a custom-pin triangular op-amp BLOCK or standard LTspice `opamp`/`opamp2` placement.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: state (_AscExportState), comp, sym, inst, cx, cy, rot, val, model_name.
+    Outputs: None; delegates custom-pin op-amps or emits stock `SYMBOL` lines and sets `state.needs_opamp_lib = True`.
+    """
     if comp.id in state.comp_id_to_sym:
         _emit_asc_ic_or_custom_opamp(state, comp, sym, inst, cx, cy, rot, val, model_name)
         return
@@ -1135,7 +1237,12 @@ def _emit_asc_semiconductor(
     val: str,
     model_name: str,
 ) -> None:
-    """Emit BJT, JFET, MOSFET, diode, or zener plus optional inline-pin bridge wires."""
+    """Emit a semiconductor `SYMBOL` placement, register its model, and bridge any inline custom pins.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: state (_AscExportState), comp, sym, inst, cx, cy, rot, val, model_name.
+    Outputs: None; appends `SYMBOL`/`SYMATTR` lines, optional orthogonal bridge `WIRE`s, and records `model_name`.
+    """
     _ = val
     state.lines.append(f"SYMBOL {sym.ltspice_symbol} {cx} {cy} {rot}")
     state.lines.append(f"SYMATTR InstName {inst}")
@@ -1173,7 +1280,12 @@ def _emit_asc_passive_or_source(
     val: str,
     model_name: str,
 ) -> None:
-    """Emit standard passives (`res`, `cap`, `polcap`) and sources (`voltage`, `current`)."""
+    """Emit standard LTspice `SYMBOL`, `InstName`, and `Value` cards for passives and sources.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: state (_AscExportState), comp, sym, inst, cx, cy, rot, val, model_name.
+    Outputs: None; appends 3 lines (`SYMBOL`, `SYMATTR InstName`, `SYMATTR Value`) to `state.lines`.
+    """
     _ = (comp, model_name)
     state.lines.append(f"SYMBOL {sym.ltspice_symbol} {cx} {cy} {rot}")
     state.lines.append(f"SYMATTR InstName {inst}")
@@ -1208,7 +1320,12 @@ _ASC_DEVICE_EMITTERS: Dict[str, _AscEmitter] = {
 
 
 def _emit_asc_magnetic_groups(state: _AscExportState) -> None:
-    """Emit one unified K directive per coupled magnetic group."""
+    """Emit one unified `K_` directive and comment per multi-winding coupled magnetic group.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: state (_AscExportState) holding `magnetic_groups` entries.
+    Outputs: None; appends `K_` strings to `state.k_directives` and `;MagneticGroup` annotations to `state.extra_comments`.
+    """
     for gid, entries in state.magnetic_groups.items():
         all_inductors = [lname for _, names in entries for lname in names]
         if len(all_inductors) < 2:
@@ -1235,7 +1352,12 @@ def _emit_asc_notes_and_directives(
     sim_directive: Optional[str],
     include_models: bool,
 ) -> None:
-    """Emit title, inline comments, schematic notes, K cards, IC subckts, and `.model` cards."""
+    """Emit sheet title, comments, notes, `K_` cards, IC subcircuits, analysis directive, and `.model` cards.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: state (_AscExportState), schematic (SchematicModel), height (sheet int), sim_directive (optional str), include_models (bool).
+    Outputs: None; appends LTspice `TEXT` comment (`;`) and SPICE directive (`!`) lines to `state.lines`.
+    """
     directive_x = 32
     directive_y = max(state.max_y + 32, height - 160)
 
@@ -1288,7 +1410,12 @@ def export_ltspice_asc(
     sim_directive: Optional[str] = None,
     include_models: bool = True,
 ) -> str:
-    """Export a SchematicModel to an authentic, LTspice-ready .asc file string."""
+    """Export a SchematicModel into an authentic, LTspice-compatible `.asc` schematic string.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: schematic (SchematicModel), optional sim_directive string (defaults to `.op`), include_models flag (default True).
+    Outputs: Newline-terminated LTspice Version 4 `.asc` document with wires, flags, symbols, coupling cards, and models.
+    """
     width = max(880, snap_to_grid(schematic.sheet_width))
     height = max(680, snap_to_grid(schematic.sheet_height))
     comp_id_to_sym, _ = _resolve_custom_symbol_specs(schematic)
@@ -1393,7 +1520,12 @@ _LTSPICE_SYM_TO_TYPE: Dict[str, str] = {
 
 
 def import_ltspice_asc(asc_text: str, title: str = "Imported LTspice Schematic") -> SchematicModel:
-    """Parse an LTspice .asc text file back into a SchematicModel."""
+    """Parse an LTspice `.asc` schematic text file back into a SchematicModel with reconstructed junctions.
+
+    Algorithm stage: Stage 8: Circuit Domain / Netlist / LTspice Export / ERC / MNA Simulator (LTspice .asc/.asy Export & Import).
+    Inputs: asc_text (raw `.asc` file contents) and title (default "Imported LTspice Schematic").
+    Outputs: SchematicModel populated with sheet bounds, components, wires, 3+-way junctions, labels, and notes.
+    """
     width, height = 880, 680
     wires: List[WireModel] = []
     labels: List[NetLabelModel] = []

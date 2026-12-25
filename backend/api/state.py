@@ -1,5 +1,7 @@
 """Shared runtime state accessors and demo-tile metadata for API routers.
 
+Algorithm stage: Web API Layer / Storefront & Workbench (runtime state and demo tile registry).
+
 Resolves `schematic_store`, `asset_cache`, `training_catalog`, `recognize`, and
 `run_simulation` through `backend.main` when loaded so test fixtures that patch
 `backend.main.*` continue to intercept router calls transparently.
@@ -51,13 +53,25 @@ _FALLBACK_CATALOG: TrainingDataCatalog | None = None
 
 
 def resolve_demo_tile_path(info: Dict[str, str]) -> Path:
+    """Resolve a demo-tile metadata entry to its local image file path.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (runtime state and demo tile registry).
+    Inputs: `info` dictionary from `DEMO_TILES` containing `"file"` and optional `"path"`.
+    Outputs: `Path` pointing to `info["path"]` when specified, otherwise `_DEMO_TILES_DIR / info["file"]`.
+    """
     if "path" in info and info["path"]:
         return Path(info["path"])
     return _DEMO_TILES_DIR / info["file"]
 
 
 def list_available_demo_tiles() -> List[Dict[str, str]]:
-    """Return lightweight demo tile metadata using stat() only — never reads/decodes image bytes."""
+    """Return lightweight metadata for demo schematic tiles that exist on disk.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (runtime state and demo tile registry).
+    Inputs: None.
+    Outputs: List of `{id, name, subtitle}` dicts checked via `Path.exists()` only,
+        without reading or decoding image bytes.
+    """
     return [
         {"id": tid, "name": info["name"], "subtitle": info["subtitle"]}
         for tid, info in DEMO_TILES.items()
@@ -66,10 +80,23 @@ def list_available_demo_tiles() -> List[Dict[str, str]]:
 
 
 def _main_module() -> Any:
+    """Look up the already-imported `backend.main` module without triggering an import.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (runtime state and demo tile registry).
+    Inputs: None.
+    Outputs: Loaded `backend.main` module object from `sys.modules`, or `None` if absent.
+    """
     return sys.modules.get("backend.main")
 
 
 def get_schematic_store() -> SchematicStore:
+    """Return the active `SchematicStore` singleton, honoring `backend.main` patches.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (runtime state and demo tile registry).
+    Inputs: None.
+    Outputs: `SchematicStore` instance from `backend.main.schematic_store` if present,
+        otherwise a lazily initialized module-level fallback store.
+    """
     global _FALLBACK_STORE
     main_mod = _main_module()
     if main_mod is not None and "schematic_store" in vars(main_mod):
@@ -80,6 +107,13 @@ def get_schematic_store() -> SchematicStore:
 
 
 def get_asset_cache() -> FullResAssetCache:
+    """Return the active `FullResAssetCache` singleton, honoring `backend.main` patches.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (runtime state and demo tile registry).
+    Inputs: None.
+    Outputs: `FullResAssetCache` instance from `backend.main.asset_cache` if present,
+        otherwise a lazily initialized module-level fallback cache.
+    """
     global _FALLBACK_ASSETS
     main_mod = _main_module()
     if main_mod is not None and "asset_cache" in vars(main_mod):
@@ -90,6 +124,13 @@ def get_asset_cache() -> FullResAssetCache:
 
 
 def get_training_catalog() -> TrainingDataCatalog:
+    """Return the active `TrainingDataCatalog` singleton, honoring `backend.main` patches.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (runtime state and demo tile registry).
+    Inputs: None.
+    Outputs: `TrainingDataCatalog` instance from `backend.main.training_catalog` if present,
+        otherwise a lazily initialized module-level fallback catalog.
+    """
     global _FALLBACK_CATALOG
     main_mod = _main_module()
     if main_mod is not None and "training_catalog" in vars(main_mod):
@@ -100,6 +141,13 @@ def get_training_catalog() -> TrainingDataCatalog:
 
 
 def get_recognize_fn() -> Callable[..., Any]:
+    """Resolve the active schematic recognition function with lazy fallback import.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (runtime state and demo tile registry).
+    Inputs: None.
+    Outputs: Callable `recognize` function from `backend.main` if loaded and defined there,
+        otherwise lazily imported from `backend.recognition.pipeline`.
+    """
     main_mod = _main_module()
     if main_mod is not None and "recognize" in vars(main_mod):
         return main_mod.recognize
@@ -109,6 +157,13 @@ def get_recognize_fn() -> Callable[..., Any]:
 
 
 def get_run_simulation_fn() -> Callable[..., Any]:
+    """Resolve the active circuit simulation runner with lazy fallback import.
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (runtime state and demo tile registry).
+    Inputs: None.
+    Outputs: Callable `run_simulation` function from `backend.main` if loaded and defined
+        there, otherwise lazily imported from `backend.simulator`.
+    """
     main_mod = _main_module()
     if main_mod is not None and "run_simulation" in vars(main_mod):
         return main_mod.run_simulation
