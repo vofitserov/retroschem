@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 import time
 from pathlib import Path
-from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -51,6 +51,13 @@ from backend.vision_model.schema import (
 from backend.vision_model.tile_geometry import (
     compute_tile_windows,
     infer_rotation_from_keypoints,
+    merge_collinear_ic_detections,
+)
+from backend.vision_model.tile_stitcher import (
+    CRYSTAL_SUPPRESSED_TYPES,
+    _compute_iou_and_contain_matrices,
+    compute_crystal_cross_class_suppressed,
+    suppress_crystal_cross_class_conflicts,
 )
 
 DEFAULT_WEIGHTS_PATH: Path = (
@@ -167,149 +174,6 @@ def _letterbox(
     scale_x = new_w / float(w0)
     scale_y = new_h / float(h0)
     return padded, scale_x, scale_y, left, top
-
-
-def _compute_iou_and_contain_matrices(
-    boxes_xyxy: np.ndarray,
-) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Compute pairwise `(iou_mat, contain_mat, areas)` for (N, 4) xyxy boxes."""
-    n = len(boxes_xyxy)
-    if n == 0:
-        empty = np.zeros((0, 0), dtype=np.float32)
-        return empty, empty, np.zeros((0,), dtype=np.float32)
-    x1 = np.maximum(boxes_xyxy[:, None, 0], boxes_xyxy[None, :, 0])
-    y1 = np.maximum(boxes_xyxy[:, None, 1], boxes_xyxy[None, :, 1])
-    x2 = np.minimum(boxes_xyxy[:, None, 2], boxes_xyxy[None, :, 2])
-    y2 = np.minimum(boxes_xyxy[:, None, 3], boxes_xyxy[None, :, 3])
-    inter = np.maximum(0.0, x2 - x1) * np.maximum(0.0, y2 - y1)
-    areas = np.maximum(
-        1e-6,
-        np.maximum(0.0, boxes_xyxy[:, 2] - boxes_xyxy[:, 0])
-        * np.maximum(0.0, boxes_xyxy[:, 3] - boxes_xyxy[:, 1]),
-    )
-    union = areas[:, None] + areas[None, :] - inter
-    iou_mat = np.where(union > 1e-6, inter / union, 0.0)
-    contain_mat = inter / np.minimum(areas[:, None], areas[None, :])
-    return iou_mat, contain_mat, areas
-
-
-CRYSTAL_SUPPRESSED_TYPES: FrozenSet[str] = frozenset(
-    {"cap", "polcap", "opamp", "opamp2", "ind"}
-)
-
-
-def compute_crystal_cross_class_suppressed(
-    comp_types: Sequence[str],
-    scores: Sequence[float],
-    boxes_xyxy: np.ndarray,
-    *,
-    iou_mat: Optional[np.ndarray] = None,
-    contain_mat: Optional[np.ndarray] = None,
-    areas: Optional[np.ndarray] = None,
-) -> List[bool]:
-    """
-    Shared cross-class crystal conflict resolution used by both
-    `VisionDetector._postprocess_raw` and `fusion._filter_and_dedup_vision_detections`.
-
-    Returns a boolean suppression mask aligned with `(comp_types, scores, boxes_xyxy)`:
-      1. Confident `ic` (>= 0.35) suppresses overlapping lower-conf `crystal`
-         (`contain >= 0.45` or `iou >= 0.25`).
-      2. Higher-conf `cap`/`polcap` suppresses same-size lower-conf `crystal`
-         (`area_cap > 0.55 * area_xtal` and (`iou >= 0.45` or `contain >= 0.68`)).
-      3. Surviving confident `crystal` (>= 0.28) that strictly encloses a much smaller
-         sub-box in `CRYSTAL_SUPPRESSED_TYPES` (`area_sub <= 0.55 * area_xtal`,
-         `contain >= 0.65`, `score_xtal >= score_sub - 0.35`) suppresses that sub-box.
-      4. Surviving confident `crystal` (>= 0.28) suppresses overlapping lower- or
-         equal-conf detections in `CRYSTAL_SUPPRESSED_TYPES`
-         (`iou >= 0.22` or `contain >= 0.55`).
-    """
-    n = len(comp_types)
-    suppressed = [False] * n
-    if n <= 1 or "crystal" not in comp_types:
-        return suppressed
-
-    if iou_mat is None or contain_mat is None or areas is None:
-        iou_mat, contain_mat, areas = _compute_iou_and_contain_matrices(boxes_xyxy)
-
-    # Pass 1: Confident IC absorbs overlapping lower-conf false crystal
-    for a in range(n):
-        if comp_types[a] != "ic" or float(scores[a]) < 0.35:
-            continue
-        score_a = float(scores[a])
-        for b in range(n):
-            if a == b or suppressed[b] or comp_types[b] != "crystal":
-                continue
-            if float(scores[b]) < score_a and (
-                contain_mat[a, b] >= 0.45 or iou_mat[a, b] >= 0.25
-            ):
-                suppressed[b] = True
-
-    # Pass 2: Higher-conf cap/polcap suppresses same-size lower-conf false crystal
-    for a in range(n):
-        if suppressed[a] or comp_types[a] not in ("cap", "polcap"):
-            continue
-        score_a = float(scores[a])
-        for b in range(n):
-            if a == b or suppressed[b] or comp_types[b] != "crystal":
-                continue
-            score_b = float(scores[b])
-            if (
-                (score_a > score_b or (score_a == score_b and score_b < 0.28))
-                and areas[a] > 0.55 * areas[b]
-                and (iou_mat[a, b] >= 0.45 or contain_mat[a, b] >= 0.68)
-            ):
-                suppressed[b] = True
-
-    # Pass 3: Surviving confident crystal (>= 0.28) evicts enclosed sub-box OR overlapping sub-type
-    for x in range(n):
-        if suppressed[x] or comp_types[x] != "crystal":
-            continue
-        score_x = float(scores[x])
-        if score_x < 0.28:
-            continue
-        for p in range(n):
-            if p == x or suppressed[p] or comp_types[p] not in CRYSTAL_SUPPRESSED_TYPES:
-                continue
-            score_p = float(scores[p])
-            if (
-                areas[p] <= 0.55 * areas[x]
-                and contain_mat[x, p] >= 0.65
-                and score_x >= score_p - 0.35
-            ):
-                suppressed[p] = True
-                continue
-            if score_x >= score_p and (
-                iou_mat[x, p] >= 0.22 or contain_mat[x, p] >= 0.55
-            ):
-                suppressed[p] = True
-
-    return suppressed
-
-
-def suppress_crystal_cross_class_conflicts(
-    detections: Sequence[VisionDetection],
-) -> List[VisionDetection]:
-    """Filter `VisionDetection` list using the shared crystal cross-class conflict rules."""
-    if len(detections) <= 1 or not any(d.comp_type == "crystal" for d in detections):
-        return list(detections)
-    boxes_xyxy = np.array(
-        [
-            [
-                float(d.bbox[0]),
-                float(d.bbox[1]),
-                float(d.bbox[0] + d.bbox[2]),
-                float(d.bbox[1] + d.bbox[3]),
-            ]
-            for d in detections
-        ],
-        dtype=np.float32,
-    )
-    suppressed = compute_crystal_cross_class_suppressed(
-        [d.comp_type for d in detections],
-        [float(d.confidence) for d in detections],
-        boxes_xyxy,
-    )
-    return [d for d, sup in zip(detections, suppressed) if not sup]
 
 
 def _nms_single(
@@ -687,6 +551,7 @@ class VisionDetector:
         cids: np.ndarray,
         kpts: np.ndarray,
         indices: Sequence[int],
+        alt_by_idx: Optional[Dict[int, Tuple[str, float]]] = None,
     ) -> List[VisionDetection]:
         """Materialize `VisionDetection` objects with decoded keypoints and inferred rotation."""
         detections: List[VisionDetection] = []
@@ -713,6 +578,7 @@ class VisionDetector:
                 )
                 for p_idx in range(min(n_pins, NUM_KEYPOINTS))
             ]
+            alt = alt_by_idx.get(idx) if alt_by_idx else None
             detections.append(
                 VisionDetection(
                     class_id=cid,
@@ -723,6 +589,8 @@ class VisionDetector:
                     confidence=float(scores[idx]),
                     rotation=infer_rotation_from_keypoints(comp_type, det_kpts, bbox),
                     keypoints=det_kpts,
+                    alt_class=alt[0] if alt is not None else "",
+                    alt_conf=alt[1] if alt is not None else 0.0,
                 )
             )
         return detections
@@ -752,6 +620,7 @@ class VisionDetector:
         # NEVER overrides a higher-conf same-size `polcap`/`cap` or overlapping `ic`!
         comp_indices_kept.sort(key=lambda i: float(scores[i]), reverse=True)
         final_comp_indices: List[int] = []
+        alt_by_idx: Dict[int, Tuple[str, float]] = {}
         if comp_indices_kept:
             cand_boxes = boxes[comp_indices_kept]
             iou_mat, contain_mat, areas_c = _compute_iou_and_contain_matrices(cand_boxes)
@@ -781,17 +650,24 @@ class VisionDetector:
                     cname_b = cand_cnames[b]
                     if cid_a == EXT_PORT_CLASS_ID and cid_b != EXT_PORT_CLASS_ID:
                         continue
-                    if (
+                    hit_cap_pair = (
                         cname_a in ("cap", "polcap")
                         and cname_b in ("cap", "polcap")
                         and (iou_mat[a, b] >= 0.35 or contain_mat[a, b] >= 0.62)
-                    ):
+                    )
+                    if hit_cap_pair or iou_mat[a, b] >= self.cross_class_iou_threshold:
                         suppressed[b] = True
-                        continue
-                    if iou_mat[a, b] >= self.cross_class_iou_threshold:
-                        suppressed[b] = True
+                        if (
+                            idx_a not in alt_by_idx
+                            and cname_b != cname_a
+                            and cid_a != EXT_PORT_CLASS_ID
+                            and cid_b != EXT_PORT_CLASS_ID
+                        ):
+                            alt_by_idx[idx_a] = (cname_b, float(scores[idx_b]))
 
-        return self._build_component_detections(boxes, scores, cids, kpts, final_comp_indices)
+        return self._build_component_detections(
+            boxes, scores, cids, kpts, final_comp_indices, alt_by_idx=alt_by_idx
+        )
 
     def _postprocess_junctions_and_crossings(
         self,
@@ -957,6 +833,7 @@ class VisionDetector:
                 image_width=img_w,
                 image_height=img_h,
                 tiled=tiled,
+                postprocessed=True,
             )
 
         boxes = boxes.copy()
@@ -969,6 +846,7 @@ class VisionDetector:
         kpts[:, :, 1] = np.clip(kpts[:, :, 1], 0.0, float(img_h))
 
         detections = self._postprocess_components(boxes, scores, cids, kpts, comp_thr, comp_iou)
+        detections = merge_collinear_ic_detections(detections, img_w, img_h)
         junctions, crossings = self._postprocess_junctions_and_crossings(
             boxes, scores, cids, kpts, junc_thr, cross_thr, jc_iou
         )
@@ -986,6 +864,7 @@ class VisionDetector:
             image_width=img_w,
             image_height=img_h,
             tiled=tiled,
+            postprocessed=True,
         )
 
     def _resolve_thresholds(
@@ -1412,7 +1291,7 @@ class VisionDetector:
             return VisionResult(
                 detections=[], junctions=[], crossings=[], cap_plus_marks=[],
                 model_name=meta["model_name"], inference_ms=elapsed_ms,
-                image_width=img_w, image_height=img_h, tiled=False,
+                image_width=img_w, image_height=img_h, tiled=False, postprocessed=True,
             )
 
         return self._postprocess_raw(

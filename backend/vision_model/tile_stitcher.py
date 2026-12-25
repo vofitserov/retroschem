@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 import math
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -40,6 +40,145 @@ from backend.vision_model.tile_planner import _call_detector_crops
 # NOTE: `ind` is intentionally EXCLUDED because directed `p0 -> p1` encodes 4-way loop-bulge
 # orientation (R0/R90/R180/R270) via the right-hand rule and also carries tap1/tap2 keypoints.
 _SYMMETRIC_TWO_PIN_CLASSES = frozenset({"res", "cap"})
+
+CRYSTAL_SUPPRESSED_TYPES: FrozenSet[str] = frozenset(
+    {"cap", "polcap", "opamp", "opamp2", "ind"}
+)
+
+
+def _compute_iou_and_contain_matrices(
+    boxes_xyxy: np.ndarray,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Compute pairwise `(iou_mat, contain_mat, areas)` for (N, 4) xyxy boxes."""
+    n = len(boxes_xyxy)
+    if n == 0:
+        empty = np.zeros((0, 0), dtype=np.float32)
+        return empty, empty, np.zeros((0,), dtype=np.float32)
+    x1 = np.maximum(boxes_xyxy[:, None, 0], boxes_xyxy[None, :, 0])
+    y1 = np.maximum(boxes_xyxy[:, None, 1], boxes_xyxy[None, :, 1])
+    x2 = np.minimum(boxes_xyxy[:, None, 2], boxes_xyxy[None, :, 2])
+    y2 = np.minimum(boxes_xyxy[:, None, 3], boxes_xyxy[None, :, 3])
+    inter = np.maximum(0.0, x2 - x1) * np.maximum(0.0, y2 - y1)
+    areas = np.maximum(
+        1e-6,
+        np.maximum(0.0, boxes_xyxy[:, 2] - boxes_xyxy[:, 0])
+        * np.maximum(0.0, boxes_xyxy[:, 3] - boxes_xyxy[:, 1]),
+    )
+    union = areas[:, None] + areas[None, :] - inter
+    iou_mat = np.where(union > 1e-6, inter / union, 0.0)
+    contain_mat = inter / np.minimum(areas[:, None], areas[None, :])
+    return iou_mat, contain_mat, areas
+
+
+def compute_crystal_cross_class_suppressed(
+    comp_types: Sequence[str],
+    scores: Sequence[float],
+    boxes_xyxy: np.ndarray,
+    *,
+    iou_mat: Optional[np.ndarray] = None,
+    contain_mat: Optional[np.ndarray] = None,
+    areas: Optional[np.ndarray] = None,
+) -> List[bool]:
+    """
+    Shared cross-class crystal conflict resolution used by `VisionDetector._postprocess_raw`,
+    `tile_stitcher._stitch_component_candidates`, and raw-list fusion callers.
+
+    Returns a boolean suppression mask aligned with `(comp_types, scores, boxes_xyxy)`:
+      1. Confident `ic` (>= 0.35) suppresses overlapping lower-conf `crystal`
+         (`contain >= 0.45` or `iou >= 0.25`).
+      2. Higher-conf `cap`/`polcap` suppresses same-size lower-conf `crystal`
+         (`area_cap > 0.55 * area_xtal` and (`iou >= 0.45` or `contain >= 0.68`)).
+      3. Surviving confident `crystal` (>= 0.28) that strictly encloses a much smaller
+         sub-box in `CRYSTAL_SUPPRESSED_TYPES` (`area_sub <= 0.55 * area_xtal`,
+         `contain >= 0.65`, `score_xtal >= score_sub - 0.35`) suppresses that sub-box.
+      4. Surviving confident `crystal` (>= 0.28) suppresses overlapping lower- or
+         equal-conf detections in `CRYSTAL_SUPPRESSED_TYPES`
+         (`iou >= 0.22` or `contain >= 0.55`).
+    """
+    n = len(comp_types)
+    suppressed = [False] * n
+    if n <= 1 or "crystal" not in comp_types:
+        return suppressed
+
+    if iou_mat is None or contain_mat is None or areas is None:
+        iou_mat, contain_mat, areas = _compute_iou_and_contain_matrices(boxes_xyxy)
+
+    for a in range(n):
+        if comp_types[a] != "ic" or float(scores[a]) < 0.35:
+            continue
+        score_a = float(scores[a])
+        for b in range(n):
+            if a == b or suppressed[b] or comp_types[b] != "crystal":
+                continue
+            if float(scores[b]) < score_a and (
+                contain_mat[a, b] >= 0.45 or iou_mat[a, b] >= 0.25
+            ):
+                suppressed[b] = True
+
+    for a in range(n):
+        if suppressed[a] or comp_types[a] not in ("cap", "polcap"):
+            continue
+        score_a = float(scores[a])
+        for b in range(n):
+            if a == b or suppressed[b] or comp_types[b] != "crystal":
+                continue
+            score_b = float(scores[b])
+            if (
+                (score_a > score_b or (score_a == score_b and score_b < 0.28))
+                and areas[a] > 0.55 * areas[b]
+                and (iou_mat[a, b] >= 0.45 or contain_mat[a, b] >= 0.68)
+            ):
+                suppressed[b] = True
+
+    for x in range(n):
+        if suppressed[x] or comp_types[x] != "crystal":
+            continue
+        score_x = float(scores[x])
+        if score_x < 0.28:
+            continue
+        for p in range(n):
+            if p == x or suppressed[p] or comp_types[p] not in CRYSTAL_SUPPRESSED_TYPES:
+                continue
+            score_p = float(scores[p])
+            if (
+                areas[p] <= 0.55 * areas[x]
+                and contain_mat[x, p] >= 0.65
+                and score_x >= score_p - 0.35
+            ):
+                suppressed[p] = True
+                continue
+            if score_x >= score_p and (
+                iou_mat[x, p] >= 0.22 or contain_mat[x, p] >= 0.55
+            ):
+                suppressed[p] = True
+
+    return suppressed
+
+
+def suppress_crystal_cross_class_conflicts(
+    detections: Sequence[VisionDetection],
+) -> List[VisionDetection]:
+    """Filter `VisionDetection` list using the shared crystal cross-class conflict rules."""
+    if len(detections) <= 1 or not any(d.comp_type == "crystal" for d in detections):
+        return list(detections)
+    boxes_xyxy = np.array(
+        [
+            [
+                float(d.bbox[0]),
+                float(d.bbox[1]),
+                float(d.bbox[0] + d.bbox[2]),
+                float(d.bbox[1] + d.bbox[3]),
+            ]
+            for d in detections
+        ],
+        dtype=np.float32,
+    )
+    suppressed = compute_crystal_cross_class_suppressed(
+        [d.comp_type for d in detections],
+        [float(d.confidence) for d in detections],
+        boxes_xyxy,
+    )
+    return [d for d, sup in zip(detections, suppressed) if not sup]
 
 
 # ---------------------------------------------------------------------------
@@ -160,6 +299,12 @@ def _fuse_detection_cluster(
     cx, cy = 0.5 * (fx1 + fx2), 0.5 * (fy1 + fy2)
     best_conf = float(max(c.det.confidence for c in cluster))
     comp_type = anchor.det.comp_type
+    best_alt_cls = ""
+    best_alt_conf = 0.0
+    for c in cluster:
+        if c.det.alt_class and float(c.det.alt_conf) > best_alt_conf:
+            best_alt_cls = c.det.alt_class
+            best_alt_conf = float(c.det.alt_conf)
 
     if coarse_only:
         return VisionDetection(
@@ -171,6 +316,8 @@ def _fuse_detection_cluster(
             confidence=best_conf,
             rotation="R0",
             keypoints=[],
+            alt_class=best_alt_cls,
+            alt_conf=best_alt_conf,
         )
 
     anchor_kpts = anchor.det.keypoints
@@ -216,6 +363,8 @@ def _fuse_detection_cluster(
         confidence=best_conf,
         rotation=infer_rotation_from_keypoints(comp_type, fused_kpts, fused_bbox),
         keypoints=fused_kpts,
+        alt_class=best_alt_cls,
+        alt_conf=best_alt_conf,
     )
 
 
@@ -272,7 +421,7 @@ def _dedup_cross_class_detections(
     cross_class_iou: float,
     cell: float = 128.0,
 ) -> Tuple[List[VisionDetection], List[Tuple[float, float, float, float]], Dict[Tuple[int, int], List[int]]]:
-    """Pass 2: High-overlap cross-class deduplication keeping ext_port independent."""
+    """Pass 2: High-overlap cross-class deduplication keeping ext_port independent and recording runner-up alt_class."""
     fused_with_weight.sort(key=lambda pair: pair[0], reverse=True)
     final_dets: List[VisionDetection] = []
     final_boxes: List[Tuple[float, float, float, float]] = []
@@ -281,11 +430,22 @@ def _dedup_cross_class_detections(
     for _, det in fused_with_weight:
         box = _det_xyxy(det)
         is_ep = det.comp_type == "ext_port"
-        if any(
-            (final_dets[prev_idx].comp_type == "ext_port") == is_ep
-            and iou_xyxy(box, final_boxes[prev_idx]) >= cross_class_iou
-            for prev_idx in _grid_neighbors(final_grid, box, cell)
-        ):
+        suppressor: Optional[VisionDetection] = None
+        for prev_idx in _grid_neighbors(final_grid, box, cell):
+            prev_det = final_dets[prev_idx]
+            if (prev_det.comp_type == "ext_port") != is_ep:
+                continue
+            if iou_xyxy(box, final_boxes[prev_idx]) >= cross_class_iou:
+                suppressor = prev_det
+                break
+        if suppressor is not None:
+            if (
+                not is_ep
+                and det.comp_type != suppressor.comp_type
+                and float(det.confidence) > float(suppressor.alt_conf)
+            ):
+                suppressor.alt_class = det.comp_type
+                suppressor.alt_conf = float(det.confidence)
             continue
         _grid_insert(final_grid, box, len(final_dets), cell)
         final_dets.append(det)
@@ -351,6 +511,14 @@ def _stitch_component_candidates(
         fused_with_weight = _fuse_same_class_candidates(
             candidates, img_w, img_h, same_class_iou, cell=cell, coarse_only=coarse_only
         )
+        if len(fused_with_weight) > 1 and any(d.comp_type == "crystal" for _, d in fused_with_weight):
+            f_boxes = np.array([_det_xyxy(d) for _, d in fused_with_weight], dtype=np.float32)
+            sup_mask = compute_crystal_cross_class_suppressed(
+                [d.comp_type for _, d in fused_with_weight],
+                [float(d.confidence) for _, d in fused_with_weight],
+                f_boxes,
+            )
+            fused_with_weight = [pair for pair, sup in zip(fused_with_weight, sup_mask) if not sup]
         final_dets, final_boxes, final_grid = _dedup_cross_class_detections(fused_with_weight, cross_class_iou, cell=cell)
 
     if fallback_candidates:
@@ -371,6 +539,7 @@ def _stitch_component_candidates(
                     merge_ics_fn=merge_ics_fn,
                 )
             )
+            final_dets = suppress_crystal_cross_class_conflicts(final_dets)
 
     return merge_ics_fn(final_dets, img_w, img_h) if _run_collinear_ic_merge else final_dets
 
@@ -485,7 +654,7 @@ def _deduplicate_ic_pin_candidates(
 
 
 def _empty_tiled_result(model_name: str, elapsed_ms: float, img_w: int, img_h: int) -> VisionResult:
-    res = VisionResult(
+    return VisionResult(
         detections=[],
         junctions=[],
         crossings=[],
@@ -496,9 +665,8 @@ def _empty_tiled_result(model_name: str, elapsed_ms: float, img_w: int, img_h: i
         image_width=img_w,
         image_height=img_h,
         tiled=True,
+        postprocessed=True,
     )
-    res._collinear_ics_merged = True  # type: ignore[attr-defined]
-    return res
 
 
 def _run_detector_on_tiles(
@@ -564,6 +732,8 @@ def _translate_detection(
         confidence=det.confidence,
         rotation=det.rotation if include_keypoints else "R0",
         keypoints=global_kpts,
+        alt_class=det.alt_class,
+        alt_conf=det.alt_conf,
     )
 
 
@@ -697,7 +867,7 @@ def _stitch_tile_results(
         stitched_cap_plus = _deduplicate_cap_plus_marks(cap_plus_candidates, radius_px=cp_radius)
         stitched_ic_pins = _deduplicate_ic_pin_candidates(ic_pin_candidates, detector)
 
-    stitched_res = VisionResult(
+    return VisionResult(
         detections=stitched_detections,
         junctions=stitched_junctions,
         crossings=stitched_crossings,
@@ -708,9 +878,8 @@ def _stitch_tile_results(
         image_width=img_w,
         image_height=img_h,
         tiled=True,
+        postprocessed=True,
     )
-    stitched_res._collinear_ics_merged = True  # type: ignore[attr-defined]
-    return stitched_res
 
 
 # ---------------------------------------------------------------------------
@@ -785,6 +954,7 @@ def detect_non_circuit_blocks(
 
 
 __all__ = [
+    "CRYSTAL_SUPPRESSED_TYPES",
     "_PointCluster",
     "_SYMMETRIC_TWO_PIN_CLASSES",
     "_TileDetectionCandidate",
@@ -793,11 +963,14 @@ __all__ = [
     "_cluster_tile_point_candidates",
     "_collect_tile_aux_candidates",
     "_collect_tile_component_candidates",
+    "_compute_iou_and_contain_matrices",
     "_dedup_cross_class_detections",
     "_deduplicate_cap_plus_marks",
     "_deduplicate_ic_pin_candidates",
     "_deduplicate_junctions_and_crossings",
     "_empty_tiled_result",
+    "compute_crystal_cross_class_suppressed",
+    "suppress_crystal_cross_class_conflicts",
     "_filter_uncovered_fallbacks",
     "_fuse_detection_cluster",
     "_fuse_same_class_candidates",

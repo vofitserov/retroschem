@@ -39,7 +39,6 @@ from backend.recognition.wires.schema import _OPPOSITE_SIDE
 from backend.vintage_library import transform_point, transform_side
 from backend.vision_model import detector as _detector_mod
 from backend.vision_model import polarity_tta as _polarity_tta_mod
-from backend.vision_model import tiler as _tiler_mod
 from backend.vision_model.detector import suppress_crystal_cross_class_conflicts
 from backend.vision_model.polarity_tta import part_number_overrides_polarity
 from backend.vision_model.schema import VisionDetection, VisionResult, infer_port_side
@@ -115,11 +114,11 @@ def _filter_and_dedup_vision_detections(
     vg: VectorGraph,
     vision_conf_thresh: float,
     *,
-    collinear_ics_merged: bool = False,
+    postprocessed: bool = False,
 ) -> List[Tuple[VisionDetection, Optional[Tuple[str, float]]]]:
     """
     Filter low-confidence vision detections and resolve overlapping
-    multi-class predictions on the same symbol (recording runner-up alt class for OCR).
+    multi-class predictions on the same symbol (preserving runner-up alt class for OCR).
     """
     filtered: List[VisionDetection] = []
     ext_port_dets: List[VisionDetection] = [d for d in detections if d.comp_type == "ext_port"]
@@ -152,12 +151,9 @@ def _filter_and_dedup_vision_detections(
                 continue
         filtered.append(det)
 
-    if not collinear_ics_merged:
-        # Unify any co-linear wide DIP IC box fragments (e.g. left/right halves of a 16-pin DIP)
-        filtered = _tiler_mod.merge_collinear_ic_detections(filtered, 0, 0)
-
-    # Resolve cross-class crystal conflicts (vs IC/cap/polcap/opamp/ind) via shared detector helper
-    filtered = suppress_crystal_cross_class_conflicts(filtered)
+    if not postprocessed:
+        # Resolve cross-class crystal conflicts for un-postprocessed synthetic detection lists
+        filtered = suppress_crystal_cross_class_conflicts(filtered)
 
     # Sort descending by confidence; prioritize wide ICs (NOT low-conf crystals!)
     filtered.sort(
@@ -208,7 +204,7 @@ def _filter_and_dedup_vision_detections(
 
         if not suppressed:
             kept.append(det)
-            alt_class.append(None)
+            alt_class.append((det.alt_class, float(det.alt_conf)) if det.alt_class else None)
 
     return list(zip(kept, alt_class))
 
@@ -1121,7 +1117,7 @@ def vision_to_elements(
         vision_res.detections,
         vg,
         vision_conf_thresh,
-        collinear_ics_merged=bool(getattr(vision_res, "_collinear_ics_merged", False)),
+        postprocessed=bool(vision_res.postprocessed),
     )
     elements: List[Element] = []
     for idx, (det, alt) in enumerate(kept_vis, start=1):

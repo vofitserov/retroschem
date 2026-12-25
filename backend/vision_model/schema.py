@@ -153,6 +153,8 @@ class VisionDetection:
     confidence: float
     rotation: str = "R0"             # R0, R90, R180, R270
     keypoints: List[VisionKeypoint] = field(default_factory=list)
+    alt_class: str = ""
+    alt_conf: float = 0.0
 
     @property
     def bbox_xyxy(self) -> Tuple[int, int, int, int]:
@@ -228,6 +230,7 @@ class VisionResult:
     image_width: int = 0
     image_height: int = 0
     tiled: bool = False
+    postprocessed: bool = False
 
     @property
     def ext_ports(self) -> List[VisionDetection]:

@@ -12,6 +12,7 @@ import pytest
 
 import backend.recognition.ic.frame_snap as ic_frame_mod
 import backend.recognition.ic.nn_pins as ic_pin_mod
+import backend.vision_model.detector as detector_mod
 import backend.vision_model.tiler as tiler_mod
 from backend.recognition.core import Element
 from backend.recognition.core.vector_graph import AnnotatedTextToken, VectorGraph
@@ -364,8 +365,8 @@ def test_shared_crystal_cross_class_conflicts_detector_and_fusion_parity():
 
 
 def test_collinear_ic_merge_runs_once_for_tiled_and_single_tile_paths(monkeypatch: pytest.MonkeyPatch):
-    """Tiled results merge collinear ICs once in tiler and skip redundant merge in fusion;
-    single-tile results still merge once in fusion."""
+    """Tiled results merge collinear ICs once in tiler and single-tile results merge once in
+    detector._postprocess_raw; fusion never redundantly re-runs merge_collinear_ic_detections."""
     img = np.full((1000, 1720, 3), 255, dtype=np.uint8)
     plan = _two_tile_plan()
     vg = VectorGraph(width=1720, height=1000)
@@ -379,6 +380,7 @@ def test_collinear_ic_merge_runs_once_for_tiled_and_single_tile_paths(monkeypatc
         return orig_merge(*args, **kwargs)
 
     monkeypatch.setattr(tiler_mod, "merge_collinear_ic_detections", _spy_merge)
+    monkeypatch.setattr(detector_mod, "merge_collinear_ic_detections", _spy_merge)
 
     # --- Path 1: Tiled -> Fusion ---
     class _SplitICMockDetector:
@@ -398,6 +400,8 @@ def test_collinear_ic_merge_runs_once_for_tiled_and_single_tile_paths(monkeypatc
             return [res0, res1]
 
     tiled_res, _ = detect_large_schematic_tiled(img, _SplitICMockDetector(), plan=plan, batch_size=4)
+    assert tiled_res.postprocessed is True
+    assert not hasattr(tiled_res, "_collinear_ics_merged")
     assert calls == 1, f"Expected 1 collinear IC merge in tiler, got {calls}"
     assert len([d for d in tiled_res.detections if d.comp_type == "ic"]) == 1
 
@@ -405,20 +409,30 @@ def test_collinear_ic_merge_runs_once_for_tiled_and_single_tile_paths(monkeypatc
     assert calls == 1, f"Fusion redundantly re-ran merge_collinear_ic_detections on tiled VisionResult (calls={calls})"
     assert len([e for e in fused_tiled.elements if e.comp_type == "ic"]) == 1
 
-    # --- Path 2: Single-tile VisionResult -> Fusion ---
+    # --- Path 2: Single-tile Detector._postprocess_raw -> Fusion ---
     calls = 0
-    single_res = VisionResult(
-        detections=[
-            _make_det("ic", (160, 360, 410, 145), 0.82),
-            _make_det("ic", (520, 362, 405, 142), 0.88),
+    det = VisionDetector()
+    boxes = np.array(
+        [
+            [160.0, 360.0, 570.0, 505.0],
+            [520.0, 362.0, 925.0, 504.0],
         ],
-        model_name="mock_yolo.onnx",
-        image_width=1200,
-        image_height=850,
-        tiled=False,
+        dtype=np.float32,
     )
+    scores = np.array([0.82, 0.88], dtype=np.float32)
+    cids = np.array([CLASS_TO_ID["ic"], CLASS_TO_ID["ic"]], dtype=np.int32)
+    kpts = np.zeros((2, 4, 3), dtype=np.float32)
+    single_res = det._postprocess_raw(
+        boxes, scores, cids, kpts,
+        img_w=1200, img_h=850,
+        comp_thr=0.25, junc_thr=0.25, cross_thr=0.25,
+        comp_iou=0.45, jc_iou=0.45,
+        model_name="mock_yolo.onnx", elapsed_ms=1.0, tiled=False,
+    )
+    assert single_res.postprocessed is True
+    assert calls == 1, f"Expected 1 collinear IC merge in detector._postprocess_raw, got {calls}"
     fused_single = fuse_vision_and_vector_geometry(single_res, vg)
-    assert calls == 1, f"Expected 1 collinear IC merge in fusion for single-tile result, got {calls}"
+    assert calls == 1, f"Fusion redundantly re-ran merge_collinear_ic_detections on single-tile result (calls={calls})"
     ics_single = [e for e in fused_single.elements if e.comp_type == "ic"]
     assert len(ics_single) == 1
     assert ics_single[0].bbox == (160, 360, 765, 145)
