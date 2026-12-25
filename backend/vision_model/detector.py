@@ -424,7 +424,6 @@ class VisionDetector:
         tile_trigger_px: int = 1100,
         tile_size: int = 896,
         tile_overlap: float = 0.28,
-        suppress_retired_transformer: bool = True,
     ) -> None:
         self.weights_path: Path = (
             Path(weights_path) if weights_path is not None else DEFAULT_WEIGHTS_PATH
@@ -443,7 +442,6 @@ class VisionDetector:
         self.tile_trigger_px = int(tile_trigger_px)
         self.tile_size = int(tile_size)
         self.tile_overlap = float(tile_overlap)
-        self.suppress_retired_transformer = bool(suppress_retired_transformer)
 
     @property
     def is_available(self) -> bool:
@@ -530,15 +528,11 @@ class VisionDetector:
         preds: np.ndarray,
         nc: int,
         min_any_conf: float,
-        suppress_retired_transformer: bool,
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Select above-threshold anchors with dual/tri-tower non-interference for ext_port & ic_pin."""
         cls_scores = preds[:, 4 : 4 + nc]
         if nc > EXT_PORT_CLASS_ID:
-            base_core = [
-                c for c in range(EXT_PORT_CLASS_ID)
-                if not (suppress_retired_transformer and c == TRANSFORMER_CLASS_ID)
-            ]
+            base_core = [c for c in range(EXT_PORT_CLASS_ID) if c != TRANSFORMER_CLASS_ID]
             if nc > CRYSTAL_CLASS_ID:
                 core_cols = np.array(base_core + [CRYSTAL_CLASS_ID], dtype=np.int64)
             else:
@@ -587,7 +581,7 @@ class VisionDetector:
                 np.concatenate(sel_cids_list, axis=0),
             )
 
-        if suppress_retired_transformer and nc > TRANSFORMER_CLASS_ID:
+        if nc > TRANSFORMER_CLASS_ID:
             cls_scores = cls_scores.copy()
             cls_scores[:, TRANSFORMER_CLASS_ID] = -1.0
         class_ids = np.argmax(cls_scores, axis=1)
@@ -612,7 +606,6 @@ class VisionDetector:
         offset_y: float,
         min_any_conf: float,
         model_num_classes: Optional[int] = None,
-        suppress_retired_transformer: bool = True,
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Decode one model output array into full-image (boxes, scores, class_ids, kpts).
 
@@ -631,9 +624,7 @@ class VisionDetector:
         if preds.shape[0] == 0 or nc <= 0 or preds.shape[1] < 4 + nc:
             return empty
 
-        preds, scores, class_ids = VisionDetector._select_raw_anchors(
-            preds, nc, min_any_conf, suppress_retired_transformer
-        )
+        preds, scores, class_ids = VisionDetector._select_raw_anchors(preds, nc, min_any_conf)
         if len(scores) == 0:
             return empty
 
@@ -687,7 +678,6 @@ class VisionDetector:
             offset_y,
             min_any_conf,
             model_num_classes=meta.get("model_num_classes"),
-            suppress_retired_transformer=self.suppress_retired_transformer,
         )
 
     @staticmethod
@@ -749,7 +739,7 @@ class VisionDetector:
         """Class-aware NMS, crystal/cross-class conflict resolution, and keypoint decoding."""
         comp_indices_kept: List[int] = []
         for cid in COMPONENT_CLASS_IDS:
-            if self.suppress_retired_transformer and cid == TRANSFORMER_CLASS_ID:
+            if cid == TRANSFORMER_CLASS_ID:
                 continue
             cid_thr = max(comp_thr, 0.40) if ID_TO_CLASS.get(cid) in ("ic", "opamp") else comp_thr
             idx_pool = np.flatnonzero((cids == cid) & (scores >= cid_thr))
@@ -1088,7 +1078,6 @@ class VisionDetector:
                     0.0,
                     thr.min_any_conf,
                     model_num_classes=meta.get("model_num_classes"),
-                    suppress_retired_transformer=self.suppress_retired_transformer,
                 )
                 results[orig_idx] = self._postprocess_raw(
                     boxes,
