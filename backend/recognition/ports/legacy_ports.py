@@ -1,5 +1,6 @@
 """Ablation-proven legacy pixel external-port detectors and circular ring metrics.
 
+Stage: Stage 3 (Ports — Legacy Pixel External-Port & Ring Metrics).
 Rank-2 module in the ``backend/recognition/ports/`` DAG (imports only
 ``.port_labels``, ``backend.common.scale``, and ``backend.recognition.core.vector_graph``;
 zero imports from ``nn_ports``, ``vision_model``, ``ocr``, ``layers``, or ``pipeline``).
@@ -75,11 +76,11 @@ def sample_circular_ring_coverage(
     min_valid: int = 0,
     mean_over_valid: bool = False,
 ) -> Tuple[float, float, int]:
-    """Sample circular rim ink coverage around ``(cx, cy)`` at radius ``r``.
+    """Sample circular rim ink coverage around `(cx, cy)` at radius `r` (with optional radial band).
 
-    Returns ``(ring_cov, min_quadrant_cov, n_valid)``.
-    When ``band > 0``, ORs five radial rings in ``r + [-band, -0.5*band, 0, +0.5*band, +band]``.
-    When ``mean_over_valid=True``, ``ring_cov`` averages over in-bounds samples only.
+    Stage: Stage 3 (Ports & IC Pins — Circular Ring Geometry).
+    Inputs: `bin_u8` `(H, W)` uint8 ink mask in `work_px`, circle `(cx, cy, r)`, radial half-width `band`, sample count `n_ang`, `min_valid`, and `mean_over_valid`.
+    Outputs: Tuple `(ring_cov, min_quadrant_cov, n_valid)` measuring overall rim coverage, worst quadrant coverage, and in-bounds sample count.
     """
     h, w = bin_u8.shape[:2]
     n = int(n_ang) if n_ang is not None else max(32, min(72, int(round(2.0 * math.pi * r))))
@@ -117,9 +118,11 @@ def measure_circular_interior_hollowness(
     gray: Optional[np.ndarray] = None,
     min_disk_px: int = 4,
 ) -> Tuple[bool, float, float]:
-    """Measure foreground ink fill and optional 75th-pct gray brightness inside disk ``r_in``.
+    """Measure foreground ink fill fraction and 75th-percentile gray brightness inside disk `r_in`.
 
-    Returns ``(valid_disk, interior_fill, p75_gray)``.
+    Stage: Stage 3 (Ports & IC Pins — Circular Ring Geometry).
+    Inputs: `bin_u8` `(H, W)` ink mask in `work_px`, center `(cx, cy)`, inner radius `r_in`, optional `gray` image, and `min_disk_px`.
+    Outputs: Tuple `(valid_disk, interior_fill, p75_gray)` (`valid_disk=False` if fewer than `min_disk_px` fall in bounds).
     """
     h, w = bin_u8.shape[:2]
     ri = int(math.ceil(r_in))
@@ -140,7 +143,12 @@ def measure_circular_interior_hollowness(
 def _verify_hollow_ring(
     bin_u8: np.ndarray, cx: float, cy: float, r: float, stroke_w: float
 ) -> Tuple[bool, float, float]:
-    """Verify ``(cx, cy, r)`` is a crisp hollow ring (``○``) with high rim coverage and white core."""
+    """Verify `(cx, cy, r)` is a crisp hollow circular terminal ring with a white core.
+
+    Stage: Stage 3 (Ports — Hollow Ring Verification).
+    Inputs: `bin_u8` `(H, W)` binary ink in `work_px`, circle `(cx, cy, r)`, and `stroke_w` in px.
+    Outputs: Tuple `(is_valid, ring_cov, interior_fill)`.
+    """
     band = max(1.5, min(4.0, stroke_w * 0.75))
     ring_cov, _, _ = sample_circular_ring_coverage(bin_u8, cx, cy, r, band=band)
     if ring_cov < 0.78:
@@ -167,7 +175,12 @@ def _verify_circled_number_ring(
     r: float,
     stroke_w: float,
 ) -> Tuple[bool, float, float]:
-    """Verify ``(cx, cy, r)`` is a circled-number terminal post (e.g. ``⑦``, ``⑧``, ``52``)."""
+    """Verify `(cx, cy, r)` is a circled-number terminal post with balanced rim quadrants and bright interior.
+
+    Stage: Stage 3 (Ports — Circled-Number Post Verification).
+    Inputs: `gray` and `bin_u8` `(H, W)` arrays in `work_px`, circle `(cx, cy, r)`, and `stroke_w` in px.
+    Outputs: Tuple `(is_valid, ring_cov, interior_fill)`.
+    """
     band = max(1.8, min(4.2, stroke_w * 0.85))
     ring_cov, q_min, _ = sample_circular_ring_coverage(bin_u8, cx, cy, r, band=band)
     if ring_cov < 0.80 or q_min < 0.65:
@@ -190,6 +203,12 @@ def _verify_circled_number_ring(
 
 
 def _in_boxes(x: float, y: float, boxes: Sequence[Tuple[int, int, int, int]], pad: float = 2.0) -> bool:
+    """Test whether point `(x, y)` lies inside any padded `(bx, by, bw, bh)` box.
+
+    Stage: Stage 3 (Ports — Exclusion Geometry).
+    Inputs: Point `(x, y)` in `work_px`, `boxes` sequence of `(x, y, w, h)` tuples, and margin `pad` in px.
+    Outputs: `True` if `(x, y)` falls inside at least one padded box, else `False`.
+    """
     for bx, by, bw, bh in boxes:
         if (bx - pad) <= x <= (bx + bw + pad) and (by - pad) <= y <= (by + bh + pad):
             return True
@@ -205,7 +224,12 @@ def _fit_circled_number_radius(
     max_circled_r: float,
     stroke_w: float,
 ) -> Optional[Tuple[float, float]]:
-    """Return best ``(ring_cov, radius)`` for a circled-number post around ``(cx, cy)``, or ``None``."""
+    """Sweep candidate ring radii around an OCR number centroid and return the highest-coverage circled post.
+
+    Stage: Stage 3 (Ports — Circled-Number Post Fitting).
+    Inputs: `gray`, `bin_u8`, token center `(cx, cy)`, token `span`, `max_circled_r`, and `stroke_w` in `work_px`.
+    Outputs: Best `(ring_cov, radius)` tuple with `ring_cov >= 0.85`, or `None` if no valid ring matches.
+    """
     r_lo = max(9.5, 0.55 * span)
     r_hi = min(max_circled_r, max(r_lo + 3.0, 1.25 * span))
     if r_hi < r_lo:
@@ -235,10 +259,15 @@ def _detect_circled_number_posts(
     probe_wires_fn: Optional[ProbeWiresFn] = None,
     is_excluded_fn: Optional[PointExcludeFn] = None,
 ) -> List[Dict[str, Any]]:
-    """Detect circled-number board terminal posts (e.g. ``⑦``, ``⑧``, ``52``).
+    """Detect circled-number external terminal posts anchored on unassigned 1–99 OCR tokens.
 
-    Proven essential by Phase-3 & Wave-3 ablation (``eval20`` ``toshiba_sa304_val_005``
-    ``PIN_8``, ``+0.0589`` label accuracy, 0 FPs).
+    Stage: Stage 3 (Ports — Circled-Number Post Detector).
+    Inputs:
+        gray, bin_u8, wire_bin: `(H, W)` arrays in `work_px` with `stroke_w` and `symbol_px`.
+        ocr_tokens, comp_boxes, mag_boxes, ic_boxes, ic_badges, gnd_boxes, existing_cands: Scene annotations for filtering/dedup.
+        probe_wires_fn, is_excluded_fn: Callbacks to probe attached wires and check exclusion zones.
+    Outputs:
+        List of deterministic terminal-post candidate dicts carrying `cx`, `cy`, `r`, `wires`, and `circled_num`.
     """
     _ = (ic_boxes, ic_badges, gnd_boxes)
     if probe_wires_fn is None:
@@ -305,7 +334,12 @@ def _collect_hollow_post_contours(
     max_sq_r: float,
     include_square_pads: bool,
 ) -> List[Tuple[float, float, float, str, float]]:
-    """Scan interior white contour holes and verify circular (``○``) and optional square (``□``) posts."""
+    """Scan interior white contour holes to find circular and optional square-pad external post candidates.
+
+    Stage: Stage 3 (Ports — Hollow Contour Post Detection).
+    Inputs: `bin_u8` `(H, W)` in `work_px`, `stroke_w`, exclusion `comp_boxes`/`mag_boxes`/`text_boxes`, radius bounds, and `include_square_pads`.
+    Outputs: List of `(cx, cy, r_outer, kind, geom_score)` tuples in `work_px`.
+    """
     raw_cands: List[Tuple[float, float, float, str, float]] = []
     contours, hierarchy = cv2.findContours(bin_u8, cv2.RETR_TREE, cv2.CHAIN_APPROX_SIMPLE)
     if not contours or hierarchy is None:
@@ -371,10 +405,15 @@ def _detect_terminal_post_candidates(
     include_square_pads: bool = True,
     probe_wires_fn: Optional[ProbeWiresFn] = None,
 ) -> List[Dict[str, Any]]:
-    """Detect legacy hollow circular (``○``) and optional hollow square (``□``) terminal posts.
+    """Detect deduplicated legacy hollow circular and optional square-pad external terminal posts with attached wires.
 
-    Square-pad detection is disabled in NN-primary mode (``include_square_pads=False``)
-    because Phase-3 ablation measured 0 TPs and an interior FP on ``yamaha_cr600_val_004``.
+    Stage: Stage 3 (Ports — Legacy Terminal-Post Detector).
+    Inputs:
+        bin_u8, wire_bin: `(H, W)` uint8 masks in `work_px` with `stroke_w` and `symbol_px`.
+        comp_boxes, mag_boxes, ocr_tokens: Scene boxes used to exclude component interiors and text loops.
+        include_square_pads, probe_wires_fn: No-vision square-pad toggle and wire-probing callback.
+    Outputs:
+        Deduplicated list of terminal-post candidate dicts with 1–4 attached wires.
     """
     if probe_wires_fn is None:
         return []

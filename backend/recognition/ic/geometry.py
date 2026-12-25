@@ -1,7 +1,9 @@
-"""
-Grid-aligned multi-pin IC / triangular op-amp synthesis (`build_grid_aligned_ic_geometry`)
-and orthogonal wire obstacle clipping against IC boxes, triangular op-amp walls,
-magnetic cores, and 2-pin component bodies.
+"""Grid-aligned multi-pin IC / op-amp synthesis and orthogonal wire obstacle clipping.
+
+Stage: Stage 3 (IC Pins — Grid Geometry & Obstacle Clipping).
+Provides `build_grid_aligned_ic_geometry` to project extracted `work_px` IC/op-amp pins
+onto the 16-unit schematic grid (`sch_u`) and clips orthogonal wires against IC boxes,
+triangular op-amp walls, magnetic cores, and 2-pin component bodies.
 """
 
 from __future__ import annotations
@@ -28,11 +30,11 @@ def _spread_edge_coords_on_grid(
     min_step: int = 16,
     margin: int = 16,
 ) -> Tuple[List[int], int, int]:
-    """
-    Project sorted 1D target coordinates onto the 16-unit schematic grid within
-    `[lo + margin, hi - margin]` guaranteeing adjacent separation `>= min_step`
-    with minimum displacement (Pool Adjacent Violators isotonic projection).
-    Gently expands `[lo, hi]` on the 16-unit grid ONLY if needed to fit all pins.
+    """Project sorted 1D pin targets onto the 16-unit schematic grid with minimum spacing.
+
+    Stage: Stage 3 (IC Pins — Grid Geometry & Obstacle Clipping).
+    Inputs: Sorted `targets` in `sch_u`, edge span `[lo, hi]` in `sch_u`, `min_step` separation (`16` or `32`), and edge `margin`.
+    Outputs: `(positions, new_lo, new_hi)` in `sch_u` via PAV isotonic projection, expanding `[lo, hi]` on the 16-unit grid only if required.
     """
     n = len(targets)
     if n == 0:
@@ -89,7 +91,12 @@ def _ic_pins_by_side(
     px_to_sch: Callable[[float, float], Tuple[int, int]],
     pin_track_targets: Optional[Dict[Tuple[str, str], int]],
 ) -> Dict[str, List[Dict[str, Any]]]:
-    """Project IC pins to the grid and group them by package side (snapping onto known wire tracks)."""
+    """Project IC pins from `work_px` to schematic grid (`sch_u`) and group them by side.
+
+    Stage: Stage 3 (IC Pins — Grid Geometry & Obstacle Clipping).
+    Inputs: `el` (`Element` in `work_px`), `ic_pins` (`Pin` sequence), `px_to_sch` mapper, and optional `pin_track_targets` keyed by `(side, pin_name)` in `sch_u`.
+    Outputs: Dict mapping `"T"`, `"B"`, `"L"`, `"R"` to lists of projected pin dicts snapped onto matching wire tracks within 48 `sch_u`.
+    """
     bx, by, bw, bh = el.bbox
     by_side: Dict[str, List[Dict[str, Any]]] = {"T": [], "B": [], "L": [], "R": []}
     for idx, ip in enumerate(ic_pins, start=1):
@@ -134,7 +141,12 @@ def _ic_pins_by_side(
 def _triangle_apex_dir(
     el: Element, comp: ComponentModel, by_side: Dict[str, List[Dict[str, Any]]]
 ) -> str:
-    """Apex direction (R/L/U/D) from IC metadata, else the single-pin side, else rotation."""
+    """Resolve triangular op-amp apex direction (`"R"|"L"|"U"|"D"`) from metadata, pin counts, or rotation.
+
+    Stage: Stage 3 (IC Pins — Grid Geometry & Obstacle Clipping).
+    Inputs: `el` (`Element`), `comp` (`ComponentModel`), and `by_side` grouped pin dicts.
+    Outputs: Canonical apex direction string `"R"`, `"L"`, `"U"`, or `"D"`.
+    """
     el_apex = el.ic.apex_dir if el.ic is not None else None
     ann_c_pre = comp.annotations if isinstance(comp.annotations, dict) else {}
     return resolve_opamp_apex_dir(
@@ -153,7 +165,12 @@ def _fit_triangle_box(
     px_to_sch: Callable[[float, float], Tuple[int, int]],
     box: _Box,
 ) -> _Box:
-    """Triangle box from fitted vertices when known, else shrunk to the outermost pins."""
+    """Compute the schematic-grid bounding box for a triangular op-amp package.
+
+    Stage: Stage 3 (IC Pins — Grid Geometry & Obstacle Clipping).
+    Inputs: `el` (`Element` with optional `ic.tri_vertices` in `work_px`), `by_side` pin dicts, `px_to_sch` mapper, and initial `box` `(wx0, wy0, wx1, wy1)` in `sch_u`.
+    Outputs: Fitted `_Box` `(wx0, wy0, wx1, wy1)` in `sch_u` from projected triangle vertices or shrunk to outermost side pins.
+    """
     wx0, wy0, wx1, wy1 = box
     tri_verts_img = el.ic.tri_vertices if el.ic is not None else None
     if isinstance(tri_verts_img, (list, tuple)) and len(tri_verts_img) == 3:
@@ -180,7 +197,12 @@ def _fit_triangle_box(
 
 
 def _choose_edge_step(side_a: List[Dict[str, Any]], side_b: List[Dict[str, Any]], axis_key: str, span: int) -> int:
-    """Pin pitch (16 or 32) for a pair of opposite package edges."""
+    """Select 16- or 32-unit (`sch_u`) pin pitch for a pair of opposite IC edges.
+
+    Stage: Stage 3 (IC Pins — Grid Geometry & Obstacle Clipping).
+    Inputs: Opposite-side pin lists `side_a`/`side_b`, coordinate key `axis_key` (`"raw_x"` or `"raw_y"`), and edge `span` in `sch_u`.
+    Outputs: Integer pitch (`16` or `32` `sch_u`) respecting available span, anchored wire gaps, and median raw pin spacing.
+    """
     max_n = max(len(side_a), len(side_b))
     if max_n < 2:
         return 16
@@ -209,9 +231,11 @@ def _grow_ic_box(
     box: _Box,
     anchored: bool,
 ) -> Tuple[_Box, int, int]:
-    """
-    Enforce a 64u minimum, widen up to 32u for anchored tracks at the margin, choose edge
-    pitches, and pre-widen so opposite sides share bounds. Returns (box, step_h, step_v).
+    """Normalize and pre-expand an IC schematic box and choose horizontal/vertical pin pitches.
+
+    Stage: Stage 3 (IC Pins — Grid Geometry & Obstacle Clipping).
+    Inputs: `by_side` pin dicts, initial `box` `(wx0, wy0, wx1, wy1)` in `sch_u`, and `anchored` flag for margin-track widening.
+    Outputs: `(expanded_box, step_h, step_v)` in `sch_u` meeting 64u minimum size, anchored-track margins, and opposite-side capacity.
     """
     wx0, wy0, wx1, wy1 = box
     if (wx1 - wx0) < 64:
@@ -270,7 +294,12 @@ def _place_ic_pins_on_edges(
     step_h: int,
     step_v: int,
 ) -> Tuple[List[Dict[str, Any]], _Box]:
-    """Spread each side's pins on the grid along its edge (may grow the box)."""
+    """Spread each populated side's pins on the 16-unit schematic grid along its package edge.
+
+    Stage: Stage 3 (IC Pins — Grid Geometry & Obstacle Clipping).
+    Inputs: `by_side` pin dicts, `box` `(wx0, wy0, wx1, wy1)` in `sch_u`, and horizontal/vertical pitches `(step_h, step_v)`.
+    Outputs: `(placed_world, expanded_box)` containing pin dicts with world `(wx, wy)` in `sch_u` and any expanded box bounds.
+    """
     wx0, wy0, wx1, wy1 = box
     placed_world: List[Dict[str, Any]] = []
     for side in ("T", "B"):
@@ -298,9 +327,11 @@ def _place_ic_pins_on_edges(
 
 
 def _snap_pins_to_triangle_walls(placed_world: List[Dict[str, Any]], box: _Box, tri_apex_dir: str) -> None:
-    """
-    Triangular op-amps: base & apex pins on their straight/apex edges, sloped-edge pins
-    on/outside the diagonal wall (16u-snapped) so they never project into neighbours.
+    """Snap placed op-amp pins onto base, apex, and 16-unit-quantized diagonal triangle walls.
+
+    Stage: Stage 3 (IC Pins — Grid Geometry & Obstacle Clipping).
+    Inputs: `placed_world` pin dicts with `(wx, wy)` in `sch_u`, triangle `box` in `sch_u`, and `tri_apex_dir` (`"R"|"L"|"U"|"D"`).
+    Outputs: Mutates `placed_world` in-place so sloped-edge pins sit on or outside the diagonal triangle walls without overlapping neighbors.
     """
     wx0, wy0, wx1, wy1 = box
     if tri_apex_dir in ("R", "L"):
@@ -358,6 +389,12 @@ def _snap_pins_to_triangle_walls(placed_world: List[Dict[str, Any]], box: _Box, 
 
 
 def _snap_pins_to_box_edges(placed_world: List[Dict[str, Any]], box: _Box) -> None:
+    """Project placed rectangular IC pins onto the final package perimeter edges.
+
+    Stage: Stage 3 (IC Pins — Grid Geometry & Obstacle Clipping).
+    Inputs: `placed_world` pin dicts with `(wx, wy)` in `sch_u` and final `box` `(wx0, wy0, wx1, wy1)` in `sch_u`.
+    Outputs: Mutates each pin's perpendicular coordinate (`wx` or `wy`) in-place to match its edge of `box`.
+    """
     wx0, wy0, wx1, wy1 = box
     for p in placed_world:
         if p["side"] == "T":
@@ -373,7 +410,12 @@ def _snap_pins_to_box_edges(placed_world: List[Dict[str, Any]], box: _Box) -> No
 def _custom_pins_from_placed(
     placed_world: List[Dict[str, Any]], cx_sch: int, cy_sch: int
 ) -> List[Dict[str, Any]]:
-    """`custom_pins` relative to the package center, sorted by pin order with unique names."""
+    """Convert world-placed IC pins into center-relative, uniquely named `custom_pins` entries.
+
+    Stage: Stage 3 (IC Pins — Grid Geometry & Obstacle Clipping).
+    Inputs: `placed_world` pin dicts (`wx, wy` in `sch_u`) and grid-snapped package center `(cx_sch, cy_sch)`.
+    Outputs: List of `custom_pins` dicts (`name`, `dx`, `dy`, `order`, `side`, `connected`) sorted by pin order; also sorts `placed_world` in-place.
+    """
     placed_world.sort(key=lambda p: (int(p["order"]), str(p["name"])))
     seen_names: Set[str] = set()
     custom_pins: List[Dict[str, Any]] = []
@@ -404,15 +446,11 @@ def _build_grid_aligned_ic_geometry(
     *,
     pin_track_targets: Optional[Dict[Tuple[str, str], int]] = None,
 ) -> bool:
-    """
-    Build exact 16-unit schematic-grid `custom_bbox` and `custom_pins` on `comp`
-    for every multi-pin `ic` (and multi-pin `opamp`/`opamp2` with `>= 4` extracted
-    `ic_pins`).
+    """Build 16-unit schematic-grid `custom_bbox` and `custom_pins` on a multi-pin IC or op-amp.
 
-    Projects `el.bbox` and every extracted `ic_pin` through `px_to_sch`,
-    enforces collision-free minimum edge spacing (`>= 16` or `32` units) while
-    keeping pins aligned with their real incoming wires, centers `(comp.x, comp.y)`
-    on the 16-unit grid with `comp.rotation = "R0"`, and returns True if populated.
+    Stage: Stage 3 (IC Pins — Grid Geometry & Obstacle Clipping).
+    Inputs: `el` (`Element` in `work_px`), `comp` (`ComponentModel`), `px_to_sch` mapper, and optional `pin_track_targets` in `sch_u`.
+    Outputs: Mutates `comp` (`x`, `y`, `rotation="R0"`, `custom_bbox`, `custom_pins`, triangle `annotations`) in-place; returns `True` if populated, else `False`.
     """
     raw_ic_pins: Sequence[Any] = (
         (el.ic.ic_pins if el.ic is not None and el.ic.ic_pins else None)
@@ -493,14 +531,11 @@ def _get_ic_world_boxes(
     *,
     include_magnetic_cores: bool = True,
 ) -> List[IcObstacle]:
-    """
-    Return world IC/op-amp obstacle descriptors `(ix0, iy0, ix1, iy1, tri_apex_dir, tri_apex_coord)`.
-    For rectangular DIP ICs, `tri_apex_dir` is `None`. For triangular op-amps, `tri_apex_dir`
-    is `'R'|'L'|'U'|'D'` and `tri_apex_coord` is `apex_y` (for R/L) or `apex_x` (for U/D),
-    so empty corners outside the sloped triangle edges NEVER clip neighboring wires!
-    Tapped inductors (`ind`/`ind_tapped`) are excluded here (their axial body span is indexed
-    in `two_pin_bodies` instead of a giant 64x80 IC wall), and coupled magnetic core corridors
-    are appended cleanly when `include_magnetic_cores=True`.
+    """Build world-space rectangular/triangular IC and magnetic-core obstacle descriptors.
+
+    Stage: Stage 3 (IC Pins — Grid Geometry & Obstacle Clipping).
+    Inputs: `components` (`ComponentModel` sequence in `sch_u`) and `include_magnetic_cores` flag.
+    Outputs: List of `IcObstacle` tuples `(ix0, iy0, ix1, iy1, tri_apex_dir, tri_apex_coord)` in `sch_u` (excluding `ind`/`ind_tapped` bodies).
     """
     boxes: List[IcObstacle] = []
     for comp in components:
@@ -558,7 +593,12 @@ _TRANSPOSE_TRI_DIR = {"R": "D", "L": "U", "D": "R", "U": "L"}
 
 
 def _ic_obstacle_span(box: Tuple[Any, ...], coord: int, *, vertical: bool) -> Optional[Tuple[int, int]]:
-    """Return strict-interior span along X (at row `y`, `vertical=False`) or Y (at col `x`, `vertical=True`)."""
+    """Compute the strict-interior blocked span of an IC or triangular op-amp obstacle along one axis.
+
+    Stage: Stage 3 (IC Pins — Grid Geometry & Obstacle Clipping).
+    Inputs: `box` (`IcObstacle` tuple in `sch_u`), scan-line `coord` (`y` if `vertical=False`, `x` if `vertical=True`), and `vertical` flag.
+    Outputs: Strict-interior `(lo, hi)` span in `sch_u` along the orthogonal axis, or `None` if `coord` lies outside the body.
+    """
     ix0, iy0, ix1, iy1 = int(box[0]), int(box[1]), int(box[2]), int(box[3])
     a0, b0, a1, b1 = (iy0, ix0, iy1, ix1) if vertical else (ix0, iy0, ix1, iy1)
     if not (b0 < coord < b1):
@@ -582,16 +622,32 @@ def _ic_obstacle_span(box: Tuple[Any, ...], coord: int, *, vertical: bool) -> Op
 
 
 def _ic_obstacle_horiz_span(box: Tuple[Any, ...], y: int) -> Optional[Tuple[int, int]]:
-    """Return strict-interior X span `(x_lo, x_hi)` of `box` at row `y`, or `None` if outside."""
+    """Return the strict-interior horizontal X span of an obstacle at schematic row `y`.
+
+    Stage: Stage 3 (IC Pins — Grid Geometry & Obstacle Clipping).
+    Inputs: `box` (`IcObstacle` tuple in `sch_u`) and horizontal row coordinate `y` in `sch_u`.
+    Outputs: Strict-interior `(x_lo, x_hi)` span in `sch_u`, or `None` if `y` is outside `box`.
+    """
     return _ic_obstacle_span(box, y, vertical=False)
 
 
 def _ic_obstacle_vert_span(box: Tuple[Any, ...], x: int) -> Optional[Tuple[int, int]]:
-    """Return strict-interior Y span `(y_lo, y_hi)` of `box` at col `x`, or `None` if outside."""
+    """Return the strict-interior vertical Y span of an obstacle at schematic column `x`.
+
+    Stage: Stage 3 (IC Pins — Grid Geometry & Obstacle Clipping).
+    Inputs: `box` (`IcObstacle` tuple in `sch_u`) and vertical column coordinate `x` in `sch_u`.
+    Outputs: Strict-interior `(y_lo, y_hi)` span in `sch_u`, or `None` if `x` is outside `box`.
+    """
     return _ic_obstacle_span(box, x, vertical=True)
 
 
 def _pt_in_ic_interior(px: int, py: int, ic_boxes: Sequence[Tuple[Any, ...]]) -> bool:
+    """Test whether a schematic-grid point lies strictly inside any IC or op-amp obstacle.
+
+    Stage: Stage 3 (IC Pins — Grid Geometry & Obstacle Clipping).
+    Inputs: Point `(px, py)` in `sch_u` and `ic_boxes` obstacle descriptor sequence.
+    Outputs: `True` if `(px, py)` falls strictly inside any obstacle interior, otherwise `False`.
+    """
     for box in ic_boxes:
         sp = _ic_obstacle_horiz_span(box, py)
         if sp is not None and sp[0] < px < sp[1]:
@@ -606,7 +662,12 @@ def _seg_hits_ic_interior(
     y2: int,
     ic_boxes: Sequence[Tuple[Any, ...]],
 ) -> bool:
-    """Return True if an orthogonal wire segment enters the strict interior of any IC/op-amp body."""
+    """Test whether an orthogonal wire segment enters the strict interior of any IC/op-amp obstacle.
+
+    Stage: Stage 3 (IC Pins — Grid Geometry & Obstacle Clipping).
+    Inputs: Segment endpoints `(x1, y1, x2, y2)` in `sch_u` and `ic_boxes` obstacle descriptors.
+    Outputs: `True` if the horizontal or vertical segment overlaps any obstacle interior, else `False`.
+    """
     if not ic_boxes:
         return False
     if y1 == y2:
@@ -632,10 +693,11 @@ def _clip_seg_outside_ic_boxes(
     y2: int,
     ic_boxes: Sequence[Tuple[Any, ...]],
 ) -> List[Tuple[int, int, int, int]]:
-    """
-    Clip an orthogonal wire segment against the strict interiors of all `ic_boxes`
-    (respecting exact triangle slopes on triangular op-amps!) so wires terminate cleanly
-    ON the IC/op-amp perimeter and NEVER cross through the body interior.
+    """Clip an orthogonal wire segment outside the strict interiors of all IC/op-amp obstacles.
+
+    Stage: Stage 3 (IC Pins — Grid Geometry & Obstacle Clipping).
+    Inputs: Segment endpoints `(x1, y1, x2, y2)` in `sch_u` and `ic_boxes` obstacle descriptors (respecting triangular op-amp slopes).
+    Outputs: List of surviving `(x1, y1, x2, y2)` sub-segments in `sch_u` terminating on obstacle perimeters (unchanged if non-orthogonal or unblocked).
     """
     if not ic_boxes:
         return [(x1, y1, x2, y2)]
@@ -658,10 +720,11 @@ def _clip_seg_outside_2pin_bodies(
     h_bodies_by_y: Dict[int, List[Tuple[int, int]]],
     v_bodies_by_x: Dict[int, List[Tuple[int, int]]],
 ) -> List[Tuple[int, int, int, int]]:
-    """
-    Clip an orthogonal wire segment against collinear 2-pin component body spans `(blo, bhi)`
-    so long dense-sheet wires whose endpoints intrude past a scaled 64-80u LTspice symbol
-    terminate cleanly ON the pin coordinate instead of being dropped whole.
+    """Clip an orthogonal wire segment outside collinear 2-pin component body intervals.
+
+    Stage: Stage 3 (IC Pins — Grid Geometry & Obstacle Clipping).
+    Inputs: Segment endpoints `(x1, y1, x2, y2)` in `sch_u`, plus `h_bodies_by_y` and `v_bodies_by_x` body-span maps `(blo, bhi)` in `sch_u`.
+    Outputs: List of surviving `(x1, y1, x2, y2)` sub-segments terminating cleanly on 2-pin component pins (unchanged if non-orthogonal or unblocked).
     """
     if y1 == y2:
         blockers = h_bodies_by_y.get(y1)

@@ -1,5 +1,6 @@
-"""Transistor pin identity and orientation helpers (BJT B/C/E, FET G/D/S).
+"""Stage 6/7 transistor pin identity, 8-way orientation matching, and inline lead helpers.
 
+Stage: Stage 6 (Verifiers — Transistor Pin Binding & Orientation).
 Pins are handled by ROLE: control (B/G -> "B"), collector/drain ("C"), emitter/source ("E").
 The orientation of a placed library symbol is chosen among all 8 LTspice transforms so that the
 direction of each named pin from the body center matches the image direction of the lead carrying
@@ -27,15 +28,32 @@ _FET_NAME = {"B": "G", "C": "D", "E": "S"}
 
 
 def role_of(pin_name: object) -> Optional[str]:
+    """Map a BJT or FET pin name (`B`/`G`/`C`/`D`/`E`/`S`) to its canonical transistor role.
+
+    Stage: Stage 6 (Verifiers — Transistor Pin Binding & Orientation).
+    Inputs: `pin_name` pin label object (case-insensitive).
+    Outputs: Canonical role string (`'B'`, `'C'`, or `'E'`), or `None` if unrecognized.
+    """
     return _ROLE_OF.get(str(pin_name or "").upper())
 
 
 def pin_name(comp_type: str, role: str) -> str:
+    """Translate a canonical transistor role into the device-specific BJT or FET pin name.
+
+    Stage: Stage 6 (Verifiers — Transistor Pin Binding & Orientation).
+    Inputs: `comp_type` (`npn`/`pnp` or FET type) and canonical `role` (`'B'`, `'C'`, or `'E'`).
+    Outputs: Device pin name string (`'B'`/`'C'`/`'E'` for BJT, `'G'`/`'D'`/`'S'` for FET).
+    """
     return (_BJT_NAME if comp_type in ("npn", "pnp") else _FET_NAME)[role]
 
 
 def stock_role_dirs(comp_type: str, rotation: str) -> Dict[str, Tuple[float, float]]:
-    """Unit vectors from the symbol's pin-box center to each role's pin for one orientation."""
+    """Compute unit direction vectors from pin-box center to each role's pin for one orientation.
+
+    Stage: Stage 6 (Verifiers — Transistor Pin Binding & Orientation).
+    Inputs: `comp_type` transistor library type and LTspice `rotation` code (`R0..M270`).
+    Outputs: Dict mapping canonical role (`'B'`/`'C'`/`'E'`) to unit `(dx, dy)` in `schematic_grid` space.
+    """
     pins = get_world_pins(comp_type, 0, 0, rotation)
     if len(pins) != 3:
         return {}
@@ -58,8 +76,12 @@ def best_rotation(
     weights: Optional[Dict[str, float]] = None,
     prefer: Iterable[str] = (),
 ) -> Tuple[str, float]:
-    """Orientation (of all 8) whose pin directions best match `role_dirs` (role -> image direction
-    from the body center). Returns (rotation, cost); ties keep the first of `prefer`, then R0.."""
+    """Select the LTspice orientation among all 8 transforms best matching observed role directions.
+
+    Stage: Stage 6 (Verifiers — Transistor Pin Binding & Orientation).
+    Inputs: `comp_type`, `role_dirs` (`role -> (dx, dy)` vector), optional per-role `weights`, and tie-break `prefer` order.
+    Outputs: `(best_rot, best_cost)` minimizing weighted squared unit-vector distance.
+    """
     order = list(dict.fromkeys(list(prefer) + list(ALL_ROTATIONS)))
     unit: Dict[str, Tuple[float, float]] = {}
     for r, (dx, dy) in role_dirs.items():
@@ -80,12 +102,21 @@ def best_rotation(
 
 
 def conventional_rotations(comp_type: str) -> Tuple[str, ...]:
-    """All 8 orientations, those drawing the emitter/source on the conventional side first (below
-    the collector for npn / n-channel, above it for pnp / p-channel). Only breaks exact ties, e.g.
-    two unnamed leads that fit C/E either way."""
+    """Order all 8 LTspice rotations with conventional emitter/source side orientations first.
+
+    Stage: Stage 6 (Verifiers — Transistor Pin Binding & Orientation).
+    Inputs: `comp_type` transistor type (`npn`/`njf`/`nmos` prefer E/S below C/D; `pnp`/`pjf`/`pmos` above).
+    Outputs: 8-tuple of rotation codes ordered for tie-breaking when unnamed leads fit either chirality.
+    """
     want_e_below = comp_type in ("npn", "njf", "nmos")
 
     def penalty(rot: str) -> int:
+        """Score whether `rot` places emitter/source on the conventional side of collector/drain.
+
+        Stage: Stage 6 (Verifiers — Transistor Pin Binding & Orientation).
+        Inputs: `rot` LTspice rotation code.
+        Outputs: `0` if `rot` matches the conventional polarity orientation, else `1`.
+        """
         sd = stock_role_dirs(comp_type, rot)
         e_below = sd["E"][1] > sd["C"][1] + 1e-6
         return 0 if e_below == want_e_below else 1
@@ -94,8 +125,12 @@ def conventional_rotations(comp_type: str) -> Tuple[str, ...]:
 
 
 def rotation_preserving_roles(old_type: str, old_rot: str, new_type: str) -> str:
-    """Orientation of `new_type` that keeps every role's pin on the side it had in (old_type, old_rot),
-    e.g. npn R0 (C top) -> pnp M180 (C still top): a polarity change never swaps C and E nets."""
+    """Find the orientation of `new_type` preserving every role's geometric pin side after a type flip.
+
+    Stage: Stage 3/6/7 (Verifiers — Transistor Pin Binding & Orientation).
+    Inputs: `old_type`, `old_rot` LTspice rotation, and target transistor `new_type`.
+    Outputs: LTspice rotation string for `new_type` keeping C/E/B sides invariant.
+    """
     old = stock_role_dirs(old_type, old_rot)
     if not old:
         return old_rot
@@ -110,7 +145,12 @@ def _assign_by_direction(
     rot: str,
     net_penalty: Optional[Dict[str, float]] = None,
 ) -> Tuple[Dict[str, str], float]:
-    """Optimal role -> net assignment by lead direction for one orientation, with its cost."""
+    """Solve minimum-cost Hungarian assignment of unnamed transistor roles to candidate lead nets.
+
+    Stage: Stage 6 (Verifiers — Transistor Pin Binding & Orientation).
+    Inputs: `roles`, `nets`, `net_dir` vectors in `work_px`, `comp_type`, `rot`, and optional `net_penalty` dict.
+    Outputs: `(role_to_net_dict, total_cost)` pairing roles to nets by directional fit.
+    """
     sd = stock_role_dirs(comp_type, rot)
     cost = np.zeros((len(nets), len(roles)))
     for i, n in enumerate(nets):
@@ -123,6 +163,12 @@ def _assign_by_direction(
 
 
 def _touch_on_circle(t: object, cx: float, cy: float, size: float, ring: Optional[Sequence[float]]) -> bool:
+    """Check whether a wire touch lies on or near a transistor's fitted circular body envelope.
+
+    Stage: Stage 6 (Verifiers — Transistor Pin Binding & Orientation).
+    Inputs: `t` wire touch (`work_px`), center `(cx, cy)`, symbol `size` in px, and optional `ring` `(cx, cy, R, hw)`.
+    Outputs: `True` if uncircled or `t` lies within the fitted body-ring radial band, else `False`.
+    """
     if not ring:
         return True
     d = math.hypot(float(t.x) - cx, float(t.y) - cy)
@@ -138,7 +184,12 @@ def _filter_ring_touches_and_specks(
     ring: Optional[Sequence[float]],
     is_anchored: Callable[[str], bool],
 ) -> Tuple[List[str], Dict[str, float], Dict[str, Tuple[float, float]], set[str]]:
-    """Group touches by net, filter body-circle leads & dead-end specks, and compute net directions."""
+    """Group wire touches by net, filter body-ring leads and dead-end specks, and compute net vectors.
+
+    Stage: Stage 6 (Verifiers — Transistor Pin Binding & Orientation).
+    Inputs: `touches` (`work_px`), center `(cx, cy)`, `size` in px, optional `ring`, and `is_anchored` predicate.
+    Outputs: `(cands, penalty, net_dir, specks)` for candidate lead nets, unanchored penalties, directions, and speck nets.
+    """
     by_net: Dict[str, List[Tuple[float, float]]] = {}
     lead_pts: Dict[str, List[Tuple[float, float]]] = {}
     for t in touches:
@@ -178,7 +229,12 @@ def _bind_named_keypoints(
     cands: List[str],
     specks: set[str],
 ) -> Dict[str, Tuple[str, float, Tuple[float, float]]]:
-    """Bind confident keypoints to nets (direct touch first, else nearest same-side lead), dropping collisions."""
+    """Bind confident vision keypoints to candidate lead nets and drop same-net role collisions.
+
+    Stage: Stage 6 (Verifiers — Transistor Pin Binding & Orientation).
+    Inputs: `touches`, `pins` (`work_px`), center `(cx, cy)`, `size` in px, mutable `cands` list, and `specks` set.
+    Outputs: Dict mapping bound role to `(net_name, weight, (x, y))`; may append direct-touch nets to `cands`.
+    """
     kp: Dict[str, Tuple[float, float, float]] = {}
     for p in pins:
         r = role_of(p.name)
@@ -232,15 +288,11 @@ def resolve_transistor_pins(
     cur_rot: str,
     ring: Optional[Sequence[float]] = None,
 ) -> Tuple[Dict[str, str], str]:
-    """Bind traced nets to transistor pins by identity and pick the matching orientation.
+    """Bind traced nets to transistor pins by role identity and choose the best-matching LTspice rotation.
 
-    `touches` carry (x, y, net_name, port_name, from_keypoint); `pins` are the vision keypoints
-    (name, x, y, conf). A role is NAMED by its keypoint touch, else by the lead touch nearest to its
-    keypoint. Unnamed roles take the remaining lead nets by direction relative to the orientation
-    implied by the named roles (with nothing named: the orientation + assignment fitting the leads
-    best, ties keeping `cur_rot`). With a fitted body circle `ring` (cx, cy, R, ...), unnamed leads
-    must cross that circle: touches away from it (wires grazing the bbox corners) are ignored.
-    Returns ({pin name: net}, orientation of all 8 best matching the bound leads' directions).
+    Stage: Stage 6 (Verifiers — Transistor Pin Binding & Orientation).
+    Inputs: `comp_type`, `center` and `size` in `work_px`, `touches`, vision `pins`, `is_anchored`, `cur_rot`, and optional `ring`.
+    Outputs: `(pin_name_to_net_dict, best_rotation)` matching bound lead directions across all 8 LTspice transforms.
     """
     cx, cy = (float(ring[0]), float(ring[1])) if ring else center
     cands, penalty, net_dir, specks = _filter_ring_touches_and_specks(touches, cx, cy, size, ring, is_anchored)
@@ -295,6 +347,12 @@ def resolve_transistor_pins(
 
 
 def _cardinal_vec(dx: float, dy: float) -> Tuple[float, float]:
+    """Quantize a 2D vector onto its dominant unit cardinal direction.
+
+    Stage: Stage 6 (Verifiers — Transistor Pin Binding & Orientation).
+    Inputs: Vector components `dx` and `dy`.
+    Outputs: Unit cardinal tuple `(±1.0, 0.0)` or `(0.0, ±1.0)`.
+    """
     if abs(dx) >= abs(dy):
         return (1.0, 0.0) if dx >= 0.0 else (-1.0, 0.0)
     return (0.0, 1.0) if dy >= 0.0 else (0.0, -1.0)
@@ -315,7 +373,12 @@ def _seg_exit_kind(
     size: float,
     min_near_u: float,
 ) -> Optional[str]:
-    """Classify one segment touching `(tx, ty)` as `'can'`, `'inl'`, or None."""
+    """Classify whether one traced segment near a touch exits canonically or inline opposite Base/Gate.
+
+    Stage: Stage 6 (Verifiers — Transistor Pin Binding & Orientation).
+    Inputs: `seg` traced segment (`work_px`), touch `(tx, ty)`, normalized `tv`, cardinal axes/orients, ring `(cx, cy, rr)`, `size`, and `min_near_u`.
+    Outputs: `'can'` (perpendicular exit), `'inl'` (inline `-B` exit), or `None` if unrelated.
+    """
     d = point_to_segment_dist(tx, ty, seg.x1, seg.y1, seg.x2, seg.y2)
     if seg.orient == can_orient and d <= max(16.0, 0.22 * size):
         ext_can = max(
@@ -361,7 +424,12 @@ def _eval_inline_role(
     proj_touches: Sequence[Tuple[str, float, float, float, float]],
     segs_by_net: Dict[str, List],
 ) -> bool:
-    """Return True iff one C/E role exits inline along `-B` using pre-projected `(u, v)` ring coords."""
+    """Determine whether one C/E transistor role exits inline along `-B` from projected ring touches and segments.
+
+    Stage: Stage 6 (Verifiers — Transistor Pin Binding & Orientation).
+    Inputs: Role `net`/`other_net`/`b_net`, axis vectors/orients, ring `(cx, cy, rr)`, `size`, `has_ring`, `proj_touches`, and `segs_by_net` (`work_px`).
+    Outputs: `True` if traced segments or direct ring abutment confirm an inline `-B` exit without a canonical exit, else `False`.
+    """
     if not net:
         return False
     shared_net = (net == b_net) or (net == other_net)
@@ -407,10 +475,11 @@ def detect_inline_transistor_pins(
     traced_segments: Sequence,
     ring: Optional[Sequence[float]] = None,
 ) -> Tuple[bool, bool]:
-    """
-    Detect whether a bound BJT/JFET's collector/drain (`C`) and/or emitter/source (`E`)
-    exits inline (opposite to the Base/Gate direction, e.g. Toshiba/Pioneer/Yamaha `BL CR ED`,
-    `BL CU ER`, `BL CR ER`, `BR CL ED`, `BL CD ER`) rather than along the stock perpendicular axis.
+    """Detect whether a bound BJT/JFET's collector/drain and/or emitter/source lead exits inline opposite Base/Gate.
+
+    Stage: Stage 6 (Verifiers — Transistor Pin Binding & Orientation).
+    Inputs: `comp_type`, `rot`, `center` and `size` in `work_px`, `pin_nets`, `touches`, `traced_segments`, and optional `ring`.
+    Outputs: `(inline_c, inline_e)` tuple of booleans for custom inline pin rendering/routing.
     """
     ct = (comp_type or "").lower()
     if ct not in ("npn", "pnp", "njf", "pjf") or not touches or not traced_segments:

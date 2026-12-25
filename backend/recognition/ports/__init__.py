@@ -1,6 +1,8 @@
-"""Modular external edge-port recognition package.
+"""Stage 3 modular external edge-port recognition package.
 
-Acyclic intra-package DAG:
+Stage: Stage 3 (Ports — External Edge-Port Package).
+Exposes the public external-port data model, top-level detector, and circular ring
+geometry metrics across an acyclic intra-package DAG:
   - ``port_labels``: signal tag validation, port label normalization, local OCR, Voronoi matching
   - ``legacy_ports``: circular ring metrics and ablation-proven legacy pixel fallback detectors
   - ``nn_ports``: ``ExternalPort`` schema, exclusion checks, wire probing, NN-primary detection,

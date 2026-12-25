@@ -1,5 +1,6 @@
 """Typed recognition pipeline package (core, stages, tiling, orchestrator, report).
 
+Stage: Core Shared Types/Frames (Recognition Package Entrypoint).
 Uses PEP 562 lazy attribute loading so importing `backend.recognition.core` or
 `backend.recognition.report` stays strictly isolated from CV / OCR / vision modules.
 """
@@ -21,6 +22,12 @@ _LAZY_ATTRS = {
 
 
 def __getattr__(name: str) -> Any:
+    """Lazily load and cache recognition submodules or top-level pipeline callables.
+
+    Stage: Core Shared Types/Frames (Package Entrypoint).
+    Inputs: `name` attribute identifier requested from `backend.recognition`.
+    Outputs: Imported submodule or function (`recognize` / `recognize_sheet_bgr`), cached in module globals; raises `AttributeError` if unknown.
+    """
     if name in _LAZY_SUBMODULES:
         mod = importlib.import_module(f"{__name__}.{name}")
         globals()[name] = mod
@@ -35,6 +42,12 @@ def __getattr__(name: str) -> Any:
 
 
 def __dir__() -> List[str]:
+    """Return sorted public and already-loaded attributes of `backend.recognition`.
+
+    Stage: Core Shared Types/Frames (Package Entrypoint).
+    Inputs: None.
+    Outputs: Sorted list of attribute names combining module globals and `__all__`.
+    """
     return sorted(set(globals()) | set(__all__))
 
 

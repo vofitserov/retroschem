@@ -1,4 +1,9 @@
-"""Per-run and per-tile stage execution context, timing, telemetry, and degradation tracking."""
+"""Per-run and per-tile stage execution context, timing, telemetry, and degradation tracking.
+
+Stage: Core Shared Types/Frames (Execution Context & Telemetry).
+Defines `DegradationEvent`, `StageDegradationError`, and `StageContext` threaded
+through Stages 0–8 for timing, counts, warnings, and strict-mode error handling.
+"""
 
 from __future__ import annotations
 
@@ -26,6 +31,12 @@ class DegradationEvent:
     tile_id: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
+        """Serialize this degradation event to a JSON-safe dictionary.
+
+        Stage: Stage 8 (Reporting — Telemetry Serialization).
+        Inputs: `self` `DegradationEvent`.
+        Outputs: Dict containing `stage`, `reason`, `exception_type`, `message`, and optional `tile_id`.
+        """
         out: Dict[str, Any] = {
             "stage": self.stage,
             "reason": self.reason,
@@ -41,6 +52,12 @@ class StageDegradationError(RuntimeError):
     """Raised by `StageContext.degrade()` when `config.strict` is enabled."""
 
     def __init__(self, event: DegradationEvent) -> None:
+        """Initialize the exception with a formatted message from `event`.
+
+        Stage: Core Shared Types/Frames (Strict-Mode Error Handling).
+        Inputs: `event` `DegradationEvent` describing the failing stage, tile, and exception.
+        Outputs: None; stores `self.event` and initializes `RuntimeError` message.
+        """
         self.event = event
         prefix = f"[{event.stage}]"
         if event.tile_id:
@@ -68,7 +85,12 @@ class StageContext:
 
     @contextmanager
     def stage(self, name: str) -> Iterator[None]:
-        """Measure wall-clock time spent in ``name`` and accumulate into ``self.timings_s``."""
+        """Measure wall-clock time spent in `name` and accumulate it into `self.timings_s`.
+
+        Stage: Core Shared Types/Frames (Execution Telemetry).
+        Inputs: `name` pipeline stage key string.
+        Outputs: Context-manager iterator; updates `self.timings_s[name]` in place on exit.
+        """
         t0 = time.perf_counter()
         try:
             yield
@@ -77,17 +99,32 @@ class StageContext:
             self.timings_s[name] = self.timings_s.get(name, 0.0) + elapsed
 
     def count(self, key: str, delta: int = 1) -> int:
-        """Increment an integer telemetry counter and return the updated total."""
+        """Increment an integer telemetry counter and return the updated total.
+
+        Stage: Core Shared Types/Frames (Execution Telemetry).
+        Inputs: `key` counter name and integer `delta` increment (default `1`).
+        Outputs: New integer counter value after updating `self.counts[key]` in place.
+        """
         new_val = self.counts.get(key, 0) + int(delta)
         self.counts[key] = new_val
         return new_val
 
     def set_count(self, key: str, value: int) -> None:
-        """Set an integer telemetry counter explicitly."""
+        """Set an integer telemetry counter explicitly.
+
+        Stage: Core Shared Types/Frames (Execution Telemetry).
+        Inputs: `key` counter name and integer `value`.
+        Outputs: None; mutates `self.counts[key]` in place.
+        """
         self.counts[key] = int(value)
 
     def warn(self, message: str) -> None:
-        """Record a non-fatal warning message and emit it to the module logger."""
+        """Record a non-fatal warning message and emit it to the module logger.
+
+        Stage: Core Shared Types/Frames (Execution Telemetry).
+        Inputs: `message` diagnostic warning string.
+        Outputs: None; appends to `self.warnings` and logs via `logger.warning`.
+        """
         self.warnings.append(message)
         if self.tile_spec is not None:
             logger.warning("recognition [tile=%s]: %s", self.tile_spec.tile_id, message)
@@ -100,7 +137,12 @@ class StageContext:
         reason: str,
         exc: Optional[BaseException] = None,
     ) -> DegradationEvent:
-        """Log and record a stage degradation event; raise `StageDegradationError` in strict mode."""
+        """Log and record a stage degradation event, raising in strict mode.
+
+        Stage: Core Shared Types/Frames (Execution Telemetry & Fault Tolerance).
+        Inputs: `stage` name, `reason` summary string, and optional caught `exc`.
+        Outputs: Created `DegradationEvent` appended to `self.degraded`; raises `StageDegradationError` if `config.strict` is `True`.
+        """
         event = DegradationEvent(
             stage=stage,
             reason=reason,
@@ -130,7 +172,12 @@ class StageContext:
         return event
 
     def for_tile(self, tile_spec: TileSpec) -> "StageContext":
-        """Create an isolated child `StageContext` for executing one tile."""
+        """Create an isolated child `StageContext` for executing one tile.
+
+        Stage: Stage 0 (Tiling — Worker Context Isolation).
+        Inputs: `tile_spec` `TileSpec` defining the tile's `TileFrame` in `orig_px`.
+        Outputs: New child `StageContext` with tile-local `CoordFrames` and `config.for_tile()`.
+        """
         tf = tile_spec.frame
         parent_frames = self.frames
         tile_frames = CoordFrames(
@@ -156,7 +203,12 @@ class StageContext:
         )
 
     def merge_child(self, child_ctx: "StageContext") -> None:
-        """Aggregate timings, counts, degradations, and warnings from a child tile context."""
+        """Aggregate timings, counts, degradations, and warnings from a child tile context.
+
+        Stage: Stage 0 (Tiling — Worker Telemetry Reduction).
+        Inputs: `child_ctx` finished per-tile `StageContext`.
+        Outputs: None; merges child timings, counts, degradations, and warnings into `self` in place.
+        """
         for stage_name, dt in child_ctx.timings_s.items():
             self.timings_s[stage_name] = self.timings_s.get(stage_name, 0.0) + float(dt)
         if child_ctx.tile_spec is not None and child_ctx.timings_s:
@@ -172,7 +224,12 @@ class StageContext:
         self.warnings.extend(child_ctx.warnings)
 
     def to_meta_dict(self) -> Dict[str, Any]:
-        """Serialize context config & telemetry into a JSON-safe summary for `meta`."""
+        """Serialize context configuration and telemetry into a JSON-safe summary.
+
+        Stage: Stage 8 (Reporting — Telemetry Serialization).
+        Inputs: `self` `StageContext`.
+        Outputs: Dict containing `config`, rounded `stage_timings_s`, `counts`, `degraded`, and `warnings`.
+        """
         return {
             "config": self.config.to_meta_dict(),
             "stage_timings_s": {k: round(v, 4) for k, v in self.timings_s.items()},

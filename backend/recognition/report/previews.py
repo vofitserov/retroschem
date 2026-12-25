@@ -1,5 +1,6 @@
 """Pure read-only diagnostic previews, layer overlays, and vector SVG rendering.
 
+Stage: Stage 8 (Reporting/Previews — Diagnostic Image & SVG Builders).
 Delegates pure OpenCV overlay drawing primitives to `overlay_draw.py`.
 Zero algorithm logic; zero imports from `cv_pipeline`, `layers`, `tiled_layered`, or `stages`.
 """
@@ -42,7 +43,12 @@ def populate_diagnostic_vector_graph(
     trace_result: GraphTraceResult,
     elements: Sequence[Element],
 ) -> VectorGraph:
-    """Populate `vg` from traced wires/junctions and component boxes for SVG & diagnostic previews."""
+    """Populate `vg` wire segments, junctions, and component rects from Stage 5 trace results for rendering.
+
+    Stage: Stage 8 (Reporting/Previews — Vector Graph Population).
+    Inputs: Mutable `vg` (`VectorGraph`), Stage 5 `trace_result`, and `elements` in `work_px`.
+    Outputs: Mutated `vg` populated with `wire_segments`, `segments`, `junctions`, and `rects`.
+    """
     wire_segs: List[VecSegment] = []
     for idx, s in enumerate(trace_result.traced_segments):
         slen = math.hypot(s.x2 - s.x1, s.y2 - s.y1)
@@ -74,7 +80,12 @@ def populate_diagnostic_vector_graph(
 
 
 def _unpack_layer_inputs(decomp: Optional[Any], overrides: Dict[str, Any]) -> Dict[str, Any]:
-    """Resolve explicit kwargs or duck-typed `LayeredDecomposition` fields for `render_layer_previews`."""
+    """Resolve explicit keyword arguments or duck-typed decomposition fields for layer preview rendering.
+
+    Stage: Stage 8 (Reporting/Previews — Layer Preview Inputs).
+    Inputs: Optional `decomp` container (`background`, `text`, `components`, `lines`) and `overrides` dict.
+    Outputs: Normalized dict containing required rasters and sequences; raises `ValueError` if `orig_binary` or `orig_gray` is missing.
+    """
     resolved = dict(overrides)
     if decomp is not None:
         bg, txt, comp, lines = decomp.background, decomp.text, decomp.components, decomp.lines
@@ -103,7 +114,12 @@ def _unpack_layer_inputs(decomp: Optional[Any], overrides: Dict[str, Any]) -> Di
 
 
 def _render_background_layer(orig_binary: np.ndarray, dotted_mask: Optional[np.ndarray]) -> np.ndarray:
-    """Render Layer 1 (`layer_background`): clean ink + amber-orange soft-blocked non-wire outlines."""
+    """Render Layer 1 (`layer_background`) showing blueprint ink with amber-orange non-wire outlines.
+
+    Stage: Stage 8 (Reporting/Previews — Layer Previews).
+    Inputs: `orig_binary` `(H, W)` and optional `dotted_mask` in `work_px`.
+    Outputs: `(H, W, 3)` uint8 BGR preview image.
+    """
     vis_bg = od.draw_blueprint_canvas(orig_binary, bg_bgr=od.BACKGROUND_BGR_BG, ink_bgr=od.BACKGROUND_BGR_INK)
     return od.draw_outline_mask_overlay(vis_bg, dotted_mask, color_bgr=od.BACKGROUND_BGR_OUTLINE)
 
@@ -111,7 +127,12 @@ def _render_background_layer(orig_binary: np.ndarray, dotted_mask: Optional[np.n
 def _render_text_layer(
     orig_gray: np.ndarray, text_mask: Optional[np.ndarray], tokens: Sequence[AnnotatedTextToken],
 ) -> np.ndarray:
-    """Render Layer 2 (`layer_text`): OCR scan with translucent magenta mask + category-colored boxes."""
+    """Render Layer 2 (`layer_text`) with translucent text mask tint and category-colored OCR token boxes.
+
+    Stage: Stage 8 (Reporting/Previews — Layer Previews).
+    Inputs: `orig_gray` `(H, W)`, optional `text_mask`, and `tokens` in `work_px`.
+    Outputs: `(H, W, 3)` uint8 BGR preview image.
+    """
     vis_txt = cv2.cvtColor(orig_gray, cv2.COLOR_GRAY2BGR)
     od.apply_text_mask_tint(vis_txt, text_mask)
     od.draw_ocr_token_overlay(vis_txt, tokens, box_thickness=2, draw_labels=True, font_scale=0.38, halo=False)
@@ -127,7 +148,12 @@ def _render_components_layer(
     plain_crossings: Sequence[Any],
     external_ports: Sequence[Any],
 ) -> np.ndarray:
-    """Render Layer 3 (`layer_components`): text-free grayscale + components, polarity, junctions, ports."""
+    """Render Layer 3 (`layer_components`) over text-free grayscale with boxes, pins, polarity, junctions, and ports.
+
+    Stage: Stage 8 (Reporting/Previews — Layer Previews).
+    Inputs: `no_text_gray` `(H, W)`, `elements`, `plus_marks`, `dot_junctions`, `t_junctions`, `plain_crossings`, and `external_ports` in `work_px`.
+    Outputs: `(H, W, 3)` uint8 BGR preview image.
+    """
     vis_comp = cv2.cvtColor(no_text_gray, cv2.COLOR_GRAY2BGR)
     drawn_plus, _ = od.draw_component_layer_elements(
         vis_comp, elements, box_thickness=2, pin_radius=3, font_scale=0.40, halo=False, label_pad_y=3,
@@ -146,7 +172,12 @@ def _render_lines_layer(
     trace_result: Optional[GraphTraceResult],
     external_ports: Sequence[Any],
 ) -> np.ndarray:
-    """Render Layer 4 (`layer_lines`): net-colored wire graph + junctions, crossings, external posts."""
+    """Render Layer 4 (`layer_lines`) showing net-colored traced wires, junctions, crossings, and external ports.
+
+    Stage: Stage 8 (Reporting/Previews — Layer Previews).
+    Inputs: `no_text_binary`, optional `dotted_mask`, optional `trace_result`, and `external_ports` in `work_px`.
+    Outputs: `(H, W, 3)` uint8 BGR preview image.
+    """
     vis_lines = od.draw_blueprint_canvas(no_text_binary, bg_bgr=od.LINES_BGR_BG, ink_bgr=od.LINES_BGR_INK)
     od.draw_outline_mask_overlay(vis_lines, dotted_mask, color_bgr=od.LINES_BGR_OUTLINE)
     if trace_result is not None:
@@ -178,10 +209,11 @@ def render_layer_previews(
     external_ports: Optional[Sequence[Any]] = None,
     trace_result: Optional[GraphTraceResult] = None,
 ) -> Dict[str, str]:
-    """Render crisp base64 PNG diagnostic previews for each of the independent decomposition layers.
+    """Render base64 PNG diagnostic previews for all five independent decomposition layers.
 
-    Accepts either a `LayeredDecomposition`-shaped object as `decomp` (duck-typed)
-    or explicit masks, elements, OCR tokens, junctions, ports, and `trace_result`.
+    Stage: Stage 8 (Reporting/Previews — Layer Previews Entrypoint).
+    Inputs: Either a duck-typed `decomp` bundle or explicit `work_px` rasters, `ocr_tokens`, `elements`, polarity marks, junctions/crossings, `external_ports`, and `trace_result`.
+    Outputs: Dict with base64 PNG strings for `layer_background`, `layer_text`, `layer_text_removed`, `layer_components`, and `layer_lines`.
     """
     inp = _unpack_layer_inputs(
         decomp,
@@ -223,7 +255,12 @@ def build_diagnostic_previews(
     yolo_crossings: Optional[Sequence[Tuple[float, float, float]]] = None,
     plus_marks: Optional[Sequence[Dict[str, Any]]] = None,
 ) -> Dict[str, str]:
-    """Generate diagnostic inspection overlays (original, preprocessed, vectors, wires, detections)."""
+    """Generate the five standard single-tile diagnostic inspection previews as base64 PNGs.
+
+    Stage: Stage 8 (Reporting/Previews — Single-Tile Diagnostic Previews).
+    Inputs: `bgr`, `gray`, `binary` rasters, `vg`, `elements`, `ocr_tokens` in `work_px`, plus optional `trace_result`, YOLO junctions/crossings, and `plus_marks`.
+    Outputs: Dict with base64 PNGs for `original`, `preprocessed`, `vectors`, `wires`, and `detections`.
+    """
     prep_vis = od.draw_blueprint_canvas(binary, bg_bgr=od.PREPROCESSED_BGR_BG, ink_bgr=od.PREPROCESSED_BGR_INK)
     vec_vis = render_vector_preview(vg)
 
@@ -285,7 +322,12 @@ def build_sheet_previews(
     *,
     offset: float = _DEFAULT_GRID_OFFSET,
 ) -> Dict[str, str]:
-    """Fast scaled PNG previews covering all 10 standard + 5-layer preview keys for large/tiled sheets."""
+    """Render scaled base64 PNG previews covering all 10 standard and 5-layer keys for tiled sheets.
+
+    Stage: Stage 8 (Reporting/Previews — Multi-Tile Sheet Previews).
+    Inputs: Native `bgr` (`orig_px`), routed `comps`/`wires`/`junctions` (`schematic_grid`), `sheet_tokens`, `non_circuit_blocks`, scale `RS`, `max_side`, optional `dotted_preview_mask`, and `offset`.
+    Outputs: Dict of 10 base64 PNG strings (`original`, `preprocessed`, `vectors`, `wires`, `detections`, and five `layer_*` keys).
+    """
     H, W = bgr.shape[:2]
     sc = min(1.0, float(max_side) / max(1, max(H, W)))
     pw, ph = max(1, int(round(W * sc))), max(1, int(round(H * sc)))
@@ -342,7 +384,12 @@ def build_compact_vector_svg(
     *,
     offset: float = _DEFAULT_GRID_OFFSET,
 ) -> str:
-    """Emit compact native-coordinate SVG matching `fullres_previews._parse_vector_svg`."""
+    """Emit a compact native-coordinate SVG of routed wires, component boxes, and junctions.
+
+    Stage: Stage 8 (Reporting/Previews — Compact Vector SVG).
+    Inputs: Sheet `(orig_w, orig_h)` in `orig_px`, routed `wires`, `components`, `junctions` in `schematic_grid`, combined scale `RS`, and `offset`.
+    Outputs: Standalone `<svg>...</svg>` string compatible with `fullres_previews._parse_vector_svg`.
+    """
     inv_rs = 1.0 / max(1e-6, RS)
     parts = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {orig_w} {orig_h}" '
