@@ -28,6 +28,7 @@ from backend.common.part_registry import KNOWN_PART_HINTS
 from backend.common.scale import median_symbol_span, update_scale
 from backend.ocr import classify as _ocr_classify
 from backend.ocr import common as _ocr_common
+from backend.ocr import electronics_ocr as _electronics_ocr
 from backend.ocr import engine as _ocr_engine
 from backend.ocr import raw_box as _ocr_raw_box
 from backend.ocr import subscript_refdes as _ocr_subscript
@@ -502,10 +503,11 @@ def _merge_rescued_tokens(
 
 
 def _run_guarded_rescue(
-    fn: Callable[[], List[AnnotatedTextToken]],
+    fn: Callable[[], Any],
     label: str,
     ctx: Optional[StageContext],
-) -> List[AnnotatedTextToken]:
+    default: Any = None,
+) -> Any:
     try:
         return fn()
     except Exception as exc:
@@ -513,7 +515,99 @@ def _run_guarded_rescue(
             ctx.degrade("s3_components", f"{label} failed", exc=exc)
         else:
             _log.warning("s3_components.rescue_component_anchored_tokens: %s failed", label, exc_info=True)
-        return []
+        return [] if default is None else default
+
+
+def _run_batched_component_rescues(
+    bg_layer: BackgroundLayer,
+    rescue_elements: Sequence[Element],
+    tokens_work: List[AnnotatedTextToken],
+    *,
+    ctx: Optional[StageContext],
+) -> Tuple[List[AnnotatedTextToken], int]:
+    """Run vertical flanking-strip and missing-RefDes rescues sharing ONE wire-cleaned image and ONE CRNN batch."""
+    if not _electronics_ocr.is_electronics_ocr_available():
+        return tokens_work, 0
+
+    has_v_targets = any(_ocr_vertical._needs_vertical_rescue(el, tokens_work) for el in rescue_elements)
+    r_targets, r_tok_grid = _ocr_subscript._find_missing_refdes_targets(rescue_elements, tokens_work)
+    if not has_v_targets and not r_targets:
+        return tokens_work, 0
+
+    src_rgb = (
+        bg_layer.orig_gray
+        if bg_layer.orig_gray.ndim == 3
+        else cv2.cvtColor(bg_layer.orig_gray, cv2.COLOR_GRAY2BGR)
+    )
+    ic_types = ("ic", "opamp", "opamp2")
+    non_ic_bboxes = [el.bbox for el in rescue_elements if el.comp_type != "gnd" and el.comp_type not in ic_types]
+    ic_bboxes = [el.bbox for el in rescue_elements if el.comp_type in ic_types]
+    clean_no_ic_bgr = _ocr_vertical.clean_image_for_vertical_ocr(
+        src_rgb, None, bgr=bg_layer.orig_bgr, component_bboxes=non_ic_bboxes, min_wire_len=38
+    )
+
+    v_boxes: List[Tuple[int, int, int, int]] = []
+    v_tight: List[np.ndarray] = []
+    v_crops: List[np.ndarray] = []
+    if has_v_targets:
+        clean_v_bgr = (
+            _ocr_vertical.mask_component_bodies(clean_no_ic_bgr, ic_bboxes, inplace=False)
+            if ic_bboxes
+            else clean_no_ic_bgr
+        )
+        v_boxes, v_tight, v_crops = _run_guarded_rescue(
+            lambda: _ocr_vertical.prepare_component_anchored_vertical_candidates(
+                src_rgb, bg_layer.orig_binary, rescue_elements, tokens_work, bgr=bg_layer.orig_bgr, clean_img=clean_v_bgr
+            ),
+            "vertical flanking-strip OCR rescue",
+            ctx,
+            default=([], [], []),
+        )
+
+    r_meta: List[Tuple[int, int, int, int, str, str]] = []
+    r_crops: List[np.ndarray] = []
+    if r_targets:
+        clean_no_ic_gray = cv2.cvtColor(clean_no_ic_bgr, cv2.COLOR_BGR2GRAY)
+        r_meta, r_crops = _run_guarded_rescue(
+            lambda: _ocr_subscript.prepare_missing_component_refdes_candidates(
+                bg_layer.orig_gray,
+                rescue_elements,
+                tokens_work,
+                bgr=bg_layer.orig_bgr,
+                clean_no_ic_gray=clean_no_ic_gray,
+                precomputed_targets=(r_targets, r_tok_grid),
+            ),
+            "subscript RefDes OCR rescue",
+            ctx,
+            default=([], []),
+        )
+
+    combined_crops = v_crops + r_crops
+    if not combined_crops:
+        return tokens_work, 0
+
+    all_probs, elec_meta = _electronics_ocr._infer_probs_batched(combined_crops, strip_borders=False)
+    if elec_meta is None or len(all_probs) != len(combined_crops):
+        return tokens_work, 0
+
+    vocab, c2i, blank_idx = elec_meta["vocab"], elec_meta["c2i"], int(elec_meta.get("blank_idx", 0))
+    n_v, added = len(v_crops), 0
+
+    if n_v:
+        rescued_v = _ocr_vertical.decode_component_anchored_vertical_candidates(
+            v_boxes, v_tight, all_probs[:n_v], vocab, blank_idx=blank_idx
+        )
+        tokens_work, add_v = _merge_rescued_tokens(tokens_work, rescued_v, role_mode="vertical")
+        added += add_v
+
+    if r_meta:
+        rescued_ref = _ocr_subscript.decode_missing_component_refdes_candidates(
+            r_meta, all_probs[n_v:], vocab, c2i, blank_idx
+        )
+        tokens_work, add_r = _merge_rescued_tokens(tokens_work, rescued_ref, role_mode="refdes")
+        added += add_r
+
+    return tokens_work, added
 
 
 def rescue_component_anchored_tokens(
@@ -565,32 +659,13 @@ def rescue_component_anchored_tokens(
             )
         )
 
-    # 2 & 3. Component-anchored vertical flanking-strip and subscript RefDes rescues
+    # 2 & 3. Component-anchored vertical flanking-strip & missing-RefDes rescues
+    # (share ONE wire-cleaned image per tile and ONE batched CRNN forward pass)
     if vision_active and not is_dense_sheet and tokens_work and rescue_elements:
-        src_rgb = (
-            bg_layer.orig_gray
-            if bg_layer.orig_gray.ndim == 3
-            else cv2.cvtColor(bg_layer.orig_gray, cv2.COLOR_GRAY2BGR)
+        tokens_work, add_batched = _run_batched_component_rescues(
+            bg_layer, rescue_elements, tokens_work, ctx=ctx
         )
-        rescued_v = _run_guarded_rescue(
-            lambda: _ocr_vertical.extract_component_anchored_vertical_tokens(
-                src_rgb, bg_layer.orig_binary, rescue_elements, tokens_work, bgr=bg_layer.orig_bgr
-            ),
-            "vertical flanking-strip OCR rescue",
-            ctx,
-        )
-        tokens_work, add_v = _merge_rescued_tokens(tokens_work, rescued_v, role_mode="vertical")
-        rescued_count += add_v
-
-        rescued_ref = _run_guarded_rescue(
-            lambda: _ocr_subscript.rescue_missing_component_refdes(
-                bg_layer.orig_gray, rescue_elements, tokens_work, bgr=bg_layer.orig_bgr
-            ),
-            "subscript RefDes OCR rescue",
-            ctx,
-        )
-        tokens_work, add_r = _merge_rescued_tokens(tokens_work, rescued_ref, role_mode="refdes")
-        rescued_count += add_r
+        rescued_count += add_batched
 
     text_layer.tokens = tokens_work
     _refresh_text_layer_counts(text_layer)

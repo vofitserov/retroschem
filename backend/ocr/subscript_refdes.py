@@ -34,7 +34,6 @@ from . import electronics_ocr as _electronics_ocr
 from .classify import classify_text_token, classify_token_category
 from .common import PART_FAMILY_PREFIX_PATTERN
 from .primitives import (
-    REFDES_TWO_LETTER_PREFIXES as _TWO_LETTER_PREFIXES,
     build_component_refdes_prefix_tables,
     direction_to_angle,
     extract_cc_text_boxes,
@@ -43,40 +42,10 @@ from .primitives import (
     strip_crop_borders_smooth,
     to_gray_uint8,
 )
-from .vertical_ocr import clean_image_for_vertical_ocr
+from .vertical_ocr import clean_image_for_vertical_ocr, mask_component_bodies
 
 BBox = Tuple[int, int, int, int]
 _CCEntry = Tuple[int, int, int, int, int, int]  # (x, y, w, h, area, cid)
-
-# Position-aware CTC visual alias weights (real character = 1.0, strong visual lookalikes < 1.0)
-_DIGIT_WEIGHTS: Dict[str, List[Tuple[str, float]]] = {
-    "0": [("0", 1.00), ("O", 0.90), ("o", 0.88), ("Q", 0.35), ("D", 0.28)],
-    "1": [("1", 1.00), ("I", 0.88), ("l", 0.88), ("i", 0.72), ("|", 0.75), ("t", 0.52), ("!", 0.45)],
-    "2": [("2", 1.00), ("Z", 0.82), ("z", 0.78)],
-    "3": [("3", 1.00)],
-    "4": [("4", 1.00), ("A", 0.38)],
-    "5": [("5", 1.00), ("S", 0.90), ("s", 0.88), ("$", 0.70)],
-    "6": [("6", 1.00), ("G", 0.55), ("b", 0.62), ("e", 0.40)],
-    "7": [("7", 1.00), ("T", 0.82), ("?", 0.78), ("n", 0.58), ("r", 0.52)],
-    "8": [("8", 1.00), ("B", 0.78)],
-    "9": [("9", 1.00), ("g", 0.82), ("q", 0.72)],
-}
-
-_PREFIX_WEIGHTS: Dict[str, List[Tuple[str, float]]] = {
-    "R": [("R", 1.00), ("r", 0.60), ("P", 0.42), ("K", 0.24), ("B", 0.20), ("3", 0.16)],
-    "C": [("C", 1.00), ("c", 0.85), ("(", 0.30), ("G", 0.28)],
-    "Q": [("Q", 1.00), ("q", 0.65), ("O", 0.46), ("0", 0.36)],
-    "D": [("D", 1.00), ("d", 0.55), ("O", 0.30), ("0", 0.30)],
-    "L": [("L", 1.00), ("l", 0.50)],
-    "T": [("T", 1.00), ("t", 0.45)],
-    "V": [("V", 1.00), ("v", 0.70)],
-    "U": [("U", 1.00), ("u", 0.70)],
-    "I": [("I", 1.00), ("1", 0.40), ("l", 0.45)],
-    "Z": [("Z", 1.00), ("z", 0.65)],
-    "J": [("J", 1.00), ("j", 0.55)],
-}
-
-_PUNCT_SKIP: Set[str] = set(".,-_'\"`~:;* ")
 
 # Valid RefDes prefixes per component type (single-sourced from backend.common.part_registry)
 _COMP_ALLOWED_PREFIXES, _COMP_VALID_FULL_PREFIXES = build_component_refdes_prefix_tables()
@@ -402,9 +371,9 @@ def _decode_electronics_full_view(
     blank_idx: int = 0,
 ) -> Tuple[Optional[str], float]:
     """
-    Decode a full RefDes view from `electronics_ocr` `(T, V)` CTC probabilities:
-    prefers native greedy grammar decoding (`_validate_and_decode_refdes`) and
-    falls back to constrained alias-aware CTC (`decode_full_refdes_ctc`).
+    Decode a full RefDes view from `electronics_ocr` `(T, V)` CTC probabilities via
+    native greedy grammar decoding (`_validate_and_decode_refdes`) with exact first-run
+    prefix verification.
     """
     if prob_tv is None:
         return None, 0.0
@@ -421,159 +390,9 @@ def _decode_electronics_full_view(
         if strict_exact_prefix_min > 0.0:
             exact_p = _first_run_exact_prefix_prob(prob_tv, cand[0], c2i, blank_idx=blank_idx)
             if exact_p < strict_exact_prefix_min:
-                cand, sc = None, 0.0
-        if cand:
-            return cand, float(sc)
-
-    return decode_full_refdes_ctc(
-        prob_tv,
-        vocab,
-        c2i,
-        allowed_prefixes=allowed_prefixes,
-        valid_full_prefixes=valid_full_prefixes,
-        strict_exact_prefix_min=strict_exact_prefix_min,
-    )
-
-
-def _build_score_matrix(
-    prob_tv: np.ndarray,
-    weights_dict: Dict[str, List[Tuple[str, float]]],
-    keys: Sequence[str],
-    c2i: Dict[str, int],
-) -> np.ndarray:
-    t_len = prob_tv.shape[0]
-    out = np.zeros((t_len, len(keys)), dtype=np.float32)
-    for ki, k in enumerate(keys):
-        acc = np.zeros(t_len, dtype=np.float32)
-        for ch, wt in weights_dict.get(k, ()):
-            ci = c2i.get(ch)
-            if ci is not None and ci < prob_tv.shape[1]:
-                acc += wt * prob_tv[:, ci]
-        out[:, ki] = acc
-    return out
-
-
-def _extract_nonblank_runs(
-    prob_tv: np.ndarray,
-    nonblank_thr: float = 0.40,
-    symbol_scores: Optional[np.ndarray] = None,
-) -> List[List[int]]:
-    """
-    Segment `(T, V)` CTC probabilities into distinct character peaks separated by
-    genuine blank valleys (`1 - P(blank) < nonblank_thr`), never splitting oscillating
-    frames of the same physical digit/prefix alias.
-    """
-    t_len = prob_tv.shape[0]
-    p_nonblank = 1.0 - prob_tv[:, 0]
-    top_idx = np.argmax(prob_tv, axis=1)
-    sym_top = np.argmax(symbol_scores, axis=1) if symbol_scores is not None else None
-    sym_max = np.max(symbol_scores, axis=1) if symbol_scores is not None else None
-
-    runs: List[List[int]] = []
-    cur: List[int] = []
-    for t in range(t_len):
-        if p_nonblank[t] >= nonblank_thr:
-            should_split = False
-            if cur:
-                prev_t = cur[-1]
-                if sym_top is not None and sym_max is not None:
-                    if (
-                        int(sym_top[t]) != int(sym_top[prev_t])
-                        and float(sym_max[t]) >= 0.72
-                        and float(sym_max[prev_t]) >= 0.72
-                    ):
-                        should_split = True
-                elif (
-                    int(top_idx[t]) != int(top_idx[prev_t])
-                    and float(prob_tv[t, int(top_idx[t])]) >= 0.78
-                    and float(prob_tv[prev_t, int(top_idx[prev_t])]) >= 0.78
-                ):
-                    should_split = True
-            if should_split:
-                runs.append(cur)
-                cur = [t]
-            else:
-                cur.append(t)
-        elif cur:
-            runs.append(cur)
-            cur = []
-    if cur:
-        runs.append(cur)
-    return runs
-
-
-def decode_full_refdes_ctc(
-    prob_tv: np.ndarray,
-    vocab: Sequence[str],
-    c2i: Dict[str, int],
-    *,
-    allowed_prefixes: Optional[Sequence[str]] = None,
-    valid_full_prefixes: Optional[Set[str]] = None,
-    strict_exact_prefix_min: float = 0.0,
-) -> Tuple[Optional[str], float]:
-    """Decode `PREFIX + 1..3 DIGITS` from a full RefDes crop's `(T, V)` CTC probabilities."""
-    p_nonblank = 1.0 - prob_tv[:, 0]
-    top_idx = np.argmax(prob_tv, axis=1)
-    prefixes = list(allowed_prefixes) if allowed_prefixes else ["R", "C", "Q", "D", "L", "T", "V", "U", "J", "I", "Z"]
-    digits = list("0123456789")
-
-    ps = _build_score_matrix(prob_tv, _PREFIX_WEIGHTS, prefixes, c2i)
-    ds = _build_score_matrix(prob_tv, _DIGIT_WEIGHTS, digits, c2i)
-
-    runs = _extract_nonblank_runs(prob_tv, nonblank_thr=0.40, symbol_scores=ds)
-    clean_runs: List[List[int]] = []
-    for r in runs:
-        peak_t = r[int(np.argmax(p_nonblank[r]))]
-        top_ch = vocab[int(top_idx[peak_t])]
-        if top_ch in _PUNCT_SKIP and float(np.max(ds[r])) < 0.25 and float(np.max(ps[r])) < 0.25:
-            continue
-        clean_runs.append(r)
-
-    if len(clean_runs) < 2 or len(clean_runs) > 5:
-        return None, 0.0
-
-    p0 = np.max(ps[clean_runs[0]], axis=0)
-    pi = int(np.argmax(p0))
-    psc = float(p0[pi])
-    if psc < 0.38:
-        return None, 0.0
-    pref = prefixes[pi]
-    if strict_exact_prefix_min > 0.0:
-        exact_ci = c2i.get(pref)
-        exact_p = float(np.max(prob_tv[clean_runs[0], exact_ci])) if exact_ci is not None else 0.0
-        if exact_p < strict_exact_prefix_min:
-            return None, 0.0
-    dig_start = 1
-
-    if len(clean_runs) >= 3:
-        r1 = clean_runs[1]
-        raw1 = vocab[int(top_idx[r1[int(np.argmax(p_nonblank[r1]))]])].upper()
-        c2_idx = c2i.get(raw1)
-        if (
-            (pref + raw1) in _TWO_LETTER_PREFIXES
-            and c2_idx is not None
-            and float(np.max(prob_tv[r1, c2_idx])) > float(np.max(ds[r1]))
-        ):
-            pref = pref + raw1
-            dig_start = 2
-
-    if valid_full_prefixes is not None and pref not in valid_full_prefixes:
-        return None, 0.0
-
-    d_chars: List[str] = []
-    d_confs: List[float] = []
-    for r in clean_runs[dig_start:]:
-        dv = np.max(ds[r], axis=0)
-        di = int(np.argmax(dv))
-        dsc = float(dv[di])
-        if dsc < 0.18:
-            return None, 0.0
-        d_chars.append(digits[di])
-        d_confs.append(min(1.0, dsc))
-
-    if not d_chars or len(d_chars) > 3 or d_chars[0] == "0":
-        return None, 0.0
-    return f"{pref}{''.join(d_chars)}", float(np.mean([min(1.0, psc)] + d_confs))
+                return None, 0.0
+        return cand, float(sc)
+    return None, 0.0
 
 
 # ---------------------------------------------------------------------------
@@ -908,16 +727,19 @@ def _build_component_search_strips(
     ]
 
 
+_IC_TYPES = frozenset({"ic", "opamp", "opamp2"})
+
+
 def _collect_missing_refdes_candidates(
     src_gray: np.ndarray,
-    bgr: Optional[np.ndarray],
+    clean_no_ic_gray: np.ndarray,
     target_els: Sequence[Element],
     tok_grid: Dict[Tuple[int, int], List[AnnotatedTextToken]],
-    el_grid: Dict[Tuple[int, int], List[BBox]],
+    ic_bboxes: Sequence[BBox],
     cell: int,
     exclude_rects: Optional[Sequence[Tuple[int, int, int, int]]],
 ) -> Tuple[List[Tuple[int, int, int, int, str, str]], List[np.ndarray]]:
-    """Scan flanking strips around unlabeled elements and prepare plain RefDes crops."""
+    """Scan flanking strips around unlabeled elements using a single shared cleaned tile image."""
     h_img, w_img = src_gray.shape[:2]
     plain_meta: List[Tuple[int, int, int, int, str, str]] = []
     plain_imgs: List[np.ndarray] = []
@@ -928,7 +750,7 @@ def _collect_missing_refdes_candidates(
         gx, gy = int(el.cx // cell), int(el.cy // cell)
         near_toks = [t for dy in (-1, 0, 1) for dx in (-1, 0, 1) for t in tok_grid.get((gx + dx, gy + dy), ())]
         span = max(ew, eh)
-        is_ic = el.comp_type in ("ic", "opamp", "opamp2")
+        is_ic = el.comp_type in _IC_TYPES
         pad_x = max(48, min(95, int(round(0.45 * span)))) if is_ic else max(56, min(115, int(round(1.55 * span))))
         pad_y = max(48, min(95, int(round(0.45 * span)))) if is_ic else max(46, min(95, int(round(1.20 * span))))
         rx0, ry0 = max(0, ex - pad_x), max(0, ey - pad_y)
@@ -936,20 +758,17 @@ def _collect_missing_refdes_candidates(
         if rx1 - rx0 < 24 or ry1 - ry0 < 24:
             continue
 
-        has_bgr = bgr is not None and bgr.shape[:2] == (h_img, w_img)
-        roi_bgr = bgr[ry0:ry1, rx0:rx1] if has_bgr else cv2.cvtColor(src_gray[ry0:ry1, rx0:rx1], cv2.COLOR_GRAY2BGR)
-        near_boxes: List[BBox] = [
-            (bx - rx0, by - ry0, bw_o, bh_o)
-            for dy in (-1, 0, 1)
-            for dx in (-1, 0, 1)
-            for bx, by, bw_o, bh_o in el_grid.get((gx + dx, gy + dy), ())
-            if not (is_ic and (bx, by, bw_o, bh_o) == (ex, ey, ew, eh))
-            and (bx + bw_o) >= rx0 and bx <= rx1 and (by + bh_o) >= ry0 and by <= ry1
-        ]
-        clean_roi_bgr = clean_image_for_vertical_ocr(
-            roi_bgr, None, bgr=roi_bgr if has_bgr else None, component_bboxes=near_boxes, min_wire_len=44
-        )
-        clean_roi_g = cv2.cvtColor(clean_roi_bgr, cv2.COLOR_BGR2GRAY)
+        clean_roi_g = clean_no_ic_gray[ry0:ry1, rx0:rx1]
+        if ic_bboxes:
+            other_ics: List[BBox] = [
+                (bx - rx0, by - ry0, bw_o, bh_o)
+                for bx, by, bw_o, bh_o in ic_bboxes
+                if not (is_ic and (bx, by, bw_o, bh_o) == (ex, ey, ew, eh))
+                and (bx + bw_o) >= rx0 and bx <= rx1 and (by + bh_o) >= ry0 and by <= ry1
+            ]
+            if other_ics:
+                clean_roi_g = mask_component_bodies(clean_roi_g, other_ics, inplace=False)
+
         rh, rw = clean_roi_g.shape[:2]
         strips = _build_component_search_strips(el, is_ic, ex - rx0, ey - ry0, ex - rx0 + ew, ey - ry0 + eh, rw, rh)
 
@@ -979,7 +798,7 @@ def _collect_missing_refdes_candidates(
     return plain_meta, plain_imgs
 
 
-def _decode_and_emit_missing_refdes(
+def decode_missing_component_refdes_candidates(
     plain_meta: Sequence[Tuple[int, int, int, int, str, str]],
     all_probs: Sequence[Optional[np.ndarray]],
     vocab: Sequence[str],
@@ -1029,35 +848,16 @@ def _decode_and_emit_missing_refdes(
     return new_tokens
 
 
-def rescue_missing_component_refdes(
-    gray: np.ndarray,
+def _find_missing_refdes_targets(
     elements: Sequence[Element],
     existing_tokens: Sequence[AnnotatedTextToken],
     *,
-    bgr: Optional[np.ndarray] = None,
-    exclude_rects: Optional[Sequence[Tuple[int, int, int, int]]] = None,
-) -> List[AnnotatedTextToken]:
-    """
-    100% RapidOCR-free component-anchored RefDes rescue for ALL detected components
-    still lacking a nearby compatible RefDes token:
-      - Inspects left/right/top/bottom flanking strips (plus IC/op-amp interiors),
-        masking neighboring component bodies & long orthogonal wires.
-      - Runs ONE single batched `electronics_ocr` ONNX forward pass over smooth plain
-        crops constrained strictly to each component's valid RefDes prefixes.
-    """
-    if not elements or gray is None or gray.size == 0 or not _electronics_ocr.is_electronics_ocr_available():
-        return []
-
-    src_gray = cv2.cvtColor(gray, cv2.COLOR_BGR2GRAY) if gray.ndim == 3 else gray
-    cell = 160
+    cell: int = 160,
+) -> Tuple[List[Element], Dict[Tuple[int, int], List[AnnotatedTextToken]]]:
+    """Return `(target_els, tok_grid)` for elements lacking a nearby compatible RefDes."""
     tok_grid: Dict[Tuple[int, int], List[AnnotatedTextToken]] = defaultdict(list)
     for tk in existing_tokens:
         tok_grid[(int(tk.cx // cell), int(tk.cy // cell))].append(tk)
-
-    el_grid: Dict[Tuple[int, int], List[BBox]] = defaultdict(list)
-    for e in elements:
-        if e.comp_type != "gnd":
-            el_grid[(int(e.cx // cell), int(e.cy // cell))].append(e.bbox)
 
     target_els = [
         el
@@ -1073,11 +873,73 @@ def rescue_missing_component_refdes(
             ],
         )
     ]
+    return target_els, tok_grid
+
+
+def prepare_missing_component_refdes_candidates(
+    gray: np.ndarray,
+    elements: Sequence[Element],
+    existing_tokens: Sequence[AnnotatedTextToken],
+    *,
+    bgr: Optional[np.ndarray] = None,
+    exclude_rects: Optional[Sequence[Tuple[int, int, int, int]]] = None,
+    clean_no_ic_gray: Optional[np.ndarray] = None,
+    precomputed_targets: Optional[Tuple[Sequence[Element], Dict[Tuple[int, int], List[AnnotatedTextToken]]]] = None,
+) -> Tuple[List[Tuple[int, int, int, int, str, str]], List[np.ndarray]]:
+    """
+    Identify components lacking a nearby compatible RefDes and collect plain grayscale
+    CRNN crops using a single tile-level wire-cleaned grayscale image (`clean_no_ic_gray`).
+    """
+    if not elements or gray is None or gray.size == 0:
+        return [], []
+
+    cell = 160
+    if precomputed_targets is not None:
+        target_els, tok_grid = precomputed_targets
+    else:
+        target_els, tok_grid = _find_missing_refdes_targets(elements, existing_tokens, cell=cell)
     if not target_els:
+        return [], []
+
+    src_gray = cv2.cvtColor(gray, cv2.COLOR_BGR2GRAY) if gray.ndim == 3 else gray
+    ic_bboxes = [e.bbox for e in elements if e.comp_type in _IC_TYPES]
+    if clean_no_ic_gray is None:
+        h_img, w_img = src_gray.shape[:2]
+        has_bgr = bgr is not None and bgr.shape[:2] == (h_img, w_img)
+        tile_bgr = bgr if has_bgr else cv2.cvtColor(src_gray, cv2.COLOR_GRAY2BGR)
+        non_ic_bboxes = [e.bbox for e in elements if e.comp_type != "gnd" and e.comp_type not in _IC_TYPES]
+        clean_bgr = clean_image_for_vertical_ocr(
+            tile_bgr, None, bgr=tile_bgr if has_bgr else None, component_bboxes=non_ic_bboxes, min_wire_len=38
+        )
+        clean_no_ic_gray = cv2.cvtColor(clean_bgr, cv2.COLOR_BGR2GRAY)
+
+    return _collect_missing_refdes_candidates(
+        src_gray, clean_no_ic_gray, target_els, tok_grid, ic_bboxes, cell, exclude_rects
+    )
+
+
+def rescue_missing_component_refdes(
+    gray: np.ndarray,
+    elements: Sequence[Element],
+    existing_tokens: Sequence[AnnotatedTextToken],
+    *,
+    bgr: Optional[np.ndarray] = None,
+    exclude_rects: Optional[Sequence[Tuple[int, int, int, int]]] = None,
+    clean_no_ic_gray: Optional[np.ndarray] = None,
+) -> List[AnnotatedTextToken]:
+    """
+    100% RapidOCR-free component-anchored RefDes rescue for ALL detected components
+    still lacking a nearby compatible RefDes token:
+      - Inspects left/right/top/bottom flanking strips (plus IC/op-amp interiors)
+        on one shared tile-level wire-cleaned image (`clean_no_ic_gray`).
+      - Runs ONE single batched `electronics_ocr` ONNX forward pass over smooth plain
+        crops constrained strictly to each component's valid RefDes prefixes.
+    """
+    if not elements or gray is None or gray.size == 0 or not _electronics_ocr.is_electronics_ocr_available():
         return []
 
-    plain_meta, plain_imgs = _collect_missing_refdes_candidates(
-        src_gray, bgr, target_els, tok_grid, el_grid, cell, exclude_rects
+    plain_meta, plain_imgs = prepare_missing_component_refdes_candidates(
+        gray, elements, existing_tokens, bgr=bgr, exclude_rects=exclude_rects, clean_no_ic_gray=clean_no_ic_gray
     )
     if not plain_meta:
         return []
@@ -1086,6 +948,6 @@ def rescue_missing_component_refdes(
     if elec_meta is None or len(all_probs) != len(plain_imgs):
         return []
 
-    return _decode_and_emit_missing_refdes(
+    return decode_missing_component_refdes_candidates(
         plain_meta, all_probs, elec_meta["vocab"], elec_meta["c2i"], int(elec_meta.get("blank_idx", 0))
     )

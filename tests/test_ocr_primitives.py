@@ -33,9 +33,8 @@ def test_all_ocr_modules_single_source_part_registry_tables():
     assert ocr_extract._E24_DECADE_VALUES == frozenset(reg.E24_MANTISSAS)
     assert vertical_ocr._E24_DECIMAL_PAIRS == frozenset(str(v) for v in reg.E24_TWO_DIGIT)
 
-    # RefDes prefix tables in primitives / subscript_refdes match part_registry
+    # RefDes prefix tables in primitives match part_registry
     assert ocr_prim.REFDES_TWO_LETTER_PREFIXES == frozenset({"VR", "RV", "TC", "VC", "IC", "ZD", "TR", "CR"})
-    assert subscript_refdes._TWO_LETTER_PREFIXES is ocr_prim.REFDES_TWO_LETTER_PREFIXES
 
     allowed, valid_full = ocr_prim.build_component_refdes_prefix_tables()
     assert valid_full["res"] == {"R", "VR", "RV"}

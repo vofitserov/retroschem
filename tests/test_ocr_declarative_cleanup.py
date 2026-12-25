@@ -72,8 +72,10 @@ def test_retired_dead_ocr_helpers_and_parts_shim():
     assert not hasattr(associate, "_sync_diode_zener_rotation")
     assert not hasattr(classify, "_quick_domain_bonus")
     assert not hasattr(subscript_refdes, "assign_collision_free_refdes")
+    assert not hasattr(subscript_refdes, "decode_full_refdes_ctc")
     assert not hasattr(text_remover_masks, "_score_plus_cross_patch")
     assert not hasattr(text_remover, "_score_plus_cross_patch")
+    assert not hasattr(text_remover, "_compute_local_red_ink_mask")
     assert not hasattr(large_sheet, "reconcile_polcap_diode_spatial")
     assert hasattr(s3_components, "reconcile_polcap_diode_spatial")
 
@@ -88,12 +90,24 @@ def test_retired_dead_ocr_helpers_and_parts_shim():
     assert "snap_boxes" not in inspect.signature(schematic_ocr_engine.YoloTextDetector.detect).parameters
     assert "snap_boxes" not in inspect.signature(schematic_ocr_engine.SchematicOCREngine.detect_boxes).parameters
 
-    # Dead OCRRecallConfig knobs removed, yet legacy JSON dicts still deserialize cleanly
+    # Dead & shadowed OCRRecallConfig knobs removed, yet legacy JSON dicts still deserialize cleanly
     cfg_fields = {f for f in ocr_recall_config.OCRRecallConfig.__dataclass_fields__}
-    for dead_key in ("yolo_text_snap_boxes", "native_eocr_erase_min_score", "enable_merged_box_split"):
+    for dead_key in (
+        "yolo_text_snap_boxes",
+        "native_eocr_erase_min_score",
+        "enable_merged_box_split",
+        "erase_single_char_in_no_text_bin",
+        "erase_cc_residual_in_no_text_bin",
+    ):
         assert dead_key not in cfg_fields
     loaded = ocr_recall_config.OCRRecallConfig.from_dict(
-        {"yolo_text_conf_thresh": 0.31, "yolo_text_snap_boxes": True, "enable_merged_box_split": False}
+        {
+            "yolo_text_conf_thresh": 0.31,
+            "yolo_text_snap_boxes": True,
+            "enable_merged_box_split": False,
+            "erase_single_char_in_no_text_bin": False,
+            "erase_cc_residual_in_no_text_bin": False,
+        }
     )
     assert loaded.yolo_text_conf_thresh == pytest.approx(0.31)
 
@@ -264,3 +278,50 @@ def test_part_family_regexes_derived_from_part_registry():
     for mod in (subscript_refdes, electronics_ocr):
         src = inspect.getsource(mod)
         assert "HA\\d{4}" not in src and "TA\\d{4}" not in src and "LA\\d{4}" not in src
+
+
+def test_component_anchored_rescues_share_single_clean_image_and_single_crnn_batch(monkeypatch):
+    """Both vertical and missing-RefDes rescues share ONE clean_image_for_vertical_ocr and ONE CRNN batch."""
+    from types import SimpleNamespace
+
+    gray = np.full((240, 260), 255, dtype=np.uint8)
+    # Draw vertical resistor label 'R12' to the left of a vertical resistor and horizontal 'C4' above a cap
+    cv2.putText(gray, "C4", (152, 62), cv2.FONT_HERSHEY_SIMPLEX, 0.75, 10, 2, cv2.LINE_AA)
+    vpatch = np.full((34, 80), 255, dtype=np.uint8)
+    cv2.putText(vpatch, "R12", (4, 26), cv2.FONT_HERSHEY_SIMPLEX, 0.75, 10, 2, cv2.LINE_AA)
+    vrot = cv2.rotate(vpatch, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    gray[90 : 90 + vrot.shape[0], 24 : 24 + vrot.shape[1]] = vrot
+    binary = (gray < 160).astype(np.uint8) * 255
+
+    els = [
+        Element(id="r1", comp_type="res", bbox=(72, 95, 24, 64), cx=84.0, cy=127.0, rotation="R0"),
+        Element(id="c1", comp_type="cap", bbox=(150, 88, 52, 24), cx=176.0, cy=100.0, rotation="R90"),
+    ]
+    existing = [AnnotatedTextToken("GND", "GND", 220.0, 210.0, (200, 198, 40, 20), 0.95, "net", None)]
+
+    clean_calls = 0
+    infer_calls = 0
+    orig_clean = vertical_ocr.clean_image_for_vertical_ocr
+    orig_infer = electronics_ocr._infer_probs_batched
+
+    def _counted_clean(*args, **kwargs):
+        nonlocal clean_calls
+        clean_calls += 1
+        return orig_clean(*args, **kwargs)
+
+    def _counted_infer(*args, **kwargs):
+        nonlocal infer_calls
+        infer_calls += 1
+        return orig_infer(*args, **kwargs)
+
+    monkeypatch.setattr(vertical_ocr, "clean_image_for_vertical_ocr", _counted_clean)
+    monkeypatch.setattr(subscript_refdes, "clean_image_for_vertical_ocr", _counted_clean)
+    monkeypatch.setattr(electronics_ocr, "_infer_probs_batched", _counted_infer)
+
+    bg_layer = SimpleNamespace(orig_gray=gray, orig_binary=binary, orig_bgr=None)
+    text_layer = SimpleNamespace(tokens=list(existing), counts_by_category={}, counts_by_direction={})
+    comp_layer = SimpleNamespace(fusion_stats={"vision_active": True})
+
+    s3_components.rescue_component_anchored_tokens(bg_layer, text_layer, comp_layer, els)
+    assert clean_calls == 1, f"Expected 1 shared clean_image_for_vertical_ocr call, got {clean_calls}"
+    assert infer_calls == 1, f"Expected 1 shared _infer_probs_batched CRNN call, got {infer_calls}"
