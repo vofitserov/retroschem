@@ -1,14 +1,8 @@
-"""Unified low-level OCR primitives shared across ``backend/ocr``.
+"""Unified low-level OCR image-cleaning, decimal-dot recovery, and batching primitives.
 
-Consolidates:
-  - Canonical RefDes prefix sets & regexes derived from ``backend.common.part_registry``.
-  - Single batched dual-orientation (``"V"`` vs ``"V_DOWN"``) vertical OCR runner
-    (``recognize_dual_orientation_batch``).
-  - Pixel-level decimal-dot recovery (``recover_missing_decimal_dot``).
-  - Single colored-highlight stripping helper delegating to ``backend.common.color``
-    (``strip_colored_highlights_for_ocr``).
-  - Shared morphological long-wire erasure, CC text-line extraction, and
-    smooth/vertical crop border-stripping utilities.
+Stage: Stage 2 & Stage 3 (Shared OCR Primitives — RefDes Prefix Tables, Dual-Orientation
+Batching, Pixel Decimal-Dot Verification, Highlight Stripping, Long-Wire Erasure, CC Text
+Line Extraction & Crop Border Cleaning).
 """
 
 from __future__ import annotations
@@ -44,7 +38,12 @@ for _pref, _ctype in sorted(REFDES_PREFIX_TO_TYPE.items(), key=lambda kv: len(kv
 
 
 def build_component_refdes_prefix_tables() -> Tuple[Dict[str, List[str]], Dict[str, Set[str]]]:
-    """Derive per-component-type ``(allowed_first_letters, valid_full_prefixes)`` from ``REFDES_PREFIX_TO_TYPE``."""
+    """Derive per-component-type allowed first-letter and full RefDes prefix tables from `part_registry`.
+
+    Stage: Stage 2 & Stage 3 (Subscript & Component-Anchored RefDes Constraint Tables).
+    Inputs: None (reads `REFDES_PREFIX_TO_TYPE` and `_PREFIXES_BY_CANON_TYPE`).
+    Outputs: `(allowed_first, valid_full)` mapping each `comp_type` to ordered first letters and valid full prefix sets.
+    """
     # comp_type -> (ordered compatible canonical types, extra single-letter prefixes e.g. Japanese Q* for ICs)
     family_spec: Dict[str, Tuple[Tuple[str, ...], Tuple[str, ...]]] = {
         "res": (("res", "varres"), ()),
@@ -80,12 +79,22 @@ def build_component_refdes_prefix_tables() -> Tuple[Dict[str, List[str]], Dict[s
 
 
 def direction_to_angle(direction: str) -> float:
-    """Convert OCR reading direction (``'H'`` / ``'V'`` / ``'V_DOWN'``) to degrees."""
+    """Convert an OCR reading-direction label (`'H'`, `'V'`, `'V_DOWN'`) to degrees.
+
+    Stage: Stage 2 & Stage 3 (OCR Token Geometry Normalization).
+    Inputs: `direction` (`str`, `'H'`, `'V'`, or `'V_DOWN'`).
+    Outputs: `float` angle in degrees (`0.0`, `90.0`, or `270.0`).
+    """
     return 270.0 if direction == "V_DOWN" else (90.0 if direction == "V" else 0.0)
 
 
 def is_vertical_element(el: Element) -> bool:
-    """Return True when an ``Element`` is vertically oriented."""
+    """Determine whether a schematic component `Element` is vertically oriented.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Element Orientation Classification).
+    Inputs: `el` (`Element` with `comp_type`, `rotation`, `pins`, and `bbox` in `work_px`).
+    Outputs: `True` when `el` is vertically oriented based on rotation, pin sides, or `bh/bw` ratio; else `False`.
+    """
     _bx, _by, bw, bh = el.bbox
     rot = str(el.rotation or "R0").upper()
     if el.comp_type in ("res", "varres", "ind"):
@@ -100,7 +109,12 @@ def is_vertical_element(el: Element) -> bool:
 
 
 def to_gray_uint8(img: np.ndarray) -> np.ndarray:
-    """Convert any 2D / 1-ch / BGR / BGRA numpy image to contiguous ``uint8`` grayscale."""
+    """Convert a 2D, 1-channel, BGR, or BGRA image array to `uint8` grayscale.
+
+    Stage: Stage 2 & Stage 3 (Shared OCR Image Normalization).
+    Inputs: `img` (`np.ndarray`, shape `(H, W)` or `(H, W, 1|3|4)`).
+    Outputs: 2D `uint8` grayscale `np.ndarray` of shape `(H, W)`.
+    """
     if img.ndim == 2:
         gray = img
     elif img.ndim == 3 and img.shape[2] == 4:
@@ -131,16 +145,11 @@ def _has_pixel_decimal_between_pair(
     pair_from_right: int = 3,
     explicit_space_seen: bool = False,
 ) -> bool:
-    """
-    Verify directly in crop pixels whether a decimal point sits between the two digits
-    of a 2-digit mantissa (`d1`, `d2`) followed by a unit/slash (`pair_from_right`
-    glyphs from the right end: e.g. `47M` -> 3 glyphs `4,7,M`; `47/35` -> 5 glyphs).
+    """Verify pixel-level evidence of a decimal point between a target two-digit mantissa pair.
 
-    Triggered ONLY by strong pixel evidence:
-      A. Explicit small circular dot CC on the lower baseline strictly between `d1` and `d2`.
-      B. Significantly widened inter-digit kerning gap (`gap(d1,d2) >= 1.85 * gap(d2,unit)`)
-         paired with either a faint low-baseline grayscale dip in the gap
-         (`min_gray < bg_gray - 22`) OR an explicit CRNN-detected space (`'8 2K'`).
+    Stage: Stage 2 & Stage 3 (Pixel-Level Decimal-Dot Verification).
+    Inputs: `tight_bgr` (`np.ndarray`, tight crop in crop pixels), `pair_from_right` (`int`, glyph index from right), `explicit_space_seen` (`bool`).
+    Outputs: `True` if a low-baseline dot CC or widened inter-digit kerning gap with gray dip/CRNN space is detected between `d1` and `d2`, else `False`.
     """
     if tight_bgr is None or tight_bgr.size == 0:
         return False
@@ -228,11 +237,11 @@ def _has_pixel_decimal_between_pair(
 
 
 def recover_missing_decimal_dot(text: str, tight_bgr: np.ndarray) -> str:
-    """
-    Restore a dropped vintage decimal point (`47M` -> `4.7M`, `82K` -> `8.2K`,
-    `8 2K` -> `8.2K`, `R247M` -> `R2 4.7M`, `47/35` -> `4.7/35`) ONLY when pixel
-    evidence in `tight_bgr` confirms a real dot or widened decimal gap AND the
-    resulting mantissa is a standard E24 value.
+    """Restore a dropped E24 decimal point when confirmed by crop pixel evidence.
+
+    Stage: Stage 2 & Stage 3 (OCR Value Postprocessing — Decimal-Dot Recovery).
+    Inputs: `text` (`str`, recognized token text), `tight_bgr` (`np.ndarray`, tight BGR/gray crop in crop pixels).
+    Outputs: Corrected `str` (e.g. `47M` -> `4.7M`, `8 2K` -> `8.2K`, `R247M` -> `R2 4.7M`, `47/35` -> `4.7/35`) if E24 + pixel verified, else trimmed `text`.
     """
     s = (text or "").strip()
     if not s or "." in s or tight_bgr is None or tight_bgr.size == 0:
@@ -296,8 +305,11 @@ def recognize_dual_orientation_batch(
     return_bonuses: bool = False,
     **recognize_kwargs: Any,
 ) -> List[Any]:
-    """Recognize upright-rotated vertical crops in both ``0°`` (``'V'``) and ``180°`` (``'V_DOWN'``)
-    orientations in ONE single batched recognizer call.
+    """Recognize vertical crops at both 0° (`'V'`) and 180° (`'V_DOWN'`) in one batched call.
+
+    Stage: Stage 2 & Stage 3 (Batched Dual-Orientation Vertical OCR).
+    Inputs: `crops_90cw` (`Sequence[np.ndarray]` upright 90° CW crops), `recognize_fn`, optional `bonus_fn`, orientation priors/margins, and `**recognize_kwargs`.
+    Outputs: `List` of `(text, score, direction)` (or `(text, score, direction, bonus)` when `return_bonuses=True`) aligned 1-to-1 with `crops_90cw`.
     """
     n = len(crops_90cw)
     if n == 0:
@@ -346,7 +358,12 @@ def strip_colored_highlights_for_ocr(
     preserve_dark_ink: bool = True,
     copy_if_unchanged: bool = False,
 ) -> np.ndarray:
-    """Whiten colored highlight/annotation ribbons on 2D grayscale or 3-ch BGR images via ``backend.common.color``."""
+    """Whiten colored highlight/annotation ribbons on a grayscale or BGR image for OCR.
+
+    Stage: Stage 2 & Stage 3 (Chromatic Highlight Stripping for OCR & Rescue).
+    Inputs: `img` (`np.ndarray`, 2D gray or 3-ch BGR in `work_px`), `bgr` (`Optional[np.ndarray]` aligned BGR), `preset` (`str`), `preserve_dark_ink`/`copy_if_unchanged` (`bool`).
+    Outputs: Image array with matched chromatic pixels set to white (`255` / `(255, 255, 255)`), or original/copied `img` if no highlight pixels match.
+    """
     if bgr is None or bgr.ndim != 3 or bgr.shape[:2] != img.shape[:2]:
         return img.copy() if copy_if_unchanged else img
     mask = chromatic_mask(bgr, preset)
@@ -371,7 +388,12 @@ def erase_long_wires(
     require_fit: bool = False,
     return_hv: bool = False,
 ) -> Union[Tuple[np.ndarray, np.ndarray], Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
-    """Morphologically detect and erase long straight H/V schematic wires from a binary ink mask."""
+    """Morphologically extract and erase long straight horizontal/vertical wires from an ink mask.
+
+    Stage: Stage 2 & Stage 3 (Wire-Erased Text Proposal & Rescue Preprocessing).
+    Inputs: `ink` (`np.ndarray`, 2D uint8 binary ink mask), `h_len` (`int`), optional `v_len` (`int`), `require_fit` (`bool`), `return_hv` (`bool`).
+    Outputs: `(erased, wire_mask)` (or `(erased, wire_mask, h_wires, v_wires)` when `return_hv=True`) as uint8 masks matching `ink.shape`.
+    """
     h, w = ink.shape[:2]
     eff_v = h_len if v_len is None else v_len
     h_wires = (
@@ -412,7 +434,12 @@ def extract_cc_text_boxes(
     max_run_cross: int = 50,
     min_len_to_cross_ratio: float = 0.78,
 ) -> List[BBox]:
-    """Segment a clean strip into compact ``'H'`` or ``'V'`` text-line candidate boxes ``(x0, y0, x1, y1)``."""
+    """Group glyph connected components in a strip into horizontal or vertical text-line boxes.
+
+    Stage: Stage 3 (Component-Anchored Vertical & Subscript OCR Proposal Segmentation).
+    Inputs: `strip` (`np.ndarray`, 2D/3D strip image in strip pixels), `axis` (`'H'` or `'V'`), and glyph/lane/run geometry thresholds.
+    Outputs: `List[BBox]` of `(x0, y0, x1, y1)` candidate text-run bounding boxes in strip-local pixel coordinates.
+    """
     sh, sw = strip.shape[:2]
     if sh < min_strip_h or sw < min_strip_w:
         return []
@@ -473,7 +500,12 @@ def extract_cc_text_boxes(
 
 
 def _iter_cc_boxes(bw: np.ndarray) -> Tuple[np.ndarray, List[Tuple[int, int, int, int, int, int]]]:
-    """Run 8-connected components and return ``(labels, [(cid, x, y, w, h, area), ...])``."""
+    """Extract 8-connected component labels and bounding-box statistics from a binary mask.
+
+    Stage: Stage 2 & Stage 3 (Crop Border Cleaning — Connected-Component Analysis).
+    Inputs: `bw` (`np.ndarray`, 2D uint8 binary mask where non-zero pixels are foreground).
+    Outputs: `(labels, items)` where `labels` is the `(H, W)` int32 label map and `items` lists `(cid, x, y, w, h, area)` for foreground CCs.
+    """
     n_l, lbl, st, _ = cv2.connectedComponentsWithStats(bw, connectivity=8)
     items = [
         (
@@ -490,8 +522,11 @@ def _iter_cc_boxes(bw: np.ndarray) -> Tuple[np.ndarray, List[Tuple[int, int, int
 
 
 def strip_crop_borders_smooth(crop_gray: np.ndarray) -> np.ndarray:
-    """Strip border-touching wire slivers and intruding symbol teeth while preserving
-    original anti-aliased grayscale ink inside surviving glyphs.
+    """Erase border-touching wire slivers and symbol teeth while preserving interior grayscale ink.
+
+    Stage: Stage 2 & Stage 3 (CRNN Crop Border Cleaning).
+    Inputs: `crop_gray` (`np.ndarray`, 2D/3D text crop in crop pixels).
+    Outputs: Cleaned 2D `uint8` grayscale `np.ndarray` with border artifacts painted to local paper intensity (unchanged if <12 foreground pixels would remain).
     """
     if crop_gray is None or crop_gray.size == 0:
         return crop_gray
@@ -546,8 +581,11 @@ def strip_crop_borders_smooth(crop_gray: np.ndarray) -> np.ndarray:
 
 
 def clean_vertical_text_crop(crop_bgr: np.ndarray, *, return_tight_unpadded: bool = False) -> Any:
-    """Clean an upright-rotated (90° CW) vertical text crop (border teeth & wire slivers),
-    tight-crop around surviving ink, upscale tiny crops to 40px, and pad with white.
+    """Clean border artifacts from a 90° CW vertical crop, tight-crop ink, upscale if tiny, and pad.
+
+    Stage: Stage 3 (Component-Anchored Vertical OCR Crop Normalization).
+    Inputs: `crop_bgr` (`np.ndarray`, 90° CW upright vertical text crop), `return_tight_unpadded` (`bool`).
+    Outputs: White-padded BGR recognition crop `rec_img` (upscaled to 40 px height if `6 <= th < 32`), or `(rec_img, tight)` when `return_tight_unpadded=True`.
     """
     if crop_bgr is None or crop_bgr.size == 0 or min(crop_bgr.shape[:2]) < 4:
         return (crop_bgr, crop_bgr) if return_tight_unpadded else crop_bgr

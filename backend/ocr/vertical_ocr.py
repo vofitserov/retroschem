@@ -1,18 +1,11 @@
-"""
-Vertical Schematic Text OCR, Dual-Orientation Domain Scoring, Pixel Decimal-Dot
-Recovery, and Component-Anchored Flanking-Strip Recognition.
+"""Vertical schematic text OCR, dual-orientation scoring, and component-anchored rescue.
 
-Addresses the core failure modes of vertical labels in vintage analog schematics
-(Pioneer, Yamaha, Toshiba, and US/EU service manuals):
-1. Wire, symbol-body, and red/pink highlight erasure before 90° rotated OCR.
-2. Border-clipped resistor zig-zag tooth / adjacent-line removal on vertical crops.
-3. Domain-scored dual-orientation (0° vs 180°) recognition replacing blind `text_cls`
-   flips (fixes e.g. Yamaha `WZ 061` misread upside down as `190ZM`).
-4. Pixel-level decimal-dot recovery on 2-digit values (`47M` -> `4.7M`, `82K` -> `8.2K`)
-   using explicit low-baseline dot CCs and widened inter-digit kerning gaps.
-5. Lowered-subscript baseline normalization (`R₁`, `R₂`, `C₄`, `D₁`) and targeted
-   component-anchored flanking-strip CRNN recognition bypassing DBNet's short-word
-   blind spot for 2-character vertical labels.
+Stage: Stage 3 (Component-Anchored OCR Rescue — Vertical/Rotated Token Recovery; also
+invoked as a Stage 7 fallback and shared image-conditioning helper for subscript rescue).
+Addresses vintage analog schematic vertical-label failure modes: wire, highlight, and
+component-body erasure; border-clipped resistor-tooth cleanup; domain-scored 0° vs 180°
+dual-orientation CRNN decoding; pixel-level decimal-dot recovery; and component-anchored
+flanking-strip extraction for vertical 2-terminal elements.
 """
 
 from __future__ import annotations
@@ -60,7 +53,13 @@ def mask_component_bodies(
     *,
     inplace: bool = False,
 ) -> np.ndarray:
-    """White-out detected component body interiors (inset 2px) so symbol teeth stay off flanking labels."""
+    """White-out detected component body interiors (inset 2 px) to isolate adjacent flanking text.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Vertical/Rotated Token Recovery, Image Cleaning).
+    Inputs: `img` grayscale `(H, W)` or color `(H, W, 3)` image, optional `component_bboxes`
+        `(x, y, w, h)` in image pixel coords (boxes `< 10` px skipped), and `inplace` flag.
+    Outputs: Masked image `np.ndarray` (mutates `img` in place when `inplace=True`, else returns a copy).
+    """
     out = img if inplace else img.copy()
     if not component_bboxes:
         return out
@@ -86,13 +85,13 @@ def clean_image_for_vertical_ocr(
     component_bboxes: Optional[Sequence[BBox]] = None,
     min_wire_len: int = 48,
 ) -> np.ndarray:
-    """
-    Build a clean white-background BGR image for vertical (90° CW) OCR:
-      1. Strips colored highlight ribbons when `bgr` is supplied.
-      2. Erases long continuous orthogonal wire segments (`>= min_wire_len`) so wires
-         running beside vertical labels do not fuse into or clip text glyphs.
-      3. Optionally masks detected component body interiors (inset 2px) so resistor
-         zig-zag teeth never intrude into adjacent vertical labels.
+    """Build a white-background image stripped of highlights, long wires, and component interiors.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Vertical/Rotated Token Recovery, Image Cleaning).
+    Inputs: `ocr_rgb` image `(H, W, 3)`, optional `binary` foreground mask `(H, W)`, optional original
+        `bgr` for highlight removal, optional `component_bboxes` (`(x, y, w, h)`), and `min_wire_len` px.
+    Outputs: Cleaned copy `np.ndarray` with colored ribbons, orthogonal wires (`>= wk`), and
+        2 px-inset component interiors whitened to `(255, 255, 255)`.
     """
     out = strip_colored_highlights_for_ocr(ocr_rgb, bgr)
     if out is ocr_rgb:
@@ -127,13 +126,13 @@ def recognize_vertical_crops_dual_orientation(
     prefer_0deg_prior: float = 0.06,
     return_orientations: bool = False,
 ) -> List[Any]:
-    """
-    Recognize upright-rotated (`90° CW`) vertical text crops without blind `text_cls`
-    180° flips:
-      1. Clean every crop (strip border-clipped resistor teeth & wire slivers).
-      2. Evaluate BOTH `0°` (bottom-to-top `"V"`) and `180°` (top-to-bottom `"V_DOWN"`)
-         orientations via `recognize_dual_orientation_batch`.
-      3. Apply pixel-verified decimal-dot recovery (`47M` -> `4.7M`, `8 2K` -> `8.2K`).
+    """Recognize 90° CW vertical crops across 0° and 180° views with domain scoring and dot repair.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Vertical/Rotated Token Recovery; also Stage 7 fallback).
+    Inputs: `raw_crops_bgr` sequence of 90° CW rotated crop arrays, `classify_fn` token classifier for
+        domain bonuses, `prefer_0deg_prior` bias toward `"V"`, and `return_orientations` flag.
+    Outputs: List of `(text, score)` or `(text, score, direction)` tuples after border cleanup,
+        batched dual-orientation CRNN recognition, and pixel-verified decimal-dot recovery.
     """
     n = len(raw_crops_bgr)
     if n == 0:
@@ -178,13 +177,25 @@ def recognize_vertical_crops_dual_orientation(
 # ---------------------------------------------------------------------------
 
 def _is_vertical_two_terminal(el: Element) -> bool:
+    """Check whether `el` is a vertically oriented 2-terminal passive or diode component.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Vertical/Rotated Token Recovery, Target Filter).
+    Inputs: `el` (`Element` with `comp_type`, `bbox`, and `rotation`).
+    Outputs: `True` if `el.comp_type` is in `_TWO_TERMINAL_TYPES` and `is_vertical_element(el)` holds.
+    """
     return el.comp_type in _TWO_TERMINAL_TYPES and is_vertical_element(el)
 
 
 def _extract_vertical_text_columns(
     strip_bgr: np.ndarray,
 ) -> List[Tuple[int, int, int, int]]:
-    """Segment a flanking strip into clean vertical text-line column boxes `(x0, y0, x1, y1)`."""
+    """Segment a cleaned flanking strip into vertical connected-component text-column boxes.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Vertical/Rotated Token Recovery, Column Segmentation).
+    Inputs: `strip_bgr` cleaned flanking strip image in strip-local pixel coordinates.
+    Outputs: List of `(x0, y0, x1, y1)` vertical text-column boxes in strip-local coordinates
+        with at least 2 glyphs and vertical aspect ratio `>= 1.10`.
+    """
     return extract_cc_text_boxes(
         strip_bgr,
         axis="V",
@@ -213,7 +224,13 @@ def _needs_vertical_rescue(
     el: Element,
     existing_tokens: Sequence[AnnotatedTextToken],
 ) -> bool:
-    """Return True iff vertical 2-terminal `el` lacks a nearby RefDes or Value/PartNumber."""
+    """Return True when a vertical 2-terminal element lacks a nearby RefDes or Value/PartNumber.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Vertical/Rotated Token Recovery, Target Filter).
+    Inputs: `el` (`Element` in image pixel coords) and `existing_tokens` (`AnnotatedTextToken` sequence).
+    Outputs: `True` if `el` is vertical 2-terminal and missing either a `refdes` or `value`/`part_number`
+        token (`score >= 0.42`) within `max(68.0, 1.35 * max(ew, eh))` px, else `False`.
+    """
     if not _is_vertical_two_terminal(el):
         return False
     ex, ey, ew, eh = el.bbox
@@ -243,7 +260,13 @@ def _flanking_strip_x_limits(
     img_w: int,
     strip_w: int,
 ) -> Tuple[int, int]:
-    """Clip left/right flanking strips so a strip never jumps across a neighboring component body."""
+    """Clip left and right flanking-strip X bounds so strips stop at neighboring component bodies.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Vertical/Rotated Token Recovery, Strip Geometry).
+    Inputs: `el_bbox` (`(x, y, w, h)`), `all_comp_bboxes` (all non-ground `(x, y, w, h)` boxes),
+        image width `img_w`, and nominal `strip_w` in pixels.
+    Outputs: `(left_lim, right_lim)` clipped X coordinates in `[0, img_w]`.
+    """
     ex, ey, ew, eh = el_bbox
     left_lim = max(0, ex - strip_w)
     right_lim = min(img_w, ex + ew + strip_w)
@@ -266,7 +289,12 @@ def _column_swallows_component(
     gy1: int,
     all_comp_bboxes: Sequence[BBox],
 ) -> bool:
-    """Return True if a candidate vertical text column covers >=55% of a detected component body."""
+    """Check whether a candidate vertical text column covers >=55% of a small/medium component body.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Vertical/Rotated Token Recovery, Candidate Guard).
+    Inputs: Candidate box `(gx0, gy0, gx1, gy1)` in image pixel coords and `all_comp_bboxes` (`(x, y, w, h)`).
+    Outputs: `True` if any component body (`10 <= w, h`, `max(w, h) <= 120`) is `>= 55%` overlapped.
+    """
     for ox, oy, ow, oh in all_comp_bboxes:
         if ow < 10 or oh < 10 or max(ow, oh) > 120:
             continue
@@ -288,7 +316,14 @@ def _is_vertical_column_covered_or_upgrade(
     cand_crops_90: List[np.ndarray],
     clean_img: np.ndarray,
 ) -> bool:
-    """Return True if `(bx0, by0, bx1, by1)` is already covered (upgrading clipped stubs in place)."""
+    """Deduplicate a vertical column against existing tokens and prior candidates, upgrading stubs in place.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Vertical/Rotated Token Recovery, Deduplication).
+    Inputs: Candidate box `(bx0, by0, bx1, by1)` in image coords, `existing_tokens`, mutable
+        `cand_boxes_global`/`cand_crops_90`, and cleaned image `clean_img`.
+    Outputs: `True` if already covered (`>= 72%` of existing high-score token or `IoU >= 0.55` /
+        `>= 75%` of prior candidate) or upgraded in place when `> 1.25x` larger; `False` otherwise.
+    """
     area_b = float(max(1, (bx1 - bx0) * (by1 - by0)))
     for tok in existing_tokens:
         if tok.role == "other" or tok.score < 0.68:
@@ -322,7 +357,14 @@ def _collect_flanking_vertical_columns(
     existing_tokens: Sequence[AnnotatedTextToken],
     clean_img: np.ndarray,
 ) -> Tuple[List[BBox], List[np.ndarray]]:
-    """Extract spatially deduped 90° CW flanking vertical text-column crops around `target_els`."""
+    """Extract deduplicated 90° CW vertical text-column crops flanking each target element.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Vertical/Rotated Token Recovery, Candidate Extraction).
+    Inputs: `target_els` needing rescue, `all_comp_bboxes` non-ground `(x, y, w, h)` boxes,
+        `existing_tokens`, and wire/component-cleaned `clean_img` `(H, W, 3)`.
+    Outputs: `(cand_boxes_global, cand_crops_90)` with `(gx0, gy0, gx1, gy1)` image-frame boxes
+        and matching 90° CW rotated image crops.
+    """
     img_h, img_w = clean_img.shape[:2]
     cand_boxes_global: List[BBox] = []
     cand_crops_90: List[np.ndarray] = []
@@ -356,7 +398,15 @@ def _filter_rescued_vertical_tokens(
     rec_results: Sequence[Tuple[str, float, str]],
     extract_box_fn: Callable[[str, int, int, int, int, float], List[AnnotatedTextToken]],
 ) -> List[AnnotatedTextToken]:
-    """Convert dual-orientation crop readings into domain-filtered vertical `AnnotatedTextToken`s."""
+    """Convert dual-orientation crop readings into domain-filtered vertical `AnnotatedTextToken`s.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Vertical/Rotated Token Recovery, Post-Filtering).
+    Inputs: `cand_boxes_global` (`(gx0, gy0, gx1, gy1)`), `rec_results` (`(text, score, vdir)`),
+        and raw-box tokenizer `extract_box_fn`.
+    Outputs: List of rescued `AnnotatedTextToken`s (`score >= 0.36`, `role` in
+        `{"refdes", "value", "part_number", "multi_refdes"}`, rejecting weak short tall `refdes` stubs)
+        with `direction` and `angle_deg` set from `vdir`.
+    """
     new_tokens: List[AnnotatedTextToken] = []
     for (gx0, gy0, gx1, gy1), (txt, sc, vdir) in zip(cand_boxes_global, rec_results):
         if sc < 0.36 or not txt.strip():
@@ -381,7 +431,14 @@ def _collect_vertical_rescue_crops(
     bgr: Optional[np.ndarray] = None,
     clean_img: Optional[np.ndarray] = None,
 ) -> Tuple[List[BBox], List[np.ndarray]]:
-    """Return `(cand_boxes_global, cand_crops_90)` for vertical 2-terminal elements needing rescue."""
+    """Find rescue-eligible vertical 2-terminal elements and gather their flanking column crops.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Vertical/Rotated Token Recovery, Crop Collection).
+    Inputs: `ocr_rgb` image, `binary` ink mask, detected `elements`, `existing_tokens`,
+        optional `bgr` source, and optional pre-cleaned `clean_img`.
+    Outputs: `(cand_boxes_global, cand_crops_90)` in image pixel coords (empty lists when no
+        vertical 2-terminal element needs rescue).
+    """
     if not elements or ocr_rgb is None or ocr_rgb.size == 0:
         return [], []
     target_els = [el for el in elements if _needs_vertical_rescue(el, existing_tokens)]
@@ -407,7 +464,13 @@ def prepare_component_anchored_vertical_candidates(
     bgr: Optional[np.ndarray] = None,
     clean_img: Optional[np.ndarray] = None,
 ) -> Tuple[List[BBox], List[np.ndarray], List[np.ndarray]]:
-    """Collect candidate vertical flanking-strip boxes, tight `0°` crops, and pre-stripped `0°+180°` CRNN inputs."""
+    """Prepare flanking vertical candidate boxes, tight 0° crops, and pre-stripped 0°+180° CRNN inputs.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Vertical/Rotated Token Recovery, Batched Prep).
+    Inputs: `ocr_rgb`, `binary`, `elements`, `existing_tokens`, and optional `bgr` / `clean_img`.
+    Outputs: `(cand_boxes_global, tight_0_imgs, prepped_dual)` where `prepped_dual` packs `0°` then
+        `180°` ONNX-sized grayscale crops for shared batch inference (or three empty lists if none/unavailable).
+    """
     cand_boxes_global, cand_crops_90 = _collect_vertical_rescue_crops(
         ocr_rgb, binary, elements, existing_tokens, bgr=bgr, clean_img=clean_img
     )
@@ -444,7 +507,14 @@ def decode_component_anchored_vertical_candidates(
     classify_fn: Optional[Callable[[str], Dict[str, Any]]] = None,
     extract_box_fn: Optional[Callable[[str, int, int, int, int, float], List[AnnotatedTextToken]]] = None,
 ) -> List[AnnotatedTextToken]:
-    """Decode pre-batched `0° + 180°` CTC probabilities into vertical `AnnotatedTextToken`s."""
+    """Decode pre-batched 0°+180° CTC probability arrays into rescued vertical `AnnotatedTextToken`s.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Vertical/Rotated Token Recovery, Batched Decode).
+    Inputs: `cand_boxes_global` (`(gx0, gy0, gx1, gy1)`), `tight_0_imgs` tight 0° crops,
+        `dual_probs` (`0°` followed by `180°` CTC logits/probs), `vocab`, `blank_idx`, and optional
+        `classify_fn` / `extract_box_fn` overrides.
+    Outputs: List of domain-scored, decimal-repaired, filtered vertical `AnnotatedTextToken`s.
+    """
     if not cand_boxes_global or not tight_0_imgs:
         return []
     eff_classify = classify_fn or classify_text_token
@@ -486,9 +556,13 @@ def extract_component_anchored_vertical_tokens(
     classify_fn: Optional[Callable[[str], Dict[str, Any]]] = None,
     extract_box_fn: Optional[Callable[[str, int, int, int, int, float], List[AnnotatedTextToken]]] = None,
 ) -> List[AnnotatedTextToken]:
-    """
-    Targeted local vertical OCR rescue anchored directly to detected vertical
-    2-terminal components (`res`, `cap`, `polcap`, `ind`, `diode`, `zener`).
+    """Run standalone component-anchored flanking-strip vertical OCR rescue for vertical 2-terminal parts.
+
+    Stage: Stage 3 (Component-Anchored OCR Rescue — Vertical/Rotated Token Recovery; also Stage 7 fallback).
+    Inputs: `ocr_rgb`, `binary`, detected `elements`, `existing_tokens`, and optional `bgr`,
+        `clean_img`, `classify_fn`, and `extract_box_fn`.
+    Outputs: List of domain-filtered rescued vertical `AnnotatedTextToken`s in image pixel coords
+        (empty list when `electronics_ocr` is unavailable or no rescue crops are extracted).
     """
     try:
         if not _electronics_ocr.is_electronics_ocr_available():

@@ -1,6 +1,7 @@
 """Structural symbol, polarity-cross, and box-local external wire protection masks
 for schematic text removal (`backend/ocr/text_remover.py`).
 
+Stage: Stage 2 (Offline OCR & Text Removal — Symbol, Polarity-Cross & External Wire Protection Masks).
 Zero `rapidocr` dependencies and zero deferred imports.
 """
 
@@ -23,7 +24,12 @@ from ..vision_model import detector as _vision_detector
 def _quadrant_densities(
     patch_01: np.ndarray, y_top: int, y_bot: int, x_lft: int, x_rgt: int
 ) -> Tuple[float, float]:
-    """Return `(max_dens, mean_dens)` across the 4 corner quadrants outside `[y_top..y_bot, x_lft..x_rgt]`."""
+    """Compute ink densities in the four corner quadrants outside a cross center box.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Polarity Cross Protection).
+    Inputs: `patch_01` (`uint8` 0/1 local CC mask); integer center-arm bounds `y_top`, `y_bot`, `x_lft`, `x_rgt` in patch pixels.
+    Outputs: `(max_dens, mean_dens)` floats across the four corner quadrants (empty quadrants default to `1.0`).
+    """
     quads = (
         patch_01[:y_top, :x_lft],
         patch_01[:y_top, x_rgt:],
@@ -35,10 +41,12 @@ def _quadrant_densities(
 
 
 def is_plus_cross_cc(patch_bool: np.ndarray) -> bool:
-    """
-    Return True if a compact binary CC patch `(ch, cw)` matches an electrolytic
-    capacitor `+` polarity cross (both thin crisp `+` marks AND slightly bold
-    vintage `+` marks such as Pioneer SX-780 `+C29`).
+    """Classify whether a compact binary CC patch is an electrolytic capacitor `+` polarity cross.
+
+    Matches both crisp thin `+` glyphs and slightly bold vintage `+` marks via dual profile checks.
+    Stage: Stage 2 (Offline OCR & Text Removal — Polarity Cross Protection).
+    Inputs: `patch_bool` (2D boolean or `uint8` local CC mask of shape `(ch, cw)` in `work_px`).
+    Outputs: `True` if size, aspect, fill, arm coverage, and empty-corner constraints match a `+` cross; else `False`.
     """
     if patch_bool is None or patch_bool.size == 0:
         return False
@@ -62,6 +70,12 @@ def is_plus_cross_cc(patch_bool: np.ndarray) -> bool:
     def _check_profile(
         win_frac: float, min_asp: float, max_asp: float, max_fill: float, *, bold: bool
     ) -> bool:
+        """Evaluate one thin or bold `+` cross geometric profile on the enclosing CC patch.
+
+        Stage: Stage 2 (Offline OCR & Text Removal — Polarity Cross Protection).
+        Inputs: `win_frac` (central peak search margin fraction), `min_asp`/`max_asp` (aspect bounds), `max_fill` (fill ceiling), `bold` (toggle thick-arm profile).
+        Outputs: `True` if central bar spans, arm lengths, thickness, and corner quadrant densities satisfy the profile.
+        """
         if not (min_asp <= aspect <= max_asp) or fill > max_fill:
             return False
         r_lo, r_hi = max(1, int(round(win_frac * ch))), min(ch - 1, int(round((1.0 - win_frac) * ch)))
@@ -123,7 +137,12 @@ _ROUND_SYMBOL_TYPES = frozenset({"npn", "pnp", "njf", "pjf", "nmos", "pmos", "vo
 def _extract_ic_or_opamp_frame_wall(
     sub_b: np.ndarray, comp_type: str, bw_c: int, bh_c: int, wall_w: int
 ) -> np.ndarray:
-    """Extract outer perimeter wall ink of an IC/op-amp frame (leaving interiors open for text)."""
+    """Extract only the outer perimeter frame ink of an IC or op-amp crop so interior text stays erasable.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Coarse Symbol & Frame Protection).
+    Inputs: `sub_b` (`uint8` 0/255 binary crop of shape `(bh_c, bw_c)`), `comp_type` (`"ic"`, `"opamp"`, `"opamp2"`), `bw_c`/`bh_c` (crop size in `work_px`), `wall_w` (fallback ring thickness in px).
+    Outputs: `uint8` 0/255 binary mask of perimeter frame wall ink aligned to `sub_b`.
+    """
     if comp_type == "ic" and bw_c > 24 and bh_c > 24:
         by_band = max(10, min(28, int(round(0.20 * bh_c))))
         bx_band = max(10, min(28, int(round(0.20 * bw_c))))
@@ -166,7 +185,13 @@ def _protect_discrete_symbol_core(
     x1: int,
     y1: int,
 ) -> None:
-    """Protect inner-core symbol CCs across `(x0..x1, y0..y1)` (ellipse-masked for round BJTs)."""
+    """Mark connected components touching the interior core of a discrete symbol bbox as protected ink.
+
+    Round transistor and source symbols are additionally clipped to an inscribed ellipse to avoid shielding adjacent labels.
+    Stage: Stage 2 (Offline OCR & Text Removal — Coarse Symbol & Frame Protection).
+    Inputs: `cc_lbl` (full-image 8-connected label map), `sym_protect` (`uint8` 0/255 mask mutated in place), `comp_type` (YOLO class), `x0`/`y0`/`x1`/`y1` (clipped bbox in `work_px`).
+    Outputs: None; sets protected symbol pixels to `255` in `sym_protect` in place.
+    """
     bw_c, bh_c = x1 - x0, y1 - y0
     ix = min(max(1, int(round(0.15 * bw_c))), max(1, bw_c // 3))
     iy = min(max(1, int(round(0.15 * bh_c))), max(1, bh_c // 3))
@@ -200,11 +225,11 @@ def _build_coarse_yolo_symbol_protection(
     *,
     force_tiling: Optional[bool] = False,
 ) -> Tuple[np.ndarray, np.ndarray, List[Tuple[int, int, int, int]]]:
-    """
-    Fast coarse YOLOv11n-pose symbol protection:
-      - `sym_protect`: pixel ink mask for discrete symbols and junctions.
-      - `frame_walls`: outer perimeter walls of `ic`/`opamp`/`opamp2` frames.
-      - `symbol_boxes`: all coarse non-IC symbol bboxes `(x0, y0, x1, y1)`.
+    """Build coarse YOLOv11n-pose symbol, junction, and IC/op-amp frame wall protection masks.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Coarse Symbol & Frame Protection).
+    Inputs: `gray` (optional grayscale `work_px` image), `bin_u8` (`uint8` 0/255 foreground binary mask), `stroke_w` (estimated stroke width in px), `force_tiling` (YOLO tiling override).
+    Outputs: `(sym_protect, frame_walls, symbol_boxes)` with `uint8` 0/255 protection masks matching `bin_u8` and non-IC symbol bboxes `(x0, y0, x1, y1)` in `work_px`.
     """
     h, w = bin_u8.shape[:2]
     sym_protect = np.zeros((h, w), dtype=np.uint8)
@@ -251,7 +276,12 @@ def _build_coarse_yolo_symbol_protection(
 
 
 def _make_diag_kernel(k: int, anti: bool = False) -> np.ndarray:
-    """Thin 45° or 135° diagonal morphological line kernel."""
+    """Create a 1-pixel-thick 45-degree or 135-degree diagonal morphological structuring kernel.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Box-Local Wire Protection).
+    Inputs: `k` (requested square kernel length in px, floored to `9`), `anti` (`False` for main 45-degree diagonal, `True` for anti-diagonal).
+    Outputs: `uint8` 0/1 square array of shape `(sz, sz)` with ones along the chosen diagonal.
+    """
     sz = max(9, int(k))
     kern = np.zeros((sz, sz), dtype=np.uint8)
     for i in range(sz):
@@ -269,7 +299,12 @@ def _extract_axis_external_runs(
     span_protect: int,
     horizontal: bool,
 ) -> np.ndarray:
-    """Identify strong H or V morphological runs extending outside `[box_lo..box_hi]`."""
+    """Select H or V morphologically opened line CCs that extend outside or span across the text box.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Box-Local Wire Protection).
+    Inputs: `axis_open` (`uint8` 0/255 opened mask in local window coords), `box_lo`/`box_hi` (box bounds along the active axis), `ext_min` (minimum exterior protrusion px), `char_h` (char height px), `span_protect` (unconditional length px), `horizontal` (axis flag).
+    Outputs: `uint8` 0/255 mask of external/spanning wire CCs matching `axis_open`.
+    """
     out = np.zeros_like(axis_open)
     if not np.any(axis_open):
         return out
@@ -299,7 +334,12 @@ def _suppress_cross_axis_bus_leak(
     span_protect: int,
     horizontal: bool,
 ) -> np.ndarray:
-    """Filter H/V runs requiring external protrusion NOT explained by the orthogonal bus wire."""
+    """Filter candidate external H/V wire runs so short glyphs cannot borrow protrusion from an orthogonal bus wire.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Box-Local Wire Protection).
+    Inputs: `raw_axis_ext` and `cross_raw_ext` (`uint8` 0/255 local masks), `box_lo`/`box_hi` (box span along active axis), `ext_min`, `char_h`, `span_protect`, `horizontal`.
+    Outputs: `uint8` 0/255 filtered external wire mask keeping only runs with genuine non-cross-axis protrusion or `span >= span_protect`.
+    """
     out = np.zeros_like(raw_axis_ext)
     if not np.any(raw_axis_ext):
         return out
@@ -338,7 +378,12 @@ def _protect_interwire_connectors(
     max_conn_thick: int,
     horizontal: bool,
 ) -> None:
-    """Protect thin H/V bars bridging two distinct orthogonal external wires."""
+    """Protect thin H or V bridge segments connecting two distinct orthogonal external wires.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Box-Local Wire Protection).
+    Inputs: `axis_open` (`uint8` 0/255 opened bars), `cross_ext` (`uint8` 0/255 orthogonal external wires), `out_ext` (target `uint8` mask mutated in place), `k_local` (min span px), `max_conn_thick` (max bar thickness px), `horizontal` (axis flag).
+    Outputs: None; writes `255` into `out_ext` in place for qualifying inter-wire connectors.
+    """
     if not (np.any(axis_open) and np.any(cross_ext)):
         return
     wh, ww = axis_open.shape[:2]
@@ -379,7 +424,12 @@ def _extract_external_diag_wires(
     stroke_w: float,
     is_tiny_overview: bool,
 ) -> np.ndarray:
-    """Detect 45°/135° diagonal lines extending clearly outside the text box."""
+    """Detect 45-degree and 135-degree diagonal wire runs extending clearly outside the local text box.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Box-Local Wire Protection).
+    Inputs: `sub_bin` (`uint8` 0/255 window binary mask), `lbx0`/`lby0`/`lbx1`/`lby1` (text box in window px), `char_h`/`stroke_w` (scale estimates in px), `is_tiny_overview` (small-text overview flag).
+    Outputs: `uint8` 0/255 mask of externally protruding diagonal wire pixels intersected with `sub_bin`.
+    """
     wh, ww = sub_bin.shape[:2]
     ext_d = np.zeros((wh, ww), dtype=np.uint8)
     min_diag_floor = 7 if is_tiny_overview else 11
@@ -417,10 +467,12 @@ def _build_local_external_wire_masks(
     min_wire_length: int,
     is_tiny_overview: bool = False,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """
-    Build box-local `(ext_h_wires, ext_v_wires, ext_diag_wires)` inside window
-    `sub_bin` around local box `[lbx0..lbx1, lby0..lby1]`, with cross-axis bus-leak
-    suppression, short inter-wire connector protection, and 45°/135° diagonal detection.
+    """Build box-local horizontal, vertical, and diagonal external wire protection masks around one text box.
+
+    Applies cross-axis bus-leak suppression, short inter-wire connector protection, and 45/135-degree diagonal detection.
+    Stage: Stage 2 (Offline OCR & Text Removal — Box-Local Wire Protection).
+    Inputs: `sub_bin` (`uint8` 0/255 local binary window), `lbx0`/`lby0`/`lbx1`/`lby1` (box bounds in window px), `char_h`/`stroke_w`, `is_vertical`, `min_wire_length` (px), `is_tiny_overview`.
+    Outputs: `(ext_h, ext_v, ext_d)` tuple of `uint8` 0/255 wire protection masks matching `sub_bin`.
     """
     wh, ww = sub_bin.shape[:2]
     min_k_floor = 7 if is_tiny_overview else 14

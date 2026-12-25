@@ -1,14 +1,10 @@
-"""
-Zero-RapidOCR, Pure-ONNX Native Schematic Text Detector & OCR Engine.
+"""Pure-ONNX native-scale schematic text detector and OCR engine (`YOLOv11n-Text` + `electronics_ocr`).
 
-Replaces RapidOCR's generic Chinese street-sign DBNet (`ch_PP-OCRv3_det`) and
-PP-OCRv3 CRNN with a dedicated, ultra-fast, native-scale 5-class `YOLOv11n-Text`
-ONNX detector (~5 MB FP16) paired with our vintage electronics-only CRNN
-(`electronics_ocr.onnx`).
+Stage: Stage 2 (Offline OCR & Text Removal — Native-Scale Tiled Text Detection & Batched
+CRNN Recognition); shared with Stage 1 (orientation detection) and Stage 3 (IC/port OCR).
 
-ZERO `rapidocr_onnxruntime` imports anywhere.
-Dependencies: Python stdlib + numpy + cv2 + onnxruntime +
-              `backend.ocr.electronics_ocr`.
+Provides `YoloTextDetector` (5-class tiled ONNX detector with cross-tile NMS and optional
+coarse large-text pass), `SchematicOCREngine`, and process-wide singleton/worker-pool accessors.
 """
 
 from __future__ import annotations
@@ -87,14 +83,24 @@ _WORKER_ENGINE_POOL: List["SchematicOCREngine"] = []
 
 
 def set_yolo_text_weights_override(weights_path: Optional[Union[str, Path]]) -> None:
-    """Temporarily override default `yolov11n_text_circuit.onnx` path (e.g. during gate eval)."""
+    """Set or clear the process-wide override path for `yolov11n_text_circuit.onnx`.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Detector Weights Configuration).
+    Inputs: `weights_path` (`Optional[Union[str, Path]]`; `None` clears the override).
+    Outputs: None; updates `_WEIGHTS_OVERRIDE` under `_CACHE_LOCK`.
+    """
     global _WEIGHTS_OVERRIDE
     with _CACHE_LOCK:
         _WEIGHTS_OVERRIDE = Path(weights_path) if weights_path is not None else None
 
 
 def clear_yolo_text_cache() -> None:
-    """Clear all cached YOLO-Text ONNX sessions & engine singletons (atomic promotion / rollback)."""
+    """Clear cached YOLO-Text ONNX sessions, engine singleton, and worker pool.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Detector Cache Management).
+    Inputs: None.
+    Outputs: None; empties `_SESSION_CACHE`, `_WORKER_ENGINE_POOL`, and resets `_DEFAULT_ENGINE_SINGLETON` under `_CACHE_LOCK`.
+    """
     global _DEFAULT_ENGINE_SINGLETON
     with _CACHE_LOCK:
         _SESSION_CACHE.clear()
@@ -105,6 +111,12 @@ def clear_yolo_text_cache() -> None:
 def get_active_yolo_text_weights_path(
     weights_path: Optional[Union[str, Path]] = None,
 ) -> Path:
+    """Resolve the active `yolov11n_text_circuit.onnx` weights path by precedence.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Detector Weights Resolution).
+    Inputs: `weights_path` (`Optional[Union[str, Path]]` explicit override).
+    Outputs: Resolved `Path` (explicit > `_WEIGHTS_OVERRIDE` > `YOLO_TEXT_WEIGHTS` env > `DEFAULT_YOLO_TEXT_WEIGHTS_PATH`).
+    """
     if weights_path is not None:
         return Path(weights_path)
     with _CACHE_LOCK:
@@ -119,7 +131,12 @@ def get_active_yolo_text_weights_path(
 def is_yolo_text_available(
     weights_path: Optional[Union[str, Path]] = None,
 ) -> bool:
-    """Return True iff onnxruntime is importable and the YOLO-Text ONNX model exists."""
+    """Check whether ONNX Runtime is importable and the target YOLO-Text model exists on disk.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Detector Availability Guard).
+    Inputs: `weights_path` (`Optional[Union[str, Path]]` optional model path).
+    Outputs: `True` iff `onnxruntime` is available and the resolved `.onnx` file exists.
+    """
     if ort is None:
         return False
     return get_active_yolo_text_weights_path(weights_path).is_file()
@@ -130,6 +147,12 @@ def _get_or_create_yolo_text_session(
     *,
     intra_threads: int = 4,
 ) -> Optional[Tuple[Any, Dict[str, Any]]]:
+    """Retrieve or lazily initialize a cached CPU ONNX Runtime session for `YOLOv11n-Text`.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Detector Session Provisioning).
+    Inputs: `weights_path` (`Optional[Union[str, Path]]`), `intra_threads` (`int`, clamped >=1).
+    Outputs: `(session, meta)` tuple (cached by `(resolved_path, threads)`), or `None` if unavailable.
+    """
     if ort is None:
         return None
     p = get_active_yolo_text_weights_path(weights_path)
@@ -196,7 +219,10 @@ def _get_or_create_yolo_text_session(
 
 @dataclass
 class TextBoxDet:
-    """Single detected schematic text box from `YOLOv11n-Text`."""
+    """Single detected schematic text box emitted by `YOLOv11n-Text`.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Text Detection Schema).
+    """
 
     bbox: Tuple[int, int, int, int]  # (x, y, w, h) in native image pixels
     class_id: int                    # 0..4 (see TEXT_CLASS_NAMES)
@@ -208,11 +234,23 @@ class TextBoxDet:
 
     @property
     def xyxy(self) -> Tuple[int, int, int, int]:
+        """Return the bounding box in `(x0, y0, x1, y1)` pixel coordinates.
+
+        Stage: Stage 2 (Offline OCR & Text Removal — Detection Geometry Accessor).
+        Inputs: `self` (`TextBoxDet` with `bbox` in native image `work_px`).
+        Outputs: `Tuple[int, int, int, int]` `(x, y, x + w, y + h)`.
+        """
         x, y, w, h = self.bbox
         return (x, y, x + w, y + h)
 
     @property
     def quad(self) -> List[List[float]]:
+        """Return the axis-aligned bounding box as a 4-corner polygon quad.
+
+        Stage: Stage 2 (Offline OCR & Text Removal — Detection Geometry Accessor).
+        Inputs: `self` (`TextBoxDet` with `bbox` in native image `work_px`).
+        Outputs: `List[List[float]]` of 4 `[x, y]` corners ordered clockwise from top-left.
+        """
         x, y, w, h = self.bbox
         x0, y0 = float(x), float(y)
         x1, y1 = float(x + w), float(y + h)
@@ -220,14 +258,32 @@ class TextBoxDet:
 
     @property
     def cx(self) -> float:
+        """Return the horizontal center coordinate of `self.bbox` in pixels.
+
+        Stage: Stage 2 (Offline OCR & Text Removal — Detection Geometry Accessor).
+        Inputs: `self` (`TextBoxDet`).
+        Outputs: `float` horizontal center `x + 0.5 * w`.
+        """
         return self.bbox[0] + 0.5 * self.bbox[2]
 
     @property
     def cy(self) -> float:
+        """Return the vertical center coordinate of `self.bbox` in pixels.
+
+        Stage: Stage 2 (Offline OCR & Text Removal — Detection Geometry Accessor).
+        Inputs: `self` (`TextBoxDet`).
+        Outputs: `float` vertical center `y + 0.5 * h`.
+        """
         return self.bbox[1] + 0.5 * self.bbox[3]
 
     @property
     def area(self) -> int:
+        """Return the clamped non-negative pixel area of `self.bbox`.
+
+        Stage: Stage 2 (Offline OCR & Text Removal — Detection Geometry Accessor).
+        Inputs: `self` (`TextBoxDet`).
+        Outputs: `int` pixel area `max(0, w) * max(0, h)`.
+        """
         return max(0, self.bbox[2]) * max(0, self.bbox[3])
 
 
@@ -241,6 +297,12 @@ def _make_text_box_det(
     img_w: int,
     img_h: int,
 ) -> Optional[TextBoxDet]:
+    """Clamp float xyxy coordinates to image bounds and construct a validated `TextBoxDet`.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Detection Postprocessing).
+    Inputs: `x0, y0, x1, y1` (`float` px), `class_id` (`int`), `confidence` (`float`), `img_w, img_h` (`int`).
+    Outputs: `TextBoxDet` with derived orientation/subscript/prose flags, or `None` if width or height < 3 px.
+    """
     ix0 = max(0, min(img_w - 1, int(math.floor(x0))))
     iy0 = max(0, min(img_h - 1, int(math.floor(y0))))
     ix1 = max(ix0 + 1, min(img_w, int(math.ceil(x1))))
@@ -270,6 +332,12 @@ def _make_text_box_det(
 # ---------------------------------------------------------------------------
 
 def _to_rgb_uint8(img: np.ndarray) -> np.ndarray:
+    """Convert a 2D grayscale, 1-ch, BGR, or BGRA image array to `uint8` RGB.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Detector Input Normalization).
+    Inputs: `img` (`np.ndarray`, shape `(H, W)` or `(H, W, 1|3|4)`).
+    Outputs: 3-channel `uint8` RGB `np.ndarray` of shape `(H, W, 3)`.
+    """
     if img.ndim == 2:
         rgb = cv2.cvtColor(img, cv2.COLOR_GRAY2RGB)
     elif img.ndim == 3 and img.shape[2] == 4:
@@ -289,7 +357,12 @@ def _pad_tile_to_square(
     target_w: int,
     pad_color: Tuple[int, int, int] = (255, 255, 255),
 ) -> np.ndarray:
-    """Right/bottom-pad a native-scale tile to exact `(target_h, target_w)` with zero scaling."""
+    """Right- and bottom-pad a native-scale RGB tile to `(target_h, target_w)` without scaling.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Native-Scale Tile Preparation).
+    Inputs: `rgb` (`(H, W, 3)` uint8 RGB), `target_h`/`target_w` (`int`), `pad_color` (`Tuple[int, int, int]`).
+    Outputs: `(target_h, target_w, 3)` uint8 RGB `np.ndarray` preserving exact `(0, 0)` pixel coordinates.
+    """
     h, w = rgb.shape[:2]
     if h == target_h and w == target_w:
         return rgb
@@ -315,7 +388,12 @@ def _letterbox_rgb(
     target_w: int,
     pad_color: Tuple[int, int, int] = (255, 255, 255),
 ) -> Tuple[np.ndarray, float, float, int, int]:
-    """Aspect-preserving letterbox resize for coarse high-DPI large-text overview pass."""
+    """Resize and center-pad an RGB image while preserving aspect ratio for the coarse text pass.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Coarse Large-Text Overview Preparation).
+    Inputs: `rgb` (`(H, W, 3)` uint8 RGB), `target_h`/`target_w` (`int`), `pad_color` (`Tuple[int, int, int]`).
+    Outputs: `(padded_rgb, sx, sy, pad_left, pad_top)` mapping source pixels to letterboxed tensor coordinates.
+    """
     h0, w0 = rgb.shape[:2]
     r = min(target_h / float(max(1, h0)), target_w / float(max(1, w0)))
     new_w = max(1, int(round(w0 * r)))
@@ -363,7 +441,12 @@ def _decode_tiled_job_predictions(
     coarse_min_span: float,
     coarse_min_short: float,
 ) -> Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
-    """Map batched per-tile YOLO outputs back to global coordinates with tile-seam clip flags."""
+    """Decode batched per-tile YOLO outputs into global image coordinates with seam-clip flags.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Tiled Detection Coordinate Merging).
+    Inputs: `raw_preds` (`Sequence[np.ndarray]`), `jobs` (`Sequence[_TileJob]`), `conf` (`float`), `img_w`/`img_h` (`int`), `coarse_min_span`/`coarse_min_short` (`float`).
+    Outputs: Concatenated `(boxes_xyxy, scores, class_ids, edge_clipped)` arrays in global `work_px`, or `None` if no boxes survive.
+    """
     all_boxes: List[np.ndarray] = []
     all_scores: List[np.ndarray] = []
     all_cids: List[np.ndarray] = []
@@ -426,7 +509,12 @@ def _decode_tiled_job_predictions(
     )
 
 def _generate_tile_starts(total_len: int, tile_size: int, overlap: int) -> List[int]:
-    """Generate evenly spaced tile start offsets covering `[0, total_len]` with >= `overlap`."""
+    """Compute evenly spaced 1D tile start offsets covering `[0, total_len]` with at least `overlap`.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Native-Scale Tile Grid Planning).
+    Inputs: `total_len` (`int` image span in px), `tile_size` (`int`), `overlap` (`int` min overlap in px).
+    Outputs: `List[int]` of start coordinates starting at `0` and ending at `total_len - tile_size` (or `[0]`).
+    """
     if total_len <= tile_size:
         return [0]
     step = max(64, tile_size - overlap)
@@ -443,9 +531,11 @@ def _decode_yolo_detect_output(
     raw_pred: np.ndarray,
     conf_thresh: float,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """
-    Decode raw YOLOv11 Detect output tensor `(C, N)` or `(N, C)` where `C = 4 + NUM_TEXT_CLASSES`
-    into `(boxes_xyxy, scores, class_ids)` in input tensor coordinates.
+    """Decode a raw `YOLOv11n-Text` output tensor into thresholded `(boxes_xyxy, scores, class_ids)`.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Single-Tile Detection Decoding).
+    Inputs: `raw_pred` (`np.ndarray`, shape `(C, N)` or `(N, C)` or `(1, C, N)`), `conf_thresh` (`float`).
+    Outputs: `(boxes_xyxy, scores, class_ids)` in input tensor pixel coordinates, capped to top 1200 candidates.
     """
     arr = np.asarray(raw_pred, dtype=np.float32)
     if arr.ndim == 3:
@@ -511,15 +601,11 @@ def _nms_and_dedup_tiled_boxes(
     *,
     iou_thresh: float = DEFAULT_IOU_THRESH,
 ) -> List[int]:
-    """
-    Cross-tile NMS + edge-clip-aware duplicate suppression.
+    """Run cross-tile NMS and edge-clip-aware duplicate suppression across merged text boxes.
 
-    - Penalizes tile-edge-clipped fragments during sorting so complete interior
-      detections from overlapping tiles always win.
-    - Suppresses standard overlapping boxes (`IoU >= iou_thresh`) across compatible
-      orientation classes (and across all classes if `IoU >= 0.65`).
-    - Suppresses edge-clipped fragments heavily contained (`>= 0.68`) inside a
-      complete unclipped box of compatible orientation.
+    Stage: Stage 2 (Offline OCR & Text Removal — Cross-Tile Detection Deduplication).
+    Inputs: `boxes_xyxy` (`(N, 4)` float px), `scores` (`(N,)`), `class_ids` (`(N,)`), `edge_clipped` (`(N,)` bool), `iou_thresh` (`float`).
+    Outputs: `List[int]` indices of kept detections prioritizing unclipped interior boxes over tile-edge fragments.
     """
     n = int(len(scores))
     if n == 0:
@@ -585,13 +671,10 @@ def _nms_and_dedup_tiled_boxes(
 
 
 class YoloTextDetector:
-    """
-    Pure-ONNX 5-class `YOLOv11n-Text` native-scale tiled detector.
+    """Pure-ONNX 5-class `YOLOv11n-Text` native-scale tiled schematic text detector.
 
-    Runs native `1.0x` pixel-scale overlapping tiles (`tile_size=640`, `overlap=192`)
-    with zero downscaling on all standard crops & schematic tiles, plus an optional
-    1-tile coarse large-text rescue pass on large/high-DPI tiles (`max(w, h) >= 2.0 * tile_sz`)
-    to capture oversized unclipped headers/part-numbers spanning a large fraction of a tile.
+    Stage: Stage 2 (Offline OCR & Text Removal — Tiled Neural Text Detection); shared with
+    Stage 1 orientation detection and Stage 3 IC/port OCR.
     """
 
     def __init__(
@@ -611,6 +694,12 @@ class YoloTextDetector:
         batch_size: int = 8,
         intra_threads: int = 4,
     ) -> None:
+        """Configure tiled detection geometry, score thresholds, coarse overview pass, and threading.
+
+        Stage: Stage 2 (Offline OCR & Text Removal — Detector Construction).
+        Inputs: Optional `weights_path`, `tile_size`/`overlap` (`int` px), `conf_thresh`/`iou_thresh` (`float`), coarse-pass ratios/overrides, `batch_size`, `intra_threads`.
+        Outputs: Initializes `self` configuration attributes (ONNX session is loaded lazily on `detect`).
+        """
         self.weights_path = Path(weights_path) if weights_path is not None else None
         self.tile_size = int(tile_size)
         self.overlap = int(overlap)
@@ -627,6 +716,12 @@ class YoloTextDetector:
         self.no_downscale = True
 
     def is_available(self) -> bool:
+        """Check whether this detector's YOLO-Text ONNX model and runtime are available.
+
+        Stage: Stage 2 (Offline OCR & Text Removal — Detector Readiness Check).
+        Inputs: `self` (`YoloTextDetector`).
+        Outputs: `bool` delegated to `is_yolo_text_available(self.weights_path)`.
+        """
         return is_yolo_text_available(self.weights_path)
 
     def _run_batch(
@@ -635,6 +730,12 @@ class YoloTextDetector:
         meta: Dict[str, Any],
         tiles_rgb: List[np.ndarray],
     ) -> List[np.ndarray]:
+        """Run chunked ONNX Runtime inference on padded RGB tiles normalized to `[0, 1]`.
+
+        Stage: Stage 2 (Offline OCR & Text Removal — Detector Batched Inference).
+        Inputs: `session` (ORT session), `meta` (`Dict[str, Any]` tensor metadata), `tiles_rgb` (`List[np.ndarray]` of `(H, W, 3)` uint8 tiles).
+        Outputs: `List[np.ndarray]` of raw per-tile detector output tensors aligned 1-to-1 with `tiles_rgb`.
+        """
         if not tiles_rgb:
             return []
         inp_name = str(meta["input_name"])
@@ -664,7 +765,12 @@ class YoloTextDetector:
         imgsz_w: int,
         tile_sz: int,
     ) -> Tuple[List[_TileJob], float, float]:
-        """Build native-scale tile jobs plus optional coarse large-text overview job."""
+        """Build native-scale ink-bearing tile jobs plus an optional coarse overview job.
+
+        Stage: Stage 2 (Offline OCR & Text Removal — Detector Tile Job Construction).
+        Inputs: `rgb` (`(H, W, 3)` uint8), `gray` (`(H, W)` uint8), `imgsz_h`/`imgsz_w`/`tile_sz` (`int` px).
+        Outputs: `(jobs, coarse_min_span, coarse_min_short)` skipping blank tiles on multi-tile grids.
+        """
         img_h, img_w = rgb.shape[:2]
         paper_val = int(np.clip(round(float(np.percentile(gray[::4, ::4], 90))), 220, 255))
         pad_color = (paper_val, paper_val, paper_val)
@@ -714,7 +820,12 @@ class YoloTextDetector:
         iou_thresh: Optional[float] = None,
         include_prose: bool = True,
     ) -> List[TextBoxDet]:
-        """Run native-scale tiled YOLO-Text detection."""
+        """Detect schematic text boxes at native pixel resolution with cross-tile NMS.
+
+        Stage: Stage 2 (Offline OCR & Text Removal — Full Tiled Detection Entrypoint; shared with Stages 1 & 3).
+        Inputs: `image` (`np.ndarray`, 2D gray or 3/4-ch BGR/BGRA in `work_px`), optional `conf_thresh`/`iou_thresh` (`float`), `include_prose` (`bool`).
+        Outputs: Reading-order sorted `List[TextBoxDet]` in native image pixel coordinates.
+        """
         if image is None or not isinstance(image, np.ndarray) or image.size == 0:
             return []
         loaded = _get_or_create_yolo_text_session(
@@ -787,7 +898,12 @@ def _pick_best_sub_view(
     t_raw: str,
     c_raw: float,
 ) -> Tuple[str, float]:
-    """Select the cleaner recognition between border-stripped and raw views for subscript boxes."""
+    """Choose the higher-scoring read between border-stripped and raw crop views.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Dual-View Subscript/Low-Conf Selection).
+    Inputs: `t_strip`/`c_strip` (`str`, `float` from stripped view), `t_raw`/`c_raw` (`str`, `float` from raw view).
+    Outputs: Winning `(text, confidence)` tuple scored by confidence + domain bonus + clean-RefDes prior.
+    """
     if not t_strip and not t_raw:
         return "", 0.0
     if not t_strip:
@@ -810,15 +926,10 @@ def _pick_best_sub_view(
 
 
 class SchematicOCREngine:
-    """
-    100% RapidOCR-free schematic OCR engine combining:
-      1. `YoloTextDetector` (`yolov11n_text_circuit.onnx`, 5 native schematic text classes)
-      2. `electronics_ocr.onnx` batched horizontal + dual-orientation vertical CRNN
+    """Pure-ONNX schematic OCR engine pairing `YoloTextDetector` with `electronics_ocr`.
 
-    Drop-in compatible with:
-      - `detect_boxes(...)` & `recognize_boxes(...)` & `detect_and_recognize(...)`
-      - `text_recognizer(crops) -> (List[Tuple[str, float]], elapsed_sec)`
-      - `__call__(img, use_det=True, use_cls=False, use_rec=True) -> ([[quad, text, score], ...], [det_ms, 0.0, rec_ms])`
+    Stage: Stage 2 (Offline OCR & Text Removal — Primary Detect+Recognize Engine); shared with
+    Stage 1 (orientation detection) and Stage 3 (IC-pin, port, and oversized-IC OCR).
     """
 
     no_downscale: bool = True
@@ -837,6 +948,12 @@ class SchematicOCREngine:
         intra_threads: int = 4,
         batch_size: int = 32,
     ) -> None:
+        """Initialize the coupled `YoloTextDetector` and CRNN recognizer settings.
+
+        Stage: Stage 2 (Offline OCR & Text Removal — Engine Initialization).
+        Inputs: Optional `yolo_weights_path`/`ocr_weights_path`, tiling & NMS thresholds, `enable_coarse_large_text_pass`, `intra_threads`, `batch_size`.
+        Outputs: Initializes `self.detector` and recognizer parameters for lazy ONNX execution.
+        """
         self.detector = YoloTextDetector(
             weights_path=yolo_weights_path,
             tile_size=tile_size,
@@ -853,6 +970,12 @@ class SchematicOCREngine:
         self.min_height = 8
 
     def is_available(self) -> bool:
+        """Return True iff both `YoloTextDetector` and `electronics_ocr` ONNX models are available.
+
+        Stage: Stage 2 (Offline OCR & Text Removal — Engine Readiness Check).
+        Inputs: `self` (`SchematicOCREngine`).
+        Outputs: `bool` indicating full pure-ONNX detector + recognizer readiness.
+        """
         return self.detector.is_available() and _electronics_ocr.is_electronics_ocr_available(self.ocr_weights_path)
 
     def detect_boxes(
@@ -863,7 +986,12 @@ class SchematicOCREngine:
         iou_thresh: Optional[float] = None,
         include_prose: bool = True,
     ) -> List[TextBoxDet]:
-        """Detect schematic text boxes at native pixel resolution (zero downscaling)."""
+        """Detect schematic text boxes at native pixel resolution without downscaling.
+
+        Stage: Stage 1, Stage 2 & Stage 3 (Text Box Detection Entrypoint).
+        Inputs: `img_bgr_or_gray` (`np.ndarray`, 2D/3D image in `work_px`), optional `conf_thresh`/`iou_thresh`, `include_prose` (`bool`).
+        Outputs: `List[TextBoxDet]` delegated to `self.detector.detect`.
+        """
         return self.detector.detect(
             img_bgr_or_gray,
             conf_thresh=conf_thresh,
@@ -876,7 +1004,12 @@ class SchematicOCREngine:
         gray: np.ndarray,
         boxes: Sequence[TextBoxDet],
     ) -> Tuple[List[int], List[np.ndarray], List[int], List[np.ndarray]]:
-        """Slice 2px-padded H and 90° CW-rotated V crops for batched CRNN recognition."""
+        """Slice 2 px-padded horizontal crops and 90° CW-rotated vertical crops for CRNN batching.
+
+        Stage: Stage 2 (Offline OCR & Text Removal — Crop Extraction by Orientation).
+        Inputs: `gray` (`(H, W)` uint8 grayscale in `work_px`), `boxes` (`Sequence[TextBoxDet]`).
+        Outputs: `(h_indices, h_crops, v_indices, v_crops_90cw)` partitioned by `det.orientation`.
+        """
         img_h, img_w = gray.shape[:2]
         h_indices: List[int] = []
         h_crops: List[np.ndarray] = []
@@ -908,7 +1041,12 @@ class SchematicOCREngine:
         strip_borders: bool,
         batch_size: int,
     ) -> None:
-        """Run one batched H or dual-orientation V pass with raw-view retry on subscripts/low-conf."""
+        """Run one batched H or dual-orientation V CRNN pass with raw-view retry on subscripts/weak reads.
+
+        Stage: Stage 2 (Offline OCR & Text Removal — Oriented Batched Recognition).
+        Inputs: `boxes`, `indices`/`crops` for one orientation, preallocated output lists, `dual_orient`/`strip_borders` (`bool`), `batch_size` (`int`).
+        Outputs: None; populates `out_texts`, `out_scores`, and `out_dirs` in place at `indices`.
+        """
         if not crops:
             return
         fn = (
@@ -946,14 +1084,11 @@ class SchematicOCREngine:
         strip_borders: bool = True,
         batch_size: Optional[int] = None,
     ) -> List[Tuple[TextBoxDet, str, float, str]]:
-        """
-        Recognize all detected boxes in batched ONNX forward passes:
-          - Single batched `recognize_general_ocr_crops` for `text_H` / `text_sub_H` / `text_prose`
-          - Single batched `recognize_general_dual_orientation` (`V` vs `V_DOWN`) for `text_V` / `text_sub_V`
-          - Smart dual-view (stripped + raw) comparison on `text_sub_H` / `text_sub_V` and empty/low-conf reads
+        """Recognize detected horizontal and vertical text boxes via batched CRNN passes.
 
-        Returns a list aligned 1-to-1 with `boxes` of `(det, text, score, direction)`
-        where `direction` is `"H"`, `"V"`, or `"V_DOWN"`.
+        Stage: Stage 2 (Offline OCR & Text Removal — Batched Box Recognition).
+        Inputs: `gray_or_bgr` (`np.ndarray` in `work_px`), `boxes` (`Sequence[TextBoxDet]`), `strip_borders` (`bool`), optional `batch_size` (`int`).
+        Outputs: `List[Tuple[TextBoxDet, str, float, str]]` of `(det, text, score, direction)` aligned 1-to-1 with `boxes`.
         """
         n = len(boxes)
         if n == 0 or gray_or_bgr is None or gray_or_bgr.size == 0:
@@ -986,7 +1121,12 @@ class SchematicOCREngine:
         include_prose: bool = True,
         strip_borders: bool = True,
     ) -> Tuple[List[Tuple[TextBoxDet, str, float, str]], Dict[str, float]]:
-        """Run full detection + batched recognition and return rich results + timings."""
+        """Run end-to-end native-scale box detection and batched CRNN recognition with timings.
+
+        Stage: Stage 2 (Offline OCR & Text Removal — Primary Detect+Recognize API).
+        Inputs: `img_bgr_or_gray` (`np.ndarray` in `work_px`), optional `conf_thresh`/`iou_thresh`, `include_prose`/`strip_borders` (`bool`).
+        Outputs: `(recognized_list, timings_dict)` with `(det, text, score, direction)` entries and `det_ms`/`rec_ms`/`total_ms`.
+        """
         t0 = time.perf_counter()
         boxes = self.detect_boxes(
             img_bgr_or_gray,
@@ -1014,11 +1154,11 @@ class SchematicOCREngine:
         *,
         strip_borders: bool = False,
     ) -> Tuple[List[Tuple[str, float]], float]:
-        """
-        100% pure `electronics_ocr` drop-in replacement for RapidOCR's `text_recognizer(crops)`.
+        """Recognize pre-cropped text patches using `electronics_ocr` with border-stripped fallback on weak reads.
 
-        Returns `(results, elapsed_sec)` where `results` is a list of `(text, score)` tuples
-        aligned 1-to-1 with `crops`.
+        Stage: Stage 2 & Stage 3 (Direct Crop Recognizer Interface).
+        Inputs: `crops` (`Sequence[np.ndarray]` text crops), `strip_borders` (`bool`).
+        Outputs: `(results, elapsed_sec)` where `results` is a 1-to-1 `List[Tuple[str, float]]` of `(text, score)`.
         """
         t0 = time.perf_counter()
         if not crops:
@@ -1060,8 +1200,11 @@ class SchematicOCREngine:
         text_score: Optional[float] = None,
         **_kwargs: Any,
     ) -> Tuple[Optional[List[List[Any]]], List[float]]:
-        """
-        Drop-in callable API returning `([[quad, text, score], ...], [det_ms, 0.0, rec_ms])`.
+        """Execute legacy-compatible callable OCR supporting detect-only, rec-only, or full modes.
+
+        Stage: Stage 2 & Stage 3 (Drop-In Callable OCR Interface).
+        Inputs: `img` (`np.ndarray`), `use_det`/`use_cls`/`use_rec` (`bool`), optional detection/score thresholds (`conf_thresh`, `box_thresh`, `text_score`).
+        Outputs: `(results_or_None, [det_ms, 0.0, rec_ms])` with `[quad, text, score]` rows in `img` pixel coordinates.
         """
         if img is None or not isinstance(img, np.ndarray) or img.size == 0:
             return None, [0.0, 0.0, 0.0]
@@ -1118,7 +1261,12 @@ def get_schematic_ocr_engine(
     conf_thresh: float = DEFAULT_CONF_THRESH,
     iou_thresh: float = DEFAULT_IOU_THRESH,
 ) -> SchematicOCREngine:
-    """Return process-wide cached `SchematicOCREngine` singleton."""
+    """Return the process-wide lazily initialized `SchematicOCREngine` singleton.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Engine Singleton Factory).
+    Inputs: `conf_thresh`, `iou_thresh` (`float` defaults applied on first initialization).
+    Outputs: Cached `SchematicOCREngine` instance stored in `_DEFAULT_ENGINE_SINGLETON`.
+    """
     global _DEFAULT_ENGINE_SINGLETON
     with _CACHE_LOCK:
         if _DEFAULT_ENGINE_SINGLETON is None:
@@ -1131,7 +1279,12 @@ def get_schematic_ocr_engine(
 
 
 def get_schematic_ocr_worker_engines(n_workers: int) -> List[SchematicOCREngine]:
-    """Return `n_workers` bounded-thread `SchematicOCREngine` instances for parallel tiling."""
+    """Return a pool of up to 4 bounded-thread `SchematicOCREngine` instances for parallel tiling.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Parallel Tile Worker Provisioning).
+    Inputs: `n_workers` (`int` requested worker count, clamped to `[1, 4]`).
+    Outputs: `List[SchematicOCREngine]` (singleton for 1 worker, or lazily expanded `_WORKER_ENGINE_POOL[:n_req]`).
+    """
     n_req = max(1, min(int(n_workers), 4))
     if n_req == 1:
         return [get_schematic_ocr_engine()]

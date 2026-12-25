@@ -1,4 +1,10 @@
-"""Wire-erased connected-component residual text proposal pass for schematic OCR."""
+"""Wire-erased connected-component residual text proposal pass for schematic OCR.
+
+Stage: Stage 2 (Offline OCR & Text Removal — Residual Connected-Component Small-Text Rescue).
+Recovers compact 1–6 character horizontal and vertical alphanumeric tokens (pin numbers,
+single letters, bare numbers, small subscripts) missed by primary text detection and
+batch-verifies them via `electronics_ocr` under strict precision gates.
+"""
 
 from __future__ import annotations
 
@@ -28,7 +34,12 @@ _CCRect = Tuple[int, int, int, int]
 
 @dataclass
 class _CCScale:
-    """Font-height adaptive glyph size limits for the CC residual pass."""
+    """Font-height adaptive glyph dimension, area, and dash-thickness limits.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Residual CC Small-Text Rescue).
+    Derived from the median short side of existing detector boxes so residual glyph
+    filtering and clustering adapt automatically to scan DPI.
+    """
 
     med_txt_h: float
     eff_min_h: int
@@ -41,7 +52,12 @@ class _CCScale:
 def _cc_strip_pale_highlighter(
     ocr_rgb: np.ndarray, color_bgr: Optional[np.ndarray], h: int, w: int
 ) -> np.ndarray:
-    """Strip ONLY pale/wide red/pink highlighter ribbons (keep crisp dark/red voltage ink)."""
+    """Strip pale, wide red/pink highlighter ribbons while preserving crisp dark/red ink.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Residual CC Small-Text Rescue, Conditioning).
+    Inputs: `ocr_rgb` tile image `(H, W, 3)`, optional `color_bgr` source tile, and unused `h`/`w` dims.
+    Outputs: Conditioned tile image `np.ndarray` (copied when unchanged) for grayscale ink extraction.
+    """
     del h, w
     return strip_colored_highlights_for_ocr(
         ocr_rgb,
@@ -58,7 +74,14 @@ def _cc_existing_rects_and_scale(
     h: int,
     w: int,
 ) -> Tuple[List[_CCRect], _CCScale]:
-    """Gather existing detector boxes & median text font height so CC scale adapts to scan DPI."""
+    """Extract clipped existing text rectangles and compute DPI-adaptive glyph scale limits.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Residual CC Small-Text Rescue, Scale Calibration).
+    Inputs: `existing_raw_items` detector quads `(box, text, score, ...)` in tile pixel coords,
+        `cfg` (`OCRRecallConfig`), and tile dimensions `h`/`w`.
+    Outputs: `(existing_rects, scale)` with clipped `(x0, y0, x1, y1)` rects above
+        `min(cfg.det_text_score, 0.30)` and `_CCScale` anchored to median font height (default `22.0` px).
+    """
     existing_rects: List[_CCRect] = []
     text_heights: List[float] = []
     for item in existing_raw_items:
@@ -92,9 +115,13 @@ def _cc_existing_rects_and_scale(
 def _cc_erase_long_wires(
     ink: np.ndarray, gray_w: np.ndarray, med_txt_h: float, cfg: OCRRecallConfig, h: int, w: int
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Morphologically erase long orthogonal wires (scaled to font height).
+    """Morphologically erase long orthogonal wires scaled to font height and whiten wire pixels.
 
-    Returns (clean_gray, resid, h_wires_dil, v_wires_dil).
+    Stage: Stage 2 (Offline OCR & Text Removal — Residual CC Small-Text Rescue, Wire Erasure).
+    Inputs: `ink` binary foreground mask `(H, W)`, `gray_w` grayscale tile `(H, W)`,
+        `med_txt_h` median text height in px, `cfg` (`OCRRecallConfig`), and tile dims `h`/`w`.
+    Outputs: `(clean_gray, resid, h_wires_dil, v_wires_dil)` — wire-whitened grayscale canvas,
+        residual ink mask, and 3x3-dilated horizontal and vertical wire masks.
     """
     wk_target = max(int(cfg.cc_min_wire_len), int(round(med_txt_h * 1.55)))
     wk = max(24, min(wk_target, max(24, min(h, w) // 5)))
@@ -116,7 +143,13 @@ def _cc_mask_known_regions(
     h: int,
     w: int,
 ) -> None:
-    """Mask already-detected boxes and shrunk small-component interiors in `resid` (in place)."""
+    """Suppress already-detected text boxes and shrunk small-component interiors in `resid`.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Residual CC Small-Text Rescue, Region Masking).
+    Inputs: `resid` residual ink mask `(H, W)` (mutated in place), `existing_rects` (`(x0, y0, x1, y1)`),
+        optional `component_bboxes` (`(x, y, w, h)`, skipping `< 18` px or `> 150` px ICs), and tile dims `h`/`w`.
+    Outputs: `None`; zeroes inset text boxes (1 px) and 25%-inset small-component interiors in `resid`.
+    """
     for bx0, by0, bx1, by1 in existing_rects:
         # Inset 1px so grazed neighboring missed glyphs stay visible
         ex0 = min(bx1, bx0 + 1)
@@ -146,10 +179,14 @@ def _cc_extract_glyphs(
     scale: _CCScale,
     cfg: OCRRecallConfig,
 ) -> Tuple[List[_CCGlyph], List[_CCRect]]:
-    """Extract glyph-sized non-bridging, non-wire-corner connected components.
+    """Extract glyph-sized connected components and minus/dash helpers while rejecting wire artifacts.
 
-    Returns (glyphs, sign_helpers); sign helpers are compact minus/dot strokes that may be
-    attached to nearby horizontal clusters.
+    Stage: Stage 2 (Offline OCR & Text Removal — Residual CC Small-Text Rescue, Glyph Filtering).
+    Inputs: `resid` masked residual ink `(H, W)`, dilated H/V wire masks `h_wires_dil`/`v_wires_dil`,
+        adaptive limits `scale` (`_CCScale`), and `cfg` (`OCRRecallConfig`).
+    Outputs: `(glyphs, sign_helpers)` where each glyph is `(x0, y0, x1, y1, cw, ch, area, cx, cy, wire_touch_frac)`
+        (excluding wire corners, junction dots, slivers, and wire-bridging symbols) and `sign_helpers`
+        are compact horizontal `(x0, y0, x1, y1)` dash rects.
     """
     glyphs: List[_CCGlyph] = []
     sign_helpers: List[_CCRect] = []
@@ -211,8 +248,13 @@ def _cc_extract_glyphs(
 
 
 def _cc_cluster_glyphs(glyphs: List[_CCGlyph], cfg: OCRRecallConfig, *, axis: str) -> List[List[int]]:
-    """Cluster residual glyphs along ``axis='H'`` (left-to-right, allowing lowered subscripts)
-    or ``axis='V'`` (top-to-bottom, multi-glyph clusters only)."""
+    """Greedily cluster residual glyphs along horizontal (`axis='H'`) or vertical (`axis='V'`) runs.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Residual CC Small-Text Rescue, Glyph Clustering).
+    Inputs: `glyphs` list of `_CCGlyph` tuples in tile pixel coords, `cfg` (`OCRRecallConfig`),
+        and `axis` (`"H"` allowing lowered subscripts, or `"V"` requiring `>= 2` glyphs).
+    Outputs: List of glyph-index lists capped at `cfg.cc_max_cluster_chars` and 220 px run length.
+    """
     is_v = axis == "V"
     r0, r1, c0, c1, cspan_idx = (1, 3, 0, 2, 4) if is_v else (0, 2, 1, 3, 5)
     order = sorted(range(len(glyphs)), key=lambda i: (glyphs[i][r0], glyphs[i][c0]))
@@ -266,6 +308,12 @@ def _cc_cluster_glyphs(glyphs: List[_CCGlyph], cfg: OCRRecallConfig, *, axis: st
 
 
 def _cc_is_covered_by_existing(existing_rects: List[_CCRect], x0: int, y0: int, x1: int, y1: int) -> bool:
+    """Check whether a proposal box is already >=55% covered by any existing detector box.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Residual CC Small-Text Rescue, Deduplication).
+    Inputs: `existing_rects` (`(x0, y0, x1, y1)` in tile coords) and candidate box `x0, y0, x1, y1`.
+    Outputs: `True` if any existing rectangle overlaps at least 55% of the candidate area, else `False`.
+    """
     ba = float(max(1, (x1 - x0) * (y1 - y0)))
     for ex0, ey0, ex1, ey1 in existing_rects:
         iw = max(0, min(x1, ex1) - max(x0, ex0))
@@ -276,7 +324,13 @@ def _cc_is_covered_by_existing(existing_rects: List[_CCRect], x0: int, y0: int, 
 
 
 def _cc_is_dashed_cluster(glyphs: List[_CCGlyph], cl: List[int], dash_max_thick: int) -> bool:
-    """True when most member CCs of a cluster are flat thin dashes."""
+    """Detect dashed-line border artifacts where most cluster members are flat thin strokes.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Residual CC Small-Text Rescue, Proposal Filtering).
+    Inputs: `glyphs` (`_CCGlyph` list), `cl` (glyph indices in one cluster), and `dash_max_thick` (max px thickness).
+    Outputs: `True` when at least `max(2, ceil(0.60 * len(cl)))` members have minor axis `<= dash_max_thick`
+        and aspect ratio `>= 2.6`, else `False`.
+    """
     n_dash = sum(
         1 for i in cl
         if min(glyphs[i][4], glyphs[i][5]) <= dash_max_thick
@@ -286,6 +340,12 @@ def _cc_is_dashed_cluster(glyphs: List[_CCGlyph], cl: List[int], dash_max_thick:
 
 
 def _cc_cluster_bounds(glyphs: List[_CCGlyph], cl: List[int]) -> Tuple[int, int, int, int]:
+    """Compute the tight union `(x0, y0, x1, y1)` bounding box of a glyph index cluster.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Residual CC Small-Text Rescue, Proposal Geometry).
+    Inputs: `glyphs` (`_CCGlyph` list in tile pixel coords) and non-empty index list `cl`.
+    Outputs: Enclosing `(x0, y0, x1, y1)` integer rectangle in tile pixel coordinates.
+    """
     return (
         min(glyphs[i][0] for i in cl),
         min(glyphs[i][1] for i in cl),
@@ -302,7 +362,13 @@ def _cc_h_cluster_priority(
     in_multi_v: Set[int],
     scale: _CCScale,
 ) -> Optional[float]:
-    """Proposal priority of a horizontal cluster, or None when it is rejected."""
+    """Score a horizontal glyph cluster for ranking or reject invalid singletons and dashed runs.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Residual CC Small-Text Rescue, Proposal Scoring).
+    Inputs: `glyphs`, cluster indices `cl`, box dims `bw_c`/`bh_c`, vertical-cluster glyph set
+        `in_multi_v`, and font-adaptive `scale` (`_CCScale`).
+    Outputs: Priority float favoring multi-glyph clusters near `scale.med_txt_h`, or `None` if rejected.
+    """
     med_txt_h = scale.med_txt_h
     if len(cl) == 1:
         g = glyphs[cl[0]]
@@ -331,7 +397,13 @@ def _cc_collect_proposals(
     h: int,
     w: int,
 ) -> List[Tuple[float, int, int, int, int, str, int]]:
-    """Prioritized candidate proposal boxes: (priority, x0, y0, x1, y1, orient_hint, n_chars)."""
+    """Build padded, priority-scored H/V crop proposals from glyph clusters not covered by prior OCR.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Residual CC Small-Text Rescue, Proposal Generation).
+    Inputs: `glyphs`, `h_clusters`, `v_clusters`, leading-minus `sign_helpers`, `existing_rects`,
+        `scale` (`_CCScale`), and tile dims `h`/`w`.
+    Outputs: List of `(priority, x0, y0, x1, y1, orient_hint, n_chars)` proposals padded by 3 px in tile coords.
+    """
     med_txt_h = scale.med_txt_h
     raw_props: List[Tuple[float, int, int, int, int, str, int]] = []
     in_multi_v: Set[int] = {i for cl in v_clusters for i in cl}
@@ -369,7 +441,14 @@ def _cc_collect_proposals(
 def _cc_nms_proposals(
     raw_props: List[Tuple[float, int, int, int, int, str, int]], cfg: OCRRecallConfig
 ) -> List[Tuple[int, int, int, int, str, int]]:
-    """NMS & cap proposals per tile (sorts `raw_props` in place by priority)."""
+    """Deduplicate candidate proposals via priority-ordered NMS and cap count per tile.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Residual CC Small-Text Rescue, Proposal NMS).
+    Inputs: `raw_props` list of `(priority, x0, y0, x1, y1, orient, n_chars)` (sorted in place descending)
+        and `cfg` (`OCRRecallConfig` providing `cc_max_proposals_per_tile`).
+    Outputs: Kept `(x0, y0, x1, y1, orient, n_chars)` tuples suppressing `IoU >= 0.45` or
+        same-orientation containment `>= 0.72` (mutates `raw_props` order in place).
+    """
     raw_props.sort(key=lambda p: p[0], reverse=True)
     kept_props: List[Tuple[int, int, int, int, str, int]] = []
     for _, x0, y0, x1, y1, orient, n_ch in raw_props:
@@ -398,7 +477,14 @@ def _cc_recognize_proposals(
     recognize_general_ocr_crops: Any,
     recognize_general_dual_orientation: Any,
 ) -> List[Tuple[int, int, int, int, str, float, str, int, np.ndarray]]:
-    """Batched ONNX recognition with electronics_ocr (H crops, then V crops in dual orientation)."""
+    """Batch-recognize horizontal and dual-orientation vertical residual crops with `electronics_ocr`.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Residual CC Small-Text Rescue, Batched Recognition).
+    Inputs: `kept_props` (`(x0, y0, x1, y1, orient, n_chars)`), wire-whitened `clean_gray` `(H, W)`,
+        and callables `recognize_general_ocr_crops` / `recognize_general_dual_orientation`.
+    Outputs: List of `(x0, y0, x1, y1, text, score, direction, n_chars, upright_crop)` records with
+        `direction` in `{"H", "V", "V_DOWN"}`.
+    """
     h_props = [p for p in kept_props if p[4] == "H"]
     v_props = [p for p in kept_props if p[4] == "V"]
 
@@ -424,6 +510,14 @@ def _cc_recognize_proposals(
 def _cc_single_char_passes(
     alnum: str, sc: float, bw_p: int, bh_p: int, cfg: OCRRecallConfig, max_single_span: int
 ) -> bool:
+    """Validate a single-character residual reading against allow-lists, confidence guards, and size caps.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Residual CC Small-Text Rescue, Precision Gate).
+    Inputs: `alnum` (1-char alphanumeric string), `sc` (OCR confidence), box dims `bw_p`/`bh_p`,
+        `cfg` (`OCRRecallConfig`), and `max_single_span` (max px extent).
+    Outputs: `True` if digit/valid-schematic-letter flags, raised score floor (`+0.05` for `L`/`T`,
+        `+0.02` for other letters), and `max(bw_p, bh_p) <= max_single_span` all hold, else `False`.
+    """
     ch_u = alnum.upper()
     if ch_u.isdigit():
         if not cfg.allow_single_digit_tokens or sc < cfg.cc_min_score_single:
@@ -440,6 +534,14 @@ def _cc_single_char_passes(
 
 
 def _cc_multi_char_passes(t_clean: str, alnum: str, sc: float, cfg: OCRRecallConfig) -> bool:
+    """Gate multi-character residual readings with semantic role-tiered confidence thresholds.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Residual CC Small-Text Rescue, Precision Gate).
+    Inputs: `t_clean` (stripped OCR text), `alnum` (alphanumeric chars only), `sc` (OCR confidence),
+        and `cfg` (`OCRRecallConfig`).
+    Outputs: `True` if `sc` meets the threshold for `classify_text_token(t_clean)` role
+        (rejecting unclassified `len(alnum) <= 2` strings), else `False`.
+    """
     info = classify_text_token(t_clean)
     role = info.get("role", "other")
     hint = info.get("comp_hint")
@@ -460,7 +562,14 @@ def _cc_precision_gate(
     cfg: OCRRecallConfig,
     med_txt_h: float,
 ) -> List[Tuple[List[List[float]], str, float, str, Dict[str, Any]]]:
-    """Strict precision gate on CC residual detections."""
+    """Filter recognized residual crops through gibberish and score gates into raw quad-box items.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Residual CC Small-Text Rescue, Precision Gate).
+    Inputs: `recognized` tuples from `_cc_recognize_proposals`, `cfg` (`OCRRecallConfig`),
+        and `med_txt_h` (median font height in px).
+    Outputs: List of `(quad_pts, text, score, direction, meta)` items in tile pixel coords
+        tagged `{"source": "cc_residual", "eocr_verified": True}`.
+    """
     out_items: List[Tuple[List[List[float]], str, float, str, Dict[str, Any]]] = []
     max_single_span = max(54, int(round(med_txt_h * 1.65)))
     for x0, y0, x1, y1, txt, sc, tdir, _n_ch, _ in recognized:
@@ -497,12 +606,14 @@ def _extract_cc_residual_raw_items(
     color_bgr: Optional[np.ndarray] = None,
     component_bboxes: Optional[Sequence[Tuple[int, int, int, int]]] = None,
 ) -> List[Tuple[List[List[float]], str, float, str, Dict[str, Any]]]:
-    """
-    Wire-Erased Connected-Component Residual Text Proposal Pass:
-    Finds compact 1-6 character text clusters (horizontal AND vertical — pin numbers
-    `1..24`, bare numbers `47`/`100`, single letters `B`/`E`/`C`/`L`/`R`, tiny
-    subscripts `R2`/`C4`/`Q9`) left behind by the detector, batch-recognizes them with
-    `electronics_ocr`, and emits strictly verified alphanumeric detections.
+    """Run the wire-erased connected-component residual pass to rescue missed 1–6 char tokens.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Residual CC Small-Text Rescue, Entry Point).
+    Inputs: `ocr_rgb` tile image `(H, W, 3)`, optional `binary` ink mask `(H, W)`,
+        `existing_raw_items` detector boxes in tile coords, `cfg` (`OCRRecallConfig`),
+        and optional `color_bgr` / `component_bboxes` (`(x, y, w, h)`).
+    Outputs: List of precision-gated `(quad_pts, text, score, direction, meta)` detections
+        for horizontal and vertical small tokens (empty list when disabled, unavailable, or `< 24` px).
     """
     if not cfg.enable_cc_residual_pass or ocr_rgb is None or ocr_rgb.size == 0:
         return []

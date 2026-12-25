@@ -1,4 +1,11 @@
-"""Raw OCR box -> AnnotatedTextToken conversion and raw-box deduplication."""
+"""Raw OCR box normalization, splitting, token emission, deduplication, and acceptance filtering.
+
+Stage: Stage 2 (Offline OCR & Text Removal — Raw OCR Box Splitting, Decoding & Token Emission; also called in Stage 3 oversized-IC interior OCR & vertical rescue).
+
+Converts raw polygon/bbox OCR detections into structured `AnnotatedTextToken` instances in
+image pixel coordinates, splitting multi-part labels, shared legends, and fused RefDes+value
+strings, deduplicating overlapping multi-pass boxes, and filtering single-character or bare-number noise.
+"""
 
 from __future__ import annotations
 
@@ -36,7 +43,10 @@ from .classify import (
 
 @dataclass(frozen=True)
 class _RawBoxGeom:
-    """Pixel geometry of one raw OCR box (bbox is `(x, y, w, h)`)."""
+    """Immutable pixel geometry of one raw OCR bounding box in image pixel coordinates (`bbox` is `(x, y, w, h)`).
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Raw OCR Box Decoding; also Stage 3 IC/vertical rescue).
+    """
 
     x0: int
     y0: int
@@ -50,18 +60,34 @@ class _RawBoxGeom:
 
     @classmethod
     def from_xyxy(cls, x0: int, y0: int, x1: int, y1: int) -> "_RawBoxGeom":
+        """Construct a `_RawBoxGeom` from integer corner coordinates `(x0, y0, x1, y1)`.
+
+        Stage: Stage 2 (Offline OCR & Text Removal — Raw OCR Box Decoding; also Stage 3 IC/vertical rescue).
+        Inputs: `x0`, `y0`, `x1`, `y1` (`int`) top-left and bottom-right pixel coordinates in schematic image space.
+        Outputs: `_RawBoxGeom` with `bw`/`bh` clamped to `>= 1`, center `(cx, cy)`, and `(x0, y0, bw, bh)` bbox.
+        """
         bw = max(1, x1 - x0)
         bh = max(1, y1 - y0)
         return cls(x0, y0, x1, y1, bw, bh, x0 + bw / 2.0, y0 + bh / 2.0, (x0, y0, bw, bh))
 
 
 def _whole_box_token(s: str, g: _RawBoxGeom, score: float, **fields: Any) -> AnnotatedTextToken:
-    """Token spanning the whole raw box (text/role/comp_hint/... passed through as keywords)."""
+    """Build an `AnnotatedTextToken` spanning the full pixel bounding box `g`.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Raw OCR Box Token Emission).
+    Inputs: `s` (`str`) normalized raw box text; `g` (`_RawBoxGeom`) pixel geometry; `score` (`float`) OCR confidence; `**fields` (`Any`) token keyword fields (`text`, `role`, `comp_hint`, `parsed_value`, `refdes_list`).
+    Outputs: `AnnotatedTextToken` anchored at `(g.cx, g.cy)` with `bbox=g.bbox`.
+    """
     return AnnotatedTextToken(raw_text=s, cx=g.cx, cy=g.cy, bbox=g.bbox, score=score, **fields)
 
 
 def _normalize_raw_box_text(s: str) -> str:
-    """Normalize vintage-scan OCR artifacts and split glued RefDes+value before token splitting."""
+    """Normalize vintage-scan OCR spacing, punctuation, rank tags, and glued resistor labels before splitting.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Raw OCR Box Normalization).
+    Inputs: `s` (`str`) stripped raw OCR box string.
+    Outputs: `str` cleaned text with fullwidth punctuation normalized, Japanese hFE rank parentheticals removed (preserving fusible resistor wattage), spaced units/RefDes/Zener codes collapsed, and glued E24 resistor labels separated.
+    """
     # Normalize fullwidth parentheses/commas and strip Japanese hFE rank tags like '(Y,GR)', '(E,F)', '(O.Y)', '(GR.BL)'
     # (Protect fusible resistor wattage '(I)' / '(1)' like 'SI00(I)' / 'S100(I)'!)
     s_clean = s.replace("（", "(").replace("）", ")").replace("，", ",")
@@ -109,10 +135,11 @@ def _normalize_raw_box_text(s: str) -> str:
 
 
 def _split_glued_resistor_e24(s_clean: str) -> str:
-    """Split glued resistor RefDes + E24 value (must run BEFORE the dot-separator rule).
+    """Insert a space between a glued resistor RefDes and an E24 k/M value before dot-separator splitting.
 
-    'R554.3K' -> 'R55 4.3K', 'R24.7M' -> 'R2 4.7M'; integer values only when the whole integer is
-    NOT E24: 'R6430K' -> 'R6 430K', 'R6411K' -> 'R64 11K' (keeps 'R220K' intact as value '220K').
+    Stage: Stage 2 (Offline OCR & Text Removal — Raw OCR Box Normalization).
+    Inputs: `s_clean` (`str`) partially normalized single-box OCR text.
+    Outputs: `str` space-separated `'<RefDes> <Value>'` for glued decimal E24 (`'R554.3K'` -> `'R55 4.3K'`) or non-E24 multi-digit integer stems (`'R6430K'` -> `'R6 430K'`, leaving `'R220K'` intact), or `s_clean` unchanged.
     """
     m_glued_dec = re.fullmatch(r"([Rr][1-9]\d{0,2})([1-9])\.(\d)([KkMm])", s_clean)
     if m_glued_dec and int(m_glued_dec.group(2) + m_glued_dec.group(3)) in E24_TWO_DIGIT:
@@ -138,7 +165,12 @@ def _split_glued_resistor_e24(s_clean: str) -> str:
 
 
 def _inductance_note_tokens(s: str, g: _RawBoxGeom, score: float) -> Optional[List[AnnotatedTextToken]]:
-    """Extract an explicit inductance ('10mH', '18uH') from a note; None if there is none."""
+    """Extract an explicit `mH`/`uH` inductance value token from a descriptive note when present.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Raw OCR Box Token Emission).
+    Inputs: `s` (`str`) normalized raw box text; `g` (`_RawBoxGeom`) pixel geometry; `score` (`float`) OCR confidence.
+    Outputs: `Optional[List[AnnotatedTextToken]]` 1-element list with `role="value"` if an embedded inductance classifies as a value, else `None`.
+    """
     m_ind = re.search(r"(?i)(\d+(?:\.\d+)?)\s*(mH|uH|µH|μH)", s)
     if not m_ind:
         return None
@@ -157,9 +189,11 @@ def _inductance_note_tokens(s: str, g: _RawBoxGeom, score: float) -> Optional[Li
 
 
 def _parenthetical_alt_tokens(s: str, g: _RawBoxGeom, score: float) -> Optional[List[AnnotatedTextToken]]:
-    """Reject pure parenthetical alternate values like '(82n)', '(820 or', '910)'; None if not one.
+    """Reject pure parenthetical alternate values (`'(82n)'`, `'910)'`) unless they carry an inductance note.
 
-    Exception: short inductor notes like '(use 10mHcore)' keep their explicit inductance.
+    Stage: Stage 2 (Offline OCR & Text Removal — Raw OCR Box Filtering).
+    Inputs: `s` (`str`) normalized raw box text; `g` (`_RawBoxGeom`) pixel geometry; `score` (`float`) OCR confidence.
+    Outputs: `Optional[List[AnnotatedTextToken]]` inductance token list or `[]` when `s` is a parenthetical fragment, else `None` to continue decoding.
     """
     if not (re.fullmatch(r"\([^)]+\)?", s) or (s.endswith(")") and "(" not in s)):
         return None
@@ -167,7 +201,12 @@ def _parenthetical_alt_tokens(s: str, g: _RawBoxGeom, score: float) -> Optional[
 
 
 def _prose_banner_tokens(s: str, g: _RawBoxGeom, score: float) -> Optional[List[AnnotatedTextToken]]:
-    """Skip descriptive prose banners (except short inductor notes); None if `s` is not prose."""
+    """Suppress descriptive prose banners while salvaging explicit inductance values from `<= 3`-word notes.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Raw OCR Box Filtering).
+    Inputs: `s` (`str`) normalized raw box text; `g` (`_RawBoxGeom`) pixel geometry; `score` (`float`) OCR confidence.
+    Outputs: `Optional[List[AnnotatedTextToken]]` inductance token list or `[]` when `_is_prose_banner(s)` is true, else `None`.
+    """
     if not _is_prose_banner(s):
         return None
     if len(s.split()) <= 3:
@@ -178,7 +217,12 @@ def _prose_banner_tokens(s: str, g: _RawBoxGeom, score: float) -> Optional[List[
 def _shared_legend_tokens(
     legend: Dict[str, Any], s: str, g: _RawBoxGeom, score: float
 ) -> List[AnnotatedTextToken]:
-    """Tokens for shared multi-device legends ('Q1, Q2 2SK30AW', 'D1, D2 1S2473', 'Q1, Q2')."""
+    """Emit linked `multi_refdes` (and split `part_number` when present) tokens for a parsed shared legend.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Raw OCR Box Token Emission).
+    Inputs: `legend` (`Dict[str, Any]`) output of `parse_shared_legend`; `s` (`str`) normalized box text; `g` (`_RawBoxGeom`) pixel geometry; `score` (`float`) OCR confidence.
+    Outputs: `List[AnnotatedTextToken]` with 1 whole-box `multi_refdes` token when `part_number` is `None`, or 2 horizontally split tokens (`multi_refdes` left 48%, `part_number` right 52%, both carrying `refdes_list`).
+    """
     ref_list = legend["refdes_list"]
     pn = legend["part_number"]
     hint = legend["comp_hint"]
@@ -226,11 +270,22 @@ def _shared_legend_tokens(
 
 
 def _part_number_token(s: str, g: _RawBoxGeom, score: float, pn: Tuple[str, Any]) -> List[AnnotatedTextToken]:
+    """Wrap a matched part-number tuple into a single whole-box `part_number` token list.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Raw OCR Box Token Emission).
+    Inputs: `s` (`str`) normalized raw box text; `g` (`_RawBoxGeom`) pixel geometry; `score` (`float`) OCR confidence; `pn` (`Tuple[str, Any]`) `(canonical_part, comp_hint, ...)` match tuple.
+    Outputs: `List[AnnotatedTextToken]` 1-element list with `role="part_number"`.
+    """
     return [_whole_box_token(s, g, score, text=pn[0], role="part_number", comp_hint=pn[1])]
 
 
 def _special_whole_box_tokens(s: str, g: _RawBoxGeom, score: float) -> Optional[List[AnnotatedTextToken]]:
-    """Whole-box combinations: '5v6 Z', 'FM ANT', 'BC 338', '2SA726 x2', 'G,2SC461'; None if none match."""
+    """Decode special whole-box combinations (`5v6 Z`, bare antenna, spaced/multiplicity/comma-prefixed part numbers).
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Raw OCR Box Token Emission).
+    Inputs: `s` (`str`) normalized raw box text; `g` (`_RawBoxGeom`) pixel geometry; `score` (`float`) OCR confidence.
+    Outputs: `Optional[List[AnnotatedTextToken]]` 1-element token list when matched (without swallowing leading valid RefDes before part numbers), else `None`.
+    """
     m_z_pair = re.fullmatch(r"(\d{1,2}[vV]\d)\s*[Zz]", s)
     if m_z_pair:
         info = classify_text_token(m_z_pair.group(1))
@@ -280,7 +335,12 @@ def _special_whole_box_tokens(s: str, g: _RawBoxGeom, score: float) -> Optional[
 
 
 def _strip_pn_tail(sp: str) -> str:
-    """Last comma chunk of `sp`, edge-noise/punctuation stripped, without an 'x2' multiplier."""
+    """Extract the post-comma, edge-cleaned part-number tail of sub-chunk `sp` without trailing multiplicity.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Raw OCR Box Sub-Part Decoding).
+    Inputs: `sp` (`str`) single whitespace/delimiter-split sub-part string.
+    Outputs: `str` cleaned tail after the last comma with edge noise, trailing punctuation, and `x<n>`/`×<n>` stripped.
+    """
     tail = _strip_edge_noise(sp.split(",")[-1]).rstrip(".,;:")
     return re.sub(r"(?i)[x×]\d+$", "", tail)
 
@@ -288,9 +348,11 @@ def _strip_pn_tail(sp: str) -> str:
 def _gate_long_sub_parts(
     s: str, sub_parts: List[str], g: _RawBoxGeom, score: float
 ) -> Tuple[Optional[List[AnnotatedTextToken]], bool]:
-    """Gate boxes with > 4 chunks: returns `(early_tokens, long_legend_pn_only)`.
+    """Gate raw boxes split into more than 4 sub-parts, retaining SPICE waveforms and multi-part callout legends.
 
-    `early_tokens` is not None when the caller must return it directly (SPICE waveform or noise).
+    Stage: Stage 2 (Offline OCR & Text Removal — Raw OCR Box Filtering).
+    Inputs: `s` (`str`) normalized box text; `sub_parts` (`List[str]`) split chunks; `g` (`_RawBoxGeom`) pixel geometry; `score` (`float`) OCR confidence.
+    Outputs: `Tuple[Optional[List[AnnotatedTextToken]], bool]` `(early_tokens_or_None, long_legend_pn_only)`; non-`None` `early_tokens` short-circuits extraction, while `long_legend_pn_only=True` allows `5..10`-chunk part-number legends.
     """
     if len(sub_parts) <= 4:
         return None, False
@@ -307,7 +369,12 @@ def _gate_long_sub_parts(
 
 
 def _classify_sub_part(sp: str) -> Dict[str, Any]:
-    """Classify one chunk, falling back to its part-number tail ('4,2SA735' -> '2SA735')."""
+    """Classify one sub-part via `classify_text_token`, falling back to its comma-stripped part-number tail.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Raw OCR Box Sub-Part Decoding).
+    Inputs: `sp` (`str`) single sub-part string from a raw OCR box.
+    Outputs: `Dict[str, Any]` classification result dict, promoted to `role="part_number"` if `_strip_pn_tail(sp)` matches a part number when `sp` initially classified as `"other"`.
+    """
     info = classify_text_token(sp)
     if info["role"] == "other":
         sp_pn_tail = _strip_pn_tail(sp)
@@ -321,7 +388,12 @@ def _classify_sub_part(sp: str) -> Dict[str, Any]:
 def _sub_part_bbox(
     g: _RawBoxGeom, idx: int, n_sub: int, is_vert_box: bool
 ) -> Tuple[Tuple[int, int, int, int], float, float]:
-    """Proportional slice `(bbox, cx, cy)` of chunk `idx` among `n_sub` along the reading axis."""
+    """Compute the proportional pixel slice `(bbox, cx, cy)` for sub-part `idx` of `n_sub` along the reading axis.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Raw OCR Box Sub-Part Geometry).
+    Inputs: `g` (`_RawBoxGeom`) parent pixel geometry; `idx` (`int`) 0-based chunk index; `n_sub` (`int`) total chunk count; `is_vert_box` (`bool`) `True` for bottom-to-top vertical text, `False` for left-to-right horizontal text.
+    Outputs: `Tuple[Tuple[int, int, int, int], float, float]` `((x, y, w, h), cx, cy)` in schematic pixel coordinates.
+    """
     if is_vert_box:
         # Vertical text reads bottom-to-top: earlier sub_parts sit lower in Y
         sub_y1 = g.y1 - int(round((g.bh * idx) / max(1, n_sub)))
@@ -344,7 +416,12 @@ def _info_token(
     role: str,
     parsed_value: Optional[float],
 ) -> AnnotatedTextToken:
-    """Token built from a `classify_text_token` result, carrying its `extra` metadata."""
+    """Build an `AnnotatedTextToken` from a `classify_text_token` dictionary and attach its `extra` metadata.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Raw OCR Box Token Emission).
+    Inputs: `info` (`Dict[str, Any]`) classifier result; `raw_text` (`str`) source text; `cx`, `cy` (`float`) pixel center; `bbox` (`Tuple[int, int, int, int]`) `(x, y, w, h)` pixel box; `score` (`float`) OCR confidence; `role` (`str`) semantic role; `parsed_value` (`Optional[float]`) parsed SI value.
+    Outputs: `AnnotatedTextToken` with semantic attributes populated and `info.get("extra")` attached via `_set_token_extra`.
+    """
     return _set_token_extra(
         AnnotatedTextToken(
             text=info["text"],
@@ -364,7 +441,12 @@ def _info_token(
 def _split_two_glued_refdes(
     sp: str, sub_bbox: Tuple[int, int, int, int], sub_cy: float, score: float
 ) -> Optional[List[AnnotatedTextToken]]:
-    """Split two glued RefDeses like 'C711R713' -> 'C711' + 'R713'; None if not applicable."""
+    """Split a single chunk containing two glued RefDes designators (e.g. `'C711R713'`) into two half-width tokens.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Raw OCR Box Sub-Part Decoding).
+    Inputs: `sp` (`str`) sub-chunk classified as `"other"`; `sub_bbox` (`Tuple[int, int, int, int]`) `(x, y, w, h)` pixel slice; `sub_cy` (`float`) vertical center pixel; `score` (`float`) OCR confidence.
+    Outputs: `Optional[List[AnnotatedTextToken]]` 2-element list of left/right `refdes` tokens when both halves classify as `"refdes"`, else `None`.
+    """
     m_two_refs = re.fullmatch(
         r"((?:VR|VC|TC|ZD|IC|TR|[RCLQD])[1-9]\d{1,2})((?:VR|VC|TC|ZD|IC|TR|[RCLQD])[1-9]\d{1,2})",
         _strip_edge_noise(sp),
@@ -388,7 +470,12 @@ def _split_two_glued_refdes(
 def _split_glued_sub_part(
     sp: str, sub_bbox: Tuple[int, int, int, int], is_vert_box: bool, score: float
 ) -> Optional[List[AnnotatedTextToken]]:
-    """Split fused '<RefDes><Value>' like 'R603.6K', 'Rn560K', 'Cios10/25', 'L918uH'; None if not glued."""
+    """Split a fused `<RefDes><Value>` sub-chunk via `_split_glued_refdes_value` into sliced tokens.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Raw OCR Box Sub-Part Decoding).
+    Inputs: `sp` (`str`) sub-chunk classified as `"other"`; `sub_bbox` (`Tuple[int, int, int, int]`) `(x, y, w, h)` pixel slice; `is_vert_box` (`bool`) vertical reading flag; `score` (`float`) OCR confidence.
+    Outputs: `Optional[List[AnnotatedTextToken]]` list of 0–2 proportionally sliced `refdes`/`value` tokens when `_split_glued_refdes_value(sp)` succeeds, else `None`.
+    """
     glued = _split_glued_refdes_value(sp)
     if glued is None:
         return None
@@ -438,7 +525,12 @@ def _split_glued_sub_part(
 def _sub_part_tokens(
     s: str, sub_parts: List[str], g: _RawBoxGeom, score: float, long_legend_pn_only: bool
 ) -> List[AnnotatedTextToken]:
-    """Split combined single-box tokens like 'R1 10k', 'C2=10uF', 'Q1 2N2222', '75K R63910K'."""
+    """Decode whitespace/delimiter-split sub-parts of one raw box into positioned `AnnotatedTextToken`s.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Raw OCR Box Sub-Part Decoding).
+    Inputs: `s` (`str`) normalized raw box text; `sub_parts` (`List[str]`) split chunks; `g` (`_RawBoxGeom`) pixel box geometry; `score` (`float`) OCR confidence; `long_legend_pn_only` (`bool`) restrict output to `part_number`/`refdes`/`multi_refdes` for long legends.
+    Outputs: `List[AnnotatedTextToken]` decoded tokens (skipping coil-loop gibberish, falling back to glued RefDes/value splitters, and orienting slices vertically when `g.bh > 1.35 * g.bw`).
+    """
     is_vert_box = g.bh > 1.35 * g.bw
     tokens: List[AnnotatedTextToken] = []
     n_sub = len(sub_parts)
@@ -469,7 +561,12 @@ def _sub_part_tokens(
 
 
 def _link_refdes_part_pair(tokens: List[AnnotatedTextToken]) -> None:
-    """Link single-box '<RefDes> <PartNumber>' legends (e.g. 'Q2 2SC535', 'D2 1S2473') in place."""
+    """Link a 2-token single-box `<RefDes> <PartNumber>` pair by setting `refdes_list` on the part token in place.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Raw OCR Box Token Emission).
+    Inputs: `tokens` (`List[AnnotatedTextToken]`) tokens extracted from a single raw OCR box.
+    Outputs: `None`; mutates the `part_number` token's `refdes_list` in place to `[refdes.text]` when `len(tokens) == 2`, one is `refdes`, the other is an unlinked `part_number`, and `_hints_same_family` agrees.
+    """
     if len(tokens) != 2:
         return
     t0, t1 = tokens[0], tokens[1]
@@ -489,7 +586,12 @@ def _extract_tokens_from_raw_box(
     y1: int,
     score: float,
 ) -> List[AnnotatedTextToken]:
-    """Convert a single raw OCR box into 0, 1, or more structured AnnotatedTextTokens."""
+    """Convert one raw OCR detection box into zero, one, or more structured `AnnotatedTextToken` instances.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Raw OCR Box Decoding; also called in Stage 3 oversized-IC interior OCR & vertical rescue).
+    Inputs: `raw_txt` (`str`) OCR text; `x0`, `y0`, `x1`, `y1` (`int`) pixel bounding-box corners in schematic image space; `score` (`float`) OCR confidence.
+    Outputs: `List[AnnotatedTextToken]` tokens produced by text normalization, parenthetical/prose filtering, shared-legend and special whole-box parsing, sub-part splitting, and single-box RefDes-to-part linking.
+    """
     g = _RawBoxGeom.from_xyxy(x0, y0, x1, y1)
 
     s = raw_txt.strip()
@@ -538,7 +640,12 @@ _KeptRawItem = Tuple[
 
 
 def _score_raw_ocr_item(item: Tuple[Any, ...]) -> _ScoredRawItem:
-    """Compute semantic tie-breaking quality score for one raw OCR box."""
+    """Compute a semantic deduplication priority score and cached pixel geometry for one raw OCR detection.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Raw OCR Box Deduplication).
+    Inputs: `item` (`Tuple[Any, ...]`) raw detection tuple `(polygon_box, text, score[, direction[, meta_dict]])` with polygon points in pixel coordinates.
+    Outputs: `_ScoredRawItem` `(quality, box, txt, sc, cx, cy, bw, bh, top_role, tdir, meta)` combining preview `_DEDUP_ROLE_RANK`, confidence, hint/ASCII/RefDes bonuses, orientation-aspect consistency, upright pin-number protection, and source/detector-span adjustments.
+    """
     box, txt, sc = item[0], item[1], item[2]
     tdir = str(item[3]) if len(item) >= 4 else "H"
     meta = dict(item[4]) if (len(item) >= 5 and isinstance(item[4], dict)) else {}
@@ -586,7 +693,12 @@ def _is_duplicate_raw_box(
     top_role: str,
     kept_item: _KeptRawItem,
 ) -> bool:
-    """Return True if candidate box duplicates an already-kept higher-priority box."""
+    """Check whether a candidate raw OCR box spatially or textually duplicates a higher-priority kept box.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Raw OCR Box Deduplication).
+    Inputs: `txt` (`str`) candidate text; `cx`, `cy`, `bw`, `bh` (`float`) candidate pixel center and dimensions; `top_role` (`str`) primary preview role; `kept_item` (`_KeptRawItem`) previously accepted raw box record.
+    Outputs: `bool` `True` if IoU `>= 0.38`, same-line overlap, or near-identical text proximity triggers (preserving stacked horizontal or side-by-side vertical distinct-role labels separated by `>= 0.45 * min_dim`).
+    """
     _, ktxt, _, kcx, kcy, kbw, kbh, krole, _, _ = kept_item
     x0, y0, x1, y1 = cx - bw / 2.0, cy - bh / 2.0, cx + bw / 2.0, cy + bh / 2.0
     kx0, ky0, kx1, ky1 = kcx - kbw / 2.0, kcy - kbh / 2.0, kcx + kbw / 2.0, kcy + kbh / 2.0
@@ -622,11 +734,11 @@ def _dedup_raw_ocr_boxes(
     *,
     return_meta: bool = False,
 ) -> List[Tuple[Any, ...]]:
-    """
-    Deduplicate overlapping OCR detections (from overlapping tiles, upscale pass,
-    or CC residual pass), preferring detections that yield valid electronics roles
-    over 'other' and higher confidence. Preserves explicit reading direction
-    (`"H"`, `"V"`, `"V_DOWN"`) and optional metadata dict when `return_meta=True`.
+    """Deduplicate overlapping multi-pass raw OCR boxes in descending semantic quality order.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Raw OCR Box Deduplication).
+    Inputs: `raw_items` (`Sequence[Tuple[Any, ...]]`) raw detection tuples `(box, text, score[, direction[, meta]])` from tiled/upscale/CC-residual passes; `return_meta` (`bool`, default `False`) whether to keep the metadata dict in outputs.
+    Outputs: `List[Tuple[Any, ...]]` surviving non-duplicate tuples `(box, txt, sc, tdir)` or `(box, txt, sc, tdir, meta)` when `return_meta=True`, preserving reading direction (`"H"`, `"V"`, `"V_DOWN"`).
     """
     scored_items = sorted((_score_raw_ocr_item(it) for it in raw_items), key=lambda it: it[0], reverse=True)
 
@@ -646,7 +758,12 @@ def _should_accept_raw_box_text(
     meta: Dict[str, Any],
     cfg: OCRRecallConfig,
 ) -> bool:
-    """Smart retention rule for single-char tokens (`0..9`, `B/E/C/L/R`) vs noise."""
+    """Decide whether a raw OCR box passes single-character retention gates (`0..9` pins and schematic letters).
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Raw OCR Box Acceptance Filtering).
+    Inputs: `raw_txt` (`str`) raw box text; `score` (`float`) OCR confidence; `meta` (`Dict[str, Any]`) detection metadata (`source`, `eocr_verified`, `eocr_score`, `det_conf`); `cfg` (`OCRRecallConfig`) single-char recall toggles and score thresholds.
+    Outputs: `bool` `True` for `>= 2` alnum chars or single-char digits/schematic letters meeting `cfg` or eOCR verification gates (always `False` for empty alnum or 1-char `cc_residual`).
+    """
     stripped_alnum = re.sub(r"[^A-Za-z0-9]", "", raw_txt)
     if len(stripped_alnum) == 0:
         return False
@@ -684,7 +801,12 @@ def _should_keep_bare_value_token(
     meta: Dict[str, Any],
     cfg: OCRRecallConfig,
 ) -> bool:
-    """Keep bare unitless E24 numbers when score >= bare_num_min_score OR verified by eOCR."""
+    """Decide whether to retain a hintless bare-number `value` token using confidence or eOCR verification.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Raw OCR Box Acceptance Filtering).
+    Inputs: `tok` (`AnnotatedTextToken`) emitted token; `meta` (`Dict[str, Any]`) parent raw-box metadata; `cfg` (`OCRRecallConfig`) `bare_num_min_score` and `bare_num_eocr_min_score` thresholds.
+    Outputs: `bool` `True` if `tok` is not a hintless `"value"` token, or `tok.score >= cfg.bare_num_min_score`, or `meta["eocr_verified"]` holds with `eocr_score >= cfg.bare_num_eocr_min_score`.
+    """
     if not (tok.role == "value" and tok.comp_hint is None):
         return True
     if tok.score >= cfg.bare_num_min_score:

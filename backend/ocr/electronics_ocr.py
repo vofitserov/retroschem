@@ -1,17 +1,11 @@
-"""
-Zero-PyTorch ONNX Runtime Vintage Electronics-Only OCR Module.
+"""Pure-ONNX Runtime vintage electronics-only CRNN recognizer (`electronics_ocr.onnx`).
 
-Runs our compact ~2 MB dedicated CRNN (`electronics_ocr.onnx`) trained on a
-47-token uppercase vintage electronics vocabulary (`blank` + `0-9`, `A-Z`,
-`/.+- μΩ(),`) with ZERO Chinese characters and ZERO lowercase-word BiLSTM bias.
+Stage: Stage 2 & Stage 3 (Offline OCR & Component-Anchored / IC-Pin / Subscript / Vertical
+OCR Recognition); also used by Stage 1 orientation scoring.
 
-Because the model was trained natively on real + domain-matched vintage Pioneer,
-Yamaha, and Toshiba typography (including lowered subscripts like `R₅₇`, `C₁₀₇`,
-`R₆₁`, `C₇₅`, `Q₁₆`, Japanese drafting hooked `7`s, touching digits, nominal
-values, and vintage semiconductor part numbers), it reads tight grayscale crops
-directly in a single fast batched ONNX Runtime CPU forward pass.
-
-Safe inside the lean runtime `.venv` (zero PyTorch dependency).
+Runs a compact 47-token uppercase electronics CRNN (zero PyTorch / RapidOCR dependencies)
+for batched dynamic-width greedy CTC text recognition and strict RefDes decoding on tight
+grayscale schematic crops.
 """
 
 from __future__ import annotations
@@ -69,14 +63,24 @@ _WEIGHTS_OVERRIDE: Optional[Path] = None
 
 
 def set_electronics_ocr_weights_override(weights_path: Optional[Union[str, Path]]) -> None:
-    """Temporarily override the default weights path (e.g. during Golden Eval) without touching disk."""
+    """Set or clear the process-wide override path for `electronics_ocr.onnx` weights.
+
+    Stage: Stage 2 & Stage 3 (Electronics CRNN Model Configuration).
+    Inputs: `weights_path` (`Optional[Union[str, Path]]`; `None` clears the override).
+    Outputs: None; mutates `_WEIGHTS_OVERRIDE` under `_CACHE_LOCK`.
+    """
     global _WEIGHTS_OVERRIDE
     with _CACHE_LOCK:
         _WEIGHTS_OVERRIDE = Path(weights_path) if weights_path is not None else None
 
 
 def clear_electronics_ocr_cache() -> None:
-    """Drop all cached ONNX Runtime sessions so atomic model promotion / rollback takes effect immediately."""
+    """Evict all cached ONNX Runtime CRNN inference sessions from memory.
+
+    Stage: Stage 2 & Stage 3 (Electronics CRNN Session Cache Management).
+    Inputs: None.
+    Outputs: None; clears `_SESSION_CACHE` under `_CACHE_LOCK`.
+    """
     with _CACHE_LOCK:
         _SESSION_CACHE.clear()
 
@@ -84,6 +88,12 @@ def clear_electronics_ocr_cache() -> None:
 def get_active_electronics_ocr_weights_path(
     weights_path: Optional[Union[str, Path]] = None,
 ) -> Path:
+    """Resolve the active `electronics_ocr.onnx` weights file path by precedence.
+
+    Stage: Stage 2 & Stage 3 (Electronics CRNN Model Resolution).
+    Inputs: `weights_path` (`Optional[Union[str, Path]]` explicit override).
+    Outputs: Resolved `Path` (explicit > `_WEIGHTS_OVERRIDE` > `ELECTRONICS_OCR_WEIGHTS` env > `DEFAULT_WEIGHTS_PATH`).
+    """
     if weights_path is not None:
         return Path(weights_path)
     with _CACHE_LOCK:
@@ -98,7 +108,12 @@ def get_active_electronics_ocr_weights_path(
 def is_electronics_ocr_available(
     weights_path: Optional[Union[str, Path]] = None,
 ) -> bool:
-    """Return True iff onnxruntime is importable and the target electronics_ocr.onnx file exists."""
+    """Check whether ONNX Runtime is importable and the target CRNN weights file exists.
+
+    Stage: Stage 1, Stage 2 & Stage 3 (Electronics CRNN Availability Guard).
+    Inputs: `weights_path` (`Optional[Union[str, Path]]` optional model path).
+    Outputs: `True` iff `onnxruntime` is available and the resolved `.onnx` file exists on disk.
+    """
     if ort is None:
         return False
     p = get_active_electronics_ocr_weights_path(weights_path)
@@ -106,6 +121,12 @@ def is_electronics_ocr_available(
 
 
 def _load_sidecar_meta(onnx_path: Path) -> Dict[str, Any]:
+    """Load optional `.json` sidecar model metadata alongside an `electronics_ocr.onnx` file.
+
+    Stage: Stage 2 & Stage 3 (Electronics CRNN Session Initialization).
+    Inputs: `onnx_path` (`Path` to the `.onnx` model file).
+    Outputs: `Dict[str, Any]` containing vocab, blank index, input dims, normalization, pad value, and version (falling back to module defaults).
+    """
     meta: Dict[str, Any] = {
         "vocab": list(DEFAULT_VOCAB),
         "blank_idx": 0,
@@ -141,6 +162,12 @@ def _load_sidecar_meta(onnx_path: Path) -> Dict[str, Any]:
 def _get_or_create_session(
     weights_path: Optional[Union[str, Path]] = None,
 ) -> Optional[Tuple[Any, Dict[str, Any]]]:
+    """Retrieve or lazily create a cached CPU `onnxruntime.InferenceSession` and metadata.
+
+    Stage: Stage 2 & Stage 3 (Electronics CRNN Session Provisioning).
+    Inputs: `weights_path` (`Optional[Union[str, Path]]` optional model path).
+    Outputs: `(session, meta)` tuple (cached in `_SESSION_CACHE` by resolved path), or `None` if unavailable.
+    """
     if ort is None:
         return None
     p = get_active_electronics_ocr_weights_path(weights_path)
@@ -191,6 +218,12 @@ def _to_tight_grayscale_crop(
     max_w: int,
     strip_borders: bool,
 ) -> Optional[np.ndarray]:
+    """Normalize a text crop to fixed-height uint8 grayscale ready for dynamic-width CRNN inference.
+
+    Stage: Stage 2 & Stage 3 (Electronics CRNN Crop Preprocessing).
+    Inputs: `crop` (`np.ndarray`, 2D/3D crop in crop pixels), `target_h`/`min_w`/`max_w` (`int`), `strip_borders` (`bool`).
+    Outputs: Preprocessed `(target_h, W)` `uint8` grayscale `np.ndarray` (optionally border-stripped, tight-cropped, aspect-resized, and min-width padded), or `None` if invalid.
+    """
     if crop is None or not isinstance(crop, np.ndarray) or crop.size == 0:
         return None
     gray = to_gray_uint8(crop)
@@ -242,6 +275,12 @@ def _to_tight_grayscale_crop(
 
 
 def _softmax_last(logits: np.ndarray) -> np.ndarray:
+    """Apply numerically stable softmax along the trailing vocabulary axis.
+
+    Stage: Stage 2 & Stage 3 (Electronics CRNN Output Postprocessing).
+    Inputs: `logits` (`np.ndarray`, shape `(..., V)` float logits).
+    Outputs: Probability `np.ndarray` of identical shape summing to 1 along the last axis.
+    """
     shifted = logits - np.max(logits, axis=-1, keepdims=True)
     ex = np.exp(shifted)
     return ex / np.maximum(1e-12, np.sum(ex, axis=-1, keepdims=True))
@@ -252,7 +291,12 @@ def _greedy_ctc_decode_probs(
     vocab: Sequence[str],
     blank_idx: int = 0,
 ) -> Tuple[str, float]:
-    """Greedy CTC decode with mean peak confidence over emitted character runs."""
+    """Collapse per-timestep CTC probabilities into text and mean run-peak confidence.
+
+    Stage: Stage 2 & Stage 3 (Electronics CRNN Greedy CTC Decoding).
+    Inputs: `probs_tv` (`np.ndarray`, shape `(T, V)` float probabilities), `vocab` (`Sequence[str]`), `blank_idx` (`int`).
+    Outputs: `(text, confidence)` tuple where `confidence` is the mean peak probability over emitted character runs (`("", 0.0)` when empty).
+    """
     top_idx = np.argmax(probs_tv, axis=1)
     top_val = probs_tv[np.arange(probs_tv.shape[0]), top_idx]
 
@@ -297,6 +341,12 @@ def _infer_probs_batched(
     batch_size: int = 32,
     strip_borders: bool = False,
 ) -> Tuple[List[Optional[np.ndarray]], Optional[Dict[str, Any]]]:
+    """Run width-bucketed batched CRNN forward passes and return per-crop CTC probabilities.
+
+    Stage: Stage 2 & Stage 3 (Electronics CRNN Batched Inference; also called directly by Stage 3 combined rescue).
+    Inputs: `crops_gray` (`Sequence[np.ndarray]`), `weights_path` (`Optional[Union[str, Path]]`), `batch_size` (`int`), `strip_borders` (`bool`).
+    Outputs: `(out_probs, meta)` where `out_probs` aligns 1-to-1 with `crops_gray` (`(T, V)` float arrays or `None`) and `meta` is session metadata or `None`.
+    """
     loaded = _get_or_create_session(weights_path)
     if loaded is None or not crops_gray:
         return [None] * len(crops_gray), None
@@ -361,7 +411,12 @@ def _recognize_crops_greedy(
     weights_path: Optional[Union[str, Path]] = None,
     batch_size: int = 32,
 ) -> List[Tuple[str, float]]:
-    """Shared batched dynamic-width greedy CTC crop recognizer."""
+    """Run batched dynamic-width CRNN inference followed by greedy CTC decoding.
+
+    Stage: Stage 2 & Stage 3 (Electronics CRNN Shared Greedy Recognition).
+    Inputs: `crops_gray` (`Sequence[np.ndarray]`), `strip_borders` (`bool`), `weights_path` (`Optional[Union[str, Path]]`), `batch_size` (`int`).
+    Outputs: `List[Tuple[str, float]]` of `(text, confidence)` aligned 1-to-1 with `crops_gray`.
+    """
     if not crops_gray:
         return []
     probs_list, meta = _infer_probs_batched(
@@ -388,14 +443,24 @@ def recognize_electronics_crops(
     batch_size: int = 32,
     strip_borders: bool = False,
 ) -> List[Tuple[str, float]]:
-    """Batched dynamic-width recognition of vintage electronics text crops (defaults to ``strip_borders=False``)."""
+    """Recognize tight vintage electronics crops in a single batched CRNN pass (`strip_borders=False`).
+
+    Stage: Stage 2 & Stage 3 (Electronics CRNN Recognition — Tight/Pre-Cleaned Crops).
+    Inputs: `crops_gray` (`Sequence[np.ndarray]`), `weights_path` (`Optional[Union[str, Path]]`), `batch_size` (`int`), `strip_borders` (`bool`).
+    Outputs: `List[Tuple[str, float]]` of `(text, confidence)` aligned 1-to-1 with `crops_gray`.
+    """
     return _recognize_crops_greedy(
         crops_gray, strip_borders=strip_borders, weights_path=weights_path, batch_size=batch_size
     )
 
 
 def _electronics_token_grammar_bonus(text: str) -> float:
-    """Compact domain grammar prior delegating to ``backend.ocr.classify.electronics_domain_bonus``."""
+    """Score how strongly a decoded string matches compact electronics token grammar.
+
+    Stage: Stage 2 & Stage 3 (Dual-Orientation Tie-Breaking Prior).
+    Inputs: `text` (`str`, candidate decoded OCR string).
+    Outputs: `float` compact domain bonus delegated to `electronics_domain_bonus(text, compact=True)`.
+    """
     return electronics_domain_bonus(text, compact=True)
 
 
@@ -406,7 +471,12 @@ def recognize_general_ocr_crops(
     weights_path: Optional[Union[str, Path]] = None,
     batch_size: int = 32,
 ) -> List[Tuple[str, float]]:
-    """General-purpose batched dynamic-width schematic OCR (defaults to ``strip_borders=True``)."""
+    """Recognize general schematic text crops with border-stripping enabled by default.
+
+    Stage: Stage 1, Stage 2 & Stage 3 (Electronics CRNN General Crop Recognition).
+    Inputs: `crops_gray` (`Sequence[np.ndarray]`), `strip_borders` (`bool`), `weights_path` (`Optional[Union[str, Path]]`), `batch_size` (`int`).
+    Outputs: `List[Tuple[str, float]]` of `(text, confidence)` aligned 1-to-1 with `crops_gray`.
+    """
     return _recognize_crops_greedy(
         crops_gray, strip_borders=strip_borders, weights_path=weights_path, batch_size=batch_size
     )
@@ -419,7 +489,12 @@ def recognize_general_dual_orientation(
     weights_path: Optional[Union[str, Path]] = None,
     batch_size: int = 32,
 ) -> List[Tuple[str, float, str]]:
-    """Recognize upright-rotated vertical crops across ``'V'`` (0°) and ``'V_DOWN'`` (180°) in one batch."""
+    """Recognize upright-rotated vertical crops across `'V'` (0°) and `'V_DOWN'` (180°) in one batch.
+
+    Stage: Stage 2 & Stage 3 (Electronics CRNN Dual-Orientation Vertical Recognition).
+    Inputs: `crops_gray_90cw` (`Sequence[np.ndarray]`, 90° CW upright crops), `strip_borders` (`bool`), `weights_path`, `batch_size` (`int`).
+    Outputs: `List[Tuple[str, float, str]]` of `(text, confidence, direction)` aligned 1-to-1 with `crops_gray_90cw`.
+    """
     return recognize_dual_orientation_batch(
         crops_gray_90cw,
         recognize_general_ocr_crops,
@@ -440,6 +515,12 @@ def _validate_and_decode_refdes(
     valid_full_prefixes: Optional[Set[str]] = None,
     blank_idx: int = 0,
 ) -> Tuple[Optional[str], float]:
+    """Decode and validate a strict RefDes from CTC probabilities with gentle prefix disambiguation.
+
+    Stage: Stage 2 & Stage 3 (Subscript & Component-Anchored RefDes Decoding).
+    Inputs: `prob_tv` (`(T, V)` float probs), `vocab` (`Sequence[str]`), `c2i` (`Dict[str, int]`), optional `allowed_prefixes`/`valid_full_prefixes`, `blank_idx` (`int`).
+    Outputs: `(refdes, confidence)` if valid RefDes syntax and prefix/suffix guards pass (rejecting values/parts/units/colons), else `(None, 0.0)`.
+    """
     raw_text, conf = _greedy_ctc_decode_probs(prob_tv, vocab, blank_idx=blank_idx)
     if not raw_text:
         return None, 0.0
@@ -518,11 +599,11 @@ def recognize_refdes_crops(
     batch_size: int = 32,
     strip_borders: bool = True,
 ) -> List[Tuple[Optional[str], float]]:
-    """
-    Recognize vintage RefDes directly from grayscale crops using the dedicated
-    47-token electronics CRNN (natively handles lowered subscripts & hooked `7`s).
+    """Recognize and validate schematic reference designators directly from grayscale crops.
 
-    Returns `List[Tuple[Optional[str], float]]` aligned 1-to-1 with `crops_gray`.
+    Stage: Stage 2 & Stage 3 (Subscript & Missing-RefDes CRNN Recognition).
+    Inputs: `crops_gray` (`Sequence[np.ndarray]`), optional `allowed_prefixes`/`valid_full_prefixes`, `weights_path`, `batch_size` (`int`), `strip_borders` (`bool`).
+    Outputs: `List[Tuple[Optional[str], float]]` of `(refdes_or_None, confidence)` aligned 1-to-1 with `crops_gray`.
     """
     if not crops_gray:
         return []

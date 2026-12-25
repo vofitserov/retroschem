@@ -1,4 +1,8 @@
-"""OCR engine access: lazy singleton and thread-safe worker pool of pure-ONNX SchematicOCREngine."""
+"""OCR engine access facade: lazy singleton and thread-safe worker pool.
+
+Stage: Stage 2 (Offline OCR & Text Removal — Pure-ONNX Engine Lifecycle); shared with
+Stage 1 (orientation detection), Stage 3 (IC-pin, port, and oversized-IC OCR), and tiling.
+"""
 
 from __future__ import annotations
 
@@ -26,7 +30,12 @@ _SCOPED_OCR_ENGINE: ContextVar[Optional[Any]] = ContextVar("retroschem_scoped_oc
 
 @contextmanager
 def use_ocr_engine(engine: Any) -> Iterator[Any]:
-    """Bind a specific OCR engine (e.g., from `_get_ocr_worker_engines`) for the current task/thread."""
+    """Bind a task-scoped OCR engine instance in the current execution context.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Worker Engine Context Binding).
+    Inputs: `engine` (OCR engine instance, typically from `_get_ocr_worker_engines`).
+    Outputs: Yields `engine`; sets and resets `_SCOPED_OCR_ENGINE` `ContextVar` on exit.
+    """
     tok = _SCOPED_OCR_ENGINE.set(engine)
     try:
         yield engine
@@ -39,10 +48,11 @@ def _pad_crop_for_native_ocr(
     *,
     min_side: int = 64,
 ) -> np.ndarray:
-    """
-    Right/bottom-pad compact crops with crisp white (255, 255, 255) to at least
-    `min_side` and an exact multiple of 32 while preserving exact `(0, 0)` pixel
-    coordinates (zero downscaling).
+    """Pad compact BGR crops on the right and bottom to a 32-px multiple without scaling.
+
+    Stage: Stage 2 & Stage 3 (Offline OCR & Port/Local Crop Preparation).
+    Inputs: `img_bgr` (`np.ndarray`, shape `(H, W, 3)` uint8 BGR crop), `min_side` (`int`, min side in px).
+    Outputs: White-padded BGR `np.ndarray` (or original array if already aligned) preserving `(0, 0)` coords.
     """
     h, w = img_bgr.shape[:2]
     if h >= min_side and w >= min_side and (h % 32 == 0) and (w % 32 == 0):
@@ -59,7 +69,12 @@ def _pad_crop_for_native_ocr(
 
 
 def _get_ocr_engine():
-    """Return the active pure-ONNX `SchematicOCREngine` (scoped worker if bound, else singleton)."""
+    """Return the active `SchematicOCREngine`, preferring any task-scoped binding.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Singleton Engine Lookup; shared with Stages 1 & 3).
+    Inputs: None (reads `_SCOPED_OCR_ENGINE` and module singleton `_OCR_ENGINE`).
+    Outputs: Active `SchematicOCREngine` (or test double); lazily initializes `_OCR_ENGINE` if unset.
+    """
     scoped = _SCOPED_OCR_ENGINE.get()
     if scoped is not None:
         return scoped
@@ -70,7 +85,12 @@ def _get_ocr_engine():
 
 
 def _get_ocr_worker_engines(n_workers: int) -> List[Any]:
-    """Return `n_workers` thread-safe `SchematicOCREngine` instances (cached lazily)."""
+    """Provision up to 3 thread-safe `SchematicOCREngine` worker instances.
+
+    Stage: Stage 2 (Offline OCR & Text Removal — Parallel Tile Worker Pool).
+    Inputs: `n_workers` (`int` requested concurrency, clamped to `[1, 3]`).
+    Outputs: `List[Any]` of worker engines (or `[base]` when single-worker or mocked in tests).
+    """
     n_req = max(1, min(int(n_workers), 3))
     base = _get_ocr_engine()
     if n_req == 1:

@@ -1,4 +1,10 @@
-"""Resistor/capacitor-specific association heuristics (RefDes/value pairing, RKM, clipped RefDes)."""
+"""Resistor/capacitor-specific association heuristics for schematic OCR labeling.
+
+Stage: Stage 7 (Semantic Labeling — Resistor/Capacitor Series Disambiguation, Bare-Value
+Promotion & Adjacent Voltage Guarding). Provides electrolytic capacitor voltage-fragment
+demotion, tight RefDes/value block pairing, local resistor numbering-series indexing,
+contextual European RKM sub-ohm (`R47` -> `0.47`) promotion, and clipped RefDes recovery.
+"""
 
 from __future__ import annotations
 
@@ -27,7 +33,12 @@ def _res_series_neighborhood_radius(
     *,
     med_span: Optional[float] = None,
 ) -> float:
-    """Scale-relative stage neighborhood radius for resistor RefDes series consistency (~14.5x symbol span)."""
+    """Compute the scale-relative neighborhood radius for local resistor RefDes series checks.
+
+    Stage: Stage 7 (Semantic Labeling — Resistor/Capacitor Disambiguation, Series Scale).
+    Inputs: `elements` (`Element` sequence) and optional precomputed `med_span` in pixels.
+    Outputs: Radius float `max(360.0, 14.5 * span)` in image/tile pixel coordinates.
+    """
     span = float(med_span) if (med_span is not None and med_span > 0.0) else _median_element_span(elements)
     return max(360.0, 14.5 * span)
 
@@ -37,9 +48,11 @@ def _build_res_series_bands(
     *,
     max_gap: int = 40,
 ) -> List[Tuple[int, int, int]]:
-    """
-    Cluster observed resistor RefDes numbers into contiguous numbering series bands
-    `(band_min, band_max, unique_count)` (e.g. Yamaha R201..R250, R701..R735; Pioneer R1..R200).
+    """Cluster observed resistor RefDes integers (`1..999`) into contiguous numbering bands.
+
+    Stage: Stage 7 (Semantic Labeling — Resistor/Capacitor Disambiguation, Series Banding).
+    Inputs: `nums` sequence of RefDes numbers and `max_gap` maximum consecutive step within one band.
+    Outputs: Sorted list of `(band_min, band_max, unique_count)` tuples representing local series bands.
     """
     uniq = sorted({int(n) for n in nums if 1 <= int(n) <= 999})
     if not uniq:
@@ -68,6 +81,12 @@ def _is_in_res_series(
     margin: int = 8,
     min_band_count: int = 2,
 ) -> bool:
+    """Check whether integer `n` falls within a populated resistor numbering series band.
+
+    Stage: Stage 7 (Semantic Labeling — Resistor/Capacitor Disambiguation, Series Membership).
+    Inputs: Candidate integer `n`, `bands` (`(band_min, band_max, count)`), `margin`, and `min_band_count`.
+    Outputs: `True` if any band with `count >= min_band_count` covers `[n - margin, n + margin]`, else `False`.
+    """
     for b_min, b_max, cnt in bands:
         if cnt >= min_band_count and (b_min - margin) <= n <= (b_max + margin):
             return True
@@ -75,10 +94,12 @@ def _is_in_res_series(
 
 
 def _guard_adjacent_cap_voltage_tokens(tokens: List[AnnotatedTextToken]) -> None:
-    """
-    Demote split electrolytic capacitor voltage ratings (`16`, `25`, `35`, `50`, `63`,
-    or raw strings starting with `/`) when immediately adjacent to a capacitor `/` or `uF`
-    token so they NEVER leak onto nearby resistors as bogus bare resistance values.
+    """Demote split electrolytic capacitor voltage fragments so they never bind to resistors.
+
+    Stage: Stage 7 (Semantic Labeling — Resistor/Capacitor Disambiguation, Adjacent Voltage Guarding).
+    Inputs: `tokens` mutable list of `AnnotatedTextToken` in image/tile pixel coordinates.
+    Outputs: `None`; mutates matching unassigned bare-value tokens (`/25`, non-E24 voltage ints,
+        or E24 ints `16`/`50` adjacent to cap `/` or `uF` tokens) in place to `role='other'`.
     """
     for tok in tokens:
         if tok.assigned_element_id is not None or tok.role != "value" or tok.comp_hint is not None:
@@ -146,12 +167,12 @@ def _find_res_refdes_value_pairs(
     include_caps: bool = False,
     excluded_token_ids: Optional[Set[int]] = None,
 ) -> Tuple[Dict[int, AnnotatedTextToken], Dict[int, AnnotatedTextToken]]:
-    """
-    Identify tight 1-to-1 stacked or side-by-side `(refdes_tok, val_tok)` pairs
-    sharing local text-block spacing (horizontal stacked like `R309` / `220`, `VR701` / `10KB`,
-    `C423` / `100P`, `C501` / `4.7/35`, vertical side-by-side like `R207` | `100` or `C109` | `10/25`,
-    or inline `R309 220`). Automatically scales spacing tolerances for high-DPI schematics.
-    Returns `(ref_id_to_val, val_id_to_ref)` keyed by `id(tok)`.
+    """Greedily pair tight stacked, side-by-side, or inline `(refdes, value)` text blocks 1-to-1.
+
+    Stage: Stage 7 (Semantic Labeling — Resistor/Capacitor Disambiguation, Block Pairing).
+    Inputs: `tokens` in image/tile pixel coords, `allow_assigned_refdes`, DPI-scaling `search_radius`,
+        `include_caps` (explicit-unit cap values only), and optional `excluded_token_ids`.
+    Outputs: `(ref_to_val, val_to_ref)` dicts keyed by `id(tok)` giving unique paired partners.
     """
     excl = excluded_token_ids or set()
     dpi_scale = max(1.0, float(search_radius) / 95.0)
@@ -162,6 +183,13 @@ def _find_res_refdes_value_pairs(
         *,
         is_res: bool,
     ) -> List[Tuple[float, AnnotatedTextToken, AnnotatedTextToken]]:
+        """Score tight vertical/horizontal `(refdes, value)` block pairs within one component group.
+
+        Stage: Stage 7 (Semantic Labeling — Resistor/Capacitor Disambiguation, Block Pairing).
+        Inputs: `refs` RefDes tokens, `vals` candidate value tokens, and `is_res` flag enabling
+            self-number overlap rejection and bare-integer tie-break penalties.
+        Outputs: List of `(pair_score, ref_tok, val_tok)` tuples ready for greedy 1-to-1 matching.
+        """
         group_cands: List[Tuple[float, AnnotatedTextToken, AnnotatedTextToken]] = []
         for rt in refs:
             rx0, ry0, rbw, rbh = rt.bbox
@@ -269,8 +297,12 @@ def _find_res_refdes_value_pairs(
 
 
 class _ResSeriesIndex:
-    """Indexed local resistor RefDes numbering series shared by RKM sub-ohm
-    disambiguation and clipped-RefDes recovery."""
+    """Spatial index of local resistor RefDes numbering series across elements, tokens, and stage context.
+
+    Stage: Stage 7 (Semantic Labeling — Resistor/Capacitor Series Disambiguation).
+    Shared by contextual RKM sub-ohm promotion and clipped-RefDes integer recovery to query
+    nearby numbering bands, used numbers, and high-series neighbor RefDeses.
+    """
 
     def __init__(
         self,
@@ -280,6 +312,13 @@ class _ResSeriesIndex:
         stage_context: Optional[Sequence[Tuple[float, float, int, str]]] = None,
         med_span: Optional[float] = None,
     ) -> None:
+        """Index resistor/varres RefDes coordinates and numbers from elements, tokens, and stage context.
+
+        Stage: Stage 7 (Semantic Labeling — Resistor/Capacitor Disambiguation, Series Index Init).
+        Inputs: `elements`, `tokens` in image/tile pixel coords, optional `stage_context`
+            `(cx, cy, num, ref_str)` tuples, and optional `med_span` px.
+        Outputs: `None`; populates `series_radius`, `token_refs`, `el_refs`, `stage_refs`, `used_nums`, and `_all_recs`.
+        """
         self.series_radius = _res_series_neighborhood_radius(elements, med_span=med_span)
         self.has_stage_ctx = bool(stage_context)
         self.token_refs: List[Tuple[float, float, int, AnnotatedTextToken]] = []
@@ -309,12 +348,31 @@ class _ResSeriesIndex:
 
     @property
     def record_count(self) -> int:
+        """Return total indexed resistor RefDes observations across elements, tokens, and stage context.
+
+        Stage: Stage 7 (Semantic Labeling — Resistor/Capacitor Disambiguation, Series Index Query).
+        Inputs: `self` (`_ResSeriesIndex`).
+        Outputs: Integer length of `self._all_recs`.
+        """
         return len(self._all_recs)
 
     def _in_radius(self, x1: float, y1: float, x2: float, y2: float) -> bool:
+        """Test whether two points lie within `self.series_radius` Euclidean distance.
+
+        Stage: Stage 7 (Semantic Labeling — Resistor/Capacitor Disambiguation, Series Index Query).
+        Inputs: Point coordinates `(x1, y1)` and `(x2, y2)` in image/tile pixel coordinates.
+        Outputs: `True` when `hypot(x1 - x2, y1 - y2) <= self.series_radius`, else `False`.
+        """
         return math.hypot(x1 - x2, y1 - y2) <= self.series_radius
 
     def bands_near(self, cx: float, cy: float) -> List[Tuple[int, int, int]]:
+        """Build resistor numbering series bands around `(cx, cy)` using local or full observations.
+
+        Stage: Stage 7 (Semantic Labeling — Resistor/Capacitor Disambiguation, Series Index Query).
+        Inputs: Query point `(cx, cy)` in image/tile pixel coordinates.
+        Outputs: List of `(band_min, band_max, unique_count)` tuples (`max_gap=40`), filtered to
+            `series_radius` whenever sheet-wide `stage_context` is present.
+        """
         near = [
             rn for rx, ry, rn in self._all_recs
             if (not self.has_stage_ctx) or self._in_radius(rx, ry, cx, cy)
@@ -322,12 +380,24 @@ class _ResSeriesIndex:
         return _build_res_series_bands(near, max_gap=40)
 
     def stage_has_num_near(self, n_val: int, cx: float, cy: float) -> bool:
+        """Check whether resistor number `n_val` already exists in stage context near `(cx, cy)`.
+
+        Stage: Stage 7 (Semantic Labeling — Resistor/Capacitor Disambiguation, Series Index Query).
+        Inputs: Candidate RefDes integer `n_val` and query point `(cx, cy)` in pixel coordinates.
+        Outputs: `True` when `has_stage_ctx` is enabled and `n_val` occurs within `series_radius`, else `False`.
+        """
         return self.has_stage_ctx and any(
             cn == n_val and self._in_radius(sx, sy, cx, cy)
             for sx, sy, cn in self.stage_refs
         )
 
     def other_nums_for_subohm(self, tok: AnnotatedTextToken, sub_int: int) -> List[int]:
+        """Collect nearby resistor RefDes numbers excluding `tok` and `sub_int` for RKM checks.
+
+        Stage: Stage 7 (Semantic Labeling — Resistor/Capacitor Disambiguation, RKM Sub-Ohm Context).
+        Inputs: Candidate `R\\d{2}` token `tok` and its 2-digit integer `sub_int`.
+        Outputs: List of surrounding RefDes integers from nearby tokens, stage context, and assigned elements.
+        """
         nums = [
             rn for x, y, rn, t in self.token_refs
             if t is not tok and self._in_radius(x, y, tok.cx, tok.cy)
@@ -342,6 +412,12 @@ class _ResSeriesIndex:
     def high_series_token_refs(
         self, tok: AnnotatedTextToken, sub_int: int, pair_radius: float
     ) -> List[AnnotatedTextToken]:
+        """Find nearby high-series (`>= 100`, gap `>= 40`) resistor RefDes tokens around `tok`.
+
+        Stage: Stage 7 (Semantic Labeling — Resistor/Capacitor Disambiguation, RKM Sub-Ohm Context).
+        Inputs: Candidate `R\\d{2}` token `tok`, integer `sub_int`, and search distance `pair_radius` px.
+        Outputs: List of qualifying high-series `AnnotatedTextToken` RefDes tokens within `pair_radius`.
+        """
         return [
             ot for ox, oy, on, ot in self.token_refs
             if ot is not tok
@@ -361,6 +437,14 @@ def _has_high_series_subohm_context(
     pair_radius: float,
     after_pass1: bool,
 ) -> bool:
+    r"""Verify whether an `R\d{2}` token sits beside a high-series resistor needing a value.
+
+    Stage: Stage 7 (Semantic Labeling — Resistor/Capacitor Disambiguation, RKM Sub-Ohm Context).
+    Inputs: Candidate `tok`, 2-digit `sub_int`, resistor elements `res_els`, `idx` (`_ResSeriesIndex`),
+        `search_radius`/`pair_radius` px, and `after_pass1` phase flag.
+    Outputs: `True` if a nearby resistor has (or co-locates with) a RefDes `>= 100` separated by `>= 40`
+        from `sub_int`, else `False`.
+    """
     if after_pass1:
         for el in res_els:
             if el.value is not None or not el.refdes:
@@ -391,12 +475,13 @@ def _resolve_contextual_rkm_subohm(
     after_pass1: bool = False,
     med_span: Optional[float] = None,
 ) -> None:
-    """
-    Context-aware European RKM sub-ohm resistor disambiguation (`R47` -> `0.47`, `R22` -> `0.22`,
-    `R33` -> `0.33`, `R10` -> `0.1`, `R68` -> `0.68`):
-    When a resistor ALREADY has a RefDes matching a high local numbering series (e.g. `R721` in `R7xx`
-    or `R105` in `R1xx`) and a second adjacent `R\\d{2}` token sits far outside the local series,
-    reclassify the `R\\d{2}` token as a sub-ohm resistor value instead of losing the value!
+    r"""Reclassify out-of-series European RKM `R\d{2}` tokens (`R47` -> `0.47`) into sub-ohm values.
+
+    Stage: Stage 7 (Semantic Labeling — Resistor/Capacitor Disambiguation, Bare/RKM Value Promotion).
+    Inputs: `elements`, `tokens` in image/tile pixel coords, `search_radius` px, optional `stage_context`,
+        `after_pass1` phase flag, and optional `med_span` px.
+    Outputs: `None`; mutates qualifying unassigned `refdes` tokens in place (`role='value'`,
+        `text`, `parsed_value`, and extra `rkm_subohm`/`explicit_unit` flags).
     """
     res_els = [el for el in elements if el.comp_type in ("res", "varres")]
     if not res_els:
@@ -439,7 +524,14 @@ def _has_supporting_resistor_value(
     bands: Sequence[Tuple[int, int, int]],
     search_radius: float,
 ) -> bool:
-    """True when `el` has another explicit resistor value or non-series bare E24 value in reach."""
+    """Check whether `el` has another explicit or non-series bare E24 resistor value in reach.
+
+    Stage: Stage 7 (Semantic Labeling — Resistor/Capacitor Disambiguation, Clipped RefDes Guard).
+    Inputs: Unlabeled resistor `el`, excluded candidate `exclude_tok`, `unassigned_vals`,
+        local series `bands`, and `search_radius` px.
+    Outputs: `True` when another explicit resistor value or out-of-series bare E24 integer lies
+        within `search_radius` of `el`, else `False`.
+    """
     for vt in unassigned_vals:
         if vt is exclude_tok or _token_element_distance(vt, el)[0] > search_radius:
             continue
@@ -459,6 +551,14 @@ def _apply_recovered_clipped_refdes(
     refdes_anchor: Dict[str, AnnotatedTextToken],
     assigned_scores: Dict[str, List[float]],
 ) -> None:
+    """Promote bare integer token `tok` to recovered RefDes `R{n_val}` and bind it to `el`.
+
+    Stage: Stage 7 (Semantic Labeling — Resistor/Capacitor Disambiguation, Clipped RefDes Promotion).
+    Inputs: Target resistor `el`, bare-integer `tok`, RefDes integer `n_val`, and mutable
+        `refdes_anchor` / `assigned_scores` maps.
+    Outputs: `None`; mutates `tok`, `el.refdes`, `el.labels`, `refdes_anchor[el.id]`, and
+        `assigned_scores[el.id]` in place.
+    """
     rec_ref = f"R{n_val}"
     tok.role = "refdes"
     tok.text = rec_ref
@@ -490,12 +590,14 @@ def _recover_clipped_resistor_refdes(
     blocked_element_ids: Optional[Set[str]] = None,
     med_span: Optional[float] = None,
 ) -> None:
-    """
-    Stage-Local / Sheet-Wide RefDes Numbering Series Consistency:
-    Promote an unassigned bare integer token `N` (`clipped_refdes_candidate` OR E24-colliding
-    bare integer like `100`, `120`, `220`, `330`, `470` when an explicit-unit/other value is
-    already present nearby) adjacent to an unlabeled resistor into recovered RefDes `R{N}`
-    when `N` falls inside the local stage's `[min_R - 8, max_R + 8]` series and is unused!
+    """Promote unused in-series bare integers adjacent to unlabeled resistors into `R{N}` RefDeses.
+
+    Stage: Stage 7 (Semantic Labeling — Resistor/Capacitor Disambiguation, Clipped RefDes Recovery).
+    Inputs: `elements`, `tokens` in image/tile pixel coords, `search_radius` px, mutable
+        `refdes_anchor` and `assigned_scores`, plus optional `stage_context`, `blocked_token_ids`,
+        `blocked_element_ids`, and `med_span`.
+    Outputs: `None`; greedily binds non-E24 (tier 0) then value-backed E24 (tier 1) series-consistent
+        bare integers onto unlabeled resistors in place via `_apply_recovered_clipped_refdes`.
     """
     blk_els = blocked_element_ids or set()
     blk_toks = blocked_token_ids or set()
