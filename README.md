@@ -4,13 +4,14 @@ An offline-capable **YOLOv11n-pose ONNX + deterministic crossing-aware graph tra
 
 ## Key Capabilities
 
-- **5.5 MB Offline YOLOv11n-Pose ONNX Detector (`backend/vision_model/`)**:
-  - 20-class + 4-pin-keypoint pose model (`res`, `cap`, `polcap`, `ind`, `transformer`, `antenna`, `diode`, `zener`, `npn`/`pnp`/`njf`/`pjf`/`nmos`/`pmos`, `opamp`, `ic`, `voltage`, `gnd`, plus **`junction`** and **`crossing`**).
-  - Pure `onnxruntime` CPU inference (~13 ms median per tile, zero PyTorch runtime dependency) with automatic overlapping tiling on dense sheets and keypoint-derived `R0`–`R270` rotations.
-- **Deterministic Crossing-Aware Graph Tracing & OCR Fusion (`backend/recognition/`)**:
-  - Combines neural component/pin/junction/crossing detections with raster-to-vector decomposition, unified multi-coil transformer detection, and offline RapidOCR RefDes / value / vintage part-number annotation (`2SC*`, `2SA*`, `2SK*`, `1S2473`, `TA7136P`, `WZ-140`, etc.).
-  - Separates solid dot / T-junctions from insulated dotless 4-way `+` crossings to prevent false wire shorts.
-  - Verified on 12 overlapping hi-res Pioneer SX-550 tiles against cached Gemini ground truth: **Micro Element F1 = `0.972`** (`224/226`), **Micro Connection F1 = `0.972`** (`530/558`, Precision `0.996`).
+- **Four Offline ONNX Models (`backend/vision_model/` & `backend/ocr/`, <24 MB total, zero PyTorch runtime):**
+  - **Extensible Multi-Class + 4-Keypoint `YOLOv11n-Pose` (10.9 MB):** Detects passives, polarized caps, tapped inductors, transformers, antennas, diodes/Zeners, BJTs/JFETs/MOSFETs, op-amps, DIP ICs, voltage sources, grounds, crystals/ceramic filters, `ext_port`, `ic_pin`, `switch_pin`, plus `junction`, `crossing`, and `cap_plus` marks with keypoint-derived rotations.
+  - **Native 5-class `YOLOv11n-Text` (5.2 MB) + 47-token `electronics_ocr` CTC CRNN (3.3 MB):** 100% RapidOCR-free horizontal, dual-orientation vertical, and subscripted RefDes / value / vintage part-number OCR (`2SC*`, `2SA*`, `2SK*`, `1S2473`, `HA1137`, `TA7136P`, `WZ-140`) with surgical wire-preserving text removal.
+  - **6-channel MobileNetV3-Small FP16 `wire_field.onnx` (3.7 MB):** Predicts directional `[wire_H, wire_V, wire_diag, junction, crossing, non_wire_outline]` fields for wire-preserving PCB outline suppression, outward switch/rotary-wafer pin gating, and hybrid wire tracing.
+- **Unified Single-Tile & Multi-Tile Recognition Pipeline (`backend/recognition/`, Stages 0–8):**
+  - Runs local neural perception on adaptive symbol-scale tiles (with IC-safe spanning tiles and Non-Circuit Block rejection) and executes **global sheet-wide 2-layer `(H, V)` Voronoi-Kruskal wire tracing**, **3-pass PathFinder Steiner A* 16-unit grid routing**, and **5-pass global Hungarian semantic OCR labeling** (zero fabricated RefDes auto-numbering).
+  - Separates solid solder junctions from insulated dotless 4-way `+` crossings (`no_switch_lat`), handles slide switches and circular rotary selector wafers via open-pin isolation & Kåsa ring extraction, and aligns coupled multi-winding transformers.
+  - Verified on the 15-tile multi-brand Golden Eval benchmark (`Pioneer` / `Yamaha` / `Toshiba`): **Composite `0.9586`**, **Component F1 `0.9818`**, **Connection F1 `0.9877`**, **Value Accuracy `0.9780`**, **0 Hard-Negative FPs**, **0 Auto-Number Violations** (`1,280+` unit/DAG tests passing).
 - **Upload, Training Archive & $1.00 Paid Download Website (`/`)**:
   - Drag-and-drop image upload with optional subcircuit cropping and instant Pioneer SX-550 demo tiles.
   - Persists uploaded schematics, normalized training crops, auto-generated YOLOv11n-pose pseudo-labels, and topology JSON under `data/training_store/<job_id>/` + SQLite `data/store.db` for future model training.

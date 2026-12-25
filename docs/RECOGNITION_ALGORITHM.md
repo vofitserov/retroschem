@@ -1,464 +1,936 @@
 # RetroSchem Core Schematic Recognition Algorithm
 
-This document provides an engineering-grade reference to the **RetroSchem** offline schematic recognition algorithm — tracing every stage from raw scanned circuit image bytes to an interactive 16-unit LTspice schematic, validated SPICE netlist, and MNA analog simulation.
-
-All module paths, data contracts, ONNX model specifications, and entry functions reflect the finalized **Wave 10** backend architecture (pure-ONNX `backend/vision_model/` leaf package, decomposed recognition verifiers/fusion/coils modules under `backend/recognition/`, typed input dataclasses for reporting/stitching/cost-field boundaries, and zero circular import cycles).
+> **Technical Walkthrough, Visual Stage Guide & Parameter Reference**
+>
+> **Pipeline:** Unified Single-Tile & Multi-Tile Pure-ONNX Architecture (`Stages 0–8`)
+> **Primary Package:** [`backend/recognition`](https://github.com/vofitserov/retroschem/tree/main/backend/recognition) · **Entrypoints:** [`recognize`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/pipeline.py#L903), [`recognize_sheet_bgr`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/pipeline.py#L850)
+> **Active Model Set:** `YOLOv11n-Pose` (component & auxiliary pose) · `YOLOv11n-Text` (5-class text) · `electronics_ocr` (47-token CTC CRNN) · `wire_field` (6-ch MobileNetV3-Small FP16 FPN)
+> **Runtime Guarantee:** 100% offline `onnxruntime` CPU inference — zero PyTorch, Ultralytics, RapidOCR, or cloud API dependencies at runtime.
 
 ---
 
 ## Table of Contents
 
-1. [High-Level Architecture & Unified Pipeline Topology](#1-high-level-architecture--unified-pipeline-topology)
-2. [Coordinate Spaces & Core Data Contracts](#2-coordinate-spaces--core-data-contracts)
-3. [Neural Models Inventory](#3-neural-models-inventory)
-4. [Detailed Step-by-Step Walkthrough of Every Algorithm Stage](#4-detailed-step-by-step-walkthrough-of-every-algorithm-stage)
-   - [Stage 0 — Sheet Planning, Scale Estimation & Adaptive Tiling](#stage-0--sheet-planning-scale-estimation--adaptive-tiling)
-   - [Stage 1 — Scan Conditioning & Orientation](#stage-1--scan-conditioning--orientation)
-   - [Stage 2 — Offline Neural OCR & Surgical Text Removal](#stage-2--offline-neural-ocr--surgical-text-removal)
-   - [Stage 3 — Neural Component Detection, Verification, IC Pins, Coils & External Ports](#stage-3--neural-component-detection-verification-ic-pins-coils--external-ports)
-   - [Stage 4 — Neural Non-Wire Outline Detection](#stage-4--neural-non-wire-outline-detection)
-   - [Stage 5 — Hybrid Soft-Cost Wire Tracing](#stage-5--hybrid-soft-cost-wire-tracing)
-   - [Stage 6 — Schematic Grid Projection & Orthogonal A* Routing](#stage-6--schematic-grid-projection--orthogonal-a-routing)
-   - [Stage 7 — Semantic RefDes, Value & Part-Number Labeling](#stage-7--semantic-refdes-value--part-number-labeling)
-   - [Stage 8 — Reporting, Previews, ERC, Simulation & LTspice Export](#stage-8--reporting-previews-erc-simulation--ltspice-export)
-5. [Module-to-Stage Quick Reference Table](#5-module-to-stage-quick-reference-table)
+- [Architectural Overview & Design Philosophy](#architectural-overview--design-philosophy)
+  - [Why Vintage Schematics Are Hard](#why-vintage-schematics-are-hard)
+  - [The Core Design Idea: Local Perception, Global Solving](#the-core-design-idea-local-perception-global-solving)
+  - [Entrypoints & Strict-Mode Telemetry](#entrypoints--strict-mode-telemetry)
+- [Coordinate Spaces & Core Data Structures](#coordinate-spaces--core-data-structures)
+  - [The Five Coordinate Spaces](#the-five-coordinate-spaces)
+  - [Core Typed Data Structures](#core-typed-data-structures)
+- [Offline ONNX Models & Pose Schema](#offline-onnx-models--pose-schema)
+  - [Active ONNX Model Fleet](#active-onnx-model-fleet)
+  - [YOLOv11n-Pose Component & Auxiliary Schema](#yolov11n-pose-component--auxiliary-schema)
+- [Stage-by-Stage Algorithmic Walkthrough](#stage-by-stage-algorithmic-walkthrough)
+  - [Stage 0: Tiling Large Sheets](#stage-0-tiling-large-sheets)
+  - [Stage 1: Cleaning the Scan](#stage-1-cleaning-the-scan)
+  - [Stage 2: Reading & Removing Text](#stage-2-reading--removing-text)
+  - [Stage 3A: Detecting Components, ICs & Coils](#stage-3a-detecting-components-ics--coils)
+  - [Stage 3B: Detecting Switches & Rotary Wafers](#stage-3b-detecting-switches--rotary-wafers)
+  - [Stage 4: Detecting Wires & Non-Wire Outlines](#stage-4-detecting-wires--non-wire-outlines)
+  - [Stage 5: Tracing Electrical Nets](#stage-5-tracing-electrical-nets)
+  - [Stage 6: Placing & Routing on the CAD Grid](#stage-6-placing--routing-on-the-cad-grid)
+  - [Stage 7: Assigning Labels, Values & SPICE Models](#stage-7-assigning-labels-values--spice-models)
+  - [Stage 8: Assembling the Schematic & Exports](#stage-8-assembling-the-schematic--exports)
+- [Complete Parameter & Configuration Reference](#complete-parameter--configuration-reference)
+  - [PipelineConfig, CVOptions & Environment Variables](#pipelineconfig-cvoptions--environment-variables)
+  - [VerifierFlags](#verifierflags)
+  - [Scale-Relative Parameters (`scale_params.json`)](#scale-relative-parameters-scale_paramsjson)
+  - [OCR Recall & Text Removal (`ocr_recall_tuned.json`)](#ocr-recall--text-removal-ocr_recall_tunedjson)
+  - [Switch & Rotary-Wafer Thresholds](#switch--rotary-wafer-thresholds)
+  - [Wire-Field, Outline & Tracing Parameters](#wire-field-outline--tracing-parameters)
+  - [Grid Placement & PathFinder A* Router (`_AStarConfig`)](#grid-placement--pathfinder-a-router-_astarconfig)
+  - [Global Semantic OCR & Artifact-Guard Thresholds](#global-semantic-ocr--artifact-guard-thresholds)
+- [Benchmarks, Promotion Gates & Regression Tests](#benchmarks-promotion-gates--regression-tests)
+- [Appendix: System Diagrams & Code Reference](#appendix-system-diagrams--code-reference)
+  - [Coarse End-to-End Pipeline Flowchart](#coarse-end-to-end-pipeline-flowchart)
+  - [Package Dependency DAG & Runtime Boundaries](#package-dependency-dag--runtime-boundaries)
+  - [Complete Module-to-Stage Reference Index](#complete-module-to-stage-reference-index)
 
 ---
 
-## 1. High-Level Architecture & Unified Pipeline Topology
+## Architectural Overview & Design Philosophy
 
-RetroSchem executes **one unified recognition orchestrator** in [`backend/recognition/pipeline.py`](../backend/recognition/pipeline.py) (`recognize` -> `recognize_sheet_bgr`) for both compact single-tile schematics (`max(H, W) <= 2200` px) and ultra-high-resolution multi-stage service-manual sheets (`max(H, W) > 2200` px, e.g., 100+ MP foldouts).
+RetroSchem converts raster scans of vintage electronic service manuals — ranging from compact `600 × 450 px` handbook diagrams to `9527 × 6806 px` (`65 MP`) fold-out stereo receiver sheets (Pioneer, Yamaha, Toshiba, Sansui, Marantz, and IEC/ANSI diagrams) — into clean, electrically valid, simulation-ready CAD schematics ([`SchematicModel`](https://github.com/vofitserov/retroschem/blob/main/backend/models.py#L83), LTspice `.asc`, SPICE `.cir`, SVG, and JSON topology).
 
-### Key Architectural Principles
+### Why Vintage Schematics Are Hard
 
-- **Unified Single-Tile & Multi-Tile DAG:** Small and large sheets share the exact same top-level orchestration sequence (`s1_scan.prepare_scan` -> `plan_tiles` -> `perceive_tiles` -> `stitch_tiles` -> `_finish_sheet`). A single-tile sheet is simply a zero-overlap 1-tile `TilePlan` with zero-copy passthrough in `stitch_tiles`; a multi-tile sheet runs parallel tile perception across overlapping IC-safe windows, stitches core rasters and entities once onto a unified sheet canvas, and executes wire tracing, CAD grid routing, and semantic OCR labeling **once globally** (eliminating cross-seam wire cuts and seam-stitching artifacts).
-- **NN-First Perception with Surgical Deterministic Verification:** Four compact CPU ONNX Runtime models (zero PyTorch or RapidOCR dependency) provide component/pin/junction/crossing detection, text box detection, vintage electronics CRNN OCR, and 6-channel dense wire/outline segmentation. Deterministic pixel-level verifiers (`VerifierFlags`) only refine geometry, polarity, or IC perimeter leads where neural receptive fields alone are ambiguous.
-- **Zero-Redundancy 6-Channel Neural Caching:** `wire_field.onnx` runs **once** after component detection (Stage 4) to extract channel-5 non-wire outlines (`dotted_mask`, `dotted_tracks`) ahead of external-port detection, and caches its 6-channel probability tensor (`neural_probs_u8` / stitched global lattice) so Stage 5 builds the hybrid wire cost field with zero redundant ONNX forward passes.
-- **Explicit Execution Context & Observability:** Every run binds an immutable `PipelineConfig` (consolidating `CVOptions`, `RETROSCHEM_*` env flags, and `VerifierFlags`), a thread-local `ScaleContext` (`stroke_w`, `symbol_px`, `text_h` from `backend/common/scale.py`), and a `StageContext` recording per-stage wall-clock timings (`stage_timings_s`), counters, and recoverable `DegradationEvent`s (`strict=True` escalates degradations to `StageDegradationError`).
+Turning a 1970s service-manual scan into an executable SPICE netlist is far harder than generic object detection or document OCR for six compounding reasons:
 
-### End-to-End Pipeline Flowchart
+- **Zero-tolerance electrical connectivity:** In natural-image object detection, being off by a few pixels rarely matters. In a schematic, a single hallucinated solder junction at a bare 4-way wire crossing shorts two unrelated rails together (`+B` to ground, or left channel to right channel) and invalidates the entire simulation. Conversely, failing to bridge a `3 px` faded ink gap under a printed label opens a feedback loop and breaks bias voltages across the whole amplifier.
+- **Visually ambiguous drafting marks:** Vintage drafting conventions reuse nearly identical shapes for completely different electrical meanings. A bare dotless `+` crossing looks almost indistinguishable from a small faded solder dot; a dashed PCB enclosure frame looks locally identical to a broken signal wire; two parallel capacitor plates (`||`) look like the text `"1P"` or `"11"` to a character recognizer; and halftone dot shading across stereo PCBs mimics both dotted frames and decimal points (`0.018`, `4.7`).
+- **Huge multi-scale sheets:** On a `9527 × 6806 px` Pioneer SX-550 fold-out scan, shrinking the full image down to fit a `640 × 640` neural network compresses a resistor to `4 px` — completely unrecognizable. Yet cutting the sheet into independent tiles and converting each tile separately severs long power buses (`+30V`, `GND`, audio feedback paths) and slices 16–28 pin DIP ICs in half across tile borders.
+- **Custom mechanical switches and rotary wafers:** Vintage audio receivers rely heavily on multi-deck slide switches (`S3`, `S4a,b`), 5-pin DIN sockets, and 12-position circular rotary selector wafers (`S1 1/1F`..`S1 1/6F`) that have nine or more unused spare lugs alongside inward-pointing wiper arrows. Hardcoding fixed schematic symbols for every mechanical switch mechanism is impossible, yet ignoring their contact rings lets wires short across mechanical slide bars or dangle unconnected.
+- **Overlapping text and conductors:** Reference designators (`R118`, `C107`, `Q13`), subscripted indices (`R₁₂₀`), vertical rotated values (`560K`, `0.018`, `10/25`), DC bias voltages (`6.9V`, `2.15V`), and Japanese JEDEC/JIS part numbers (`2SC1312`, `2SA725`, `1S2473`, `HA1137`) frequently graze or cross circuit wires. Erasing text naively cuts conductors in half; leaving it in place lets straight letters like `I`, `L`, and `H` bridge adjacent parallel buses into false shorts.
+- **Human-readable CAD layout requirements:** Even with a topologically exact netlist, dumping raw raster wire polylines produces a jagged, unusable drawing. Downstream EDA tools (LTspice `.asc` and the interactive workbench) require symbols snapped onto a uniform 16-unit orthogonal grid with non-overlapping bodies, clean right-angle channels, zero unintended shorts, and legible net flags.
+
+### The Core Design Idea: Local Perception, Global Solving
+
+RetroSchem solves all six problems by separating **local visual perception** from **global electrical solving**:
+
+- **Local neural perception runs on symbol-scale tiles (Stages 0–4):** Four lightweight, task-specialized ONNX models (`yolov11n_pose_circuit.onnx`, `yolov11n_text_circuit.onnx`, `electronics_ocr.onnx`, and `wire_field.onnx`) run at native symbol resolution on adaptive overlapping tiles (or on a single tile for compact subcircuit images). Because every tile is sized so resistors and transistors appear near their training pixel size, neural accuracy stays consistent across both 150 DPI and 600 DPI scans.
+- **Deterministic pixel verifiers check subtle polarities (Stage 3):** Narrow geometric routines examine raw ink directly to verify fine visual details that bounding-box detectors occasionally invert — such as which end of a diode holds the cathode bar, where a small electrolytic `+` mark sits, which leg of a transistor carries the emitter arrow, where an IC's dark rectangular walls lie, and which lugs of a rotary wafer actually have outward wires.
+- **Global solving runs once across the complete sheet (Stages 5–7):** Crucially, wire tracing, CAD grid routing, and semantic OCR labeling **never stop at tile boundaries**. Once every tile finishes local perception, all detections and wire-field probability maps are stitched back onto one unified sheet canvas ([`stitch_tiles`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/tiling/stitch.py#L1289), [`stitch_sheet_outlines`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s4_outlines.py#L761)). Stage 5 then traces complete electrical nets end-to-end across the entire sheet, Stage 6 routes the full schematic onto the 16-unit CAD grid, and Stage 7 assigns labels globally with zero fabricated auto-numbering.
+
+### Entrypoints & Strict-Mode Telemetry
+
+Every conversion enters through one of two public functions in [`backend/recognition/pipeline.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/pipeline.py):
+
+- **Byte-stream entrypoint ([`recognize`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/pipeline.py#L903)):** Accepts raw uploaded image bytes (`.png`, `.jpg`, `.gif`, `.bmp`, `.webp`) and optional `CVOptions`, constructs an immutable [`PipelineConfig`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L124) via [`PipelineConfig.from_options`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L199), and delegates to the core sheet orchestrator.
+- **In-memory BGR orchestrator ([`recognize_sheet_bgr`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/pipeline.py#L850)):** Runs Stages 0–8 on an OpenCV BGR array and returns `(SchematicModel, meta_dict)` containing both the final schematic and detailed diagnostics.
+- **Structured telemetry & failure handling ([`StageContext`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/context.py#L74)):** Tracks per-stage wall-clock timing, structured counters ([`StageContext.count`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/context.py#L101)), warnings ([`StageContext.warn`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/context.py#L121)), and fallback events ([`StageContext.degrade`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/context.py#L134)). Parallel tile workers fork isolated child contexts ([`StageContext.for_tile`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/context.py#L174)) and merge them back cleanly ([`StageContext.merge_child`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/context.py#L205)).
+  - **Graceful production mode (`strict = False`):** If an optional subsystem fails (for instance, `wire_field.onnx` is unavailable), the pipeline records a structured [`DegradationEvent`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/context.py#L24) in `meta["degradations"]` and falls back cleanly (e.g., to analytical wire cost).
+  - **Strict verification mode (`RETROSCHEM_STRICT=1` or `strict = True`):** Used in CI and benchmarks so any fallback immediately raises [`StageDegradationError`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/context.py#L51), preventing silent regressions.
+
+---
+
+## Coordinate Spaces & Core Data Structures
+
+### The Five Coordinate Spaces
+
+Mixing pixel coordinates across cropped, resized, tiled, downsampled, and CAD-grid stages is a classic source of subtle offset bugs. RetroSchem formalizes **five explicit coordinate spaces** managed by [`CoordFrames`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/frames.py#L150) and [`TileFrame`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/frames.py#L29):
+
+| Coordinate Space | Unit & Origin | Dimensions | Used By | Exact Transform |
+| :--- | :--- | :--- | :--- | :--- |
+| **`orig_px`** | Raw scan pixels `(0, 0)` top-left | `(H_orig, W_orig)` | Stage 0 crop, frontend ghost scan underlay (`image_transform`) | Crop window `(crop_x0, crop_y0, crop_w, crop_h)` slices `orig_px` → `native_px` |
+| **`work_px`** | Working sheet pixels after resize/deskew | `(H_work, W_work)` | Stages 1, 2, 3, 4, 5, 7 (sheet-wide OCR, components, outlines, wires, labels) | $x_{\text{work}} = r_{\text{sc}} \cdot x_{\text{native}},\quad y_{\text{work}} = r_{\text{sc}} \cdot y_{\text{native}}$ via [`CoordFrames.native_to_work`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/frames.py#L276) |
+| **`tile_px`** | Local per-tile pixels `(0, 0)` top-left | `(H_tile, W_tile)` | Per-tile Stages 1–4 inside [`perceive_tile`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/tiling/perceive.py#L481) | $x_{\text{native}} = x_{\text{origin}} + \frac{x_{\text{tile}}}{r_{\text{tile}}}$ via [`TileFrame.tile_to_native`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/frames.py#L123) |
+| **`wire_lattice`** | Integer cells `(r, c)` with stride $S \in \{2, 3, 4, \dots\}$ | `(\lceil H_{\text{work}}/S \rceil, \lceil W_{\text{work}}/S \rceil)` | Stage 4 6-ch wire field, Stage 5 [`WireCostField`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/schema.py#L96), 2-layer `(H, V)` CSR graph | $c = \lfloor x_{\text{work}} / S \rfloor$, $x_{\text{work}} = c \cdot S + \frac{S-1}{2}$ via [`px_to_lat`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/schema.py#L314) / [`lat_to_px`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/schema.py#L324) |
+| **`schematic_grid`** | Discrete LTspice CAD units (multiples of `16`) | Unbounded multiples of `16`, origin `(48, 48)` | Stage 6 placement & A* routing, Stage 8 [`SchematicModel`](https://github.com/vofitserov/retroschem/blob/main/backend/models.py#L83), `.asc`, frontend canvas | $x_{\text{grid}} = \text{round}_{16}\!\left(g_0 + \frac{x_{\text{work}}}{r_{\text{sc}}} \cdot s_{\text{grid}}\right)$ via [`auto_grid_scale`](https://github.com/vofitserov/retroschem/blob/main/backend/common/geometry.py#L153) and [`CoordFrames.native_to_grid_scale`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/frames.py#L231) |
+
+The forward transform from `orig_px` to `schematic_grid` is stored in `SchematicModel.metadata["image_transform"]`, allowing the interactive frontend canvas ([`frontend/js/canvas.js`](https://github.com/vofitserov/retroschem/blob/main/frontend/js/canvas.js)) to overlay CAD components and wires directly over the translucent ghost scan.
+
+### Core Typed Data Structures
+
+Every stage boundary exchanges strongly typed dataclasses defined in [`backend/recognition/core/types.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/types.py) rather than ad-hoc dictionaries:
+
+- **Detected component ([`Element`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/types.py#L520)):** The universal component object carried from Stage 3 through Stage 8. Stores `id`, `comp_type`, `bbox` `(x, y, w, h)` in `work_px`, center `(cx, cy)`, discrete CAD `rotation`, `confidence`, and `pins: List[Pin]`, plus four lazily initialized domain sidecars:
+  - **IC metadata ([`IcInfo`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/types.py#L333)):** Stores `pin_count`, snapped `frame_bbox`, `opamp_apex_dir`, decoded `pin_names`, attached `pin_voltages`, and package `body_outline`.
+  - **Magnetic coil metadata ([`CoilInfo`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/types.py#L368)):** Stores `magnetic_group_id`, core material (`iron`, `ferrite`, `air`), winding role/order, and verified `tap_sides` / `extra_taps`.
+  - **Polarity verification metadata ([`PolarityInfo`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/types.py#L409)):** Records pixel-verified `diode_cathode_dir`, `cap_plus_side`, [`bjt_arrow_verdict`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/verifiers/transistor_arrow.py#L227), and 4-orientation TTA voting results.
+  - **Semantic label metadata ([`LabelInfo`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/types.py#L462)):** Holds final `refdes`, SI-normalized `value`, vintage SPICE `model`, `wattage`, `voltage_rating`, `tolerance`, and OCR provenance.
+- **Pins & topology primitives ([`Pin`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/types.py#L173), [`Junction`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/types.py#L241)):** Represent individual component terminals (`x`, `y`, `name`, `side`, `pin_number`, `role`, `net_name`, `exit_x`/`exit_y`) and solder-dot or crossing locations.
+- **Geometric & OCR tokens ([`VectorGraph`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/vector_graph.py#L139), [`AnnotatedTextToken`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/vector_graph.py#L235)):** Hold extracted orthogonal segments ([`VecSegment`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/vector_graph.py#L16)) and classified OCR tokens (`text`, `raw_text`, `role`, `comp_hint`, `parsed_value`, `score`, `bbox`, `assigned_element_id`).
+- **Wire tracing fields & results ([`WireCostField`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/schema.py#L96), [`GraphTraceResult`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/schema.py#L76)):** Store Stage 5's dense directional traversal cost maps (`cost_h`, `cost_v`, `cost_d`, `p_junc`, `p_cross`, `ink_support`, `no_switch_lat`, `seam_h_cost`, `seam_v_cost`) and the solved electrical nets.
+- **Final API output ([`SchematicModel`](https://github.com/vofitserov/retroschem/blob/main/backend/models.py#L83)):** Pydantic model packaging `components` ([`ComponentModel`](https://github.com/vofitserov/retroschem/blob/main/backend/models.py#L12)), `wires` ([`WireModel`](https://github.com/vofitserov/retroschem/blob/main/backend/models.py#L35)), `junctions` ([`JunctionModel`](https://github.com/vofitserov/retroschem/blob/main/backend/models.py#L48)), `net_labels` ([`NetLabelModel`](https://github.com/vofitserov/retroschem/blob/main/backend/models.py#L58)), `text_notes` ([`TextNoteModel`](https://github.com/vofitserov/retroschem/blob/main/backend/models.py#L70)), and `metadata`.
+
+---
+
+## Offline ONNX Models & Pose Schema
+
+### Active ONNX Model Fleet
+
+All four neural models are versioned in [`backend/vision_model/weights/registry.json`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/weights/registry.json) with SHA-256 checksums, automated promotion gates, and rollback snapshots. Their combined footprint on disk is under **24 MB**, and all run strictly on CPU via `onnxruntime`:
+
+| Model | Size | Architecture | Input → Output | Loader |
+| :--- | ---: | :--- | :--- | :--- |
+| **`yolo_pose`** | `10.9 MB` | Dual-branch YOLOv11n-Pose (4 kpts/det) | `[B,3,640,640]` → `[B,C+16,8400]` | [`VisionDetector`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/detector.py#L309) |
+| **`yolo_text`** | `5.2 MB` | YOLOv11n 5-class text detector | `[B,3,640,640]` → `[B,9,8400]` | [`YoloTextDetector`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/schematic_ocr_engine.py#L673) |
+| **`electronics_ocr`** | `3.3 MB` | 5-Conv + 2×BiLSTM-96 CTC CRNN (47 chars) | `[B,1,32,W]` → `[B,T,48]` | [`SchematicOCREngine`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/schematic_ocr_engine.py#L928) |
+| **`wire_field`** | `3.7 MB` | MobileNetV3-Small FP16 FPN (stride 4) | `[B,3,640,640]` → `[B,6,160,160]` | [`WireFieldPredictor`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/wire_field_infer.py#L408) |
+
+All image inputs are FP32 RGB except `electronics_ocr` (FP32 grayscale crops, `W ∈ [32, 320]`, executed via [`recognize_electronics_crops`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/electronics_ocr.py#L439)). The pose output channel count `C + 16` (`4 bbox + C classes + 4×3 keypoints`) scales dynamically from [`NUM_CLASSES`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/schema.py#L50), allowing new symbol families (such as vacuum tubes) to be added cleanly without changing downstream architecture. The 6 `wire_field` output channels predict `[wire_H, wire_V, wire_diag, junction, crossing, non_wire_outline]`.
+
+> **Why `YOLOv11n-Pose` uses a dual-branch zero-drift graph:** Fine-tuning every symbol class together risks drifting already-converged component heads whenever a new class family (like `switch_pin` or future vacuum-tube classes) is introduced. Instead, specialized detection branches can be merged cleanly alongside the base model inside one ONNX graph — adding new symbol classes with zero regression on existing classes.
+
+### YOLOv11n-Pose Component & Auxiliary Schema
+
+Defined in [`CLASS_NAMES`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/schema.py#L20), [`CLASS_PIN_COUNT`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/schema.py#L115), and [`CLASS_PIN_NAMES`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/schema.py#L79). The schema is designed to grow as additional vintage schematic families (such as triodes, pentodes, and dual-tube envelopes) are introduced. Each detection outputs up to 4 keypoints `(x, y, visibility)` (`0 = unused`, `1 = occluded`, `2 = visible`):
+
+| ID | Class Name | Category | Pin Count | Keypoint Slots `(kp0..kp3)` | Role in Pipeline |
+|---:|:---|:---|---:|:---|:---|
+| `0` | `res` | Component | `2` | `('p0', 'p1')` | Fixed resistor (ANSI zigzag or IEC box) |
+| `1` | `cap` | Component | `2` | `('p0', 'p1')` | Non-polarized capacitor (ceramic, film, mica) |
+| `2` | `polcap` | Component | `2` | `('pos', 'neg')` | Polarized electrolytic / tantalum capacitor |
+| `3` | `ind` | Component | `4` | `('p0', 'p1', 'tap1', 'tap2')` | Inductor / IF coil / transformer winding with up to 2 taps |
+| `4` | `transformer` | Component | `4` | `('pri1', 'pri2', 'sec1', 'sec2')` | Monolithic multi-winding transformer symbol |
+| `5` | `antenna` | Component | `1` | `('p0',)` | RF antenna terminal |
+| `6` | `diode` | Component | `2` | `('anode', 'cathode')` | Standard / rectifier / signal diode |
+| `7` | `zener` | Component | `2` | `('anode', 'cathode')` | Zener / voltage-reference diode |
+| `8` | `npn` | Component | `3` | `('B', 'C', 'E')` | NPN bipolar junction transistor |
+| `9` | `pnp` | Component | `3` | `('B', 'C', 'E')` | PNP bipolar junction transistor |
+| `10` | `njf` | Component | `3` | `('G', 'D', 'S')` | N-channel JFET |
+| `11` | `pjf` | Component | `3` | `('G', 'D', 'S')` | P-channel JFET |
+| `12` | `nmos` | Component | `3` | `('G', 'D', 'S')` | N-channel MOSFET |
+| `13` | `pmos` | Component | `3` | `('G', 'D', 'S')` | P-channel MOSFET |
+| `14` | `opamp` | Component | `3` | `('in_pos', 'in_neg', 'out')` | Triangular op-amp (plus power pins via Stage 3A hybrid extractor) |
+| `15` | `ic` | Component | `4` | `('p0', 'p1', 'p2', 'p3')` | Rectangular IC / DIP package (perimeter pins extracted in Stage 3A) |
+| `16` | `voltage` | Component | `2` | `('pos', 'neg')` | Voltage source / battery symbol |
+| `17` | `gnd` | Component | `1` | `('gnd',)` | Chassis / earth / signal ground symbol |
+| `18` | `junction` | Auxiliary | `1` | `('center',)` | Solid solder dot (3-way or 4-way electrical tie point) |
+| `19` | `crossing` | Auxiliary | `1` | `('center',)` | Insulated dotless 4-way `+` crossing (no electrical connection) |
+| `20` | `varres` | Component | `3` | `('p0', 'p1', 'W')` | Potentiometer / trimmer resistor (`W` = wiper) |
+| `21` | `varcap` | Component | `2` | `('p0', 'p1')` | Variable / trimmer tuning capacitor |
+| `22` | `cap_plus` | Auxiliary | `1` | `('center',)` | Small printed `+` polarity mark next to an electrolytic capacitor |
+| `23` | `ext_port` | Component | `1` | `('pin',)` | Board-edge / chassis / test-point external terminal post |
+| `24` | `ic_pin` | Auxiliary | `2` | `('pin', 'exit')` | Individual IC package wall contact (`pin`) + outward wire direction (`exit`) |
+| `25` | `crystal` | Component | `3` | `('p0', 'p1', 'gnd')` | Quartz crystal or 3-pin ceramic IF filter (`CF01`, `X1`, `10.7M`, `455K`) |
+| `26` | `switch_pin` | Auxiliary | `2` | `('pin', 'exit')` | Individual switch/socket contact circle (`pin`) + outward exit wire vector (`exit`) |
+
+---
+
+## Stage-by-Stage Algorithmic Walkthrough
+
+Each stage below pairs a **real visual figure generated directly from live pipeline execution** with an explanation of why the problem is tricky, how each sub-step solves it, and direct GitHub links to the underlying functions and modules.
+
+---
+
+### Stage 0: Tiling Large Sheets
+
+![Stage 0 — Tiling Large Sheets](images/recognition/stage0_adaptive_tiling.png)
+
+**What this figure shows** (`pioneer_sx550.png`, `9527 × 6806 px` full service-manual scan; `79` active tiles = `74` base grid + `5` IC-safe):
+
+- **Teal grid (`Base Keep-Core`, 74 tiles):** The non-overlapping Keep-Core ownership cells of the `9 × 13` adaptive sliding grid (`tile = 1024 px`, `28%` overlap). Each tile runs neural inference on its larger overlapping window, then retains only detections and wire-field pixels whose centers fall inside its Keep-Core.
+- **Gold box (`Sample Tile: Window (dashed) vs Keep-Core (solid)`):** Highlights one representative base tile (`row 3, col 9` on the right). The **outer dashed gold** box is the full `1024 × 1024 px` overlapping inference window fed into ONNX; the **inner solid gold** box is its Keep-Core ownership rectangle. Any symbol clipped near the outer dashed rim of this tile sits safely centered inside an adjacent tile's Keep-Core.
+- **Blue boxes (`IC-Safe Tile`, 5 tiles):** Five extra dedicated sub-tiles automatically centered on large multi-pin ICs and op-amps (`HA1137`, `HA1156W-P`, `HA1138`, and the two bottom-left `TA7136P` op-amps) that straddle regular base-grid edges. Each shows a **thick solid blue** inner Keep-Core tightly framing the IC inside a **thin dashed blue** padded perception window.
+- **Rose-red shaded dashed boxes (`Non-Circuit Block`, 6 NCBs):** Non-schematic regions — the `2. SX-550 HG MODEL / 2.1 SCHEMATIC DIAGRAM` title block at top-left, switch/resistor specification tables at top-center, right-edge note block, and bottom legend tables — pruned before global wire tracing.
+- **Light-slate shaded border cells (`Skipped Margin`, 43 tiles):** Blank outer-margin cells skipped by ink-density gating prior to ONNX inference (`~35%` tile savings).
+
+#### Why Adaptive Tiling Is Needed
+
+A full service-manual fold-out can span `8,000–12,000 px` while individual resistors span only `60–90 px`. Running a `640 × 640` detector on the entire sheet shrinks a resistor to `4 px` (making it invisible), whereas hardcoding a single pixel tile size fails whenever a user uploads a 150 DPI scan (`sym_px ≈ 35 px`) versus a 600 DPI scan (`sym_px ≈ 140 px`). Fold-outs also print title blocks, parts tables, and mechanical diagrams right next to the schematic, which would generate false symbols if left unfiltered.
+
+#### Measuring Symbol Scale and Choosing Tile Size
+
+Handled by [`plan_tiles`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/tiling/planner.py#L392):
+
+- **Optional user subcircuit crop:** If normalized crop bounds (`crop_x`, `crop_y`, `crop_w`, `crop_h`) are supplied in [`PipelineConfig`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L124), Stage 0 slices the input region first so all downstream geometry stays localized to the user's crop.
+- **Unified single-tile path for compact images:** When `max(H, W) < large_sheet_min_px` (`2200 px`) or `unified_tiling = False`, Stage 0 returns a degenerate 1-tile [`TilePlan`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/tiling/planner.py#L24) covering the full image. Both single-tile crops and giant 65-megapixel sheets flow through the exact same Stages 1–8 code path.
+- **Probing the sheet's true symbol scale:** For medium sheets (`2200–3500 px`), [`build_medium_tile_plan`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/tile_planner.py#L575) selects a fast balanced grid. For full service manuals (`≥ 3500 px`), [`estimate_symbol_scale_and_plan_tiles`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/tile_planner.py#L517) runs [`VisionDetector`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/detector.py#L309) on a sparse sample of interior windows to measure the sheet's median 2-pin symbol span (`est_symbol_px`).
+- **Calibrating tile width to training scale:** Target tile width scales proportionally with `est_symbol_px` so every `640 × 640` ONNX pass always sees symbols near their training reference size (`ref_sym_px = 80 px`), clamped to `[tile_min_px, tile_max_px]` (`[1024, 1344] px`) with `tile_overlap = 0.28` (`28%`).
+
+#### Building Overlapping Keep-Cores and IC-Safe Windows
+
+Handled by [`compute_tile_windows`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/tile_geometry.py#L430):
+
+- **Separating perception windows from Keep-Core ownership:** Every [`TileWindow`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/tile_geometry.py#L302) defines both its full inference window (`rect`) and an inner **Keep-Core** (`core_rect`) positioned halfway across each overlap band. During inference, neural models see the full padded window (giving full visual context), but during stitching only detections centered inside the Keep-Core are kept — with [`is_unclipped_in_tile`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/tile_geometry.py#L532) and [`tile_centeredness`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/tile_geometry.py#L508) resolving symbols sitting directly on a seam.
+- **Skipping blank margin tiles:** Before launching any neural inference, each tile's ink density is measured; empty page margins and outer borders are marked `skip = True`, cutting total inference work by roughly a third on typical service manuals.
+- **Synthesizing IC-safe spanning windows:** Large 16–40 pin DIP ICs and wide transformers can easily straddle a regular tile boundary, leaving half the package missing in both neighboring tiles. Whenever coarse probing detects a large `ic` or `transformer` clipped by a grid edge, [`merge_collinear_ic_detections`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/tile_geometry.py#L688) merges the fragments and adds a dedicated **IC-safe tile** centered directly on the package so the entire IC and all of its perimeter pins are perceived whole in a single forward pass.
+- **Parallel tile perception:** Active tiles execute Stages 1–4 independently across a bounded worker thread pool inside [`perceive_tiles`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/tiling/perceive.py#L520) and [`perceive_tile`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/tiling/perceive.py#L481) (`tiled_workers`, auto-sized when `0`).
+
+#### Stitching Tiles Globally and Dropping Non-Circuit Blocks
+
+Handled by [`stitch_tiles`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/tiling/stitch.py#L1289):
+
+- **Projecting back onto the unified sheet canvas:** Every tile's component detections, OCR tokens, ports, and `wire_field` rasters project back into sheet-wide `work_px` through [`TileFrame.tile_to_native`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/frames.py#L123) and [`CoordFrames.native_to_work`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/frames.py#L276).
+- **Weighted cross-seam detection fusion:** Same-class detections overlapping across tile seams cluster via a spatial hash grid ([`_stitch_component_candidates`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/tile_stitcher.py#L551)) and fuse by centeredness- and confidence-weighted averaging ([`_fuse_detection_cluster`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/tile_stitcher.py#L307)), aligning keypoints consistently to the highest-confidence anchor ([`_align_keypoints_to_anchor`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/tile_stitcher.py#L285)).
+- **Resolving cross-class conflicts and rescuing seam pins:** [`suppress_crystal_cross_class_conflicts`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/tile_stitcher.py#L158) prevents 3-pin ceramic filters (`crystal`) from being double-detected as overlapping `cap`/`res` pairs; auxiliary point detections (`junction`, `crossing`, `cap_plus`, `ic_pin`, `switch_pin`) deduplicate via [`_cluster_tile_point_candidates`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/tile_stitcher.py#L620); and switch pins straddling a tile seam are explicitly rescued so no lug is dropped at a boundary.
+- **Pruning non-circuit illustrations (NCBs):** [`detect_non_circuit_blocks`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/tile_stitcher.py#L1091) identifies rectangular title blocks, specification tables, and mechanical dial-cord drawings by checking for large ink blocks lacking genuine electrical component density (while counting `switch_pin` and `ext_port` clusters so real switch banks are never mistaken for non-circuit drawings), stripping their spurious detections before Stage 5.
+
+---
+
+### Stage 1: Cleaning the Scan
+
+![Stage 1 — Cleaning the Scan](images/recognition/stage1_scan_conditioning.png)
+
+**What this figure shows** (`pioneer_sx550_tr_006.png`, zoomed on a Pioneer PCB shading band, left to right):
+
+- **Raw Scanned Input:** Original scan exhibiting uneven paper reflectance alongside a dense horizontal halftone dot shading band printed directly across `VR1b` and `VR2b` to visually highlight a PCB assembly.
+- **Brightness Normalized:** A large elliptical morphological close (`bg_k = 55`) followed by pixel-wise division flattens scanner shadows and book-gutter darkening into uniform white paper while keeping thin `2–3 px` ink strokes sharp.
+- **Halftone Dots Stripped:** Every **magenta** pixel (`705` pixels in this crop) was identified by 2D isotropic `cKDTree` stipple-cloud analysis and stripped, while every wire, zigzag, and **decimal dot** (`0.022`, `4.7/25`) remained completely intact (dark ink).
+- **Deskewed Binary Mask:** Hough-deskewed (`+0.00°`), crisp binary ink mask (`binary_inv`, teal ink on white paper) with measured wire stroke thickness `stroke_w = 3.40 px`.
+
+#### Why Naive Cleaning Breaks Schematics
+
+Two common document-scanning shortcuts corrupt schematic recognition:
+
+- **Global thresholding (Otsu)** breaks thin conductors in brighter regions whenever paper yellowing or scanner vignette varies across a folded manual page.
+- **Simple small-blob despeckling** (`area < 15 px`) removes halftone shading dots — **but simultaneously deletes decimal points** inside values like `0.018`, `4.7`, and `2.2K`, silently turning an `18 nF` capacitor (`0.018 µF`) into `18 pF` (`0018`) or a `4.7 µF` electrolytic into `47 µF`.
+
+#### Decoding, Orienting and Separating Chromatic Ink
+
+Orchestrated by [`prepare_scan`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s1_scan.py#L756) and [`preprocess_vintage_image`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s1_scan.py#L580):
+
+- **Multi-format safe decoding:** [`decode_gif_bytes`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s1_scan.py#L65) decodes PNG, JPEG, GIF, BMP, and WebP images cleanly, flattening paletted tables and alpha channels onto solid white paper so transparent edges never turn black.
+- **Automatic 90° page rotation:** If a user scanned a landscape fold-out sideways, [`detect_page_orientation_90`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s1_scan.py#L394) evaluates text and symbol aspect statistics and rotates the scan upright via [`rotate_image_ccw`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s1_scan.py#L139).
+- **Separating colored annotations from black circuit ink:** Many service manuals overprint DC bias voltages (`6.9V`, `2.15V`) or signal arrows in red/blue ink, or users upload pages marked with yellow/pink highlighters. [`extract_clean_black_ink`](https://github.com/vofitserov/retroschem/blob/main/backend/common/color.py#L135), [`chromatic_mask`](https://github.com/vofitserov/retroschem/blob/main/backend/common/color.py#L96), and [`dark_ink_mask`](https://github.com/vofitserov/retroschem/blob/main/backend/common/color.py#L119) isolate chromatic annotations while explicitly preserving dark black circuit lines (`R, G, B < 115`) running underneath translucent highlighter bands.
+- **Working-resolution conditioning:** Very small low-DPI inputs are gently upscaled so thin wire strokes span at least `2–3 px`; optional symbol-scale normalization ([`compute_symbol_normalization`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s1_scan.py#L547), [`probe_symbol_span_from_image`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s1_scan.py#L510)) can align extreme DPI outliers toward `symbol_norm_target_px = 52.5 px`.
+
+#### Flattening Paper Brightness and Stripping Halftone Stipple Clouds
+
+- **Estimating local paper illumination:** A large elliptical morphological closing (`bg_k = 55`, scaled up on very large sheets) erases thin dark lines and leaves only the slowly varying paper reflectance field $B(x, y)$. Dividing $I_{\text{norm}} = \text{clip}(255 \cdot I / \max(B, 1))$ flattens shadows, yellowed paper, and fold creases completely before adaptive binarization (`threshold_offset = 12`).
+- **Removing 2D halftone dot clouds without erasing decimal points:** Pioneer, Yamaha, and Toshiba manuals shade PCB boundaries with regular 2D halftone dot screens. [`remove_halftone_stipple_bands`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s1_scan.py#L452) invokes [`find_2d_stipple_dot_ids`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/repair.py#L67), which collects all small compact dots (`area ≤ 36 px`) and indexes their centroids in a `scipy.spatial.cKDTree`. A dot is stripped **only** if its neighbors span *both* spatial axes (forming a 2D isotropic stipple lattice). An isolated decimal point flanked by tall digits — or a 1D collinear row of dashes along a PCB border — fails the 2D isotropy test and is preserved untouched.
+
+#### Deskewing and Measuring Wire Stroke Width
+
+- **Axis alignment via probabilistic Hough lines:** When `auto_deskew = True`, long horizontal and vertical wire candidates are detected with `HoughLinesP`. Their median angular tilt within `±3.5°` rotates both the binary mask and the aligned color copy ([`align_bgr_work`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s1_scan.py#L735)) so wires lie strictly parallel to the pixel axes.
+- **Measuring wire thickness for scale-aware thresholds:** [`stroke_width`](https://github.com/vofitserov/retroschem/blob/main/backend/common/geometry.py#L177) and [`estimate_wire_stroke_width`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/repair.py#L57) sample the distance-transform ridge along wire strokes to compute the scan's median stroke width $w_{\text{stroke}}$, seeding [`ScaleContext`](https://github.com/vofitserov/retroschem/blob/main/backend/common/scale.py#L287) so downstream morphological kernels, crossing halos, and terminal probe step-outs adapt cleanly to scan line weight.
+
+---
+
+### Stage 2: Reading & Removing Text
+
+![Stage 2 — Reading & Removing Text](images/recognition/stage2_ocr_text_removal.png)
+
+**What this figure shows** (`pioneer_tr_h08_mic_preamp.png`, `37` classified tokens, `5` wire intersections healed, left to right):
+
+- **Detected & Classified Text:** Bounding boxes colored by semantic role — **blue** for `RefDes` (`C108`, `R118`, `C107`, `R120`, `R121`, `C110`, `R123`, `R11`), **gold** for `Value` (`39P`, `1K`, `0.018`, `62K`, `10/25`, `51K`, `100P`, `1V`, `12V`, `560K`), and **violet** for `Part Number` — detected directly on the untouched grayscale scan.
+- **Wire-Safe Text Removal:** **Magenta** pixels show character strokes surgically erased inside safe text boxes; **green** pixels mark touching conductors protected by narrow-neck cutting or bridged cleanly by [`heal_wire_intersections_across_mask`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s2_ocr.py#L506).
+- **Clean Text-Free Scan (`no_text_gray`):** Text clutter disappears while every horizontal/vertical wire, solder dot, capacitor plate (`C107`, `C108`), and transistor circle (`Q13`) stays completely unbroken for Stages 3 and 5.
+
+#### Why OCR Runs Before Wire Tracing — and Why Erasure Must Be Surgical
+
+Running OCR on the **untouched grayscale scan** preserves full character detail (`0.018`, `2SC1312`, `C107`, `10/25`, `560K`). Simultaneously, erasing verified text *before* wire tracing eliminates one of the worst sources of false shorts: vertical text strings sitting between parallel signal buses and bridging them together. Yet painting plain white rectangles over text boxes would cut any wire grazing a label by `2–5 px`, wipe out electrolytic `+` polarity marks (`cap_plus`), and chip away at rectangular IEC resistor and IC walls.
+
+#### Detecting Text Boxes Across Five Orientation Classes
+
+Orchestrated by [`extract_text_layer`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s2_ocr.py#L576) and [`extract_ocr_tokens`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/extract.py#L1203):
+
+- **Five-class neural text detector ([`backend/ocr/schematic_ocr_engine.py`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/schematic_ocr_engine.py)):** Runs `yolov11n_text_circuit.onnx` across overlapping `640 × 640` crops (`yolo_text_conf_thresh = 0.26`, `yolo_text_iou_thresh = 0.45`), explicitly separating horizontal text (`text_h`), 90°-rotated vertical text (`text_v`), horizontal subscripted RefDes (`sub_h`), vertical subscripted RefDes (`sub_v`), and descriptive prose notes (`prose`).
+- **Dual-scale coverage for titles and tiny pin numbers:** A coarse pass captures oversized module banners (`MICROPHONE AMP`), while fine tiles capture compact `10 px` IC pin digits and capacitor voltage ratings.
+
+#### Reading Characters with the Electronics CRNN
+
+- **Domain-trained CTC character recognition ([`recognize_electronics_crops`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/electronics_ocr.py#L439)):** Resizes each cropped text box to height `32 px` (`W ∈ [32, 320]`) and decodes it with `electronics_ocr.onnx` over a focused 47-character electronics alphabet (`0-9`, `A-Z`, `.`, `/`, `-`, `+`, `±`, `µ`, `Ω`, `(`, `)`, `,`, `%`). Restricting the vocabulary prevents generic document OCR hallucinations while boosting recognition of `µ`, `Ω`, and `±`.
+- **Dual-orientation decoding for vertical text ([`recognize_general_dual_orientation`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/electronics_ocr.py#L485), [`recognize_vertical_crops_dual_orientation`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/vertical_ocr.py#L122)):** Vertical schematic labels can read either bottom-to-top (`-90°`) or top-to-bottom (`+90°`). Both rotations are decoded in parallel and ranked by CTC confidence plus [`electronics_domain_bonus`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/classify.py#L1249), so genuine values like `560K` or `100P` decisively outscore upside-down gibberish.
+- **Re-aligning vintage subscripted RefDes ([`rescue_subscript_refdes_tokens`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/subscript_refdes.py#L627)):** Japanese service manuals print `R₁₁₈` with a tall `R` and small lowered `118` that standard horizontal recognizers misread or drop. [`segment_prefix_and_subscript`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/subscript_refdes.py#L246) splits the prefix letter from the dropped digit cluster and re-aligns both onto a single baseline ([`prepare_plain_refdes_view`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/subscript_refdes.py#L327)) prior to CRNN decoding.
+- **Upscaled second pass for tiny text (`ocr_norm_enabled = True`):** Whenever the median short-side height of confident tokens falls below `30.4 px` (`0.8 × 38 px`) on a dense overview scan, [`extract_ocr_tokens`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/extract.py#L1203) automatically runs a second token-only upscaled OCR pass targeting `38 px` height while leaving the text-removal mask in native `work_px`.
+- **Residual connected-component glyph rescue ([`_extract_cc_residual_raw_items`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/cc_residual.py#L600)):** After temporarily stripping long wires (`cc_min_wire_len = 38`) and masking already-detected text boxes, any remaining glyph-sized connected components (`7 ≤ h ≤ 44 px`, `12 ≤ area ≤ 750 px²`) are clustered into up to `120` high-precision proposals (`cc_min_score = 0.91`, `cc_min_score_single = 0.96`) to recover faint characters missed by YOLO-Text.
+
+#### Erasing Text Without Cutting Wires or Symbols
+
+Orchestrated by [`remove_text_from_schematic`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/text_remover.py#L1009):
+
+- **Filtering out unsafe or symbol-like boxes ([`should_erase_box`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/text_remover.py#L330)):** Before erasing anything, the gate skips symbol gibberish ([`is_symbol_gibberish`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/text_remover.py#L138)), tiny-overview risky boxes (`char_h < 11 px`), and isolated `+` crosses ([`is_plus_cross_cc`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/text_remover_masks.py#L43)) so electrolytic polarity signs are never wiped out.
+- **Protecting component frames and passing wires:** Builds a wall-protection mask covering rectangular IEC resistor bodies and IC outlines (`text_rm_min_box_area = 80`) as well as long H/V conductors passing through text boxes.
+- **Separating touching glyphs from wires (narrow-neck cutting):** When a printed character grazes a wire by a few pixels, connected-component labeling merges the glyph and wire into one blob. Enabling `text_remover_enable_narrow_neck_cut` runs a targeted morphological opening at `neck_w = max(7, 3.0 × stroke_w)` that severs the thin contact bridge, deleting only the letter while keeping the conductor intact.
+- **Healing wire crossings under text ([`heal_wire_intersections_across_mask`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s2_ocr.py#L506)):** Whenever a printed character legitimately sat right on top of a thin wire, collinear wire ink entering and exiting opposite sides of the erased region is smoothly bridged back in `no_text_bin`.
+- **Second-layer cleanup ([`verify_and_clean_residual_text_pass2`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/text_remover.py#L1179)):** A lightweight pass (`text_remover_pass2_conf_thresh = 0.28`) re-checks `no_text_gray` to remove any secondary characters revealed after erasing overlapping prose or colored callouts.
+
+---
+
+### Stage 3A: Detecting Components, ICs & Coils
+
+![Stage 3 (Part A) — Detecting Components, ICs & Coils](images/recognition/stage3a_components_ic_coils.png)
+
+**What this figure shows** (`pioneer_tr_h01_ha1137_left.png`, Pioneer FM IF amplifier around `HA1137`: `23` components, `1` ground, `30` dot junctions, `21` crossings, `3` ports):
+
+- **Full-Tile Detections & Pin Keypoints (left):** Color-coded pose detections — **blue** for the 16-pin `HA1137` DIP IC and its perimeter pins, **gold** for resistors, **teal** for non-polar capacitors, **orange** for electrolytic `polcap`s (`+`) and ports, **violet** for inductors/coils, **green** for pin keypoints, ground, and solder dots, and **rose** for insulated crossings and BJTs.
+- **Zoomed Detail: `HA1137` IC, `PolCap` (`+`) & Coil (right):** Close-up illustrating the solid **blue** snapped IC frame computed by [`snap_ic_bbox_to_frame`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ic/frame_snap.py#L302), the 16 blue perimeter `ic_pin` dots paired with decoded pin numbers `1..16`, verified `+` marks bound to orange `polcap`s, green keypoint/junction dots, and the violet `ind` winding ready for tap probing and magnetic coupling.
+
+#### Detecting Symbol Classes and Pin Keypoints
+
+Orchestrated by [`extract_components_layer`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s3_components.py#L343) and [`fuse_vision_and_vector_geometry`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/fusion.py#L774):
+
+- **Neural pose inference and class-aware NMS ([`VisionDetector`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/detector.py#L309)):** Runs `yolov11n_pose_circuit.onnx` on the conditioned working scan (optionally scale-normalized via [`detect_scale_normalized`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/scale_norm.py#L182)). Post-processing ([`VisionDetector._postprocess_raw`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/detector.py#L998)) separates standard component boxes from auxiliary topology classes — solder dots (`junction`), bare crossings (`crossing`), electrolytic `+` marks (`cap_plus`), IC perimeter pins ([`VisionDetector._postprocess_ic_pins`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/detector.py#L948)), and switch contact circles ([`VisionDetector._postprocess_switch_pins`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/detector.py#L973)).
+- **Converting keypoints to typed components and CAD rotations:** [`vision_to_elements`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/fusion.py#L499) converts raw boxes and keypoints into typed [`Element`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/types.py#L520) records, attaching canonical pin positions ([`detection_to_pins`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/fusion.py#L118)) and deriving discrete CAD rotations (`R0`, `R90`, `R180`, `R270`) directly from keypoint geometry ([`infer_rotation_from_keypoints`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/tile_geometry.py#L237)).
+
+#### Verifying Fine Polarities with Pixel-Level Checks
+
+![Stage 3A — Pixel Polarity Verifiers](images/recognition/stage3a_pixel_verifiers.png)
+
+**What this figure shows** (real Pioneer SX-550 crops):
+
+- **Diode Cathode-Bar Verifier (left):** Opposing diodes `D3` and `D4` (`1S2473`) analyzed along their longitudinal ink profile so each solid cathode bar (`K`, rose) and anode (`A`, blue) is locked accurately even when two adjacent diodes point in opposite directions.
+- **Electrolytic `+` Polarity Matcher (center):** Pairs the detected `cap_plus` (`+`, green ring) beside `C53` directly to the capacitor body (orange), guaranteeing the `pos (+)` pin faces the printed `+` mark.
+- **Transistor Arrow & Role Verifier (right):** Samples ink inside `Q13`'s (`2SC1312`) circular body ring (blue) to identify the outward emitter arrow (`E`, rose), combining pixel voting with 4-way TTA and part-number rules to confirm `NPN` and lock exact `(B, C, E)` pin roles.
+
+A single `640 × 640` neural forward pass occasionally flips small directional cues like a diode cathode bar or a BJT emitter arrow. Six focused pixel verifiers in [`VERIFIER_PIPELINE`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/fusion.py#L688) (run by [`run_verifiers`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/fusion.py#L697) and individually toggleable via [`VerifierFlags`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L103)) resolve these ambiguities directly from high-resolution ink:
+
+- **Diode and Zener cathode-bar verification ([`reconcile_diodes_and_polcaps_pixel`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/verifiers/diode.py#L598), [`classify_diode_or_polcap`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/verifiers/diode.py#L526)):** Samples ink distribution along the symbol axis to locate the solid cathode bar and bent Zener wings, correcting 180° anode/cathode inversions and distinguishing narrow diodes from electrolytic capacitor plates.
+- **Electrolytic `+` polarity matching ([`attach_vision_cap_plus_marks`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/verifiers/polcap_plus.py#L350), [`order_and_set_polcap_pins`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/verifiers/polcap_plus.py#L88)):** Pairs every detected class-22 `cap_plus` (`+`) sign with its adjacent capacitor (upgrading `cap` → `polcap` when warranted) and locks the `pos` pin strictly toward the `+` side.
+- **Transistor emitter arrows, TTA voting and pin role resolution ([`bjt_arrow_verdict`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/verifiers/transistor_arrow.py#L227), [`refine_bjt_polarity`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/verifiers/polarity_tta.py#L69), [`resolve_transistor_pins`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/verifiers/transistor_pins.py#L281)):** Measures ink profiles along the angled legs inside the transistor circle ([`body_ring`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/verifiers/transistor_arrow.py#L216)) to tell whether the emitter arrow points outward (`npn`) or inward (`pnp`), combines that vote with 4-orientation test-time augmentation (`polarity_tta`) and authoritative JIS/JEDEC part-number prefixes ([`part_number_overrides_polarity`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/verifiers/polarity_tta.py#L29), e.g. `2SC*`/`2SD*` = NPN, `2SA*`/`2SB*` = PNP), and resolves exact `(B, C, E)` / `(G, D, S)` rotations including inline transistor layouts ([`detect_inline_transistor_pins`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/verifiers/transistor_pins.py#L468)).
+- **Pre-wire OCR type reconciliation ([`reconcile_pre_wire_ocr_types`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s3_components.py#L1252), [`reconcile_polcap_diode_spatial`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s3_components.py#L967)):** Checks unambiguous adjacent text before wire tracing begins — for instance, upgrading a `cap` beside `10/25` to `polcap` or correcting a `polcap` beside `D104` to `diode` — so Stage 5 applies the exact right component body mask.
+
+#### Snapping IC Frames and Reading Perimeter Pin Numbers
+
+Handled by [`backend/recognition/ic`](https://github.com/vofitserov/retroschem/tree/main/backend/recognition/ic):
+
+- **Snapping boxes onto real package walls ([`snap_ic_bbox_to_frame`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ic/frame_snap.py#L302)):** Neural bounding boxes around large DIP ICs are often `5–15 px` loose. Frame snapping searches up to `ic_perp_pad_cap = 34 px` to lock each edge cleanly onto the actual dark outer wall of the IC rectangle; for triangular op-amps, [`resolve_opamp_apex_dir`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ic/frame_snap.py#L755) locks the output apex direction.
+- **Hybrid neural + geometric perimeter pin completion ([`enrich_ic_elements_with_pins`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ic/nn_pins.py#L1473), [`extract_ic_pins_and_numbers`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ic/nn_pins.py#L1248), [`backend/recognition/ic/hybrid_pins.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ic/hybrid_pins.py)):** Combines neural `ic_pin` (class 24) keypoints with deterministic perimeter wire-intersection probing ([`_complete_nn_rect_ic_leads`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ic/hybrid_pins.py#L327), [`_complete_nn_opamp_leads`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ic/hybrid_pins.py#L642)) so dense 16–40 pin ICs recover every lead even when neighboring leads sit tightly packed.
+- **Decoding pin numbers and fitting DIP sequences ([`backend/recognition/ic/pin_ocr.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ic/pin_ocr.py)):** Crops isolated digits just inside rectangular IC walls (or outside op-amp slanted edges), reads them with `electronics_ocr`, removes sub-pitch false hits ([`_prune_subpitch_stray_pins`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ic/pin_ocr.py#L566)), fits monotonic arithmetic pin sequences along opposing DIP sides ([`_fit_paired_dip_sides`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ic/pin_ocr.py#L677)), attaches adjacent DC pin-voltage callouts (`2.1V`, `11.8V`), and rescans large interior IC markings via [`ocr_oversized_ic_tokens`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s3_components.py#L428).
+
+#### Probing Inductor Taps and Grouping Coupled Magnetic Coils
+
+![Stage 3A — Inductor Taps & Coupled Magnetic Coils](images/recognition/stage3a_coils_transformers.png)
+
+**What this figure shows** (real Pioneer SX-550 & SX-780 IF transformer crops):
+
+- **Tapped IF Transformer `T6` (left):** Detects both the 3-pin center-tapped primary winding and its coupled secondary winding inside the dashed shield box (violet boxes), with end leads `p0`/`p1` (green) and pixel-verified center tap `tap1` (rose).
+- **Coupled IF Windings `L7` & `T2` (right):** Separates standalone inductor `L7` from the opposing coupled `R0`/`R180` windings of IF transformer `T2`, enclosing coupled windings inside a magnetic group (orange dashed box) and masking core bars so Stage 5 never treats them as wires.
+
+Handled by [`backend/recognition/coils`](https://github.com/vofitserov/retroschem/tree/main/backend/recognition/coils):
+
+- **Verifying center taps and multi-tap coil spines ([`build_ind_pins_and_taps`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/coils/tap_probe.py#L94), [`refine_ind_tap_sides_pixel`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/coils/tap_probe.py#L268), [`_attach_extra_ind_spine_taps`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/coils/extra_taps.py#L328)):** Probes raw wire ink exiting the left and right walls of every inductor to determine exact tap attachment sides and recovers intermediate taps on coils that carry more than two taps along their winding spine.
+- **Detecting transformer cores and shielding Stage 5 from core bars ([`detect_and_annotate_magnetic_groups`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/coils/grouping.py#L1109), [`classify_core_bar_strip`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/coils/grouping.py#L702)):** Identifies parallel solid iron bars, dashed ferrite cores, and tuned slug bars lying between adjacent `ind` coils, groups the windings into coupled multi-winding transformers ([`MagneticGroupInfo`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/coils/grouping.py#L127)), and exports a `core_bar_mask` so Stage 5 never mistakes magnetic core lines for electrical wires.
+
+---
+
+### Stage 3B: Detecting Switches & Rotary Wafers
+
+![Stage 3 (Part B) — Detecting Switches & Rotary Wafers](images/recognition/stage3b_switches_rotary.png)
+
+**What this figure shows** (Pioneer SX-550 real switch crops):
+
+- **Slide Switch `S3` — Neural `switch_pin` (left):** The neural pose model detects all 6 hollow contact circles flanking the dual black slide bars. Outward Stage-4 `wire_field` verification accepts the **5 wired contacts** (`S3_1 (R)`, `S3_2 (L)`, `S3_3 (R)`, `S3_4 (B)`, `S3_5 (B)` — gold circles with green outward exit arrows) and **rejects the unwired top-left spare lug** (rose `×`). Rose isolation halos keep Stage 5 from shorting across the heavy black mechanical slide bars.
+- **12-Position Rotary Wafer `S1 1/1F` — Kåsa Ring (right):** Clusters the 12 circled digits `(1..12)`, fits the dashed **blue** Kåsa circle ring, and evaluates Stage-4 `wire_field` (green overlay) strictly along **outward radial directions**. All **3 wired contacts** (`S1_10 (L)`, `S1_3 (R)`, `S1_4 (R)`, including short immediately-bending L-stubs) are accepted cleanly, while **all 9 unwired spare lugs** and inward rotor wiper arrows yield **0/9 false positives**.
+
+#### Why Switches Use Open Terminal Pins (Three Design Rules)
+
+Mechanical switches and multi-pin sockets in vintage hi-fi receivers come in dozens of idiosyncratic mechanical shapes — multi-pole slide switches, push-button arrays, 5-pin DIN sockets, and 6-to-24-position circular rotary wafers. Rather than trying to model every mechanical wiper linkage as a fixed symbol, RetroSchem abstracts every switch or socket as a **cluster of named, anchored open terminal pins** (`kind = "switch_pin"`) obeying three strict rules:
+
+- **Open-pin body isolation (Rule A1):** Every accepted `switch_pin` receives an explicit circular keep-out disk in Stage 5 ([`_build_component_body_masks`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/body_masks.py#L912)). Because wire tracing starts *outside* the contact ring along its verified exit direction and cannot traverse *into* the contact circle or across the adjacent mechanical slide bar or rotor hub, adjacent switch lugs never falsely short together.
+- **Wired pins only — zero spare-lug clutter (Rule A2):** Unwired spare lugs on rotary wafers and slide switches carry no electrical net and must not emit floating badges. Every candidate lug must demonstrate verified outward wire continuity in Stage-4 `wire_field` (or a verified outward thin ink stub).
+- **Exact contact-circle anchoring and switch-scoped names (Rule A3):** Stage 6 anchors each `switch_pin` directly on its scan contact circle (never drifting onto a far wire bend) and assigns a unique, switch-scoped SPICE-safe label (`S3_1..S3_5`, `S1_3`, `S1_4`, `S1_10`, `DIN_1..DIN_5`, `J901_3`, `JK701_L`).
+
+#### Detecting Board-Edge External Ports
+
+Coordinated by [`detect_external_edge_ports`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/nn_ports.py#L1130):
+
+- **Fusing neural and geometric terminal circles:** Combines neural `ext_port` (class 23) detections with deterministic hollow-circle detection ([`_detect_terminal_post_candidates`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/legacy_ports.py#L410), [`sample_circular_ring_coverage`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/legacy_ports.py#L68), [`measure_circular_interior_hollowness`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/legacy_ports.py#L112)) and circled-number / circled-letter posts ([`_detect_circled_number_posts`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/legacy_ports.py#L245), supporting digits `1..40` and circled terminal letters `L`, `R`, `E`, `G`). An interior-bowl deduplication guard ensures the hollow loop inside a printed `O` or `B` is never misread as a terminal circle.
+- **Attaching adjacent board-edge names:** [`backend/recognition/ports/port_labels.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/port_labels.py) pairs detected posts with printed edge tags (`PIN_4`, `PIN_5`, `TP1`, `+B`, `OUT_L`).
+
+#### Verifying Neural Slide-Switch and Socket Pins
+
+Handled by [`extract_nn_switch_pins`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/switch_pins.py#L201):
+
+- **Filtering candidates and snapping onto exact contact circles:** Keeps class-26 `switch_pin` detections above `min_conf = 0.28`, discards solid solder dots and interiors of components, ICs, or grounds, and snaps each predicted `pin` keypoint onto the exact local hollow contact circle ([`_snap_local_hollow_circle`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/switch_pins.py#L51)).
+- **Directional outward `wire_field` verification:** Converts the `(pin → exit)` keypoint vector into a cardinal exit direction (`L`/`R`/`T`/`B`) and probes Stage-4 `wire_field` outward along that ray via [`_verify_switch_pin_exit_wire`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/switch_pins.py#L138) and [`_probe_wire_field_direction`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/switch_pins.py#L103). A lug passes along its predicted exit when `mean_prob ≥ 68.0` and `near_prob ≥ 42.0` (on `0..255` maps).
+- **Preventing silent jumps onto internal slide bars:** If the neural `exit` keypoint was confident (`exit_conf ≥ 0.55`) yet `wire_field` along that direction is empty (`mean_prob < 40.0`), the verifier refuses to silently pick an opposite internal slide bar — checking only thin binary ink strictly along `pred_dir` before rejecting the lug as unwired. Only when the `exit` keypoint was weak or absent does it fall back to the strongest cardinal direction (`mean_prob ≥ 100.0`, `near_prob ≥ 60.0`).
+
+#### Extracting Wired Contacts on Circular Rotary Wafers
+
+Handled by [`extract_circled_rotary_switch_pins`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/switch_pins.py#L436):
+
+- **Distinguishing 2D circular rings from 1D terminal strips:** Collects unassigned circled numbers (`1..24`) outside component/IC/GND bodies and clusters them within `link_step = max(95, 2.6 × sym_px)`. Computing the $2 \times 2$ spatial covariance eigenvalues $\lambda_0 \le \lambda_1$ immediately rejects collinear 1D board-edge strips (`PIN 14..19`) whenever $\sqrt{\lambda_0 / \lambda_1} < 0.28$, keeping linear pin headers as standard board-edge ports.
+- **Algebraic Kåsa circle fitting and slot completion:** Fits the ring center and radius $(r_{cx}, r_{cy}, R)$ via [`_fit_circle_kasa`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/switch_pins.py#L371), requiring valid wafer radii (`max(105, 1.45·sym_px) ≤ R ≤ max(280, 4.5·sym_px)`), tight radial fit (`median(|d_i - R|) ≤ 0.18·R`), and at least 6 positions (or wide ring radius). Angular slot periodicity (`6 ≤ n_slots ≤ 24`, `ring_cov ≥ 0.80`) recovers any ring circle whose inner digit OCR missed, and **every** circle on the ring is recorded so unwired spare lugs are suppressed from legacy port detection.
+- **Outward-only radial `wire_field` gating:** For each lug at outward unit radial vector $\hat{u}$, any cardinal direction pointing inward toward the central rotor hub ($\hat{d} \cdot \hat{u} < -0.25$) is blocked so wiper arrows never trigger false wires. Outward directions pass if either strong `wire_field` is present (`(m ≥ 28 ∧ n ≥ 85)` or `(m ≥ 75 ∧ n ≥ 45)`), or a short immediately-bending L-stub passes (`m ≥ 16 ∧ n ≥ 40` backed by [`_has_short_outward_ink_stub`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/switch_pins.py#L396)).
+
+#### Assigning Unique Switch-Scoped Labels
+
+- **Cluster grouping and RefDes matching ([`label_switch_pin_clusters`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/switch_pins.py#L696)):** Clusters nearby switch pins (`link_r = max(150, 2.8·sym_px)`, expanding to `max(380, 6.0·sym_px)` for pins sharing one `rotary_wf` ring), finds the closest unassigned switch/socket OCR RefDes (`S1`, `S3`, `S4a,b`, `SW101`, `DIN`, `J901`, `JK701`), sanitizes it into a SPICE-safe prefix (`S1_4_5F`, `S3`, `DIN`), matches inner circled digits or Voronoi-nearest pin tags (`1..24`, `a..d`, `L`/`R`), and guarantees globally unique names across the entire sheet.
+
+---
+
+### Stage 4: Detecting Wires & Non-Wire Outlines
+
+![Stage 4 — Detecting Wires & Non-Wire Outlines](images/recognition/stage4_wire_field_6ch.png)
+
+**What this figure shows** (`pioneer_sx550_tr_006.png`, `probs` shape `(6, 397, 512)`, `1` merged non-wire outline track):
+
+- **Input Scan + Body Mask (top-left):** Grayscale scan with detected component body masks in **violet**, showing the vertical dash-dot PCB module border crossing three horizontal signal wires (`ext_port` posts `30`, `1`, and `8` sit right on the border).
+- **Horizontal Wires (`wire_H`, top-center):** Bright **blue** tracks highlighting horizontal electrical conductors while ignoring the vertical dashed border.
+- **Vertical Wires (`wire_V`, top-right):** Bright **teal** tracks highlighting vertical electrical conductors (`VR1b`, `VR2b`, `C4`, `R21`) while suppressing the vertical dashed border.
+- **Junctions & Crossings (bottom-left):** Neural hotspots separating solid solder dots (**green**, `p_junc`) from bare insulated 4-way crossings (**rose**, `p_cross`).
+- **Non-Wire Outlines (bottom-center):** Channel 5 (`non_wire_outline`) lighting up **only** the vertical dash-dot PCB border in **orange** — zero activation on circuit wires.
+- **Wire-Protected Outline Mask (bottom-right):** Extracted **orange** `dotted_mask` and merged track breaking cleanly wherever a horizontal signal wire crosses straight through it.
+
+#### Why Dashed Enclosure Borders Historically Broke Wire Tracing
+
+Vintage service manuals draw dashed (`---`) and dot-dashed (`-·-·-`) rectangular enclosures around every PCB assembly (`AWM-062`, `AWE-072`) and RF shield can. Purely morphological dotted-line detectors were stuck in a destructive trade-off: leaving the dashed border unmasked let the tracer follow the border and short every signal wire entering the PCB together, whereas closing and erasing the dashed border severed every real signal wire crossing through it.
+
+#### Predicting the 6-Channel Wire Field
+
+Orchestrated by [`extract_tile_outlines`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s4_outlines.py#L339), [`stitch_sheet_outlines`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s4_outlines.py#L761), and [`WireFieldPredictor`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/wire_field_infer.py#L408):
+
+- **Overlapping neural inference:** Slices the working RGB scan into overlapping `640 × 640` crops (`overlap = 96`) and runs `wire_field.onnx` (`v1_01_mobilenetv3_fp16`), outputting six stride-4 probability channels: horizontal wires (`wire_H`), vertical wires (`wire_V`), 45° diagonals (`wire_diag`), solid solder dots (`junction`), bare crossings (`crossing`), and non-wire dashed borders (`non_wire_outline`).
+- **Seamless Hann-window blending:** Overlapping crop predictions blend smoothly via 2D raised-cosine Hann weights into a compact `uint8` (`[0, 255]`) lattice map, preventing seam discontinuities between crops.
+- **Single-pass sheet caching:** On multi-tile sheets, [`stitch_sheet_outlines`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s4_outlines.py#L761) stitches all tile probability tensors into one sheet-wide [`SheetOutlinesResult`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s4_outlines.py#L111). Both Stage 3B (switch/rotary outward gating) and Stage 5 (hybrid wire cost) reuse this exact cached tensor, so `wire_field.onnx` runs only once per sheet.
+
+#### Extracting Wire-Protected Non-Wire Outline Tracks
+
+Handled by [`detect_neural_outlines`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/neural_outlines.py#L458) and [`extract_neural_outline_tracks_and_mask`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/neural_outlines.py#L374):
+
+- **Protecting crossing wires from outline suppression:** Thresholds `p_outline` (ch 5) while explicitly subtracting any cell where orthogonal wire probability (`wire_H` or `wire_V`) dominates. A horizontal signal wire passing straight through a vertical dashed PCB border therefore creates a clean break in the outline mask rather than being erased.
+- **Extracting and merging collinear border tracks:** [`_extract_axis_tracks_from_lattice`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/neural_outlines.py#L215) extracts axis-aligned outline spans and merges collinear fragments across crossing wires and terminal posts (`coord_tol = max(6, 2.5·sw)`, `short_merge_gap = clamp(12·sw, 32, 44)`, `long_merge_gap = clamp(22·sw, 56, 80)`).
+- **Shielding component bodies and blocking directionally in Stage 5:** [`build_post_component_exclude_mask`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s4_outlines.py#L187) and [`refine_dotted_outlines_post_components`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s4_outlines.py#L278) ensure detected component bodies are never flagged as borders. Crucially, Stage 4 never erases `dotted_mask` from the grayscale scan — instead, Stage 5 applies `p_outline` **directionally** ([`_compute_directional_blocking`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/neural_cost.py#L304)), penalizing vertical travel *along* a vertical border while leaving horizontal travel *across* it completely free.
+
+---
+
+### Stage 5: Tracing Electrical Nets
+
+![Stage 5 — Tracing Electrical Nets](images/recognition/stage5_wire_tracing.png)
+
+**What this figure shows** (`pioneer_sx550_tr_006.png`, `14` traced nets, `55` orthogonal segments, `15` junctions, `5` insulated crossings at lattice stride `S = 3`):
+
+- **Soft-Cost Wire Lattice (left):** **Blue** marks low-cost conductor cells, **soft violet** marks impenetrable component body keep-outs, **orange** marks the directionally soft-blocked vertical PCB border, **green** marks verified solder junctions (`p_junc > 0.5`), and **rose** marks insulated crossing halos (`no_switch_lat = True`).
+- **Traced Electrical Nets (center):** Every electrically distinct net rendered in its own color after all solver passes and path verification — bare crossings (rose circles) remain strictly separated while solder dots (green circles) merge cleanly.
+- **2-Layer `(H, V)` Crossing Separation (right):** Cutaway illustration of the topological crossing guarantee: inside a bare crossing halo (`no_switch_lat = True`), **no edge connects Layer 0 (`H`) to Layer 1 (`V`)**, making it impossible for a horizontal wire to turn 90° onto a crossing vertical wire. At verified solder dots or L-corners (`no_switch_lat = False`), cheap `H ↔ V` vias (`0.5` or `3.0`) allow legitimate turns and branch ties.
+
+#### Why Pixel Flood-Fill Fails
+
+Binary connected-component flood-fill breaks down in two opposite ways on vintage schematics: two crossing wires touch at a single pixel and immediately short into one net, while any `2 px` scanner fade or erased label splits one net into two disconnected islands. Stage 5 — orchestrated by [`trace_wires`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s5_wires.py#L395) and [`trace_pin_connectivity`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/tracer.py#L595) — replaces flood-fill with a **2-layer soft-cost shortest-path solver** guarded by four explicit pixel verification checks.
+
+#### Preparing Wire Masks and Component Keep-Outs
+
+- **Stripping colored annotations and magnetic core bars:** [`strip_red_annotation_ink`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s5_wires.py#L41) removes red service-manual callout arrows without affecting black conductors; [`build_rail_and_port_flags`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s5_wires.py#L84) collects named power rails (`+B`, `GND`, `+30V`) and port flags; and [`apply_magnetic_grouping_and_sync_taps`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s5_wires.py#L192) locks coupled transformer windings and masks magnetic core bars (`core_bar_mask`) so the tracer never conducts through iron or ferrite core lines.
+- **Stamping per-class component body keep-out masks:** [`_build_component_body_masks`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/body_masks.py#L912) masks the interior of every detected symbol using its declarative [`ComponentWireProfile`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/profiles.py#L17) ([`COMPONENT_WIRE_PROFILES`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/profiles.py#L316)) — rectangular passive bodies, circular transistor rings ([`_paint_round_body`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/body_masks.py#L680)), triangular op-amps ([`_paint_triangle_body`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/body_masks.py#L649)), crystal packages ([`_paint_crystal_body`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/body_masks.py#L811)), IC frames ([`_paint_ic_box_body`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/body_masks.py#L851)), and **Rule A1 circular isolation disks** around every `switch_pin`.
+- **Tracking component ownership per pixel:** [`_build_comp_owner_image`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/body_masks.py#L993) tags every masked pixel with its owning component ID so a pin is permitted to exit its own symbol cleanly but can never tunnel through a neighboring component body.
+
+#### Building the Hybrid Soft-Cost Grid and Classifying Crossings
+
+Orchestrated by [`build_analytical_wire_cost_field`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/analytical_cost.py#L426) and [`build_neural_wire_cost_field`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/neural_cost.py#L768):
+
+- **Choosing lattice resolution:** [`compute_lattice_stride`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/schema.py#L306) selects the integer downsampling stride $S \in \{2, 3, 4, \dots\}$ based on `stroke_w` and sheet size so wire tracing remains fast even on 65-megapixel service manuals.
+- **Mapping neural wire probabilities to traversal costs:** [`_prob_to_cost`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/neural_cost.py#L203) converts each directional probability channel (`wire_H`, `wire_V`, `wire_diag`) into a negative-log-likelihood traversal cost:
+  $$c_{\text{neural}}(p) = \begin{cases} 1.0 + \lambda_{\text{nll}} \cdot \bigl(-\ln \max(p, 10^{-3})\bigr) & \text{if } p \ge \tau_{\text{bg}} \\ \infty & \text{otherwise} \end{cases}$$
+  with default $\lambda_{\text{nll}} = 2.0$, $\tau_{\text{bg}} = 0.06$, and $\tau_{\text{diag}} = 0.35$. Strong wire ink gets cost near `1.0`; faint or uncertain pixels get progressively higher cost; background pixels become impassable.
+- **Fusing sub-pixel analytical evidence and seam barriers:** Analytical processing ([`build_analytical_wire_cost_field`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/analytical_cost.py#L426)) recovers faint grayscale conductors, thins residual OCR speckles, applies directional outline blocking ([`_compute_directional_blocking`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/neural_cost.py#L304)), and computes cell-boundary **seam costs** (`seam_h_cost`, `seam_v_cost`) that detect narrow `1–2 px` whitespace gaps separating parallel buses sitting inside adjacent lattice cells.
+- **Five-rule 4-way crossing vs. solder-dot classification:** Every orthogonal H × V intersection with four continuous arms is classified by [`_detect_hv_crossings_and_junctions`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/hv_graph.py#L826) and [`_classify_4way_intersection`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/hv_graph.py#L459) using five calibrated rules combining arm half-widths, local distance-transform dot peaks ([`_find_local_dt_peak`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/hv_graph.py#L374)), 4-quadrant armpit fill ratios ([`_measure_armpit_fills`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/hv_graph.py#L415)), `wire_field` (`p_junc`/`p_cross`), and YOLO `junction`/`crossing` confidences (`xing_c_conf_hi = 0.88`, `xing_j_conf_lo = 0.25`, `xing_c_conf_thick = 0.75`, `xing_j_conf_min = 0.55`, `xing_j_margin = 0.15`). Bare crossings stamp `no_switch_lat = True` over their intersection halo; verified solder dots stamp `p_junc > 0.5`.
+
+#### Seeding Terminals and Building the 2-Layer `(H, V)` Graph
+
+- **Outward terminal seeding ([`_seed_all_terminals`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/terminal_seeding.py#L1219)):** Casts a short outward ray from each component pin, ground, IC perimeter lead, `ext_port`, and `switch_pin`, starting cleanly outside the component keep-out mask (`trace_step_out_k = 3.5·sw`, `trace_step_out_bjt_k = 5.2·sw`). Whenever a pin exits directly into a bare 4-way crossing, [`_collect_crossing_exit_cells`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/terminal_seeding.py#L229) steps straight across the crossing on the matching H/V layer rather than getting trapped inside the crossing halo.
+- **Splitting horizontal and vertical travel into two graph layers ([`_build_two_layer_csr_graphs`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/voronoi_kruskal.py#L228)):** Builds a sparse undirected CSR graph with $2 N_{\text{active}}$ vertices: nodes $0 \dots N-1$ form the **H-layer** (horizontal edges weighted by `max(0.5·(cost_h[u]+cost_h[v]), seam_h_cost)`), while nodes $N \dots 2N-1$ form the **V-layer** (vertical edges weighted by `cost_v` and `seam_v_cost`).
+- **Controlling layer-switch vias (`H ↔ V`) to enforce crossing insulation:** An edge connecting node `i` on the H-layer to node `i + N` on the V-layer is added **only** where `no_switch_lat == False`. Verified solder dots receive a very cheap via (`0.5`), normal ink L-corners cost `3.0`, low-ink or text cells cost `14.0`, and bare crossing halos have **zero via edges** — making crossing shorts topologically impossible. Verified 45° diagonal edges are added only outside crossings and text boxes where `cost_d < 4.0` and pixel-corner ink `≥ 0.70`. Two parallel graphs are constructed: `g_ink` (strictly continuous ink, `ink_support ≥ 0.70`, `w ≤ 3.5`) and `g_full` (all active cells including OCR-bridging corridors).
+
+#### Tracing Nets via Multi-Pass Voronoi-Kruskal
+
+Orchestrated by [`_run_voronoi_kruskal_and_rescue`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/voronoi_kruskal.py#L1185):
+
+Running separate all-pairs Dijkstra searches across hundreds of pins on a full receiver sheet would be prohibitively slow. Instead, RetroSchem launches a single multi-source Voronoi Dijkstra wave (`scipy.sparse.csgraph.dijkstra(..., min_only=True)`) from all terminals simultaneously, tagging every active lattice cell with its nearest terminal `owner[v]` and travel cost `dist[v]`. Whenever two distinct Voronoi territories touch across an edge `(u, v)`, they yield a candidate bridge of total cost `dist[u] + w(u, v) + dist[v]`. Candidate pin pairs are sorted by ascending cost and merged in Kruskal MST order across four escalating passes:
+
+- **Pure-ink Voronoi pass (`g_ink`):** Runs first over strictly continuous, high-ink conductors, connecting ~92% of all pin pairs cleanly before any gap bridging is ever considered.
+- **Full-graph bridge pass (`g_full`):** Bridges legitimate OCR-erased text gaps and subtle scanner fades across cells with higher traversal cost, subject to strict pixel verification.
+- **Pinched-gap recovery pass ([`_run_pass2b_pinch_bridge`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/voronoi_kruskal.py#L896)):** Recovers pairs where two nearby component bodies pinched a single downsampled lattice cell `1–2 px` wide, verifying ink continuity directly at full pixel resolution ([`_pinch_cells_connected_in_pixels`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/voronoi_kruskal.py#L842)).
+- **Degree-0 pin and pocket rescue passes ([`_run_pass3_pin_rescue`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/voronoi_kruskal.py#L1084), [`_run_pass3b_pocket_bridge`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/voronoi_kruskal.py#L1113)):** Targets any still-unconnected pin or isolated wire pocket with a bounded local Dijkstra search back to the nearest already-traced net.
+
+#### Preventing False Shorts with Four Pixel Verification Checks
+
+![Stage 5 — Four Anti-False-Short Path Verification Checks](images/recognition/stage5_path_verification.png)
+
+**What this figure shows** (how [`_verify_candidate_path`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/path_verifier.py#L667) guards every candidate bridge before merging two nets):
+
+- **Cell-Seam Blank-Gap Guard (top-left):** Rejects jumps across two parallel wires separated by `≥ 2` blank white pixel columns (`< 0.14` darkness) while accepting genuine 90° L-corners backed by `≥ 70%` orthogonal ink.
+- **Bounded Scanner-Fade Gap Limit (top-right):** Allows bridging brief scanner fades (`≤ max_fade_gap`) while blocking jumps across open circuit space.
+- **Collinear OCR-Box Bridge Check (bottom-left):** Bridges a straight wire running under an erased text box (`≥ 62%` collinear support + raw gray backing) while rejecting diagonal or off-axis jumps between nearby conductors.
+- **Foreign Body & Crossing-Armpit Guard (bottom-right):** Blocks paths tunneling through another component's `comp_owner` body mask or cutting diagonally around the armpit of a bare 4-way crossing.
+
+Before **any** solver pass is allowed to union two terminals into the same net, the exact reconstructed `(H, V)` pixel path must pass all four checks inside [`_verify_candidate_path`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/path_verifier.py#L667):
+
+- **Cell-seam blank-gap guard ([`_check_seam_continuity`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/path_verifier.py#L237), [`_seam_has_blank_raw_gap`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/path_verifier.py#L151), [`_seam_has_corner_support`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/path_verifier.py#L178)):** Even when two parallel wires sit close enough to occupy adjacent lattice cells, a real gap leaves blank white paper along the pixel boundary between them. This check rejects any high-cost seam crossing `≥ 2` blank pixel lines (`raw_dark < 0.14`) unless anchored collinearly on both sides or sitting on a verified 90° L-corner (`≥ 0.70` ink support).
+- **Bounded scanner-fade gap limit ([`_verify_white_fade_run`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/path_verifier.py#L544)):** Measures consecutive blank white pixels along the raw grayscale path outside text boxes and rejects any gap longer than the scale-derived `max_fade_gap`, preventing accidental jumps across open circuit space.
+- **Collinear raw-gray-backed OCR bridge check ([`_verify_ocr_gap_run`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/path_verifier.py#L475), [`_has_collinear_wire_support`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/path_verifier.py#L105)):** Crossing an OCR-erased text region is allowed **only** when straight collinear wire ink enters and exits on the exact same line (`≥ 62%` support along `collinear_span`) and the untouched raw grayscale image confirms continuous conductor ink running underneath the erased letters.
+- **Foreign component body and crossing-armpit guard ([`_check_crossing_armpit_guard`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/path_verifier.py#L303)):** Rejects any candidate path that intrudes into another component's body mask (`comp_owner`), crosses a hard barrier, or tries to cut diagonally around the armpit of a bare 4-way crossing.
+
+#### Extracting Clean Segments and Pruning Orphan Ports
+
+- **Orthogonal centerline extraction and net naming ([`backend/recognition/wires/net_naming.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/net_naming.py)):** Projects accepted lattice paths into snapped, coalesced orthogonal [`TraceSegment`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/schema.py#L27)s ([`_path_to_orthogonal_segments`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/net_naming.py#L119), [`_coalesce_net_segments`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/net_naming.py#L233)), ties matching global rail flags together ([`_attach_net_flags_and_unify_rails`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/net_naming.py#L377)), promotes border-exiting leads, and assigns deterministic net names (`GND`, `VCC`, `N001`, ... via [`_assign_deterministic_net_names`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/net_naming.py#L740)).
+- **IC pin net binding ([`bind_traced_nets_to_ic_pins`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ic/pin_binding.py#L217)):** Maps every traced wire terminating on an IC wall cleanly onto its exact decoded pin number (`1..16`).
+- **Pruning disconnected external ports ([`prune_disconnected_ext_ports`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s5_wires.py#L317)):** Any `ext_port` or `switch_pin` that failed to attach to a traced wire is removed cleanly (along with its [`NetLabelModel`](https://github.com/vofitserov/retroschem/blob/main/backend/models.py#L58)) so zero floating orphan badges reach Stage 6.
+
+---
+
+### Stage 6: Placing & Routing on the CAD Grid
+
+![Stage 6 — Placing & Routing on the CAD Grid](images/recognition/stage6_grid_layout_routing.png)
+
+**What this figure shows** (`pioneer_sx550_tr_006.png`: `16` placed components, `36` orthogonal wires, `10` same-net junctions, `12` flags, `0` dangling tips):
+
+- **CAD Schematic Over Ghost Scan (left):** Placed **gold** symbols (`C6`, `C4`, `C2`, `C10`, `C8`, `VR1B`, `VR2B`, `R2`, `R4`, `R6`, `R8`, `R10`, `R21`) and **blue** port badges (`PIN_30`, `PIN_1`, `PIN_8`, `EXT_*`) snap squarely onto their scan counterparts while routed **teal** wires hug the original scan wire tracks (`corridor_weight = 1.6`).
+- **Final 16-Unit LTspice Grid (right):** Clean CAD output showing gold symbols and pins, teal maximal orthogonal wires and same-net dots, **green** local ground (`0`) symbols, and **blue** port badges — with straightened elbows ([`_ElbowStraightener`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/cleanup.py#L75)) and zero false shorts, ready for `.asc` export and SPICE simulation.
+
+#### Why Direct Pixel Quantization Fails
+
+Simply rounding pixel wire coordinates to the nearest multiple of 16 creates severe layout defects: two parallel wires `14 px` apart collapse onto the **same** grid track and electrically short together in LTspice, pins land one grid step off incoming tracks (producing stair-step "micro-elbows" on every resistor and transistor), and naive L-shaped wires cut straight through component bodies and transformer cores.
+
+#### Snapping Components and Aligning Pins to Wire Tracks
+
+Orchestrated by [`extract_line_layer`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s6_layout.py#L317) and [`place_components_on_grid`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/placement.py#L1242):
+
+- **Choosing optimal CAD grid scale:** [`auto_grid_scale`](https://github.com/vofitserov/retroschem/blob/main/backend/common/geometry.py#L153) computes the global pixel-to-grid ratio `s_grid` so typical 2-pin symbols align naturally with their LTspice pin-to-pin spans (`64` or `80` grid units).
+- **Track-aligned component snapping ([`_align_components_to_wire_tracks`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/placement.py#L887)):** Projects components onto `grid_step = 16` multiples while nudging pins cleanly onto their dominant Stage-5 wire tracks:
+  - **IC perimeter alignment ([`_anchor_ic_pins_to_tracks`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/placement.py#L536)):** Locks custom DIP and op-amp perimeter leads directly onto incoming bus rows and columns.
+  - **Transistor track alignment ([`_align_transistors_to_tracks`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/placement.py#L662)):** Nudges 3-pin `(B, C, E)` / `(G, D, S)` symbols by at most `±1–2` grid steps so base, collector, and emitter leads connect straight without micro-elbows.
+  - **Passive alignment ([`_align_two_pins_to_tracks`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/placement.py#L792)):** Aligns series chains of resistors, capacitors, and diodes onto shared H/V axes.
+  - **Exact switch & port anchoring ([`_align_ext_ports_to_tracks`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/placement.py#L829)):** Anchors `switch_pin` and `ext_port` markers squarely on their scan contact-circle coordinates (Rule A3) rather than letting them drift toward distant wire bends.
+  - **Coupled transformer column locking ([`align_magnetic_groups_on_grid`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/coils/layout.py#L526), [`get_magnetic_core_obstacles`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/coils/layout.py#L573)):** Aligns coupled windings in neat parallel columns separated by obstacle-protected core bars so wires never route across transformer cores.
+- **Overlap resolution and pin-net locking:** [`_separate_overlapping_2pin_bodies`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/placement.py#L917) separates tightly packed colliding bodies without breaking track alignment, and [`backend/recognition/layout/pin_binding.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/pin_binding.py) ([`_align_component_orientations_to_trace`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/pin_binding.py#L264), [`_assign_component_pin_nets`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/pin_binding.py#L883)) binds every placed world pin to its exact Stage-5 net name.
+
+#### Routing Wires with Corridor-Guided PathFinder A*
+
+![Stage 6 — Corridor-Guided PathFinder A* & Elbow Straightening](images/recognition/stage6_pathfinder_cleanup.png)
+
+**What this figure shows** (how Stage 6 turns raw traced nets into clean, collision-free CAD wires):
+
+- **CorridorDistanceField Heat Map (left):** Real Manhattan distance field on `pioneer_sx550_tr_006.png` — deep **blue** low-cost valleys run right along the scan's traced wires, pulling A* paths to match the original service-manual layout.
+- **PathFinder Negotiated Congestion (center):** When two nets contend for the same grid channel on Pass 1 (rose box, `+80` penalty), permanent history cost (`+12.0`) accumulates on the contested cells so Pass 2 smoothly separates them onto clean parallel tracks with zero shorts.
+- **Post-Route Elbow Straightening (right):** Shows [`_ElbowStraightener`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/cleanup.py#L75) collapsing unnecessary 1-grid-step L-elbows and Z-doglegs (rose) into clean direct leads (teal) whenever conflict-free, while keeping switch and external port anchors pinned.
+
+Orchestrated by [`route_schematic_grid`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s6_layout.py#L261), [`route_placed_components`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/router.py#L705), and [`route_schematic_nets_astar`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/astar.py#L1020):
+
+- **Building scan-following wire corridors ([`CorridorDistanceField`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/grid_index.py#L71)):** Projects each net's original Stage-5 traced wire segments onto the grid to form a dense Manhattan distance field $D_{\text{corr}}(x, y)$. This pulls every routed CAD wire closely along the exact visual path drawn in the original service manual so users can visually compare scan and schematic effortlessly.
+- **Steiner-tree orthogonal A* search ([`_AStarConfig`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/astar.py#L70)):** Routes each multi-pin net ([`NetRouteSpec`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/astar.py#L45)) incrementally by connecting each pin to the already-routed Steiner tree of that net over states `(x, y, dir)` using the step cost:
+  $$\Delta C(u \to v) = 1.0 + w_{\text{bend}} \cdot \mathbb{1}[\text{turn}] + w_{\text{cross}} \cdot \mathbb{1}[\text{foreign\_ortho\_wire}] + w_{\text{corr}} \cdot \min\bigl(D_{\text{corr}}(v),\, d_{\text{clamp}}\bigr) + P_{\text{cong}}(v)$$
+  with default weights `bend_penalty = 2.5`, `crossing_penalty = 4.5`, `corridor_weight = 1.6`, `corridor_clamp = 6`, and `max_expansions_per_pair = 35,000`.
+- **Negotiated-congestion rip-up and reroute (`max_ripup_passes = 3`):** Instead of failing when two nets want the same channel, early passes allow temporary sharing at steep penalty `congestion_base_penalty = 80.0`. After each pass, every contested cell adds a permanent history penalty `history_increment = 12.0`, and colliding nets rip up and reroute smoothly into clean parallel tracks.
+- **Splitting giant global rails cleanly ([`_split_global_rail_into_spatial_clusters`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/router.py#L254)):** Global rails like `GND` and `+B` partition into tidy local clusters linked by named net flags instead of dragging tangled horizontal wires across an entire fold-out sheet.
+
+#### Straightening Elbows, Emitting Labels and Proving Zero Shorts
+
+- **Strict planar LTspice connectivity ([`enforce_strictly_connected_wires`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/planar.py#L552)):** Splits and coalesces wire segments so no wire ever passes illegally through a foreign net's pin or T-junction without an explicit dot.
+- **Collapsing micro-elbows and Z-doglegs ([`_ElbowStraightener`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/cleanup.py#L75)):** Removes unnecessary 1-step L-elbows ([`_try_collapse_l_elbow`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/cleanup.py#L286)) and Z-doglegs ([`_try_collapse_z_dogleg`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/cleanup.py#L354)) whenever the straightened path has zero conflicts with foreign nets, while preserving anchored port positions ([`snap_ext_ports_to_corners`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/cleanup.py#L216)).
+- **Safe net-label emission ([`backend/recognition/layout/labels.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/labels.py)):** Emits local `GND` symbols ([`_emit_ground_labels`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/labels.py#L88)), port/rail badges ([`_emit_net_flag_labels`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/labels.py#L229)), and split-net tie labels ([`_label_split_net_clusters`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/labels.py#L371)), automatically discarding any label placement that could accidentally merge two distinct nets ([`_drop_net_merging_labels`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/labels.py#L296)).
+- **Post-route zero-short verification ([`_verify_zero_cross_net_shorts`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/router.py#L566)):** Runs an explicit electrical connectivity audit over the final grid wires, verifying **zero unintended cross-net shorts**.
+
+---
+
+### Stage 7: Assigning Labels, Values & SPICE Models
+
+![Stage 7 — Assigning Labels, Values & SPICE Models](images/recognition/stage7_semantic_labeling.png)
+
+**What this figure shows** (`pioneer_tr_h08_mic_preamp.png`, zoomed around `C107`, `C108`, `R118`, `R120`, `C109`, `Q13`, `C110`, `R121`, `R11`):
+
+- **Global Matching & Artifact Guard (left):** **Blue** arrows link matched Pass-1 RefDes tokens (`C108`, `R118`, `C107`, `R120`, `R121`, `C110`, `R123`, `R11`) and **gold** arrows link Pass-4 values (`39P→39p`, `1K→1k`, `0.018→18n`, `62K→62k`, `10/25→10u`, `51K→51k`, `100P→100p`, `560K→560k`). Look at **`C107`** (top-right): the **rose** crossed-out box highlights a `cc_residual` OCR hallucination (`"1P"`) read directly off `C107`'s parallel capacitor plates. Because it overlaps `≥ 45%` of `C107`'s symbol body, [`_detect_symbol_body_cc_artifacts`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/associate_cost.py#L134) rejects it before matching — allowing the true printed `"0.018"` directly underneath to bind cleanly as **`18n`**.
+- **Final Labels, Values & SPICE Models (right):** Every component displays its exact verbatim OCR RefDes, normalized SPICE value (`0.018 → 18n`, `560K → 560k`, `10/25 → 10u`, `39P → 39p`), and resolved vintage SPICE model (`Q13 → 2SC1312`).
+
+#### Why Greedy Nearest-Neighbor Matching Fails
+
+Assigning each OCR box greedily to its closest symbol fails across dense vintage schematics: vertical resistor stacks often place a neighbor's RefDes closer than the resistor's own value; DIP IC pin numbers (`10..44`) masquerade as bare ohm values; pre-detection residual OCR (`cc_residual`) occasionally reads parallel capacitor plates (`||`) as `"1P"` at distance `0 px`; and vintage shorthand relies on component context (`0.018` on a film capacitor means `0.018 µF = 18n`, whereas `4.7/25` on an electrolytic means `4.7 µF, 25 V`).
+
+#### Classifying and Repairing OCR Tokens
+
+Orchestrated globally across the sheet by [`associate_sheet_ocr`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s7_values.py#L991), [`label_circuit_from_layers`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s7_values.py#L920), [`annotate_elements_with_ocr`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/associate.py#L1555), and [`annotate_large_sheet_elements`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/large_sheet.py#L867):
+
+- **Semantic token parsing ([`classify_text_token`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/classify.py#L1018)):** Classifies every OCR string into `(role, comp_hint, parsed_value, extras)`, separating component RefDes (`R118`, `C107`, `Q13`, `VR1b`, `CF01`), electrical values (`560K`, `0.018`, `10/25`, `100P`, `455K`), vintage part numbers (`2SC1312`, `1S2473`, `HA1137`), DC bias callouts (`6.9V`), and shared multi-part legends ([`parse_shared_legend`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/classify.py#L1041), e.g. `Q11, Q12: 2SB596`).
+- **Fuzzy vintage part-number repair ([`_repair_part_number_ocr`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/repair.py#L239), [`fuzzy_known_part_scored`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/fuzzy_part.py#L199)):** Cleans common 1–2 glyph OCR confusions (`O`/`0`, `S`/`5`, `I`/`1`, glued rank letters) against the curated vintage electronics catalog in [`backend/common/part_registry.py`](https://github.com/vofitserov/retroschem/blob/main/backend/common/part_registry.py).
+
+#### Filtering False OCR Artifacts Before Assignment
+
+Two pre-assignment guards in [`backend/ocr/associate_cost.py`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/associate_cost.py) prevent non-label tokens from hijacking real components:
+
+- **IC perimeter pin-number guard ([`_detect_ic_pin_tokens`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/associate_cost.py#L71)):** Flags bare 2-digit integers (`10..44`) sitting within `36 px` of any large IC or op-amp (`span ≥ 90 px`) that has at least two neighboring pin digits within `42 px` (and is not closer to a passive), stopping IC pin numbers from attaching as resistor or capacitor values.
+- **Symbol-body `cc_residual` plate/zigzag guard ([`_detect_symbol_body_cc_artifacts`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/associate_cost.py#L134)):** Flags any token originating from pre-detection residual CC scanning (`source == "cc_residual"`) whose bounding box overlaps `≥ 45%` of either its own area or any non-container component body (`cap`, `polcap`, `res`, `ind`, `diode`, `crystal`, transistors, `ext_port`), completely eliminating plate hallucinations like `"1P"` on `C107` while leaving all genuine printed labels outside symbol bodies untouched.
+
+#### Global Bipartite Hungarian Matching
+
+[`_solve_global_assignment`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/associate_cost.py#L702) solves exact 1-to-1 minimum-cost matching (`scipy.optimize.linear_sum_assignment`) using pair cost [`_assignment_pair_cost`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/associate_cost.py#L654) = `base_pair_cost × compatibility_weight × pair_affinity × orientation_affinity` across five structured passes:
+
+- **RefDes matching pass:** Assigns `role == "refdes"` tokens using same-family multipliers (`0.45–0.62`), declarative cross-family affinity tables ([`_CROSS_FAMILY_TYPE_AFFINITY`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/associate_cost.py#L64), [`_CROSS_FAMILY_REFDES_PREFIX_AFFINITY`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/associate_cost.py#L65), [`_CROSS_FAMILY_FAMILY_AFFINITY`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/associate_cost.py#L66)), inductor-vs-transformer separation (`1.45`), visual RefDes+Value pair grouping ([`_apply_pair_affinity`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/associate_cost.py#L559)), and text-to-symbol orientation alignment ([`_apply_orientation_affinity`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/associate_cost.py#L597)).
+- **Clipped RefDes and anchored rescue pass:** Recovers resistor RefDeses partially obscured by wires using local resistor numbering series bands ([`_recover_clipped_resistor_refdes`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/associate_res.py#L581)) and runs targeted vertical/subscript OCR crops right beside still-unlabeled symbols ([`rescue_component_anchored_tokens`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s3_components.py#L717), [`extract_component_anchored_vertical_tokens`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/vertical_ocr.py#L548), [`rescue_missing_component_refdes`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/subscript_refdes.py#L1018)).
+- **Part-number and SPICE model pass:** Binds semiconductor and IC part numbers (`2SC1312`, `1S2473`, `TA7136P`, `HA1137`), resolves SPICE `.model` cards via [`resolve_vintage_model`](https://github.com/vofitserov/retroschem/blob/main/backend/common/part_registry.py#L332) and [`lookup_part_spice_model`](https://github.com/vofitserov/retroschem/blob/main/backend/common/part_registry.py#L353), and enforces authoritative part-number transistor polarity ([`part_number_overrides_polarity`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/verifiers/polarity_tta.py#L29)).
+- **Value binding, SI normalization and type refinement pass:** Assigns `role == "value"` tokens while applying vintage shorthand rules (bare `< 1.0` decimal on non-polar `cap` → `µF`, e.g. `0.018 → 18n`; `10/25` on `polcap` → `10u` + `25V`; unitless `≥ 15 kHz` frequencies like `10.7M` / `455K` on `crystal`), refines ambiguous types from strong value evidence ([`_pass4b_cross_family_refinement`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/associate.py#L1368), [`update_component_type_preserving_pins`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s7_values.py#L384)), and binds bare microhenry inductor values ([`_pass4c_bare_microhenry_values`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/associate.py#L1385)).
+- **Verbatim RefDes uniqueness pass ([`_pass5b_enforce_unique_refdes`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/associate.py#L1505)):** Whenever two components accidentally claim the same RefDes, the lower-ranked claim is released and rebound cleanly. Components whose RefDes was genuinely absent or unreadable stay unnumbered rather than receiving fabricated sequential IDs (`max_auto_number_violations = 0` is enforced as a hard release gate).
+
+---
+
+### Stage 8: Assembling the Schematic & Exports
+
+![Stage 8 — Canvas Visual Alignment & EDA Exports](images/recognition/stage8_canvas_exports.png)
+
+**What this figure shows** (`pioneer_tr_h08_mic_preamp.png` end-to-end output):
+
+- **Interactive Canvas Over Ghost Scan (left):** Reconstructed CAD schematic rendered over the translucent ghost scan, highlighting `Q13` (`2SC1312`) whose circle is scaled directly to its scan `source_bbox` via [`getTransistorCircle`](https://github.com/vofitserov/retroschem/blob/main/frontend/js/symbols.js#L65), alongside crisp single `ext_port` badges deduplicated by [`netLabelPinSet`](https://github.com/vofitserov/retroschem/blob/main/frontend/js/canvas.js#L881).
+- **Live SPICE Netlist & Downstream Exports (right):** Actual `.cir` netlist emitted directly by [`generate_spice_netlist`](https://github.com/vofitserov/retroschem/blob/main/backend/netlist.py#L974) from the same [`SchematicModel`](https://github.com/vofitserov/retroschem/blob/main/backend/models.py#L83), feeding LTspice `.asc`/`.asy`, ERC + auto-fix, and the built-in MNA analog simulator.
+
+Stage 8 packages all verified geometry, connectivity, and labels into the user-facing schematic model, step-by-step inspection layers, interactive canvas rendering, and downstream EDA tools:
+
+- **Assembling the schematic and clustering modules ([`backend/recognition/report/schematic.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/report/schematic.py), [`backend/recognition/report/modules.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/report/modules.py)):** [`build_schematic_model`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/report/schematic.py#L78) serializes placed components, wires, junctions, net labels, text notes, and `image_transform` coordinates into [`SchematicModel`](https://github.com/vofitserov/retroschem/blob/main/backend/models.py#L83); [`cluster_detected_modules`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/report/modules.py#L96) partitions large multi-section sheets into named functional circuit blocks.
+- **Rendering diagnostic inspection layers and telemetry ([`backend/recognition/report/previews.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/report/previews.py), [`backend/recognition/report/overlay_draw.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/report/overlay_draw.py), [`backend/recognition/report/catalog.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/report/catalog.py), [`backend/recognition/report/meta.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/report/meta.py)):** Generates the interactive web UI step views (`Scan`, `OCR`, `Components`, `Outlines`, `Wires`, `Values`), compact vector SVGs ([`build_compact_vector_svg`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/report/previews.py#L377)), and structured stage timings, counters, and quality warnings ([`build_recognition_meta`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/report/meta.py#L382)).
+- **Interactive canvas alignment ([`frontend/js/canvas.js`](https://github.com/vofitserov/retroschem/blob/main/frontend/js/canvas.js), [`frontend/js/symbols.js`](https://github.com/vofitserov/retroschem/blob/main/frontend/js/symbols.js)):** Inside [`render`](https://github.com/vofitserov/retroschem/blob/main/frontend/js/canvas.js#L757), [`getTransistorCircle`](https://github.com/vofitserov/retroschem/blob/main/frontend/js/symbols.js#L65) scales BJT, JFET, and MOSFET circles (`npn`, `pnp`, `njf`, `pjf`, `nmos`, `pmos`) to match each transistor's scan `source_bbox` so ghost-scan comparisons line up visually, and [`netLabelPinSet`](https://github.com/vofitserov/retroschem/blob/main/frontend/js/canvas.js#L881) prevents double-drawn text on `ext_port`/`switch_pin` badges across [`drawComponent`](https://github.com/vofitserov/retroschem/blob/main/frontend/js/symbols.js#L899) and [`drawNetLabel`](https://github.com/vofitserov/retroschem/blob/main/frontend/js/symbols.js#L1005).
+- **Downstream EDA and SPICE simulation exports:** Supports LTspice `.asc`/`.asy` round-trip export and import ([`export_ltspice_asc`](https://github.com/vofitserov/retroschem/blob/main/backend/ltspice_asc.py#L1408), [`export_ltspice_asy_files`](https://github.com/vofitserov/retroschem/blob/main/backend/ltspice_asc.py#L283), [`import_ltspice_asc`](https://github.com/vofitserov/retroschem/blob/main/backend/ltspice_asc.py#L1522)), SPICE netlist generation ([`extract_topology`](https://github.com/vofitserov/retroschem/blob/main/backend/netlist.py#L289), [`generate_spice_netlist`](https://github.com/vofitserov/retroschem/blob/main/backend/netlist.py#L974)), Electrical Rule Checks with auto-fix ([`run_erc`](https://github.com/vofitserov/retroschem/blob/main/backend/erc_validator.py#L657), [`auto_fix_schematic`](https://github.com/vofitserov/retroschem/blob/main/backend/erc_validator.py#L701)), and Modified Nodal Analysis simulation (`.op`, `.ac`, `.tran` via [`run_simulation`](https://github.com/vofitserov/retroschem/blob/main/backend/simulator.py#L1987)).
+
+---
+
+## Complete Parameter & Configuration Reference
+
+Every configurable threshold in RetroSchem is explicitly owned by one of six structured configuration containers. All values below reflect exact production defaults and active tuned overrides on `main`.
+
+### PipelineConfig, CVOptions & Environment Variables
+
+Defined in [`PipelineConfig`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L124) (constructed from [`CVOptions`](https://github.com/vofitserov/retroschem/blob/main/backend/models.py#L100) + `os.environ` via [`PipelineConfig.from_options`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L199)):
+
+| Parameter / Env | Default | Stage | Purpose & Effect |
+| :--- | :---: | :---: | :--- |
+| [`threshold_offset`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L132) | `12` | 1 | Adaptive binarization offset below local illumination mean (`norm_gray - offset`) |
+| [`denoise_strength`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L133) | `1` | 1 | Post-binarization speckle cleanup intensity (`0` = off, `1` = default) |
+| [`min_wire_length`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L134) | `22` | 5 | Minimum orthogonal wire length (`work_px`) for analytical run extraction |
+| [`gap_bridge`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L135) | `6` | 5 | Maximum small gap (`work_px`) bridged during wire continuity recovery |
+| [`auto_deskew`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L136) | `True` | 1 | Enables probabilistic Hough deskew alignment (`±3.5°` range) |
+| [`enable_ocr`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L137) | `True` | 2, 7 | Enables native ONNX OCR extraction, wire-safe text removal, and semantic labeling |
+| [`use_vision_model`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L138) | `True` | 3 | Enables `yolov11n_pose_circuit.onnx` component & auxiliary pose detection |
+| [`grid_scale`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L139) | `1.0` | 6 | User multiplier applied on top of [`auto_grid_scale`](https://github.com/vofitserov/retroschem/blob/main/backend/common/geometry.py#L153) for CAD spacing |
+| `crop_x` / `crop_y` / `crop_w` / `crop_h` | `None` | 0 | Optional normalized `[0, 1]` subcircuit crop window in `orig_px` |
+| [`normalize_symbol_scale`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L144) | `None` | 1 | Override for working-image symbol-scale resizing (`None` defers to [`scale_params.json`](https://github.com/vofitserov/retroschem/blob/main/backend/common/scale_params.json)) |
+| [`unified_tiling`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L145) | `True` | 0 | Enables unified multi-tile planner on large sheets (`≥ large_sheet_min_px`) |
+| [`wire_field_mode`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L148) · `RETROSCHEM_WIRE_FIELD` | `"auto"` | 4, 5 | Tri-state (`auto` / `on` / `off`) enabling 6-ch `wire_field.onnx` cost fusion |
+| [`neural_outlines_mode`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L149) · `RETROSCHEM_NEURAL_OUTLINES` | `"auto"` | 4, 5 | Tri-state (`auto` / `on` / `off`) enabling channel-5 neural non-wire outlines |
+| [`tile_min_px`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L150) · `RETROSCHEM_TILED_MIN` | `1024` | 0 | Minimum adaptive tile side length (`orig_px`) |
+| [`tile_max_px`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L151) · `RETROSCHEM_TILED_MAX` | `1344` | 0 | Maximum adaptive tile side length (`orig_px`) |
+| [`tiled_workers`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L152) · `RETROSCHEM_TILED_WORKERS` | `0` | 0 | Worker thread count for parallel tile perception (`0` = auto) |
+| [`strict`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L154) · `RETROSCHEM_STRICT` | `False` | All | If `True`, any stage degradation immediately raises [`StageDegradationError`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/context.py#L51) |
+| [`large_sheet_min_px`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L157) | `2200` | 0 | Minimum `max(H, W)` (`orig_px`) triggering multi-tile planning |
+| [`grid_offset`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L158) | `48` | 6 | Top-left CAD margin offset in `schematic_grid` units (`3 × grid_step`) |
+| [`grid_step`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L159) | `16` | 6 | Fundamental LTspice grid pitch (`GRID_SIZE = 16`) |
+| [`ref_sym_px`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L160) | `80.0` | 0 | Target native 2-pin symbol span (`px`) used by adaptive tile sizing |
+| [`tile_overlap`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L161) | `0.28` | 0 | Fractional overlap (`28%`) between adjacent adaptive tiles |
+
+---
+
+### VerifierFlags
+
+Defined in [`VerifierFlags`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L103) and consumed by [`run_verifiers`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/fusion.py#L697) and Stage 3–5 verifiers:
+
+| Flag | Default | Stage | Governing Module & Function |
+| :--- | :---: | :---: | :--- |
+| [`diode_pixel`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L106) | `True` | 3A | [`reconcile_diodes_and_polcaps_pixel`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/verifiers/diode.py#L598) — pixel cathode-bar & Zener wing polarity check |
+| [`polcap_plus`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L107) | `True` | 3A | [`attach_vision_cap_plus_marks`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/verifiers/polcap_plus.py#L350) — electrolytic `+` polarity mark pairing |
+| [`bjt_polarity_tta`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L108) | `True` | 3A | [`refine_bjt_polarity`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/verifiers/polarity_tta.py#L69) + [`bjt_arrow_verdict`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/verifiers/transistor_arrow.py#L227) — 4-way TTA + emitter arrow check |
+| [`junction_dot_vs_tee`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L109) | `True` | 5 | [`_classify_4way_intersection`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/hv_graph.py#L459) — 5-rule solder dot vs. bare 4-way crossing classifier |
+| [`ind_tap_sides`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L110) | `True` | 3A | [`refine_ind_tap_sides_pixel`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/coils/tap_probe.py#L268) — pixel-verified side assignment for inductor center taps |
+| [`ocr_type_reconcile`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L111) | `True` | 3A, 7 | [`reconcile_pre_wire_ocr_types`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s3_components.py#L1252) & [`ocr_type_reconcile`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s3_components.py#L803) — OCR-backed type reconciliation |
+
+---
+
+### Scale-Relative Parameters (`scale_params.json`)
+
+Defined in [`backend/common/scale.py`](https://github.com/vofitserov/retroschem/blob/main/backend/common/scale.py) and parameterized declaratively by [`backend/common/scale_params.json`](https://github.com/vofitserov/retroschem/blob/main/backend/common/scale_params.json) (optional tuned overlay in [`backend/common/scale_params_tuned.json`](https://github.com/vofitserov/retroschem/blob/main/backend/common/scale_params_tuned.json), enabled via `RETROSCHEM_SCALE_TUNED=1`). Every scale-sensitive pixel or area literal $L$ in group $g$ with physical basis $b \in \{\text{stroke}, \text{symbol}, \text{text}\}$ evaluates via the power law:
+
+$$v(L) = L \cdot \left(\frac{s_b}{s_{\text{ref},b}}\right)^{\alpha_g \cdot p}, \qquad p = \begin{cases} 1 & \text{if } \text{kind} = \texttt{px} \\ 2 & \text{if } \text{kind} = \texttt{area} \\ 0 & \text{if } \text{kind} \in \{\texttt{k}, \texttt{conf}, \texttt{ratio}, \texttt{color}, \texttt{flag}, \texttt{alpha}, \texttt{ref}\} \end{cases}$$
+
+where reference basis scales measured across 31 native golden+check tiles are **`ref_stroke_w = 5.446 px`**, **`ref_symbol_px = 67.5 px`**, and **`ref_text_h = 36.0 px`** (all five group exponents `alpha_trace`, `alpha_ic`, `alpha_ic_text`, `alpha_ports`, `alpha_text_rm` default to `0.0` for bit-identical native stability while allowing scale-invariant sweeps via [`tools/tune_scale_params.py`](https://github.com/vofitserov/retroschem/blob/main/tools/tune_scale_params.py)).
+
+| Group (`basis`) | Parameter | Default | Kind | Role / Call Site |
+| :--- | :--- | :---: | :---: | :--- |
+| **`symnorm`** (none) | `symbol_norm_enabled` / `target_px` / `min..max` / `deadband` | `False` / `52.5` / `0.5..2.5` / `0.35` | flag/ref/ratio | Working-image symbol-span normalization ([`compute_symbol_normalization`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s1_scan.py#L547)) |
+| **`symnorm`** (none) | `nn_norm_enabled` / `target_px` / `min..max` / `deadband` | `False` / `52.5` / `0.5..2.5` / `0.15` | flag/ref/ratio | Detector-only symbol-span rescale ([`detect_scale_normalized`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/scale_norm.py#L182)) |
+| **`symnorm`** (none) | `ocr_norm_enabled` / `target_px` / `lo_ratio` / `hi_ratio` / `min..max` | `True` / `38.0` / `0.8` / `99.0` / `0.5..2.5` | flag/ref/ratio | Second token-only upscaled OCR pass on tiny text ([`extract_ocr_tokens`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/extract.py#L1203)) |
+| **`trace`** (`stroke`) | `trace_hairline_max_len` | `80` | `px` | Max length of 1px hairline text residue dropped on thick scans |
+| **`trace`** (`stroke`) | `trace_min_run_floor` / `cap` / `k` | `10` / `16` / `3.6` | `px`/`px`/`k` | Morphological open length for H/V wire runs (`clamp(3.6·sw, 10, 16)`) |
+| **`trace`** (`stroke`) | `trace_max_bus_floor` / `k` | `16` / `5.2` | `px`/`k` | Maximum wire bus thickness before classifying as bridge/dot |
+| **`trace`** (`stroke`) | `trace_match_r_floor` / `k` | `12.0` / `4.5` | `px`/`k` | YOLO junction/crossing match radius (`max(12, 4.5·sw)`) |
+| **`trace`** (`stroke`) | `trace_int_tol_floor` / `k` | `4.5` / `1.8` | `px`/`k` | H × V run intersection tolerance (`max(4.5, 1.8·sw)`) |
+| **`trace`** (`stroke`) | `trace_step_out_bjt_floor` / `k` | `18` / `5.2` | `px`/`k` | Outward transistor pin seed step-out distance |
+| **`trace`** (`stroke`) | `trace_step_out_floor` / `k` | `10` / `3.5` | `px`/`k` | Outward non-transistor pin seed step-out distance |
+| **`conf`** (none) | `xing_c_conf_hi` / `xing_j_conf_lo` | `0.88` / `0.25` | `conf` | Rule 1: strong YOLO crossing vetoes faint image dot |
+| **`conf`** (none) | `xing_c_conf_thick` | `0.75` | `conf` | Rule 2: max crossing conf allowing thick-dot override |
+| **`conf`** (none) | `xing_j_conf_min` / `xing_j_margin` | `0.55` / `0.15` | `conf` | Rule 5: corroborated YOLO junction minimum conf & margin over crossing |
+| **`ic`** (`symbol`) | `ic_min_box_w` / `ic_min_box_h` / `ic_perp_pad_cap` | `28` / `24` / `34` | `px` | IC frame-snap minimum dimensions & wall search pad cap |
+| **`ic`** (`symbol`) | `ic_pin_dedupe_r` | `8.0` | `px` | Vision `ic_pin` keypoint deduplication radius |
+| **`ic_text`** (`text`) | `ic_glyph_min_h..max_h` / `min_w..max_w` / `min_area` | `7..34` / `3..30` / `14` | `px`/`area` | Op-amp & DIP exterior/interior pin-digit glyph bounds |
+| **`ports`** (`symbol`) | `ports_min_r_interior` / `ports_min_r_edge` | `9.0` / `8.5` | `px` | Minimum hollow terminal-circle radius (rejects letter bowls) |
+| **`text_rm`** (`stroke`) | `text_rm_min_box_area` | `80` | `area` | Minimum contour area of IEC resistor / DIP wall protected from erasure |
+| **`text_rm`** (`stroke`) | `text_rm_small_char_h` / `text_rm_tiny_overview_char_h` | `11.0` / `15.0` | `px` | Tiny-overview mode risky-box guard thresholds |
+| **`text_rm`** (`stroke`) | `text_rm_neck_floor` / `text_rm_neck_k` | `7` / `3.0` | `px`/`k` | Narrow-neck morphological cut separating touching glyphs from wires |
+| **`color`** (none) | `color_dcv_majority_frac` / `color_dark_ink_max` | `0.55` / `115` | `ratio`/`color` | Colored DC-voltage ink threshold & dark black ink preservation under highlighters |
+
+---
+
+### OCR Recall & Text Removal (`ocr_recall_tuned.json`)
+
+Defined in [`OCRRecallConfig`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/ocr_recall_config.py#L31) with production tuned overrides loaded automatically from [`backend/ocr/ocr_recall_tuned.json`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/ocr_recall_tuned.json):
+
+| Parameter | Dataclass Default | Active Tuned Value | Effect |
+| :--- | :---: | :---: | :--- |
+| `yolo_text_conf_thresh` / `iou_thresh` | `0.22` / `0.45` | **`0.26`** / `0.45` | `YOLOv11n-Text` detection confidence & NMS IoU threshold |
+| `yolo_text_include_prose` / `erase_prose_in_no_text_bin` | `True` / `True` | `True` / `True` | Detect & safely erase module titles/prose notes before wire tracing |
+| `det_text_score` | `0.35` | **`0.24`** | General OCR detector acceptance floor |
+| `native_eocr_min_score` | `0.35` | `0.35` | Minimum `electronics_ocr` CRNN CTC confidence for multi-char tokens |
+| `single_char_min_score` / `single_char_eocr_min_score` | `0.72` / `0.72` | **`0.44`** / **`0.76`** | Acceptance thresholds for single-character tokens (`L`, `R`, `1..9`) |
+| `bare_num_min_score` / `bare_num_eocr_min_score` | `0.48` / `0.65` | **`0.30`** / **`0.62`** | Acceptance thresholds for bare numeric values (`100`, `47`, `0.018`) |
+| `enable_cc_residual_pass` | `False` | **`True`** | Enables Stage-2 residual connected-component glyph rescue pass |
+| `cc_min_score` / `cc_min_score_single` | `0.76` / `0.82` | **`0.91`** / **`0.96`** | High-precision CRNN gates on residual CC proposals (multi-char / single-char) |
+| `cc_min_wire_len` / `cc_max_proposals_per_tile` | `38` / `120` | `38` / `120` | Wire erasure length prior to CC scan & cap on proposals per tile |
+| `cc_min_glyph_h..max_h` / `w` / `area` | `7..44` / `3..44` / `12..750` | `7..44` / `3..44` / `12..750` | Pixel geometry bounds for candidate residual glyph connected components |
+| `text_remover_erase_safe_single_char` / `safe_cc_residual` | `True` / `True` | `True` / `True` | Permit erasing verified safe single-char and residual-CC text boxes |
+| `text_remover_enable_narrow_neck_cut` | `True` | `True` | Sever narrow glyph-to-wire contact bridges instead of cutting wires |
+| `text_remover_enable_pass2_cleanup` / `pass2_conf_thresh` | `True` / `0.28` | `True` / `0.28` | Re-scan `no_text_gray` for uncovered second-layer text |
+
+---
+
+### Switch & Rotary-Wafer Thresholds
+
+Owned by [`backend/recognition/ports/switch_pins.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/switch_pins.py) and [`backend/recognition/ports/legacy_ports.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/legacy_ports.py):
+
+| Parameter / Gate | Value / Formula | Function | Purpose |
+| :--- | :--- | :--- | :--- |
+| `min_conf` (NN class 26) | `0.28` | [`extract_nn_switch_pins`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/switch_pins.py#L201) | Minimum `YOLOv11n-Pose` confidence for candidate `switch_pin` |
+| `max_r` / `dedup_r` | `max(48, 0.75·sym_px)` / `max(16, 0.28·sym_px)` | [`extract_nn_switch_pins`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/switch_pins.py#L201) | Maximum contact-circle radius & spatial deduplication radius |
+| NN predicted-dir `wire_field` gate | `mean ≥ 68.0` and `near ≥ 42.0` (`0..255`) | [`_verify_switch_pin_exit_wire`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/switch_pins.py#L138) | Accepts outward wire along predicted `(pin → exit)` direction |
+| Confident-exit anti-jump guard | `exit_conf ≥ 0.55` and `mean < 40.0` | [`_verify_switch_pin_exit_wire`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/switch_pins.py#L138) | Prevents jumping onto opposite internal slide bar when predicted exit is empty |
+| Weak-exit fallback `wire_field` gate | `mean ≥ 100.0` and `near ≥ 60.0` | [`_verify_switch_pin_exit_wire`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/switch_pins.py#L138) | Picks strongest verified cardinal exit only when `exit` keypoint was weak |
+| Rotary 2D vs. 1D strip eigenvalue ratio | $\sqrt{\lambda_0 / \lambda_1} \ge 0.28$ | [`extract_circled_rotary_switch_pins`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/switch_pins.py#L436) | Rejects collinear 1D board-edge pin strips (`PIN 14..19`) |
+| Kåsa ring radius bounds & residual | `max(105, 1.45·sym_px) ≤ R ≤ max(280, 4.5·sym_px)`, `med_err ≤ 0.18·R` | [`extract_circled_rotary_switch_pins`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/switch_pins.py#L436) | Validates genuine circular rotary wafer ring geometry |
+| Rotary outward dot-product gate | $\hat{d} \cdot \hat{u} \ge -0.25$ | [`extract_circled_rotary_switch_pins`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/switch_pins.py#L436) | Blocks inward-pointing wafer hub & wiper arrows |
+| Rotary strong `wire_field` gate | `(mean ≥ 28 ∧ near ≥ 85)` or `(mean ≥ 75 ∧ near ≥ 45)` | [`extract_circled_rotary_switch_pins`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/switch_pins.py#L436) | Verifies standard outward rotary wafer exit wire |
+| Rotary short L-bend stub gate | `mean ≥ 16 ∧ near ≥ 40` + [`_has_short_outward_ink_stub`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/switch_pins.py#L396) | [`extract_circled_rotary_switch_pins`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/switch_pins.py#L436) | Accepts ~10px outward stub that immediately bends 90° (`S1_3`, `S1_4`) while keeping 0/9 spare-lug FPs |
+| Cluster link radius | `max(150, 2.8·sym_px)` (`max(380, 6.0·sym_px)` same ring) | [`label_switch_pin_clusters`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/switch_pins.py#L696) | Groups switch lugs under one RefDes (`S3_1..S3_5`, `S1_3/4/10`) |
+
+---
+
+### Wire-Field, Outline & Tracing Parameters
+
+Owned by [`NeuralWireCostOptions`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/neural_cost.py#L42), [`backend/recognition/wires/voronoi_kruskal.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/voronoi_kruskal.py), and [`backend/recognition/wires/path_verifier.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/path_verifier.py):
+
+| Parameter | Default | Module / Symbol | Purpose |
+| :--- | :---: | :--- | :--- |
+| `tile_size` / `overlap` / `batch_size` | `640` / `96` / `1` | [`NeuralWireCostOptions`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/neural_cost.py#L42) | Hann-blended sliding window geometry for `wire_field.onnx` |
+| `nll_scale` ($\lambda_{\text{nll}}$) | `2.0` | [`_prob_to_cost`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/neural_cost.py#L203) | Negative-log-likelihood slope mapping $P \to 1 + \lambda(-\ln P)$ |
+| `bg_prob_thr` / `diag_prob_thr` | `0.06` / `0.35` | [`NeuralWireCostOptions`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/neural_cost.py#L42) | Minimum neural probability to activate H/V or 45° diagonal cells |
+| Active edge weight ceiling | `< 100.0` (`< 50.0` cell activation) | [`_build_two_layer_csr_graphs`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/voronoi_kruskal.py#L228) | Prunes background non-wire space from sparse 2-layer CSR graphs |
+| Pure-ink (`g_ink`) edge threshold | `ink_support ≥ 0.70` and `w ≤ 3.5` | [`_build_two_layer_csr_graphs`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/voronoi_kruskal.py#L228) | Restricts Pass 1 strictly to continuous unbroken conductors |
+| Layer-switch edge weights (`H ↔ V`) | `0.5` (dot), `3.0` (corner), `14.0` (low-ink), `∞` (crossing) | [`_build_two_layer_csr_graphs`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/voronoi_kruskal.py#L228) | Topology enforcement separating bare 4-way crossings from dots/corners |
+| Verified 45° diagonal gate | `cost_d < 4.0`, `ink_px ≥ 0.70`, outside crossings & text | [`_build_two_layer_csr_graphs`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/voronoi_kruskal.py#L228) | Prevents diagonal leakage across parallel orthogonal buses |
+| Seam blank-gap threshold | `≥ 2` transverse pixel lines `< 0.14` darkness | [`_seam_has_blank_raw_gap`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/path_verifier.py#L151) | Detects real whitespace breaks across lattice cell borders |
+| Collinear anchor / corner support | `≥ 62%` (OCR bridge) / `≥ 70%` (L-corner) | [`_has_collinear_wire_support`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/path_verifier.py#L105) | Requires genuine collinear wire backing across gaps |
+
+---
+
+### Grid Placement & PathFinder A* Router (`_AStarConfig`)
+
+Defined in [`_AStarConfig`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/astar.py#L70):
+
+| Parameter | Default | Units | Effect on Routed Schematic |
+| :--- | :---: | :---: | :--- |
+| `step` | `16` | `schematic_grid` | Discrete LTspice routing lattice pitch |
+| `max_ripup_passes` | `3` | passes | Maximum PathFinder negotiated-congestion rip-up/reroute iterations |
+| `bend_penalty` | `2.5` | cost units | Penalty per 90° turn (minimizes staircasing and visual clutter) |
+| `crossing_penalty` | `4.5` | cost units | Penalty for crossing an orthogonal wire belonging to a foreign net |
+| `corridor_weight` | `1.6` | cost / grid step | Attraction weight pulling routed wires along the original scan's wire corridors |
+| `corridor_clamp` | `6` | grid steps | Upper clamp on [`CorridorDistanceField`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/grid_index.py#L71) distance so detours around congested obstacles stay bounded |
+| `congestion_base_penalty` | `80.0` | cost units | Steep cost for sharing a grid cell with another net during early PathFinder passes |
+| `history_increment` | `12.0` | cost / pass | Cumulative history penalty added to congested cells after each rip-up iteration |
+| `max_expansions_per_pair` | `35,000` | A* node pops | Per-pin-pair search budget preventing pathological runaway on huge sheets |
+
+---
+
+### Global Semantic OCR & Artifact-Guard Thresholds
+
+Owned by [`backend/ocr/associate_cost.py`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/associate_cost.py) and [`backend/ocr/fuzzy_part.py`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/fuzzy_part.py):
+
+| Parameter / Weight | Value | Symbol | Purpose |
+| :--- | :---: | :--- | :--- |
+| IC perimeter pin-digit guard | `span ≥ 90 px`, `dist ≤ 36 px`, `≥ 2` pin neighbors `≤ 42 px` | [`_detect_ic_pin_tokens`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/associate_cost.py#L71) | Prevents IC pin numbers `10..44` from binding as passive values |
+| Symbol-body `cc_residual` guard | `inter / e_area ≥ 0.45` or `inter / t_area ≥ 0.45` | [`_detect_symbol_body_cc_artifacts`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/associate_cost.py#L134) | Rejects `cc_residual` hallucinations read off capacitor plates (`1P` on `C107`) or resistor zigzags |
+| Same-family compatibility multipliers | `0.45` (`varres`↔`res`), `0.50–0.52` (`cap`↔`polcap`), `0.56` (`Q*`→BJT), `0.95` (`M*`/`J*`→BJT), `1.45` (`L*`↔`T*`) | [`_compatibility_weight`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/associate_cost.py#L257) | Controls Hungarian cost preference across intra-family pairings |
+| Crystal bare frequency threshold | `parsed_value ≥ 15,000 Hz`, weight `0.74` | [`_compatibility_weight`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/associate_cost.py#L257) | Allows unitless `10.7M`/`455K` crystal labels without letting `1.5K` resistors hijack crystals |
+| Fuzzy part-number edit weights | `SUB_CONFUSABLE = 0.35`, `EDGE_INDEL = 0.80`, `CLIPPED_PREFIX = 0.60`, `MARGIN = 0.50` | [`fuzzy_known_part_scored`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/fuzzy_part.py#L199) | Recovers vintage JIS/JEDEC part numbers (`2SC*`, `1S*`, `HA*`) under 1–2 glyph OCR confusions |
+
+---
+
+## Benchmarks, Promotion Gates & Regression Tests
+
+Every model promotion and pipeline modification is validated against **seven benchmark suites** plus automated architectural tests. Baseline verified metrics on `main` (`YOLOv11n-Pose v9_01_switches` + [`_detect_symbol_body_cc_artifacts`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/associate_cost.py#L134)):
+
+| Benchmark / Suite | Script (GitHub) | Verified Baseline (`main`) | What It Measures |
+| :--- | :--- | :--- | :--- |
+| **Golden Eval (15 tiles: 12 circuit + 3 hard-neg across Pioneer/Yamaha/Toshiba)** | [`tests/tile_benchmark/validator.py`](https://github.com/vofitserov/retroschem/blob/main/tests/tile_benchmark/validator.py) | Composite **`0.9586`** · Comp F1 **`0.9818`** · Conn F1 **`0.9877`** · Value Acc **`0.9780`** · Hard-Neg FPs **`0`** · Auto-Num Violations **`0`** | Primary release-gate benchmark enforcing [`backend/vision_model/weights/registry.json`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/weights/registry.json) promotion gates (`min_conn_f1 ≥ 0.945`, `max_auto_number_violations = 0`) |
+| **Eval20 Held-Out Tile Suite** | [`tools/eval_tiles.py`](https://github.com/vofitserov/retroschem/blob/main/tools/eval_tiles.py) | `comp_f1 = 0.9886` · `net_f1 = 0.8108` · `pin_net_f1 = 0.7016` · `tx = 1.0 / 1.0 / 1.0` · `ext_r = 1.0` · `ext_lbl = 0.9412` · `value = 0.8545` | Broad multi-brand tile generalization across components, nets, transistors, ports, and values |
+| **Switch & Rotary-Wafer Benchmark** | [`tools/switch_bench.py`](https://github.com/vofitserov/retroschem/blob/main/tools/switch_bench.py) | **`39/58` (`67.2%`)** wired & routed · **`0/17`** unwired spare-lug FPs · **`21/24` (`87.5%`)** open-pin isolation | End-to-end verification of Rules A1 (isolation), A2 (wired-only), and A3 (anchoring & labeling) across slide switches, DIN sockets, and 12-pos rotary wafers |
+| **External Port Benchmark** | [`tools/port_bench.py`](https://github.com/vofitserov/retroschem/blob/main/tools/port_bench.py) | **`42/50`** recall | Board-edge terminal posts, circled pin numbers/letters (`L`/`R`/`E`/`G`), and port labeling |
+| **Coil & Transformer Benchmark** | [`tools/coil_bench.py`](https://github.com/vofitserov/retroschem/blob/main/tools/coil_bench.py) | **`0.9821`** strict F1 · **`100%`** orientation accuracy | Inductor tap probing, multi-tap spine recovery, and coupled magnetic core grouping |
+| **Wire Audit & Shift-Invariance** | [`tools/wire_audit.py`](https://github.com/vofitserov/retroschem/blob/main/tools/wire_audit.py) | **`96.92%`** wired · `IntUnw = 72` · Shift-Invariance **`4/4 PASS`** | Sheet-wide pin connectivity audit and sub-tile coordinate shift stability |
+| **Full Transistor Benchmark** | [`tools/transistor_bench.py`](https://github.com/vofitserov/retroschem/blob/main/tools/transistor_bench.py) | **`84/84` (`100%`)** recall · **`88.1%`** orientation · **`97.1%`** netOK | BJT/JFET/MOSFET detection, polarity verification, and 3-pin `(B, C, E)` net accuracy |
+| **Unit, DAG & Pure-ONNX Boundary Suite** | [`tests/test_recognition_pipeline.py`](https://github.com/vofitserov/retroschem/blob/main/tests/test_recognition_pipeline.py), [`tests/test_recognition_wires.py`](https://github.com/vofitserov/retroschem/blob/main/tests/test_recognition_wires.py), [`tests/test_recognition_ports.py`](https://github.com/vofitserov/retroschem/blob/main/tests/test_recognition_ports.py), [`tests/test_api_service.py`](https://github.com/vofitserov/retroschem/blob/main/tests/test_api_service.py) | **`1,280+ passed, 0 failed`** (`pytest`) | Enforces acyclic package DAG across every subpackage, zero upward imports from `vision_model/`, zero deferred imports, coordinate frame math, verifier determinism, and SPICE/ERC round-trips |
+
+---
+
+## Appendix: System Diagrams & Code Reference
+
+### Coarse End-to-End Pipeline Flowchart
+
+High-level execution flow orchestrated by [`recognize_sheet_bgr`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/pipeline.py#L850):
 
 ```mermaid
 flowchart TD
-    IN["Raw Image Bytes (PNG / JPG / GIF / WEBP / BMP)"] --> S1A["Stage 1a: Sheet Decode, ROI Crop & 90/180/270 Page Orientation (s1_scan.prepare_scan)"]
-    S1A --> S0P["Stage 0: Sheet Planning & Scale Calibration (tiling.plan_tiles)"]
-    S0P -->|"max(H,W) <= 2200 px (1-Tile Plan)"| P1["Per-Tile Perception: Single-Tile Direct (tiling.perceive_tiles)"]
-    S0P -->|"max(H,W) > 2200 px (IC-Safe Multi-Tile Plan)"| PM["Per-Tile Perception: Parallel Workers (tiling.perceive_tiles)"]
+    IN["Scanned Schematic"] --> S0["Stage 0: Tile Large Sheet"]
 
-    subgraph PERCEIVE["Stages 1-4 Perception (Per Tile or Single Tile)"]
-        direction TD
-        S1B["Stage 1b: Symbol Norm, Illumination Norm, Binarization, Halftone Removal & Deskew (s1_scan)"]
-        S2["Stage 2: Offline Neural OCR (YOLOv11n-Text + Electronics CRNN) & Wire-Protected Text Removal (s2_ocr)"]
-        S3["Stage 3: YOLOv11n-Pose Detection, Fusion, Verifiers, IC Pins & Component-Anchored OCR Rescues (s3_components)"]
-        S4T["Stage 4 (Tile): 6-Ch wire_field.onnx Outline Extraction & Prob Caching (s4_outlines.extract_tile_outlines)"]
-        S3P["Stage 3 (Post-Outlines): External Edge/Board Ports & Pre-Wire Type Reconciliation (ports + s3_components)"]
-        S1B --> S2 --> S3 --> S4T --> S3P
+    subgraph LOCAL["Local Perception (Per Tile)"]
+        S1["Stage 1: Clean Scan"]
+        S2["Stage 2: Read & Remove Text"]
+        S3["Stage 3A: Detect Components, ICs & Coils"]
+        S4["Stage 4: Detect Wires & Outlines"]
+        S1 --> S2 --> S3 --> S4
     end
 
-    P1 --> PERCEIVE
-    PM --> PERCEIVE
+    S0 --> LOCAL
+    LOCAL --> STITCH["Stitch Sheet & Gate Switches (Stage 3B)"]
 
-    PERCEIVE --> STITCH["Stage 0 (Stitch): Core Raster Assembly & Cross-Seam Deduplication (tiling.stitch_tiles)"]
-    STITCH --> S4G["Stage 4 (Sheet): Seamless 6-Ch Neural Outline Stitching (s4_outlines.stitch_sheet_outlines)"]
-    S4G --> S5["Stage 5: Magnetic Grouping, Hybrid WireCostField & 2-Layer Voronoi-Kruskal Tracing (s5_wires)"]
-    S5 --> S6["Stage 6: 16-Unit CAD Grid Placement, Steiner A* Routing, Planar Cleanup & Net Labels (s6_layout)"]
-    S6 --> S7["Stage 7: Unified Global Semantic OCR Labeling, Fuzzy Part Match & Pin-Preserving Sync (s7_values)"]
-    S7 --> S8["Stage 8: SchematicModel, Previews, Catalog, ERC, MNA Simulation & LTspice/SPICE Export"]
+    subgraph GLOBAL["Global Solving (Full Sheet)"]
+        S5["Stage 5: Trace Electrical Nets"]
+        S6["Stage 6: Place & Route on CAD Grid"]
+        S7["Stage 7: Assign Labels, Values & Models"]
+        S8["Stage 8: Assemble Schematic & Exports"]
+        S5 --> S6 --> S7 --> S8
+    end
+
+    STITCH --> GLOBAL
 ```
 
-### Package Dependency DAG (Zero Circular SCCs)
+---
 
-The backend enforces a strict acyclic layered architecture verified continuously by AST graph tests (`tests/test_api_service.py::test_backend_import_graph_has_zero_circular_sccs` and `test_vision_model_has_zero_upward_imports`). In particular, `backend/vision_model/` is a **100% pure ONNX inference leaf** with zero imports from `backend.ocr` or `backend.recognition`.
+### Package Dependency DAG & Runtime Boundaries
+
+To keep the codebase modular, fast to import, and free of circular dependencies, every subpackage follows a strict **Acyclic Directed Dependency Graph (DAG)** verified on every test run by [`test_recognition_stages_tiling_pipeline_obey_strict_dag`](https://github.com/vofitserov/retroschem/blob/main/tests/test_recognition_pipeline.py#L106), [`test_wires_package_has_expected_modules_and_strict_acyclic_dag`](https://github.com/vofitserov/retroschem/blob/main/tests/test_recognition_wires.py#L160), [`test_ports_package_acyclic_dag_and_forbidden_imports`](https://github.com/vofitserov/retroschem/blob/main/tests/test_recognition_ports.py#L64), [`test_ic_package_has_expected_modules_and_strict_acyclic_dag`](https://github.com/vofitserov/retroschem/blob/main/tests/test_recognition_ic.py#L113), [`test_layout_package_obeys_strict_dag_and_zero_deferred_imports`](https://github.com/vofitserov/retroschem/blob/main/tests/test_recognition_layout.py#L112), [`test_report_package_obeys_strict_dag_ast`](https://github.com/vofitserov/retroschem/blob/main/tests/test_recognition_report.py#L556), and [`test_vision_model_has_zero_upward_imports`](https://github.com/vofitserov/retroschem/blob/main/tests/test_api_service.py#L254):
 
 ```mermaid
 flowchart LR
-    COMMON["backend/common (color, geometry, scale, part_registry, dataset_registry, image_headers)"]
-    MODELS["backend/models.py & vintage_library.py"]
-    VISION["backend/vision_model (Pure ONNX Leaf: onnx_runtime, schema, detector, wire_field_infer, tiler)"]
-    OCR["backend/ocr (schematic_ocr_engine, electronics_ocr, extract, text_remover, classify, repair, fuzzy_part, associate*)"]
-
-    subgraph REC["backend/recognition"]
-        direction LR
-        CORE["core (config, context, frames, types, vector_graph)"]
-        SUB["verifiers, ic, coils, ports"]
-        WIRES["wires (profiles -> body_masks/hv_graph -> analytical/neural_cost -> tracer)"]
-        LAYOUT["layout (pin_binding/planar -> placement/grid_index -> astar/cleanup/labels -> router)"]
-        STAGES["stages (s1..s7, fusion)"]
-        TILING["tiling (planner -> perceive, stitch)"]
-        REPORT["report (overlay_draw, vectorizer, previews, modules, schematic, catalog, meta)"]
-        PIPE["pipeline.py (recognize, recognize_sheet_bgr)"]
-
-        CORE --> SUB --> WIRES --> LAYOUT
-        SUB --> STAGES
-        WIRES --> STAGES
-        LAYOUT --> STAGES
-        STAGES --> TILING
-        CORE --> REPORT
-        WIRES --> REPORT
-        TILING --> PIPE
-        STAGES --> PIPE
-        REPORT --> PIPE
-    end
-
-    DOMAIN["Stage 8 Domain: netlist.py, erc_validator.py, ltspice_asc.py, simulator.py, fullres_previews.py"]
-    API["backend/api (convert, service, routers, schemas, state) & main.py"]
-
-    COMMON --> VISION
-    COMMON --> OCR
-    COMMON --> REC
-    MODELS --> REC
-    VISION --> OCR
-    VISION --> REC
-    OCR --> REC
-    REC --> DOMAIN
-    MODELS --> DOMAIN
-    REC --> API
-    DOMAIN --> API
+    API["backend/api/ & main.py"] --> PIPE["recognition/pipeline.py"]
+    PIPE --> TILING["recognition/tiling/"]
+    PIPE --> STAGES["recognition/stages/"]
+    PIPE --> REPORT["recognition/report/"]
+    TILING --> STAGES
+    STAGES --> DOMAIN["Domain Subpackages: ic/ · coils/ · ports/ · verifiers/ · wires/ · layout/"]
+    DOMAIN --> CORE["recognition/core/"]
+    STAGES --> OCR["backend/ocr/"]
+    STAGES --> VIS["backend/vision_model/ (Pure ONNX)"]
+    OCR --> VIS
+    OCR --> COMMON["backend/common/"]
+    DOMAIN --> COMMON
+    CORE --> COMMON
 ```
 
----
+Key architectural invariants enforced by these tests:
 
-## 2. Coordinate Spaces & Core Data Contracts
-
-### Coordinate Spaces (`CoordFrames`, `TileFrame`, and `wire_lattice`)
-
-All geometric transforms are centralized in [`backend/recognition/core/frames.py`](../backend/recognition/core/frames.py) (`CoordFrames`, `TileFrame`) and [`backend/recognition/wires/schema.py`](../backend/recognition/wires/schema.py) (`px_to_lat`, `lat_to_px`, `compute_lattice_stride`):
-
-| Space | Canonical Name | Units & Origin | Transform Equations | Primary Consumers |
-|---|---|---|---|---|
-| **Original / Native Pixels** | `orig_px` (`native`) | Pixels of decoded, ROI-cropped, 90°-oriented sheet (`native_w x native_h`). Tracks optional `(crop_x0, crop_y0)` and `page_rotation_deg`. | `native = work / resize_scale + crop_origin` | Stage 0 planner, `ComponentModel.source_bbox`, `sheet_tokens`, native previews (`fullres_previews.py`) |
-| **Working Pixels** | `work_px` (`work`) | Rescaled processing canvas (`work_w x work_h`). Single-tile uses preprocessing/symbol-norm scale; multi-tile uses `R_eff` (`1.0` when `est_sym >= 34 px`). | `work = (native - crop_origin) * resize_scale` | Stages 1–5 (OCR masking, YOLO detection, IC pins, outlines, wire tracing masks) |
-| **Tile Pixels** | `tile_px` (`tile`) | Local working pixels of one `TileFrame(tile_id, x0, y0, w, h, resize_scale=rs)`. | `tile_to_work(tx, ty) = ((native_origin - crop_origin) * R_eff) + (tx, ty) * (R_eff / rs)` | Multi-tile Stage 1–4 workers (`tiling/perceive.py`), core raster slicing, cross-seam projection |
-| **Wire Lattice** | `wire_lattice` | Downsampled 2-layer `(H, V)` graph grid `(lh, lw)` at integer stride `s = clamp(round(0.85 * stroke_w), 2, 4)`. | `r = clamp(int(y) // s, 0, lh-1)`, `c = clamp(int(x) // s, 0, lw-1)`; inverse center `c * s + 0.5 * (s - 1)` | Stage 4 neural outline maps, Stage 5 `WireCostField`, Voronoi-Kruskal CSR graph, `path_verifier` |
-| **Schematic CAD Grid** | `schematic_grid` (`grid` -> `sch`) | Integer multiples of LTspice `GRID_SIZE = 16` units (`grid_step = 16`), offset `DEFAULT_GRID_OFFSET = 48`. Combined native scale `RS = resize_scale * grid_scale`. | `gx = wx * grid_scale + offset_x`; `sch_x = snap_to_grid(gx, 16)` | Stage 6 placement/A* routing, Stage 7 pin-preserving sync, Stage 8 `SchematicModel`, `.asc`, `.cir`, MNA simulator |
-
-### Core Typed Data Contracts
-
-- **`Element`** (`backend/recognition/core/types.py`): Canonical detected component record carrying `id`, `comp_type`, `bbox: (x, y, w, h)`, `(cx, cy)`, `rotation` (`R0..R270`/`M0..M270`), `confidence`, `pins: List[Pin]`, `refdes`, `value`, `part_number`, `vision_type/conf/alt_class/alt_conf`, `crystal_terminals`, `variable_symbol`, `vector_evidence`, lossless `extras`, and four structured sub-records:
-  - **`IcInfo`**: `ic_pins: List[Pin]`, `pin_count`, `ic_shape` (`"rect"` / `"triangle"`), `apex_dir`, `tri_vertices`, `ic_pin_source`, `has_circled_badges`, `invert_polarity_flipped`.
-  - **`CoilInfo`**: `is_tapped_coil`, `has_center_tap`, `coil_taps`, `winding_axis`, `winding_count`, `magnetic_group_id`, `magnetic_axis`, `core_type` (`"iron"` | `"ferrite"` | `"tuning_slug"` | `"air"`), `coupling_k`, `core_bar_count`, `has_shield_can`.
-  - **`PolarityInfo`**: `plus_mark`, `positive_terminal_side`, `pixel_diode_verdict`, `pixel_verified_diode`, `diagonal_bridge_diode`, `arrow_polarity`, `arrow_emitter`, `arrow_margin`, `arrow_anchors`, `body_ring`, `polarity_votes`, `bjt_inline_c`, `bjt_inline_e`.
-  - **`LabelInfo`**: `orig_refdes`, `refdes_source`, `value_source`, `parsed_value`, `ocr_confidence`, `spice_model`, `alt_part_numbers`, `shared_legend`, `shared_refdes_group`, `dual_package_pair`, `propagated_part_from`, `token_roles`, `type_refined_from`, `recovered_clipped_refdes`, `recovered_micro_unit`, `frequency_hz`, `voltage_rating`.
-- **`Pin`** (`backend/recognition/core/types.py`): Typed component port or IC perimeter pin (`name`, `pin`, `x`, `y`, `side`, `conf`, `source`, `connected`, `net`, `port_x`, `port_y`, `badge_radius`, `is_middle_tap`, `lead_exit_dir`, `local_side`, `tap_fraction`, `lat_px`, `voltage`, `ocr_pin`, `rel_pos`, `nn_conf`, `extras`) with lossless `from_dict` / `to_dict`.
-- **`Junction`** (`backend/recognition/core/types.py`): Wire topology point (`x`, `y`, `kind` in `{"dot", "tee", "crossing"}`, `confidence`, `source`, `degree`, `net_name`, `h_net`, `v_net`).
-- **`TileSpec`, `TileMasks`, `TileResult`, `SheetState`, `RecognitionResult`** (`backend/recognition/core/types.py`): End-to-end tiling and sheet-state containers flowing from `plan_tiles` -> `perceive_tiles` -> `stitch_tiles` -> `_finish_sheet`. `SheetState.release_rasters()` frees large full-sheet pixel buffers immediately after Stage 5 wire tracing completes.
-- **`AnnotatedTextToken` & `VectorGraph`** (`backend/recognition/core/vector_graph.py`): Structured OCR token (`text`, `raw_text`, `cx`, `cy`, `bbox`, `score`, `role`, `comp_hint`, `parsed_value`, `refdes_list`, `assigned_element_id`, `direction`, `angle_deg`, `category`) and diagnostic geometry summary container (`segments`, `wire_segments`, `border_segments`, `rects`, `junctions`, `avg_stroke_width`, `to_svg()`).
-- **`WireCostField`** (`backend/recognition/wires/schema.py`): Lattice-resolution soft traversal costs (`cost_h`, `cost_v`, `cost_d`), topology probabilities (`p_junc`, `p_cross`, optional `p_outline`), ink/mask fields (`ink_support`, `text_mask_lat`, `comp_body_lat`, `blocked_lat`, `seam_h_cost`, `seam_v_cost`, `diag_zone_lat`), full-res verification buffers (`solid_bin`, `ink_px`, `raw_dark_px`, `text_box_px`, `blocked_px`), and `crossing_zones` / `junction_priors` / `crossing_priors`. Exposes `no_switch_lat = (p_cross > 0.5) & (p_junc <= 0.5)`.
-- **`GraphTraceResult`** (`backend/recognition/wires/schema.py`): Complete image-space electrical connectivity result (`element_pin_nets`, `comp_touches: Dict[int, List[PinTouch]]`, `traced_segments: List[TraceSegment]`, `traced_junctions: List[TracedJunction]`, `traced_crossings: List[TracedCrossing]`, `valid_gnd_elements`, `comp_elements`, `flag_to_net`, `crossing_zones`, `net_to_comp_indices`, `two_pin_is_horiz`, `repair_stats`, `dotted_counts`, `promoted_boundary_flags`).
-- **`SchematicModel`** (`backend/models.py`): Public Pydantic circuit graph serialized to JSON and consumed by Stage 8 (`title`, `sheet_width`, `sheet_height`, `components: List[ComponentModel]`, `wires: List[WireModel]`, `junctions: List[JunctionModel]`, `labels: List[NetLabelModel]`, `notes: List[TextNoteModel]`, `image_transform`).
+- **Pure-ONNX runtime boundary ([`backend/vision_model`](https://github.com/vofitserov/retroschem/tree/main/backend/vision_model)):** No runtime module may import `torch`, `torchvision`, `ultralytics`, or `training`. Every model runs through the thread-safe `onnxruntime.InferenceSession` cache in [`get_or_create_session`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/onnx_runtime.py#L80).
+- **Layered wire engine ([`backend/recognition/wires`](https://github.com/vofitserov/retroschem/tree/main/backend/recognition/wires)):** The 13 modules in `wires/` obey a strict 3-layer internal DAG with zero deferred imports — Layer 0 schema ([`backend/recognition/wires/schema.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/schema.py), [`backend/recognition/wires/profiles.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/profiles.py), [`backend/recognition/wires/repair.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/repair.py)), Layer 1 masks/probes/verifiers ([`backend/recognition/wires/body_masks.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/body_masks.py), [`backend/recognition/wires/hv_graph.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/hv_graph.py), [`backend/recognition/wires/analytical_cost.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/analytical_cost.py), [`backend/recognition/wires/terminal_seeding.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/terminal_seeding.py), [`backend/recognition/wires/path_verifier.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/path_verifier.py), [`backend/recognition/wires/net_naming.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/net_naming.py)), and Layer 2 fusion/solvers ([`backend/recognition/wires/neural_outlines.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/neural_outlines.py), [`backend/recognition/wires/neural_cost.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/neural_cost.py), [`backend/recognition/wires/voronoi_kruskal.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/voronoi_kruskal.py), [`backend/recognition/wires/tracer.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/tracer.py)).
+- **Ports DAG ([`backend/recognition/ports`](https://github.com/vofitserov/retroschem/tree/main/backend/recognition/ports)):** [`backend/recognition/ports/switch_pins.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/switch_pins.py), [`backend/recognition/ports/legacy_ports.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/legacy_ports.py), and [`backend/recognition/ports/port_labels.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/port_labels.py) are leaf modules coordinated by [`backend/recognition/ports/nn_ports.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/nn_ports.py).
+- **No upward imports:** Domain subpackages (`ic/`, `coils/`, `ports/`, `verifiers/`, `wires/`, `layout/`) never import from `stages/`, `tiling/`, `report/`, or [`pipeline.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/pipeline.py).
 
 ---
 
-## 3. Neural Models Inventory
+### Complete Module-to-Stage Reference Index
 
-All four runtime neural models live under `backend/vision_model/weights/` and execute via thread-safe cached `onnxruntime.InferenceSession` instances on `CPUExecutionProvider` (`ORT_ENABLE_ALL`, zero PyTorch dependency).
+Organized by repository source tree so each directory prefix appears once:
 
-| Model & Active Weight File | Size | Active Version | Input Tensor(s) | Output Tensor(s) | Exact Role in Algorithm |
-|---|---|---|---|---|---|
-| **Symbol & Pin Pose Detector** `yolov11n_pose_circuit.onnx` | 5.47 MB | `v8_02_coils` | `images`: `float32[1, 3, 640, 640]` (letterboxed RGB in `[0, 1]`) | `output0`: `float32[1, 42, 8400]` (`4` xywh + `26` class scores + `4x3` keypoints `[x, y, vis]`) | **Stages 0, 1, 2, 3:** Symbol-scale probing, coarse sheet layout & IC-tile planning, coarse symbol protection in text removal, primary 26-class symbol + pin keypoint + junction/crossing/`cap_plus`/`ext_port`/`ic_pin` detection, and BJT polarity TTA (`backend/vision_model/detector.py`). |
-| **Schematic Text Detector** `yolov11n_text_circuit.onnx` | 5.22 MB | `v2_01_20261222_015430` | `images`: `float32[1, 3, 640, 640]` (640×640 tiled/letterboxed RGB in `[0, 1]`) | `output0`: `float32[1, 9, 8400]` (`4` xywh + `5` text class scores) | **Stages 1 & 2:** Dominant text-axis detection for 90°/180°/270° page orientation, native 5-class text-box detection (`text_H`, `text_V`, `text_sub_H`, `text_sub_V`, `text_prose`), and Pass-2 residual text verification (`backend/ocr/schematic_ocr_engine.py`). |
-| **Vintage Electronics CRNN** `electronics_ocr.onnx` (+ `electronics_ocr.json`) | 3.33 MB | `v1_06_20261222_015400` (`5Conv + 2xBiLSTM96`) | `images`: `float32[batch, 1, 48, width]` (tight grayscale height=48, dynamic width `[24, 384]` stride 4, norm `(x/255 - 0.5)/0.5`) | `logits`: `float32[batch, time, 47]` (47-token CTC vocab: `<blank>` + `0-9`, `A-Z`, `/.+- μΩ(),`) | **Stages 1, 2 & 3:** Batched upright orientation voting, horizontal and dual-orientation (`0°/180°`) vertical text recognition, subscript RefDes & constrained-prefix rescue, CC residual text recognition, IC pin-digit recognition, and external-port pin reading (`backend/ocr/electronics_ocr.py`). |
-| **6-Ch Wire & Outline Field CNN** `wire_field.onnx` | 3.69 MB | `v1_01_mobilenetv3_fp16` | `input`: `float32[batch, 4, H, W]` (padded mod 32: 3-ch RGB `[0, 1]` + 1-ch binary `comp_body_mask`) | `logits`: `float32[batch, 6, H//2, W//2]` (sigmoid -> 6 probability maps) | **Stages 4 & 5:** Tiled 640×640 (96 px overlap) 2D Hann-feathered streaming inference producing `wire_H`, `wire_V`, `wire_diag`, `junction`, `crossing`, and `non_wire_outline` (`ch 5`). Quantized to `uint8` at lattice stride and shared across Stage 4 & Stage 5 (`backend/vision_model/wire_field_infer.py`). |
-
-### YOLOv11n-Pose 26-Class Schema (`backend/vision_model/schema.py`)
-
-- **Passives & Magnetics (0–5, 20–21, 25):** `0: res` (`p0, p1`), `1: cap` (`p0, p1`), `2: polcap` (`pos, neg`), `3: ind` (`p0, p1, tap1, tap2` — 2-to-4-pin independent coil winding encoding 4-way loop-bulge orientation via directed `p0 -> p1`), `4: transformer` *(retired reserved slot keeping IDs 5–25 invariant; multi-winding coils use grouped `ind`)*, `5: antenna` (`p0`), `20: varres` (`p0, p1, W`), `21: varcap` (`p0, p1`), `25: crystal` (`p0, p1, gnd` — 2-pin quartz or 3-pin ceramic filter).
-- **Semiconductors & Active Blocks (6–15):** `6: diode` (`anode, cathode`), `7: zener` (`anode, cathode`), `8: npn` / `9: pnp` (`B, C, E`), `10: njf` / `11: pjf` / `12: nmos` / `13: pmos` (`G, D, S`), `14: opamp` (`in_pos, in_neg, out`), `15: ic` (`p0..p3`).
-- **Sources, Grounds & Topology/Auxiliary Classes (16–19, 22–24):** `16: voltage` (`pos, neg`), `17: gnd` (`gnd`), `18: junction` (`center`), `19: crossing` (`center`), `22: cap_plus` (`center`), `23: ext_port` (`pin`), `24: ic_pin` (`pin, exit`).
-
----
-
-## 4. Detailed Step-by-Step Walkthrough of Every Algorithm Stage
-
-### Stage 0 — Sheet Planning, Scale Estimation & Adaptive Tiling
-
-- **Purpose:** Decide between direct 1-tile execution and adaptive IC-safe multi-tile execution, calibrate native symbol scale (`estimated_symbol_px`), prune blank/non-circuit tiles, orchestrate parallel tile perception, and stitch tile cores seamlessly onto one global sheet working canvas (`SheetState`) before global wire tracing.
-- **Inputs:** Oriented sheet `bgr` image (`orig_px`), `img_meta`, `PipelineConfig` (`large_sheet_min_px=2200`, `tile_min_px=1024`, `tile_max_px=1344`, `tile_overlap=0.28`), and optional `VisionDetector`.
-- **Outputs:** `TilePlan` (`is_tiled`, `tiles: List[TileSpec]`, `resize_scale=R_eff`, `grid_scale`, `ic_cores_px`, `coarse_ncb`), per-tile `List[TileResult]`, and stitched global `SheetState` (with initialized `CoordFrames`).
-- **Detailed Algorithmic Steps:**
-  1. **Single-Tile Fast Path:** If `not force_tiled` and `max(H, W) <= 2200` px, `_plan_single_tile` emits a single zero-overlap `TileSpec` (`tile_r00_c00`) and initializes `CoordFrames(resize_scale=1.0)`.
-  2. **Low-Res Activity Maps & Symbol-Scale Probing (Multi-Tile):** `estimate_symbol_scale_and_plan_tiles` downsamples the sheet to `<= 1000` px, suppresses continuous outer page-border frame lines, and builds integral images for ink, Canny edges, and Harris corners (`_build_lowres_activity_maps`). It picks 3–4 quadrant-balanced highest-activity centers (`_find_top_activity_centers`), probes them at two crop scales (`800`, `1100` px) with `YOLOv11n-Pose` (`_estimate_symbol_span_with_detector`, falling back to stroke/CC heuristics if unavailable), and computes the scale-calibrated tile size `clamp(round(18 * est_span / 16) * 16, tile_min_px, tile_max_px)`.
-  3. **Ink-Gated Keep-Core Windows & Sheet Working Scale:** `compute_tile_windows` builds overlapping windows (28% overlap) with exact midpoint Keep-Core partitions (`_partition`). Blank margin tiles fail the O(1) integral ink/edge density gate (`_apply_ink_gating`). `_sheet_resize` keeps native `R_eff = 1.0` whenever symbols are already `>= 34` px (upscaling up to `1.85x` only on dense low-DPI sheets where `tile < 1500` px), and derives `grid_scale = clip(80 / max(24, est_sym * R_eff), 0.75, 2.2)`.
-  4. **Coarse Sheet Pre-Scan, Non-Circuit Blocks & Dedicated IC Tiles:** `detect_coarse_sheet_layout` runs a lightweight batched vision pre-scan to identify non-circuit title/legend/parts-table blocks (`coarse_ncb`, pruned from active tiles) and large `ic`/`opamp` detections that cross an interior Keep-Core seam or exceed `45%` of `tile_size`. `_plan_dedicated_ic_cores` merges adjacent IC cores (`_merge_disjoint_rects`) and appends dedicated `ic_tile_XX` windows with generous pin-routing padding so no large IC is split across a tile boundary.
-  5. **Parallel Tile Perception:** `perceive_tiles` executes Stages 1–4 per tile inside a `ThreadPoolExecutor` (auto worker cap `min(6, max(1, cpu_count // 2))`, setting `cv2.setNumThreads(1)` to avoid nested OpenCV contention and pooling up to 3 `SchematicOCREngine` instances via `use_ocr_engine`), each inside an isolated `StageContext.for_tile` and `use_scale()` context. Each worker slices `no_text_binary`, `dotted_mask`, and 6-ch `neural_probs_u8` strictly to its Keep-Core (`_extract_tile_core_masks`) and merges child telemetry back into the parent `StageContext`.
-  6. **Global Stitching & Cross-Seam Deduplication:** For 1-tile plans, `stitch_tiles` performs a zero-copy passthrough (`_stitch_single_tile_passthrough`). For multi-tile plans:
-     - Pastes core `no_text_core` and `dotted_core` rasters onto `(H_work, W_work)` with regular tiles first and dedicated `ic_tile_*` cores overriding seam interiors (`_paste_tile_core_rasters`).
-     - Filters per-tile elements, grounds, external ports, junctions, and crossings strictly to each tile's half-open Keep-Core (excluding `ic_cores_px` from regular tiles) and projects all coordinates (`bbox`, `pins`, `ic_pins`, `coil_taps`, `body_ring`, `plus_mark`, `arrow_anchors`) into global `work_px` (`_shift_element_to_global_work`).
-     - Deduplicates cross-seam duplicates via spatial-hash grids preferring IC tiles, richer pin counts, and higher confidence (`_dedupe_cross_seam_elements`, `_dedupe_cross_seam_grounds`, `_dedupe_external_ports`, `_dedupe_xyc_points`).
-     - Recomputes `non_circuit_blocks`, merges & deduplicates native-coordinate `sheet_tokens` preferring unclipped semantic tokens (`_dedupe_sheet_tokens`), runs downscaled interior OCR on any oversized stitched ICs (`>= 350` px) via `s3_components.ocr_oversized_ic_tokens`, and assembles `SheetState` via `SheetAssemblyInputs` in `_assemble_multi_tile_sheet_state`.
-- **Key Modules & Entry Functions:**
-  - `backend/recognition/tiling/planner.py`: `TilePlan`, `plan_tiles`, `_plan_dedicated_ic_cores`, `_sheet_resize`, `_build_adaptive_tile_specs`
-  - `backend/vision_model/tile_planner.py`: `estimate_symbol_scale_and_plan_tiles`, `build_medium_tile_plan`, `_build_lowres_activity_maps`, `_estimate_symbol_span_with_detector`, `_apply_ink_gating`
-  - `backend/vision_model/tiler.py`: `detect_coarse_sheet_layout`, `detect_large_schematic_tiled`, `detect_non_circuit_blocks`
-  - `backend/recognition/tiling/perceive.py`: `perceive_tiles`, `perceive_tile`, `_extract_tile_core_masks`
-  - `backend/recognition/tiling/stitch.py`: `stitch_tiles`, `SheetAssemblyInputs`, `_assemble_multi_tile_sheet_state`, `_dedupe_cross_seam_elements`, `_dedupe_sheet_tokens`
-- **Diagnostic UI Layer:** Tiling telemetry in `meta["tiling_stats"]` (`rows`, `cols`, `active_tiles`, `skipped_tiles`, `ic_tiles`, `runtime_s`) and `meta["non_circuit_blocks"]`, visualized as dashed red exclusion boxes on `preprocessed` and `layer_background`.
-
----
-
-### Stage 1 — Scan Conditioning & Orientation
-
-- **Purpose:** Decode arbitrary vintage image formats at up to 300 MP with minimal RAM, apply optional ROI cropping, correct sideways/upside-down full-sheet page orientation (`90°`/`180°`/`270°`), normalize symbol scale when enabled, remove uneven paper lighting and 2D halftone stipple shading, binarize cleanly, despeckle, and deskew small scan tilt angles.
-- **Inputs:** Raw image bytes (`PNG`, `JPEG`, `GIF`, `WEBP`, `BMP`) plus `PipelineConfig` (for `prepare_scan`), or per-tile `bgr` crop (`preprocess_vintage_image`).
-- **Outputs:** `ScanPrepResult(bgr, img_meta, cropped, page_rotation_deg)` at sheet level; `(work_gray, binary_inv, resize_scale, skew_deg, is_dense_sheet)` and aligned `bgr_work` plus estimated `stroke_width` per tile.
-- **Detailed Algorithmic Steps:**
-  1. **Fast Memory-Safe Decode & ROI Crop:** `decode_gif_bytes` uses native `cv2.imdecode` for single-frame JPEG/PNG/WEBP/BMP (avoiding multi-GB RGBA buffers on 100+ MP scans, alpha-compositing onto white only if transparent pixels exist) and Pillow multi-frame content selection for animated/palette GIFs (`Image.MAX_IMAGE_PIXELS >= 300M`). If `config.has_crop` (`> 2%` width & height), crops the normalized ROI before orientation detection.
-  2. **90°/180°/270° Page Orientation Detection:** On uncropped large sheets (`max(H, W) > 2200` px) with `auto_deskew` and `enable_ocr`, `detect_page_orientation_90` downscales to `<= 1600` px, runs `SchematicOCREngine.detect_boxes` (including prose) to accumulate aspect-weighted horizontal vs vertical text box weights (`_collect_orientation_axis_boxes`). If vertical text dominates (`v_weight >= 1.15 * h_weight` and `>= 6` boxes), selects 90°/270° mode; extracts up to 32 native-res line crops (rotated 90° CCW if vertical), runs ONE batched `electronics_ocr` forward pass on `0°` and `180°` rotated crops, scores schematic keywords/RefDes/values vs upside-down digit-letter gibberish (`_score_upright_text`), and conservatively rotates via `rotate_image_ccw` only on overwhelming vote margins (`>= 1.35x` for 90°/270°, `>= 1.8x` for 180°).
-  3. **Optional Single-Tile Symbol-Size Normalization:** On 1-tile runs when `normalize_symbol_scale` is active, `compute_symbol_normalization` runs one untiled detector probe (`probe_symbol_span_from_image`) and computes `factor = clamp(symbol_norm_target_px / span, [min, max])`, overriding the image-size resize policy if `|factor - 1| > deadband` (preserving native detector input scale via `detector_input_rescale`).
-  4. **Resolution Policy, Illumination Normalization & Binarization:** `preprocess_vintage_image` classifies `is_dense_sheet` (`Canny edge_density > 0.105` & `max >= 700` & not blurry) and `is_blurry_low_contrast` (`Laplacian var < 1200` & `p50 < 240`), upscaling tiny crops up to `3.5x` (`max < 280`), small crops up to `2.0x` (`max < 520`), or dense sheets up to `1.85x` (`max < 1500`). It applies mild unsharp masking on tiny/dense scans, auto-inverts dark blueprints (`median(gray) < 115`), divides out uneven yellowed paper creases via large elliptical morphological closing (`bg_k >= 21`), stretches faded contrast (`p2..p98`), and selects among three binarizers (Otsu+adaptive hybrid for blurry low-contrast scans, clean global threshold for uniform crisp GIFs, or Gaussian adaptive threshold for textured/dense scans, always zeroing background `gray_norm > 218`).
-  5. **2D Halftone Stipple Removal & Stroke-Preserving Despeckle:** `remove_halftone_stipple_bands` finds tiny dot CCs (`area <= 14`, `max(w, h) <= 5`, excluding 1px-thin dashed strokes) forming dense 2D spatial clouds via `cKDTree` (`find_2d_stipple_dot_ids`), stripping stipple dots and their 1px gray halos without damaging decimal dots or polarity dots. Isolated noise specks (`area <= 2 * denoise_strength`) are removed via CC filtering.
-  6. **Fine Auto-Deskew & Stroke-Width Estimation:** Probabilistic Hough lines (`cv2.HoughLinesP`) near `0°`/`90°` estimate median tilt; if `0.35° < |med| < 6.0°`, both `gray_norm` and `binary` are affinely deskewed. `align_bgr_work` aligns the color canvas when unskewed, and `estimate_wire_stroke_width` computes the 65th-percentile distance-transform wire stroke width to seed `ScaleContext`.
-- **Key Modules & Entry Functions:**
-  - `backend/recognition/stages/s1_scan.py`: `prepare_scan`, `decode_gif_bytes`, `detect_page_orientation_90`, `rotate_image_ccw`, `compute_symbol_normalization`, `preprocess_vintage_image`, `remove_halftone_stipple_bands`, `align_bgr_work`
-  - `backend/recognition/wires/repair.py`: `estimate_wire_stroke_width`, `find_2d_stipple_dot_ids`
-  - `backend/vision_model/scale_norm.py`: `probe_symbol_span`, `detector_input_rescale`
-- **Diagnostic UI Layer:** `original` (bit-exact/oriented input scan) and `preprocessed` (dark-blueprint binarized/deskewed/despeckled ink canvas).
-
----
-
-### Stage 2 — Offline Neural OCR & Surgical Text Removal
-
-- **Purpose:** Extract all horizontal, vertical, lowered-subscript, and small residual text tokens directly from the untouched original scan (with dotted/dashed lines intact so decimal points never break), classify them into structured electronics roles, and surgically erase recognized text glyphs from `no_text_binary` / `no_text_gray` while strictly protecting crossing wires, circuit symbols, IC perimeter walls, and electrolytic `+` marks.
-- **Inputs:** Preprocessed `gray`, `bin_u8`, optional `bgr_work`, estimated `stroke_w`, `OCRRecallConfig` (`ocr_recall_tuned.json`), `is_dense_sheet`, `min_wire_length`.
-- **Outputs:** `TextLayer(tokens, text_mask, no_text_binary, no_text_gray, no_text_bgr, healed_intersections, counts_by_category, counts_by_direction, pass1/pass2 telemetry)`.
-- **Detailed Algorithmic Steps:**
-  1. **Native 5-Class Text Detection & Batched CRNN Recognition:** `extract_ocr_tokens` cleans residual stipple for OCR (`_clean_stipple_for_ocr`) and invokes `SchematicOCREngine.detect_and_recognize`:
-     - `YoloTextDetector` (`yolov11n_text_circuit.onnx`) tiles/scans the image and detects 5 classes (`text_H`, `text_V`, `text_sub_H`, `text_sub_V`, `text_prose`) at `conf_thresh=0.26`, `iou_thresh=0.45`.
-     - Horizontal boxes are batch-recognized by `electronics_ocr.onnx`; vertical boxes (`text_V`, `text_sub_V`) are batch-recognized in dual orientation (`0°` vs `180°` after 90° CW rotation, selecting orientation by CRNN confidence + `electronics_domain_bonus` so upside-down reads like `190ZM` for `WZ 061` are eliminated).
-     - Pixel-verified decimal-dot recovery (`recover_missing_decimal_dot`) checks low-baseline dot CCs and widened inter-digit kerning gaps on 2-digit candidates (`47M` -> `4.7M`, `82K` -> `8.2K`).
-  2. **Tiny-Font Upscale & Wire-Erased CC Residual Recall Passes:** When median horizontal box height indicates tiny text, an upscale recall pass recovers miniature labels. Additionally, `cc_residual._extract_cc_residual_raw_items` strips pale highlighter ribbons, morphologically erases long orthogonal wires (`erase_long_wires`), masks already-detected boxes, clusters remaining glyph-sized CCs (horizontal & vertical), and batch-recognizes up to `120` high-precision proposals (`cc_min_score=0.91`, single-char `0.96`).
-  3. **Token Decoding, Subscript Rescue & Part-Number Completion:** Raw boxes are deduplicated (`_dedup_raw_ocr_boxes`), split/classified into structured `AnnotatedTextToken`s (`raw_box._extract_tokens_from_raw_box` + `classify.classify_text_token`), and refined by:
-     - `subscript_refdes.rescue_subscript_refdes_tokens`: segments tall uppercase prefix + lowered smaller subscript digits (`R₅₇`, `C₁₀₇`, `Q₁₆`) and re-verifies suspicious/garbled RefDes tokens in one batched CRNN call.
-     - `_merge_split_tokens` (joining adjacent/stacked part numbers backed by `KNOWN_PART_HINTS`), `_rescue_clipped_part_numbers` (edge-clipped prefix/suffix completion & pixel-verified right-clipped interior expansion e.g. `M4C-4` -> `M4C-41`), and `_link_stacked_multi_refdes`.
-  4. **Pass-1 Wire-Safe & Symbol-Safe Surgical Text Removal:** `text_remover.remove_text_from_schematic` filters eligible `TextRemovalBox` candidates (`should_erase_box`, rejecting symbol gibberish like coil-loop `0000` or resistor-zigzag `AAA`) and builds three protective shields via `text_remover_masks.py`:
-     - `_build_coarse_yolo_symbol_protection`: fast coarse `YOLOv11n-Pose` pass protecting discrete symbol core CCs (ellipse-masked for round BJTs), junctions, and outer IC/op-amp perimeter walls (while leaving IC interiors open for text erasure).
-     - `is_plus_cross_cc`: protects crisp and bold electrolytic `+` polarity crosses from single-char erasure.
-     - `_build_local_external_wire_masks`: box-local detection of external-extending horizontal, vertical, inter-wire connector, and 45° diagonal wires with cross-axis bus-leak suppression and narrow-neck cutting.
-     - Erases approved binary ink strictly inside text boxes (never inventing foreground pixels) and records `gray_erase_mask` for faint-gray and red-ink voltage annotation whitening.
-  5. **Solid Wire Intersection Healing & Grayscale/BGR Painting:** `s2_ocr.heal_wire_intersections_across_mask` precomputes cumulative-sum horizontal/vertical wire thinness masks (`_build_thin_masks`) and inspects every erased connected component to heal broken H wires (`_heal_cc_horizontal_wires`), V wires (`_heal_cc_vertical_wires`), and orthogonal T/L corners (`_heal_cc_corner_join`) wherever original ink coverage is confirmed (`>= 72%`–`92%`), clipped strictly to `orig_bin`. `_paint_erased_pixels_on_gray_and_bgr` paints erased pixels and safe 1px anti-aliased halos to sampled paper white on `no_text_gray` and `no_text_bgr`.
-  6. **Closed-Loop Pass-2 Residual Text Cleanup (Optional Config-Gated):** When `text_remover_enable_pass2_cleanup` is enabled, `verify_and_clean_residual_text_pass2` runs one lightweight `YOLOv11n-Text` + `electronics_ocr` sweep on `no_text_gray`, tags Pass-1 overlaps, surgically erases verified residual text, re-heals wire intersections, and repaints `no_text_gray` / `no_text_bgr`.
-- **Key Modules & Entry Functions:**
-  - `backend/recognition/stages/s2_ocr.py`: `TextLayer`, `extract_text_layer`, `heal_wire_intersections_across_mask`, `_paint_erased_pixels_on_gray_and_bgr`
-  - `backend/ocr/schematic_ocr_engine.py`: `SchematicOCREngine`, `YoloTextDetector`, `TextBoxDet`
-  - `backend/ocr/electronics_ocr.py`: `recognize_general_ocr_crops`, `_infer_probs_batched`
-  - `backend/ocr/extract.py`: `extract_ocr_tokens`, `_run_native_schematic_ocr_pass`, `_rescue_clipped_part_numbers`
-  - `backend/ocr/cc_residual.py`: `_extract_cc_residual_raw_items`
-  - `backend/ocr/subscript_refdes.py`: `rescue_subscript_refdes_tokens`
-  - `backend/ocr/text_remover.py` & `text_remover_masks.py`: `remove_text_from_schematic`, `verify_and_clean_residual_text_pass2`, `_build_coarse_yolo_symbol_protection`, `_build_local_external_wire_masks`, `is_plus_cross_cc`
-- **Diagnostic UI Layer:** `layer_text` (original grayscale scan with translucent magenta `text_mask` tint and category-colored OCR token boxes + direction badges) and `layer_text_removed` (clean `no_text_gray` canvas fed into Stage 3).
-
----
-
-### Stage 3 — Neural Component Detection, Verification, IC Pins, Coils & External Ports
-
-- **Purpose:** Detect all electronic symbols, pin keypoints, wire junctions, insulated crossings, capacitor `+` polarity marks, IC perimeter pins, and external edge/board ports; verify polarity and geometry via modular pixel/TTA verifiers; run component-anchored OCR rescues for missed flanking vertical labels and subscript RefDes; and perform lightweight pre-wire type disambiguation ahead of wire tracing.
-- **Inputs:** `BackgroundLayer` (untouched `orig_gray`, `orig_binary`, `orig_bgr`), `TextLayer` (`no_text_gray`, `no_text_binary`, `no_text_bgr`, `tokens`), `VerifierFlags`, `is_tiled_crop`, `seam_edges`.
-- **Outputs:** `ComponentsLayer(vector_graph, elements, grounds, dot_junctions, t_junctions, plain_crossings, external_ports, plus_marks, vision_res, fusion_stats)` plus updated `text_layer.tokens` from anchored rescues.
-- **Detailed Algorithmic Steps:**
-  1. **Scale-Normalized YOLOv11n-Pose Inference:** `_run_tile_vision_detection` invokes `VisionDetector.detect` via `scale_norm.detect_scale_normalized` on `text_layer.no_text_gray` (dotted lines intact). On medium/large un-tiled crops (`> tile_trigger_px=1100`), `detector.py` automatically runs Keep-Core overlapping sub-tiling (`build_medium_tile_plan` + `detect_large_schematic_tiled`) with weighted box/keypoint fusion (`tile_stitcher.py`), collinear IC merging (`merge_collinear_ic_detections`), cross-class crystal conflict resolution (`suppress_crystal_cross_class_conflicts`), and keypoint-derived `R0..R270` rotation inference (`infer_rotation_from_keypoints`).
-  2. **Pure Neural-to-Element Fusion (`stages/fusion.py`):** `vision_to_elements` filters detections by class-calibrated confidence thresholds (e.g., stricter `gnd`/`antenna` `>= 0.36`, compact `ic` `>= 0.45`, rejecting low-conf circular FPs overlapped by `ext_port`), applies family-aware cross-class NMS (`_filter_and_dedup_vision_detections` using `TYPE_FAMILY` while preserving runner-up `alt_class`/`alt_conf` for Stage 7 OCR tie-breaking and keeping genuine parallel RC pairs), converts detections to typed `Element` + `Pin` records (`detection_to_pins`, inductor `(p0, p1, tap1, tap2)` geometry via `coils/tap_probe.py:compute_ind_tap_geometry`), and deduplicates junctions/crossings.
-  3. **Ordered `VERIFIER_PIPELINE` (`stages/fusion.py:run_verifiers`, gated by `VerifierFlags`):**
-     - `bjt_polarity_tta`: `verifiers/transistor_arrow.py:annotate_transistor_pixels` fits the optional circular body ring (`_fit_ring`), finds straight interior lead rays (`_lead_direction`), and profiles lead stroke width (`_width_profile`) to locate the emitter barb direction (`npn` outward vs `pnp` inward); then `verifiers/polarity_tta.py:refine_bjt_polarity` packs plain + mirrored BJT context crops at `48 px` and `64 px` symbol scales into shared `640x640` canvases for multi-view detector TTA voting (combined with the original detection + arrowhead vote, recording `polarity_votes`).
-     - `diode_pixel`: `verifiers/diode.py:reconcile_diodes_and_polcaps_pixel` analyzes symmetric transverse width profiles `W_sym(s) = 2 * min(L_ext, R_ext)` on clean black ink (stripping colored highlights) to verify anode -> cathode direction and tag `pixel_verified_diode` (protecting diodes/LEDs from erroneous polcap hijacking during OCR reconciliation).
-     - `ind_tap_sides`: `coils/tap_probe.py:_refine_ind_tap_sides_pixel` probes exiting tap wire ink on borderline spine-aligned middle taps (`|lat_px|` near zero) to determine local R0 `"L"` vs `"R"` exit sides across all 4 rigid rotations.
-     - `polcap_plus`: `verifiers/polcap_plus.py:_attach_vision_cap_plus_marks` matches confident YOLO `cap_plus` marks (`conf >= 0.35`) to adjacent `cap`/`polcap` elements, promoting marked caps to `polcap` and aligning `(pos, neg)` pin order and LTspice rotation.
-     - `junction_dot_vs_tee`: `_classify_junction_dot_vs_tee` separates fused junctions into filled solder `"dot"` vs 3-way `"tee"` junctions.
-  4. **IC & Op-Amp Perimeter Pin Extraction (`backend/recognition/ic/`):** Runs on the **untouched** `orig_gray` / `orig_binary` / `orig_bgr` (stripping red/pink halftone shading via `_strip_chromatic_red_pink`) so interior/perimeter pin digits are intact:
-     - `ic/nn_pins.py:enrich_ic_elements_with_pins` snaps rectangular IC frames (`frame_snap.py:measure_ic_frame_walls`, `_snap_ic_frame_cached`) or fits op-amp triangles (`_fit_opamp_triangle_geom_cached`), associates class-24 `ic_pin` detections, probes circled-badge exit wires (`_probe_circled_badge_exit_wire`), invokes 4 ablation-proven `hybrid_pins.py` completions only where NN coverage is incomplete (`_complete_nn_rect_ic_leads`, `_complete_nn_opamp_leads`, `_discover_opamp_exterior_digit_cands`, `_maybe_reclassify_boxed_opamp_as_ic`), and reads/fits pin numbers & DC voltage callouts (`pin_ocr.py`).
-  5. **Post-YOLO Outline Hook -> External Ports (`backend/recognition/ports/`):** Strictly after IC pins, Stage 3 invokes `s4_outlines.extract_tile_outlines` so `bg_layer.dotted_mask` and `bg_layer.dotted_tracks` are available, then calls `ports/nn_ports.py:detect_external_edge_ports`. NN class-23 `ext_port` detections serve as the primary source, fused with tight hollow-ring geometry (`legacy_ports.py`) and retaining only ablation-proven border hollow-ring, explicit 1-wire `TP` test-point, and circled-number post rescues, labeled via `port_labels.py:_match_label_for_terminal`.
-  6. **Shared Batched Component-Anchored OCR Rescues & Pre-Wire Type Reconciliation:** `reconcile_pre_wire_ocr_types` calls:
-     - `rescue_component_anchored_tokens`: runs downscaled interior OCR on oversized shaded ICs (`>= 350` px, `ocr_oversized_ic_tokens`), then executes vertical flanking-strip OCR (`ocr/vertical_ocr.py:prepare_component_anchored_vertical_candidates`) and constrained-prefix missing-RefDes rescue (`ocr/subscript_refdes.py:prepare_missing_component_refdes_candidates`) sharing **one** `clean_image_for_vertical_ocr` wire-cleaned canvas per tile and **one** batched `electronics_ocr._infer_probs_batched` CRNN pass (`_run_batched_component_rescues`).
-     - `ocr_type_reconcile` (gated by `VerifierFlags.ocr_type_reconcile`) + `reconcile_polcap_diode_spatial`: performs lightweight pre-wire visual class disambiguation (`cap <-> polcap`, `polcap <-> diode`, `diode <-> zener` via `sync_diode_zener_rotation`, `res -> varres`, `cap -> varcap`, transistor family refinement guarded by `part_number_overrides_polarity`) without assigning final RefDes/values.
-- **Key Modules & Entry Functions:**
-  - `backend/recognition/stages/s3_components.py`: `ComponentsLayer`, `extract_components_layer`, `rescue_component_anchored_tokens`, `_run_batched_component_rescues`, `ocr_oversized_ic_tokens`, `ocr_type_reconcile`, `reconcile_pre_wire_ocr_types`, `reconcile_polcap_diode_spatial`
-  - `backend/vision_model/detector.py` & `tile_stitcher.py`: `VisionDetector`, `get_detector`, `suppress_crystal_cross_class_conflicts`
-  - `backend/recognition/stages/fusion.py`: `vision_to_elements`, `detection_to_pins`, `VERIFIER_PIPELINE`, `run_verifiers`, `fuse_vision_and_vector_geometry`, `TYPE_FAMILY`
-  - `backend/recognition/verifiers/{diode,polcap_plus,polarity_tta,transistor_arrow,transistor_pins}.py`
-  - `backend/recognition/ic/{nn_pins,frame_snap,hybrid_pins,pin_ocr,geometry,pin_binding}.py`
-  - `backend/recognition/coils/{tap_probe,grouping,layout,extra_taps}.py`
-  - `backend/recognition/ports/{nn_ports,legacy_ports,port_labels}.py`
-- **Diagnostic UI Layer:** `layer_components` (text-free grayscale overlaid with typed component bounding boxes, pin keypoints, `+` polarity badges, filled dot vs tee junctions, insulated crossings, IC pins, and external port rings).
-
----
-
-### Stage 4 — Neural Non-Wire Outline Detection
-
-- **Purpose:** Segment dashed RF/IF shield cans, dash-dot PCB section dividers, dotted module frames, and voltage callout boxes using channel 5 (`non_wire_outline`) of the 6-channel `wire_field.onnx` CNN — separating non-wire visual borders from electrical wires **without** ever erasing outlines prior to OCR or YOLO, while caching the 6-channel probability tensor for zero-overhead reuse in Stage 5.
-- **Inputs:** Original `bgr` / `gray`, `orig_binary`, `no_text_binary`, detected `elements` + `grounds`, `VectorGraph`, `stroke_w` (and per-tile `probs_core` during multi-tile global stitching).
-- **Outputs:** Updated `BackgroundLayer` (`dotted_mask`, `dotted_tracks`, `border_segments`, `neural_probs_u8`, `neural_probs_stride`, `neural_outlines_used`) on single-tile / per-tile runs; `SheetOutlinesResult` (global `dotted_mask`, `dotted_tracks`, `dotted_tracks_native`, `dotted_preview_mask`, stitched `probs_u8`, `comp_body_mask`, `el_masks`) on multi-tile runs.
-- **Detailed Algorithmic Steps:**
-  1. **Component Body Mask Construction:** Builds clean pinhole-filled binary ink (`_fill_small_pinholes`), filters valid grounds (`_is_valid_gnd_element`), and constructs the exact component interior mask (`_build_component_body_masks`) passed as channel 4 of `wire_field.onnx`.
-  2. **6-Channel Feathered Streaming Inference (`WireFieldPredictor.predict_full_image`):** Tiles `bgr` + `comp_body_mask` into `640x640` windows with `96` px overlap (padded to multiples of 32), runs batched ONNX inference, applies sigmoid to obtain 6 probability maps (`wire_H`, `wire_V`, `wire_diag`, `junction`, `crossing`, `non_wire_outline`), blends overlaps via 2D raised-cosine (Hann) feathering in a memory-bounded rolling row-strip accumulator (`_resize_rolling_strip` / `_flush_rolling_strip`), and quantizes into a single `uint8[6, lh, lw]` array at `out_stride = compute_lattice_stride(stroke_w)`.
-  3. **Wire-Preserving Neural Track & Mask Extraction (`wires/neural_outlines.py:extract_neural_outline_tracks_and_mask`):**
-     - Unpacks float32 `(p_h, p_v, p_wmax, p_out)` from `probs_u8`.
-     - Suppresses outline probability wherever solid electrical wire probability dominates (`p_wire_max` guard), ensuring crossing solid wires are never masked out.
-     - Morphologically opens horizontal and vertical outline bands on the lattice, extracts connected-component track spans (`_extract_raw_axis_tracks`), merges collinear tracks across hollow terminal posts and crossing wires (`_merge_collinear_tracks`), and emits pixel-level `dotted_mask`, canonical `(orient, coord, s0, s1)` `dotted_tracks`, and `VecSegment` `border_segments`.
-  4. **Seamless Multi-Tile Stitching (`stitch_sheet_outlines`):** When all non-empty tiles produced 6-channel `probs_core`, pastes per-tile probability cores onto ONE global `[6, lh_glob, lw_glob]` lattice with **zero** extra ONNX forward passes (`_stitch_tile_probs_to_lattice`, falling back to full-sheet `predict_full_image` only if any tile lacks 6-ch probs), extracts unified global tracks/shield boxes across tile seams, releases per-tile `probs_core` buffers, and forwards `probs_u8`, `comp_body_mask`, and `el_masks` directly to Stage 5.
-- **Key Modules & Entry Functions:**
-  - `backend/recognition/stages/s4_outlines.py`: `BackgroundLayer`, `SheetOutlinesResult`, `extract_tile_outlines`, `stitch_sheet_outlines`, `build_post_component_exclude_mask`, `refine_dotted_outlines_post_components`
-  - `backend/vision_model/wire_field_infer.py`: `WireFieldPredictor`, `get_wire_field_predictor`, `predict_tile`, `predict_full_image`, `is_neural_outlines_enabled`
-  - `backend/recognition/wires/neural_outlines.py`: `extract_neural_outline_tracks_and_mask`
-- **Diagnostic UI Layer:** `layer_background` (UI Stage 1 / Execution Step 4 — "Non-Wire Outlines": clean ink canvas with amber-orange highlighted soft-blocked non-wire outline pixels and track/border catalog entries in `meta["layers"]["background"]`).
-
----
-
-### Stage 5 — Hybrid Soft-Cost Wire Tracing
-
-- **Purpose:** Trace exact electrical connectivity between all component pins, external ports, grounds, and net flags across the full sheet while strictly distinguishing solder-dot / T-junctions from dotless insulated 4-way `+` crossings, respecting component interiors and non-wire outlines, and bridging faded/OCR-interrupted traces only when geometrically proven.
-- **Inputs:** `no_text_bin` (chromatic single-hue annotation ink stripped via `strip_red_annotation_ink`), `work_bgr`, `work_gray`, `comp_elements`, `grounds`, `external_ports`, `net_flags` (`build_rail_and_port_flags`), `ocr_tokens`, `yolo_junctions`, `yolo_crossings`, cached 6-ch `probs_u8`, `dotted_mask`, `dotted_tracks`, `VectorGraph`.
-- **Outputs:** `GraphTraceResult` containing `element_pin_nets`, `comp_touches`, orthogonal `traced_segments`, `traced_junctions`, `traced_crossings`, `flag_to_net`, `net_to_comp_indices`, `two_pin_is_horiz`, `repair_stats`, and `promoted_boundary_flags`.
-- **Detailed Algorithmic Steps:**
-  1. **Coupled Magnetic Grouping & Core-Bar Isolation (`s5_wires.apply_magnetic_grouping_and_sync_taps`):** When `>= 2` inductors exist, `coils/grouping.py:detect_and_annotate_magnetic_groups` clusters coupled windings by shared axis, overlapping axial span (`>= 40%`), lateral spacing, enclosing dashed shield boxes, and shared `T*`/`L*`/`IT*` RefDes tokens (never grouping across intervening non-inductors). `classify_core_bar_strip` inspects the inter-winding gap strip to classify `"iron"`, `"ferrite"`, `"tuning_slug"`, or `"air"` cores, fixes outward clearance for ambiguous middle taps (`_ensure_outward_tap_clearance_px`), syncs tapped-coil `custom_pins`, and returns `core_bar_mask` so magnetic core strokes never short primary to secondary.
-  2. **Component Body Masks & Declarative Family Profiles (`wires/profiles.py`, `wires/body_masks.py`):** Maps every component type to a `ComponentWireProfile` defining exact interior keep-out geometry (`triangle`, `round`, `capacitor` with plate expansion, `axial`, `crystal`, `antenna`, `ic_box`, `gnd`), local 45° diagonal routing pads (transistors & diagonal bridge diodes), and outward lead probe rules. Builds `comp_body_mask`, per-pixel `comp_owner` index, `diag_zone_lat`, and bezel masks (`_compute_bezel_mask` preventing outer cabinet frames from shorting nets).
-  3. **Hybrid Analytical + Neural `WireCostField` (`wires/analytical_cost.py`, `wires/hv_graph.py`, `wires/neural_cost.py`):**
-     - **Analytical Sub-Pixel Foundation:** `build_analytical_wire_cost_field` despeckles/recovers faint grayscale ink, maps neutral ink darkness to traversal cost (`1.0` strong ink, `8.0..1.0` faint ramp, `_INF_COST` background), computes pixel-exact lattice boundary seam continuity (`_compute_seam_costs` blocking 1px white gaps between closely spaced parallel buses), marks OCR text-box bridge zones (`_OCR_BRIDGE_COST=3.5`), and runs vectorized H/V stroke-run extraction (`hv_graph._detect_hv_crossings_and_junctions`) to locate bare 4-way crossings and solid dots.
-     - **6-Channel Neural Fusion:** `build_neural_wire_cost_field` reuses Stage 4's cached `probs_u8` (zero extra ONNX calls), converts directional probabilities `p_h`, `p_v`, `p_d` into `-log(P)` soft costs fused with analytical sub-pixel seam guards, fuses neural + analytical + YOLO junction/crossing priors (`p_junc`, `p_cross`, `crossing_zones`), and applies directional `p_outline` soft-blocking along non-wire outline axes while keeping perpendicular crossing wires open.
-  4. **Terminal Seeding (`wires/terminal_seeding.py:_seed_all_terminals`):** Seeds lattice terminals (`_Terminal`) for component pins (outward ray probing along keypoint/lead exit vectors + rim fallbacks for unseeded sides), `ext_port` posts, validated `gnd` anchors, rail/net flags, and sheet/seam borders; records zero-cell component-to-component touches as `_DirectBridge` candidates.
-  5. **Sparse 2-Layer (H/V) + Local Diagonal CSR Graph (`wires/voronoi_kruskal.py:_build_two_layer_csr_graphs`):** Constructs two sparse CSR graphs over `2 * n_cells` nodes (Layer 0 = H, Layer 1 = V): `g_ink` (pure high-support wire ink) and `g_full` (full soft-cost graph including OCR/faint bridges). Adds `H <-> V` layer-switch edges everywhere *outside* `no_switch_lat` bare crossing zones (low `0.5` cost on verified junctions, `3.0` on ink corners, `14.0` on weak/text cells) and vectorized local 45° diagonal edges inside transistor/bridge-diode diagonal zones.
-  6. **Multi-Pass Voronoi-Kruskal Connectivity Solver (`_run_voronoi_kruskal_and_rescue`):**
-     - Applies verified `_DirectBridge` touches and merges same-cell seeds (`_merge_same_cell_seeds`).
-     - **Pass 1 (Pure-Ink Voronoi-Kruskal):** Multi-source Dijkstra on `g_ink` partitions the lattice into Voronoi basins; boundary edges between adjacent basins are sorted by cost and merged via Kruskal Union-Find only if `_verify_candidate_path` passes (`allow_ocr_bridge=False`).
-     - **Pass 2 (Net-Seeded Soft-Bridge Voronoi-Kruskal):** Re-seeds from all Pass-1 net components and runs multi-source Dijkstra on `g_full`, allowing path-verified OCR-box and faint-ink bridges (`allow_ocr_bridge=True`).
-     - **Pass 2b (Boundary-Grazed Pinch Bridge — `_run_pass2b_pinch_bridge`):** Recovers legitimate wires separated by a single component-body-grazed lattice cell (e.g., sloped op-amp rim) when adjacent Pass-1 pure roots connect directly in pixels without shorting a 2-pin component across itself.
-     - **Pass 3 (Bounded Degree-0 Pin Rescue — `_run_pass3_pin_rescue`):** Runs bounded local Dijkstra (`limit=260.0`) from up to 48 still-degree-0 interior pins to existing traced nets, accepting the lowest-cost verified path.
-     - **Pass 3b (Trapped-Pocket Direct Bridge — `_run_pass3b_pocket_bridge`):** Probes short outward pixel rays (`<= 4.5 * stroke_w`) from remaining degree-0 pins trapped directly against a neighboring component rim.
-  7. **Strict 4-Invariant Candidate Path Verifier (`wires/path_verifier.py:_verify_candidate_path`):** Every candidate Kruskal/rescue path is sampled at ~1 px resolution and rejected if it violates any of 4 anti-false-short invariants:
-     - **Invariant 1a (Lattice Seam Continuity — `_check_seam_continuity`):** Blocks stepping across `>= 1` px white gaps at lattice cell boundaries unless both sides have collinear wire/pin support (or a 1 px AA pinch at a genuine 90° L-corner).
-     - **Invariant 1b (Bounded White Fade Gap — `_verify_white_fade_run`):** Outside OCR boxes, non-ink runs must stay straight, collinearly anchored on both ends, bounded within `max_fade_gap`, and backed by `orig_gray` continuity.
-     - **Invariant 2 (OCR Text-Box Bridge Proof — `_verify_ocr_gap_run`):** Bridges crossing erased OCR text boxes must remain strictly straight and axis-consistent (no turning inside a text box), bounded by `max_ocr_gap`, collinearly anchored at entry & exit, and confirmed by dark pixel continuity in `orig_gray`.
-     - **Invariant 4 (Body, Blocked-Mask & Crossing-Armpit Guards — `_sample_path_pixels`, `_check_crossing_armpit_guard`):** **4a** forbids passing through any foreign component body (`comp_owner`), **4b** forbids traversing un-inked `blocked_px` (outlines/core bars/bezels), and **4c** prevents bare 4-way crossing-zone armpit corner-cutting (turning H->V inside a crossing halo) — alongside overall non-OCR mean ink support (`>= min_support`) and white-fraction limits.
-  8. **Polyline Simplification, Rail Unification & Deterministic Net Naming (`wires/net_naming.py`):** Simplifies lattice paths into centerline-snapped orthogonal `TraceSegment`s (`_path_to_orthogonal_segments`, `_coalesce_net_segments`), attaches net flags and unifies **only** true global power/ground rails (`_is_global_rail_flag_name`: `0`, `GND`, `VCC`, `+15V`, `-15V`, etc. — never unsigned DC test-point voltages like `6.3V`), promotes genuine sheet-boundary exiting leads, assigns deterministic net names (`0` for ground, named rails/ports, `N001..`), prunes unanchored floating segments, emits `TracedJunction`s & `TracedCrossing`s, and assembles `comp_touches` & `element_pin_nets`.
-- **Key Modules & Entry Functions:**
-  - `backend/recognition/stages/s5_wires.py`: `strip_red_annotation_ink`, `build_rail_and_port_flags`, `apply_magnetic_grouping_and_sync_taps`, `build_cached_neural_cost_field`, `trace_wires`, `prune_disconnected_ext_ports`
-  - `backend/recognition/wires/tracer.py`: `trace_pin_connectivity`
-  - `backend/recognition/wires/{profiles,body_masks,analytical_cost,hv_graph,neural_cost,terminal_seeding,voronoi_kruskal,path_verifier,net_naming,repair,schema}.py`
-- **Diagnostic UI Layer:** `layer_lines` (net-colored traced wire segments over blueprint `no_text_binary`, with traced junctions, crossings, external port squares, and amber outline overlay) and `wires` / `vectors`.
-
----
-
-### Stage 6 — Schematic Grid Projection & Orthogonal A* Routing
-
-- **Purpose:** Project traced components, custom multi-pin ICs, tapped coils, and electrical connectivity onto the clean 16-unit LTspice schematic CAD grid (`GRID_SIZE = 16`), guarantee exact pin-to-net preservation (including 8-way transistor chirality and zero unintended wire shorts), route clean orthogonal Steiner trees following original scan wire corridors, eliminate micro-elbows and dangling stubs, and emit minimal net/ground flags.
-- **Inputs:** `GraphTraceResult`, `comp_elements`, initial `ComponentModel` list (`build_line_layer_components`), `net_flags`, `ocr_tokens`, `px_to_sch`, `ext_port_start_idx`.
-- **Outputs:** Finalized grid-placed `components`, pruned `comp_elements`, orthogonal `WireModel` list, same-net `JunctionModel` list, `NetLabelModel` list (plus `LineLayer` for 1-tile runs), and IC `annotations["ic_pins"][*]["net"]` bindings.
-- **Detailed Algorithmic Steps:**
-  1. **Initial Grid Placement & Custom Geometry (`s6_layout.build_line_layer_components`):** Places each `Element` onto the 16-unit grid (`_place_component_for_center`, aligning 2-pin axial centers to pin keypoints), constructs dynamic `custom_pins`/`custom_bbox` for 3-pin crystals (`build_crystal_3pin_custom_pins`), tapped inductors (`build_tapped_ind_custom_pins`), and grid-aligned rectangular/triangular multi-pin ICs (`ic/geometry.py:build_grid_aligned_ic_geometry`), and appends `ext_port` components.
-  2. **Orientation Reconciliation & Pin-to-Net Binding (`layout/pin_binding.py`):**
-     - Reconciles 2-pin axis orientation and unverified polcap polarity (`_align_two_pin_orientation`).
-     - Resolves 3-pin transistor chirality across all 8 LTspice orientations (`R0..R270`, `M0..M270`) purely by pin role (`B/G`, `C/D`, `E/S`) via `verifiers/transistor_pins.py` (`_bind_transistor_pins`), detecting inline-C/E layouts (`build_inline_transistor_custom_pins`) so polarity or mirroring never swaps C and E nets.
-     - Binds traced `PinTouch` nets to exact world pins for custom ICs, 3-pin crystals, axial+side-pin `varres`/tapped coils, and passives (`_assign_component_pin_nets`), reconciling border-clipped partial components and attaching any isolated 5+-pin coil spine taps (`coils/extra_taps.py`).
-  3. **Wire-Track Alignment, Magnetic Group Locking & Separation (`layout/placement.py:place_components_on_grid`):**
-     - Clusters traced H/V segments into length-weighted 16-unit bus tracks (`_build_snapped_wire_tracks`) and aligns component pins onto dominant tracks (`_WireTrackAligner`) while keeping coupled magnetic groups rigidly aligned (`coils/layout.py:align_magnetic_groups_on_grid`).
-     - Nudges colliding distinct-net pins off shared `(x, y)` grid coordinates (`_resolve_grid_pin_collisions`), separates collinear overlapping 2-pin bodies, and builds `_ProjectedPinIndex`.
-  4. **Corridor-Guided 2-Layer Orthogonal Steiner A* & PathFinder Rip-Up (`layout/grid_index.py`, `layout/astar.py`, `layout/router.py`):**
-     - Clusters global power/ground rail terminals spatially so distant ground pins receive local `0` flags instead of sprawling sheet-wide bus wires, nudges non-pin anchors off IC/pin obstacles (`_nudge_anchor_off_obstacles`), and builds per-net `NetRouteSpec`s with `CorridorDistanceField` (Manhattan distance to projected scan wire corridors), `_ObstacleMap` (IC interiors, 2-pin bodies, magnetic core gaps, foreign pins), and 2-layer `(H, V)` `_RouterOccupancy`.
-     - `route_schematic_nets_astar` routes each net as a multi-source Steiner tree (`_route_single_net_steiner` -> `_astar_connect_to_terminal`) minimizing step length + `bend_penalty=2.5` + `crossing_penalty=4.5` + `corridor_weight=1.6` + pin outward exit direction penalty (`_pin_exit_penalty`).
-     - Runs up to `max_ripup_passes=3` of bounded PathFinder rip-up-and-reroute (`_HistoryPenalties`), bumping historical congestion penalties (`history_increment=12.0`) on contested edges/vertices until zero shorts remain.
-  5. **Planar Coalescing, Strict Zero-Dangling Enforcement & Micro-Elbow Cleanup (`layout/planar.py`, `layout/cleanup.py`):**
-     - `_planarize_net_segments` merges collinear 1D intervals in O(W log W) and splits at every same-net intersection and pin/label anchor.
-     - `enforce_strictly_connected_wires` peels unanchored dangling tips and drops unanchored floating components, then `_reconstruct_maximal_wires` emits minimal maximal segments.
-     - `_ElbowStraightener` straightens short micro-elbows and Z-doglegs and snaps `ext_port` corners conflict-free using `_GridWireIndex` (guaranteeing zero collisions with foreign nets, pins, or component bodies).
-     - `_emit_clean_same_net_junctions` emits `JunctionModel` dots strictly at same-net vertices of degree `>= 3` (never on insulated crossings).
-  6. **Net Label Emission, Orphan Port Pruning & IC Pin Sync (`layout/labels.py`, `s5_wires.py`, `s6_layout.py`):**
-     - `_LabelEmitter` places ground (`0`), named rail, split-cluster, and floating custom-pin `NetLabelModel`s, matching external port flags cleanly and dropping any label that would erroneously merge two distinct traced nets (`_drop_net_merging_labels`).
-     - `prune_disconnected_ext_ports` drops orphan `ext_port`s that attached to zero routed wires; `ic/pin_binding.py:bind_traced_nets_to_ic_pins` and `s6_layout.sync_ic_pin_nets` propagate traced net names onto every IC pin record.
-- **Key Modules & Entry Functions:**
-  - `backend/recognition/stages/s6_layout.py`: `LineLayer`, `build_line_layer_components`, `route_schematic_grid`, `sync_ic_pin_nets`, `extract_line_layer`
-  - `backend/recognition/layout/pin_binding.py`: `_align_component_orientations_to_trace`, `_bind_transistor_pins`, `_assign_component_pin_nets`
-  - `backend/recognition/layout/placement.py`: `GridPlacementResult`, `place_components_on_grid`
-  - `backend/recognition/layout/grid_index.py`: `CorridorDistanceField`, `_ObstacleMap`, `_RouterOccupancy`
-  - `backend/recognition/layout/astar.py`: `NetRouteSpec`, `AStarRouteResult`, `route_schematic_nets_astar`
-  - `backend/recognition/layout/planar.py`: `_GridWireIndex`, `_planarize_net_segments`, `enforce_strictly_connected_wires`, `_emit_clean_same_net_junctions`
-  - `backend/recognition/layout/cleanup.py`: `_ElbowStraightener`
-  - `backend/recognition/layout/labels.py`: `_LabelEmitter`, `_drop_net_merging_labels`
-  - `backend/recognition/layout/router.py`: `project_trace_to_schematic_grid`, `route_placed_components`
-- **Diagnostic UI Layer:** Interactive 16-unit LTspice schematic canvas (`SchematicModel`), compact vector SVG (`build_compact_vector_svg`), and sheet-level `wires` preview.
-
----
-
-### Stage 7 — Semantic RefDes, Value & Part-Number Labeling
-
-- **Purpose:** Run **one unified global OCR association pass** across the sheet to bind RefDes (`R101`, `C42`, `Q15`, `IC3`), nominal values (`4.7k`, `47u/25V`, `100p`, `0.22`), and vintage part numbers (`2SC1815`, `2SA733`, `1S2473`, `TA7136P`, `WZ-140`) to detected components — refining borderline visual classes while strictly preserving routed pin coordinates and never inventing fake auto-numbered RefDeses.
-- **Inputs:** Routed `components`, `wires`, native `comp_elements`, `tokens` (single-tile `text_layer.tokens` or multi-tile native `sheet_tokens`), `px_to_sch`, `is_tiled`, `enable_ocr`.
-- **Outputs:** Annotated `components` (with `refdes`, normalized `value`, `part_number`, `model`, `annotations["refdes_source"]`, `annotations["value_source"]`), updated `tokens` (marking `assigned_element_id`), unmatched `TextNoteModel` list, and `labeling_stats`.
-- **Detailed Algorithmic Steps:**
-  1. **OCR Token Classification, Confusion Repair & Fuzzy Lexicon Matching (`ocr/classify.py`, `ocr/repair.py`, `ocr/fuzzy_part.py`):**
-     - `classify_text_token` normalizes raw OCR text, splits glued RefDes+value strings (`_split_glued_refdes_value`), strips multiplicity (`x2`) / JIS hFE rank lists / glued alternate-part tails (`_pn_strip_suffixes`, `_pn_strip_glued_tails`), parses shared legends (`parse_shared_legend`), and classifies tokens into `refdes`, `multi_refdes`, `value`, `part_number`, `net`, or `other` with `comp_hint` and `parsed_value`.
-     - `fuzzy_known_part` computes OCR-confusion-weighted Levenshtein edit distance (`ocr_edit_distance` with cheap confusable glyph pairs such as `5/S`, `1/I/L/J`, `0/O/D/Q`, `8/B/3` and `FREE`/`STRICT`/`PREFIX` modes) against `KNOWN_PART_HINTS` (`backend/common/part_registry.py`) so low-DPI reads resolve uniquely without corrupting valid uncatalogued parts.
-  2. **IC Pin Guard, Compatibility Cost Matrix & Hungarian Assignment (`ocr/associate_cost.py`, `ocr/associate.py`):**
-     - `_detect_ic_pin_tokens` flags bare unitless integers (`10..44`) sitting along large IC perimeters so pin numbers never hijack nearby passive value slots.
-     - `annotate_elements_with_ocr` links detached multiplicity suffixes (`x2`) and multi-RefDes headers (`Q1, Q2`), then executes ordered global assignment passes (shared legends, RefDes, part numbers, nominal values, and cross-family tie-breaking) using `_solve_global_assignment` (`scipy.optimize.linear_sum_assignment` Hungarian solver) weighted by bbox distance, same-family / cross-family compatibility tables (`ocr_normalizations.json`), orientation affinity, and paired RefDes-value geometry.
-  3. **Resistor Series-Band Recovery & Capacitor Voltage Guard (`ocr/associate_res.py`):**
-     - `_guard_adjacent_cap_voltage_tokens` demotes split electrolytic voltage ratings (`/25`, `16`, `35`, `50`, `63`) adjacent to capacitor tokens so they never attach as bogus resistor values.
-     - `_build_res_series_bands` clusters local stage resistor RefDes numbers (e.g., `R201..R250`) to recover clipped bare-integer resistor RefDes (`_recover_clipped_resistor_refdes`) and resolve contextual RKM sub-ohm notation (`_resolve_contextual_rkm_subohm`).
-  4. **O(N) Large-Sheet Partitioning & Global Callout Propagation (`ocr/large_sheet.py`):** On multi-tile sheets (`is_tiled=True`), `_prepare_native_sheet_elements` creates native-pixel shallow views of real `comp_elements` (preserving all typed `polarity`, `vision_conf`, `vision_alt_class`, `ic`, and `coil` metadata), runs `reconcile_polcap_diode_spatial`, and executes `annotate_large_sheet_elements`:
-     - Partitions elements into spatial clusters and recursively bisects oversized clusters (`_bisect_large_cluster`, `max_cluster_elements=45`) along widest-axis spatial gaps for O(N) runtime with zero cross-stage leakage.
-     - Propagates global shared callouts, multi-RefDes part lists, and dual-package transistor pairs (`DUAL_TRANSISTOR_PARTS`) across cluster boundaries.
-     - Runs `_reconcile_borderline_classes_with_ocr` (now living directly in `stages/s7_values.py`) to resolve borderline runner-up vision classes (`alt_class`/`alt_conf`) when strongly corroborated by OCR evidence (respecting `verifiers/polarity_tta.py:part_number_overrides_polarity` so pixel-verified BJT polarity is not falsely flipped by a neighboring part number).
-  5. **Pin-Preserving Type/Rotation Sync & Finalization (`s7_values._finalize_labeled_components`):**
-     - Whenever OCR refines a component's type or rotation (`_sync_component_types_and_rotations`), `update_component_type_preserving_pins` shifts `(comp.x, comp.y)` (preserving transistor role orientation via `rotation_preserving_roles` and bridging/trimming wire tips if pin spans change) so every routed pin stays electrically attached.
-     - Preserves printed OCR RefDes verbatim (`refdes_source="ocr"`) or leaves `refdes=""` (`refdes_source="none"`, **zero** invented auto-numbers), normalizes values via `normalize_vintage_value`, binds SPICE `model` names from `VINTAGE_MODELS` / `part_number`, re-syncs IC pin nets, and emits unassigned schematic tokens (`refdes`/`value`/`part_number`/`multi_refdes`) as non-SPICE `TextNoteModel`s.
-- **Key Modules & Entry Functions:**
-  - `backend/recognition/stages/s7_values.py`: `label_sheet_components`, `label_circuit_from_layers`, `associate_sheet_ocr`, `update_component_type_preserving_pins`, `_reconcile_borderline_classes_with_ocr`, `_finalize_labeled_components`
-  - `backend/ocr/classify.py`: `classify_text_token`, `classify_token_category`, `parse_shared_legend`, `electronics_domain_bonus`
-  - `backend/ocr/repair.py`: `_repair_part_number_ocr`, `_split_glued_refdes_value`, `_repair_noisy_refdes_pair`
-  - `backend/ocr/fuzzy_part.py`: `fuzzy_known_part`, `ocr_edit_distance`
-  - `backend/ocr/associate.py`, `associate_cost.py`, `associate_res.py`: `annotate_elements_with_ocr`, `_solve_global_assignment`, `_detect_ic_pin_tokens`, `_recover_clipped_resistor_refdes`, `_guard_adjacent_cap_voltage_tokens`
-  - `backend/ocr/large_sheet.py`: `annotate_large_sheet_elements`, `_bisect_large_cluster`
-- **Diagnostic UI Layer:** `detections` (final labeled schematic overlay with RefDes, values, part numbers, confidence, pins, junctions/crossings, and OCR token boxes, plus `meta["layers"]["labeling"]` and `ocr_tokens`).
-
----
-
-### Stage 8 — Reporting, Previews, ERC, Simulation & LTspice Export
-
-- **Purpose:** Assemble the finalized `SchematicModel`, read-only UI layer catalog, structured recognition metadata, functional module clusters, diagnostic & 1:1 native-resolution previews, compact vector SVG, Electrical Rule Check (ERC) diagnostics + auto-fixes, standard SPICE (`.cir`) and LTspice (`.asc`) netlist/schematic exports (with round-trip import), and SPICE-grade MNA analog circuit simulation (`.op`, `.ac`, `.tran`).
-- **Inputs:** Finalized `SheetState` (`components`, `wires`, `schematic_junctions`, `labels`, `notes`, `trace_result`, `tokens`, `tile_results`), `StageContext`, `CoordFrames`, and `bgr`.
-- **Outputs:** `RecognitionResult(schematic, meta, ocr_tokens, previews, vector_summary, vector_svg)`, lazy full-resolution layer PNGs, `ExtractedTopology`, `ERCReport`, `.asc` / `.cir` / `.svg` / `.json` artifacts, and `.op`/`.ac`/`.tran` simulation results.
-- **Detailed Algorithmic Steps:**
-  1. **Schematic Model, Module Clustering & Read-Only Reporting (`backend/recognition/report/`):**
-     - `schematic.py:build_schematic_model` computes grid-snapped sheet dimensions and `image_transform` (`scale`, `offset_x`, `offset_y`, `img_width`, `img_height`).
-     - `modules.py:cluster_detected_modules` groups dense multi-stage components into semantic functional blocks (`meta["detected_modules"]`).
-     - `catalog.py` builds the unified 5-stage UI decomposition catalog (`build_layered_decomposition_meta` / `build_tiled_layers_meta`, using `TiledStageSummaryInputs` for `_build_tiled_stage_summaries`) following `PIPELINE_ORDER = ("original", "layer_text", "layer_components", "layer_background", "layer_lines", "detections")`.
-     - `meta.py` builds `meta["tiling_stats"]` via `build_tiling_stats(TilingStatsInputs)` and `result["meta"]` via `build_recognition_meta(RecognitionMetaInputs)` (including `config`, `stage_timings_s`, `degraded`, `quality_warning`, `external_ports`, and `serialize_ocr_tokens`).
-     - `previews.py`, `overlay_draw.py`, and `vectorizer.py` render base64 PNG diagnostic layers (`build_diagnostic_previews`, `render_layer_previews`, `build_sheet_previews`) and `build_compact_vector_svg`.
-  2. **1:1 Native-Resolution Lazy Layer Server (`backend/fullres_previews.py`):** Serves all 10 `VALID_LAYERS` (`original`, `preprocessed`, `vectors`, `wires`, `detections`, `layer_background`, `layer_text`, `layer_text_removed`, `layer_components`, `layer_lines`) at full native resolution with zero 2400 px downscaling, using on-demand rendering + disk/LRU caching for Storefront (`/api/jobs/{job_id}/image/{layer}`) and Workbench (`/api/assets/{asset_id}/{layer}`).
-  3. **Topology Extraction & SPICE `.cir` Netlisting (`backend/netlist.py`):** `extract_topology` runs an O(P + W) Union-Find over wire endpoints, component pins (respecting `custom_pins` and NC pins), explicit `JunctionModel` dots, and `NetLabelModel` flags (strictly honoring LTspice crossing-without-dot insulation). `generate_spice_netlist` emits standard SPICE decks with split tapped inductors (`split_tapped_inductance` / `split_multi_tapped_inductance`), mutual coupling `K` cards for magnetic groups, and curated vintage `.model` cards (`backend/common/part_registry.py` + `vintage_library.py`).
-  4. **Electrical Rule Check & Auto-Fix (`backend/erc_validator.py`):** `run_erc` performs 10 structured checks (empty schematic, missing ground `'0'`, unlabeled/duplicate RefDes, unconnected pins, single-pin dangling nets, shorted 2-terminal parts, voltage-source loops, floating DC islands without path to ground, unparseable/European values, semiconductor pin sanity, plus post-DC reverse-biased electrolytic & resistor power checks) and flags auto-fixable issues (`auto_fix_schematic`).
-  5. **LTspice `.asc` Round-Trip Export & Import (`backend/ltspice_asc.py`):** `export_ltspice_asc` writes authentic Version 4 `SHEET`, `WIRE` (automatically splitting wires at explicit junction dots in O(W + J) via `_split_wires_at_junctions` so LTspice renders dots vs insulated crossings identically), `FLAG`, `SYMBOL`, `SYMATTR`, and embedded SPICE directives (`K` coupling + `.model` cards), alongside `export_ltspice_asy_files` for custom IC/tapped-coil symbol files. `import_ltspice_asc` supports full round-trip `.asc` re-import.
-  6. **MNA Analog Circuit Simulator (`backend/simulator.py`):** `run_simulation` compiles passive components, coupled transformers, independent sources (DC/AC/SINE/PULSE), and nonlinear vintage semiconductor models (Shockley/Zener diodes, Ebers-Moll BJTs with Early effect & junction capacitances, Shichman-Hodges JFETs/MOSFETs, finite-gain/GBW op-amps) into Modified Nodal Analysis matrices with SPICE-standard PN-junction step limiting (`_pnjlim`), supporting `.op` DC operating point, `.ac` small-signal Bode sweep, and `.tran` transient waveform simulation.
-- **Key Modules & Entry Functions:**
-  - `backend/recognition/report/{meta,catalog,schematic,modules,previews,overlay_draw,vectorizer}.py`: `RecognitionMetaInputs`, `TilingStatsInputs`, `TiledStageSummaryInputs`, `build_recognition_meta`, `build_tiling_stats`, `build_schematic_model`, `build_layers_catalog`, `build_diagnostic_previews`, `build_sheet_previews`, `render_layer_previews`, `build_compact_vector_svg`
-  - `backend/fullres_previews.py`: full native-resolution 10-layer diagnostic image renderer & cache
-  - `backend/netlist.py`: `extract_topology`, `extract_point_to_net`, `generate_spice_netlist`
-  - `backend/erc_validator.py`: `run_erc`, `auto_fix_schematic`
-  - `backend/ltspice_asc.py`: `export_ltspice_asc`, `export_ltspice_asy_files`, `import_ltspice_asc`
-  - `backend/simulator.py`: `run_simulation`
-- **Diagnostic UI Layer:** Full 10-layer Storefront/Workbench inspector (`original`, `preprocessed`, `vectors`, `wires`, `detections`, `layer_background`, `layer_text`, `layer_text_removed`, `layer_components`, `layer_lines`), interactive ERC overlay, Bode/Oscilloscope plots, and downloadable `.asc` / `.cir` / `.svg` / `.json` / `.zip` bundles.
-
----
-
-## 5. Module-to-Stage Quick Reference Table
-
-| Package / Module | Algorithm Stage(s) | Core Responsibility | Key Entrypoints / Types |
-|---|---|---|---|
-| `backend/common/` (`color`, `geometry`, `scale`, `part_registry`, `dataset_registry`, `image_headers`) | Shared Leaf (Stages 0–8) | Chromatic ink masking, `UnionFind` / IoU / stroke-width math, thread-local `ScaleContext` & `ScaleParams`, vintage part/SPICE registry (`KNOWN_PART_HINTS`), fast image header parsing | `extract_clean_black_ink`, `UnionFind`, `auto_grid_scale`, `ensure_scale`, `update_scale`, `resolve_vintage_model` |
-| `backend/vision_model/` (`onnx_runtime`, `schema`, `detector`, `scale_norm`, `tile_geometry`, `tile_planner`, `tile_stitcher`, `tiler`, `wire_field_infer`) | Pure ONNX Leaf (Stages 0, 1, 2, 3, 4, 5) | Zero-upward-import ONNX Runtime sessions, 26-class pose schema (pure dicts `to_ports()`), YOLOv11n-Pose inference & Keep-Core tiling/stitching, symbol-scale probing & ink-gated tile planning, 6-ch `wire_field.onnx` Hann-feathered streaming | `get_or_create_session`, `VisionDetector`, `VisionResult`, `estimate_symbol_scale_and_plan_tiles`, `detect_large_schematic_tiled`, `WireFieldPredictor`, `predict_full_image` |
-| `backend/ocr/` (`schematic_ocr_engine`, `electronics_ocr`, `engine`, `extract`, `preprocess`, `primitives`, `raw_box`, `cc_residual`, `subscript_refdes`, `vertical_ocr`, `text_remover`, `text_remover_masks`, `ocr_recall_config`) | Stages 1, 2, 3 | 5-class `YOLOv11n-Text` + 47-token `electronics_ocr` CRNN, multi-pass token extraction, decimal-dot recovery, CC residual & component-anchored vertical/subscript rescues, Pass-1 & Pass-2 wire/symbol-safe text removal | `SchematicOCREngine`, `extract_ocr_tokens`, `remove_text_from_schematic`, `verify_and_clean_residual_text_pass2`, `clean_image_for_vertical_ocr`, `rescue_subscript_refdes_tokens` |
-| `backend/ocr/` (`classify`, `repair`, `fuzzy_part`, `associate`, `associate_cost`, `associate_res`, `large_sheet`, `common`) | Stages 2, 7 | Token role classification, OCR confusion repair, weighted fuzzy part-number matching, IC-pin guard, Hungarian assignment, resistor series-band recovery, O(N) large-sheet clustered association | `classify_text_token`, `fuzzy_known_part`, `annotate_elements_with_ocr`, `annotate_large_sheet_elements`, `_solve_global_assignment` |
-| `backend/recognition/pipeline.py` | Orchestrator (Stages 0–8) | Unified single-tile & multi-tile DAG orchestrator (`s1_scan` -> `plan_tiles` -> `perceive_tiles` -> `stitch_tiles` -> `_finish_sheet`) | `recognize`, `recognize_sheet_bgr` |
-| `backend/recognition/core/` (`config`, `context`, `frames`, `types`, `vector_graph`) | Shared Core (Stages 0–8) | Frozen `PipelineConfig` & `VerifierFlags`, `StageContext` telemetry/degradation tracking, `CoordFrames` / `TileFrame`, canonical `Element`/`Pin`/`IcInfo`/`CoilInfo`/`PolarityInfo`/`LabelInfo`/`SheetState`, `VectorGraph` | `PipelineConfig`, `StageContext`, `CoordFrames`, `Element`, `Pin`, `SheetState`, `RecognitionResult` |
-| `backend/recognition/tiling/` (`planner`, `perceive`, `stitch`) | Stage 0 | 1-tile passthrough & IC-safe multi-tile planning, parallel worker perception, core raster pasting, cross-seam deduplication, `SheetAssemblyInputs` global state assembly | `TilePlan`, `plan_tiles`, `perceive_tiles`, `perceive_tile`, `stitch_tiles`, `SheetAssemblyInputs` |
-| `backend/recognition/stages/s1_scan.py` | Stage 1 | Image decode, ROI crop, 90°/180°/270° OCR page orientation, symbol-scale norm, illumination norm, binarization, 2D halftone stipple stripping, despeckle, Hough deskew | `prepare_scan`, `decode_gif_bytes`, `detect_page_orientation_90`, `preprocess_vintage_image` |
-| `backend/recognition/stages/s2_ocr.py` | Stage 2 | Per-tile OCR extraction, Pass-1/Pass-2 text masking orchestration, solid H/V/corner wire intersection healing, grayscale/BGR erasure painting | `TextLayer`, `extract_text_layer`, `heal_wire_intersections_across_mask` |
-| `backend/recognition/stages/s3_components.py` & `stages/fusion.py` | Stage 3 | Tile YOLOv11n-Pose execution, `vision_to_elements`, `detection_to_pins`, `VERIFIER_PIPELINE`, post-fusion enrichment hook, shared batched component-anchored OCR rescues, pre-wire type reconciliation | `ComponentsLayer`, `extract_components_layer`, `fuse_vision_and_vector_geometry`, `run_verifiers`, `rescue_component_anchored_tokens`, `ocr_type_reconcile` |
-| `backend/recognition/verifiers/` (`diode`, `polcap_plus`, `polarity_tta`, `transistor_arrow`, `transistor_pins`) | Stages 3, 6, 7 | Pixel diode/polcap silhouette check, `+` mark attachment, multi-view BJT TTA polarity voting, BJT emitter arrowhead profile, 8-way role-preserving transistor rotation helpers | `reconcile_diodes_and_polcaps_pixel`, `_attach_vision_cap_plus_marks`, `refine_bjt_polarity`, `annotate_transistor_pixels`, `rotation_preserving_roles` |
-| `backend/recognition/ic/` (`frame_snap`, `nn_pins`, `hybrid_pins`, `pin_ocr`, `geometry`, `pin_binding`) | Stages 3, 6 | IC wall snapping & op-amp triangle fitting, class-24 `ic_pin` & badge exit probing, 4 ablation-proven hybrid lead/digit completions, pin-number OCR, 16u custom IC geometry, traced-net binding | `enrich_ic_elements_with_pins`, `measure_ic_frame_walls`, `build_grid_aligned_ic_geometry`, `bind_traced_nets_to_ic_pins` |
-| `backend/recognition/coils/` (`tap_probe`, `grouping`, `layout`, `extra_taps`) | Stages 3, 5, 6 | Inductor tap geometry & pixel side probing, coupled winding clustering & core-bar classification (`iron`/`ferrite`/`tuning_slug`/`air`), rigid 16u grid alignment, isolated 5+-pin spine-tap helper | `compute_ind_tap_geometry`, `_refine_ind_tap_sides_pixel`, `detect_and_annotate_magnetic_groups`, `align_magnetic_groups_on_grid` |
-| `backend/recognition/ports/` (`nn_ports`, `legacy_ports`, `port_labels`) | Stage 3 | NN-primary class-23 `ext_port` detection fused with ablation-proven hollow-ring/TP/circled-number rescues and outward port label matching | `ExternalPort`, `detect_external_edge_ports` |
-| `backend/recognition/stages/s4_outlines.py` & `wires/neural_outlines.py` | Stage 4 | Post-YOLO 6-ch `wire_field.onnx` non-wire outline extraction, multi-tile seamless probability stitching, wire-preserving track/border/mask extraction | `BackgroundLayer`, `SheetOutlinesResult`, `extract_tile_outlines`, `stitch_sheet_outlines`, `extract_neural_outline_tracks_and_mask` |
-| `backend/recognition/stages/s5_wires.py` & `wires/` (`schema`, `profiles`, `body_masks`, `analytical_cost`, `hv_graph`, `neural_cost`, `terminal_seeding`, `voronoi_kruskal`, `path_verifier`, `net_naming`, `repair`, `tracer`) | Stage 5 | Red-ink stripping, rail flag assembly, magnetic core isolation, hybrid neural+analytical `WireCostField`, 2-layer CSR graph, Passes 1/2/2b/3/3b Voronoi-Kruskal + 4-invariant path verifier, deterministic net naming | `trace_wires`, `build_cached_neural_cost_field`, `trace_pin_connectivity`, `WireCostField`, `GraphTraceResult`, `_verify_candidate_path` |
-| `backend/recognition/stages/s6_layout.py` & `layout/` (`pin_binding`, `placement`, `grid_index`, `astar`, `planar`, `cleanup`, `labels`, `router`) | Stage 6 | 16u component placement, role-based pin binding, wire-track alignment, corridor-guided 2-layer Steiner A* + PathFinder rip-up, planarization, zero-dangling enforcement, `_ElbowStraightener`, net-safe label emission | `route_schematic_grid`, `place_components_on_grid`, `project_trace_to_schematic_grid`, `route_schematic_nets_astar`, `_ElbowStraightener` |
-| `backend/recognition/stages/s7_values.py` | Stage 7 | Unified single-tile & multi-tile global OCR labeling, borderline vision-class tie-breaking, pin-preserving post-wire type/rotation sync, vintage value/model normalization, unmatched note emission | `label_sheet_components`, `label_circuit_from_layers`, `associate_sheet_ocr`, `update_component_type_preserving_pins`, `_reconcile_borderline_classes_with_ocr` |
-| `backend/recognition/report/` (`meta`, `catalog`, `schematic`, `modules`, `previews`, `overlay_draw`, `vectorizer`) | Stage 8 | Pure read-only `SchematicModel`, module clustering, UI layer catalog, typed `RecognitionMetaInputs`/`TilingStatsInputs`/`TiledStageSummaryInputs`, base64 PNG overlays & compact vector SVG | `build_schematic_model`, `build_recognition_meta`, `build_tiling_stats`, `build_layers_catalog`, `render_layer_previews`, `build_sheet_previews` |
-| `backend/` root (`models.py`, `vintage_library.py`, `netlist.py`, `erc_validator.py`, `ltspice_asc.py`, `simulator.py`, `fullres_previews.py`, `storage_payments.py`, `main.py`) | Stage 8 & Platform | Pydantic circuit models, LTspice symbol/SPICE library, Union-Find netlist & `.cir` generator, 10-check ERC + auto-fix, `.asc` exporter/importer, MNA `.op`/`.ac`/`.tran` simulator, 1:1 native-res preview server | `SchematicModel`, `extract_topology`, `generate_spice_netlist`, `run_erc`, `export_ltspice_asc`, `import_ltspice_asc`, `run_simulation` |
-| `backend/api/` (`convert`, `service`, `routers/{storefront,workbench,training}`, `schemas`, `state`) & `backend/training_browser/` | Web API & Tooling | FastAPI endpoints wrapping `recognize`, ERC, simulation, `.asc`/`.cir`/`.svg` export, Stripe/$1 download storefront, interactive workbench, and training dataset browser | `convert_image`, `validate_schematic`, `simulate_circuit`, `export_asc`, `export_cir` |
+- **[`backend/recognition/`](https://github.com/vofitserov/retroschem/tree/main/backend/recognition)**
+  - [`pipeline.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/pipeline.py) *(Orchestrator)* — Unified Stages 0–8 entrypoints: [`recognize`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/pipeline.py#L903), [`recognize_sheet_bgr`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/pipeline.py#L850)
+  - **[`core/`](https://github.com/vofitserov/retroschem/tree/main/backend/recognition/core)** *(Core contracts & frames)*
+    - [`config.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py) — Immutable [`PipelineConfig`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L124), [`VerifierFlags`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/config.py#L103), `RETROSCHEM_*` env parsing
+    - [`context.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/context.py) — [`StageContext`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/context.py#L74), timings, counters, [`DegradationEvent`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/context.py#L24), [`StageDegradationError`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/context.py#L51)
+    - [`frames.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/frames.py) — [`CoordFrames`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/frames.py#L150), [`TileFrame`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/frames.py#L29) (`orig_px` ↔ `work_px` ↔ `tile_px` ↔ `schematic_grid`)
+    - [`types.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/types.py) — Typed [`Element`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/types.py#L520), [`Pin`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/types.py#L173), [`Junction`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/types.py#L241), [`IcInfo`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/types.py#L333), [`CoilInfo`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/types.py#L368), [`PolarityInfo`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/types.py#L409), [`LabelInfo`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/types.py#L462)
+    - [`vector_graph.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/vector_graph.py) — [`VectorGraph`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/vector_graph.py#L139), [`VecSegment`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/vector_graph.py#L16), [`AnnotatedTextToken`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/core/vector_graph.py#L235)
+  - **[`tiling/`](https://github.com/vofitserov/retroschem/tree/main/backend/recognition/tiling)** *(Stage 0)*
+    - [`planner.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/tiling/planner.py) — Adaptive tile grid planning ([`plan_tiles`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/tiling/planner.py#L392))
+    - [`perceive.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/tiling/perceive.py) — Parallel per-tile Stages 1–4 execution ([`perceive_tiles`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/tiling/perceive.py#L520))
+    - [`stitch.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/tiling/stitch.py) — Sheet-wide tile fusion and seam rescue ([`stitch_tiles`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/tiling/stitch.py#L1289))
+  - **[`stages/`](https://github.com/vofitserov/retroschem/tree/main/backend/recognition/stages)** *(Stages 1–7 coordinators)*
+    - [`s1_scan.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s1_scan.py) *(Stage 1)* — [`prepare_scan`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s1_scan.py#L756), [`preprocess_vintage_image`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s1_scan.py#L580), [`remove_halftone_stipple_bands`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s1_scan.py#L452), deskew
+    - [`s2_ocr.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s2_ocr.py) *(Stage 2)* — [`extract_text_layer`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s2_ocr.py#L576), [`heal_wire_intersections_across_mask`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s2_ocr.py#L506)
+    - [`s3_components.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s3_components.py) *(Stage 3A)* — [`extract_components_layer`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s3_components.py#L343), pre-wire OCR reconciliation
+    - [`fusion.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/fusion.py) *(Stage 3A)* — Pose-to-element conversion and [`run_verifiers`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/fusion.py#L697)
+    - [`s4_outlines.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s4_outlines.py) *(Stage 4)* — Tile outline extraction and [`stitch_sheet_outlines`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s4_outlines.py#L761)
+    - [`s5_wires.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s5_wires.py) *(Stage 5)* — [`trace_wires`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s5_wires.py#L395), rail flags, orphan port pruning
+    - [`s6_layout.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s6_layout.py) *(Stage 6)* — [`extract_line_layer`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s6_layout.py#L317), [`route_schematic_grid`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s6_layout.py#L261)
+    - [`s7_values.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s7_values.py) *(Stage 7)* — [`associate_sheet_ocr`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s7_values.py#L991), [`label_circuit_from_layers`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/stages/s7_values.py#L920)
+  - **[`verifiers/`](https://github.com/vofitserov/retroschem/tree/main/backend/recognition/verifiers)** *(Stage 3A pixel polarity checks)*
+    - [`diode.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/verifiers/diode.py), [`polcap_plus.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/verifiers/polcap_plus.py), [`polarity_tta.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/verifiers/polarity_tta.py), [`transistor_arrow.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/verifiers/transistor_arrow.py), [`transistor_pins.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/verifiers/transistor_pins.py) — Diode cathode bars, electrolytic `+` marks, BJT emitter arrows, TTA polarity, and 3-pin transistor roles
+  - **[`ic/`](https://github.com/vofitserov/retroschem/tree/main/backend/recognition/ic)** *(Stage 3A IC extraction)*
+    - [`frame_snap.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ic/frame_snap.py), [`nn_pins.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ic/nn_pins.py), [`hybrid_pins.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ic/hybrid_pins.py), [`pin_ocr.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ic/pin_ocr.py), [`pin_binding.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ic/pin_binding.py) — IC/op-amp frame snapping, hybrid perimeter leads, pin-number OCR & DIP sequence fitting, post-trace IC net binding
+  - **[`coils/`](https://github.com/vofitserov/retroschem/tree/main/backend/recognition/coils)** *(Stage 3A & 6 magnetics)*
+    - [`grouping.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/coils/grouping.py), [`tap_probe.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/coils/tap_probe.py), [`extra_taps.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/coils/extra_taps.py), [`layout.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/coils/layout.py) — Inductor tap probing, multi-tap spine recovery, core-bar detection, coupled transformer grouping & grid alignment
+  - **[`ports/`](https://github.com/vofitserov/retroschem/tree/main/backend/recognition/ports)** *(Stage 3B ports, switches & rotary wafers)*
+    - [`nn_ports.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/nn_ports.py), [`switch_pins.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/switch_pins.py), [`legacy_ports.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/legacy_ports.py), [`port_labels.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/port_labels.py) — Board-edge ports, circled letters (`L/R/E/G`), [`extract_nn_switch_pins`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/switch_pins.py#L201), Kåsa rotary [`extract_circled_rotary_switch_pins`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/switch_pins.py#L436), [`label_switch_pin_clusters`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/ports/switch_pins.py#L696)
+  - **[`wires/`](https://github.com/vofitserov/retroschem/tree/main/backend/recognition/wires)** *(Stages 4 & 5 wire tracing engine)*
+    - [`schema.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/schema.py), [`profiles.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/profiles.py), [`repair.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/repair.py) — [`WireCostField`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/schema.py#L96), per-class wire profiles, [`find_2d_stipple_dot_ids`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/repair.py#L67)
+    - [`body_masks.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/body_masks.py), [`hv_graph.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/hv_graph.py), [`analytical_cost.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/analytical_cost.py), [`neural_cost.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/neural_cost.py), [`neural_outlines.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/neural_outlines.py) — Body & Rule A1 open-pin masks, 5-rule crossing/junction classifier, hybrid soft-cost grid, wire-protected outline tracks ([`detect_neural_outlines`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/neural_outlines.py#L458))
+    - [`terminal_seeding.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/terminal_seeding.py), [`voronoi_kruskal.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/voronoi_kruskal.py), [`path_verifier.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/path_verifier.py), [`net_naming.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/net_naming.py), [`tracer.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/wires/tracer.py) — Outward terminal seeding, 2-layer `(H, V)` CSR graph, Voronoi-Kruskal solver, 4-check path verifier, orthogonal segment naming
+  - **[`layout/`](https://github.com/vofitserov/retroschem/tree/main/backend/recognition/layout)** *(Stage 6 CAD placement & routing)*
+    - [`placement.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/placement.py), [`pin_binding.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/pin_binding.py), [`grid_index.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/grid_index.py), [`astar.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/astar.py), [`router.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/router.py), [`planar.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/planar.py), [`cleanup.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/cleanup.py), [`labels.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/labels.py) — 16-unit placement & track snapping, [`CorridorDistanceField`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/layout/grid_index.py#L71), 3-pass PathFinder Steiner A*, strict planar connectivity, L/Z elbow collapse, smart net labels, zero-short audit
+  - **[`report/`](https://github.com/vofitserov/retroschem/tree/main/backend/recognition/report)** *(Stage 8 output assembly & previews)*
+    - [`schematic.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/report/schematic.py), [`modules.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/report/modules.py), [`previews.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/report/previews.py), [`overlay_draw.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/report/overlay_draw.py), [`catalog.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/report/catalog.py), [`meta.py`](https://github.com/vofitserov/retroschem/blob/main/backend/recognition/report/meta.py) — [`SchematicModel`](https://github.com/vofitserov/retroschem/blob/main/backend/models.py#L83) assembly, module clustering, diagnostic UI layers, compact SVG & telemetry metadata
+- **[`backend/vision_model/`](https://github.com/vofitserov/retroschem/tree/main/backend/vision_model)** *(Pure-ONNX inference & multi-tile geometry)*
+  - [`onnx_runtime.py`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/onnx_runtime.py), [`schema.py`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/schema.py), [`detector.py`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/detector.py), [`scale_norm.py`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/scale_norm.py) — Thread-safe ONNX session cache, extensible pose schema, [`VisionDetector`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/detector.py#L309), optional scale-normalized inference
+  - [`wire_field_infer.py`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/wire_field_infer.py) *(Stage 4)* — 6-channel `wire_field.onnx` tiled inference ([`WireFieldPredictor`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/wire_field_infer.py#L408))
+  - [`tile_planner.py`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/tile_planner.py), [`tile_geometry.py`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/tile_geometry.py), [`tile_stitcher.py`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/tile_stitcher.py) *(Stage 0)* — [`estimate_symbol_scale_and_plan_tiles`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/tile_planner.py#L517), [`compute_tile_windows`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/tile_geometry.py#L430), [`suppress_crystal_cross_class_conflicts`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/tile_stitcher.py#L158), [`detect_non_circuit_blocks`](https://github.com/vofitserov/retroschem/blob/main/backend/vision_model/tile_stitcher.py#L1091)
+- **[`backend/ocr/`](https://github.com/vofitserov/retroschem/tree/main/backend/ocr)** *(Stages 2 & 7 native ONNX OCR & association)*
+  - [`schematic_ocr_engine.py`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/schematic_ocr_engine.py), [`electronics_ocr.py`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/electronics_ocr.py), [`extract.py`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/extract.py), [`vertical_ocr.py`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/vertical_ocr.py), [`subscript_refdes.py`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/subscript_refdes.py), [`cc_residual.py`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/cc_residual.py) *(Stage 2)* — [`YoloTextDetector`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/schematic_ocr_engine.py#L673), [`SchematicOCREngine`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/schematic_ocr_engine.py#L928), 47-token CTC CRNN, dual-orientation vertical OCR, subscript RefDes alignment, residual glyph rescue
+  - [`text_remover.py`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/text_remover.py), [`text_remover_masks.py`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/text_remover_masks.py) *(Stage 2)* — [`remove_text_from_schematic`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/text_remover.py#L1009), narrow-neck wire protection, [`verify_and_clean_residual_text_pass2`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/text_remover.py#L1179)
+  - [`classify.py`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/classify.py), [`repair.py`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/repair.py), [`fuzzy_part.py`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/fuzzy_part.py), [`associate.py`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/associate.py), [`associate_cost.py`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/associate_cost.py), [`associate_res.py`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/associate_res.py), [`large_sheet.py`](https://github.com/vofitserov/retroschem/blob/main/backend/ocr/large_sheet.py) *(Stage 7)* — Token classification, fuzzy vintage part repair, IC pin-digit & symbol-body `cc_residual` artifact guards, 5-pass global Hungarian assignment
+- **[`backend/common/`](https://github.com/vofitserov/retroschem/tree/main/backend/common)** *(Shared scale, color, geometry & part catalog)*
+  - [`scale.py`](https://github.com/vofitserov/retroschem/blob/main/backend/common/scale.py), [`scale_params.json`](https://github.com/vofitserov/retroschem/blob/main/backend/common/scale_params.json) — [`ScaleContext`](https://github.com/vofitserov/retroschem/blob/main/backend/common/scale.py#L287), [`ScaleParams`](https://github.com/vofitserov/retroschem/blob/main/backend/common/scale.py#L84), 62 scale-relative thresholds
+  - [`color.py`](https://github.com/vofitserov/retroschem/blob/main/backend/common/color.py), [`geometry.py`](https://github.com/vofitserov/retroschem/blob/main/backend/common/geometry.py), [`part_registry.py`](https://github.com/vofitserov/retroschem/blob/main/backend/common/part_registry.py) — Chromatic separation, [`UnionFind`](https://github.com/vofitserov/retroschem/blob/main/backend/common/geometry.py#L32), [`stroke_width`](https://github.com/vofitserov/retroschem/blob/main/backend/common/geometry.py#L177), [`auto_grid_scale`](https://github.com/vofitserov/retroschem/blob/main/backend/common/geometry.py#L153), vintage SPICE part registry
+- **[`frontend/js/`](https://github.com/vofitserov/retroschem/tree/main/frontend/js)** *(Stage 8 interactive canvas alignment)*
+  - [`symbols.js`](https://github.com/vofitserov/retroschem/blob/main/frontend/js/symbols.js), [`canvas.js`](https://github.com/vofitserov/retroschem/blob/main/frontend/js/canvas.js) — Scan-matched transistor circles ([`getTransistorCircle`](https://github.com/vofitserov/retroschem/blob/main/frontend/js/symbols.js#L65)), single clean `ext_port` badges ([`netLabelPinSet`](https://github.com/vofitserov/retroschem/blob/main/frontend/js/canvas.js#L881))
