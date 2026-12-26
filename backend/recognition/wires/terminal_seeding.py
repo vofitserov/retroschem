@@ -148,6 +148,19 @@ def _port_probe_directions(
             else:
                 cand_dirs.append((-1.0 if px_f <= el.cx else 1.0, 0.0))
             cand_dirs.append(_DIR_VECS[_OPPOSITE_SIDE[tr_ctrl_side]])
+    elif p.probe_dir_mode == "ind":
+        # Inductor / IF-coil end pins (p0/p1) may exit either axially along the winding spine
+        # OR sideways at 90 degrees out of the top/bottom (or left/right) end loop.
+        if pside in _DIR_VECS:
+            cand_dirs.append(_DIR_VECS[pside])
+        _, _, bw_i, bh_i = el.bbox
+        is_vert_coil = pside in ("T", "B") or (pside not in ("L", "R") and bh_i >= bw_i)
+        if is_vert_coil:
+            side_order = [(-1.0, 0.0), (1.0, 0.0)] if px_f <= el.cx else [(1.0, 0.0), (-1.0, 0.0)]
+        else:
+            side_order = [(0.0, -1.0), (0.0, 1.0)] if py_f <= el.cy else [(0.0, 1.0), (0.0, -1.0)]
+        cand_dirs.extend(side_order)
+        cand_dirs.append(rad_vec)
     elif p.probe_dir_mode == "cardinal_only" and pside in _DIR_VECS:
         cand_dirs.append(_DIR_VECS[pside])
     elif el.comp_type in ("diode", "zener", "cap", "polcap", "varcap") and _is_diagonal_element(el):
@@ -480,22 +493,25 @@ def _continuing_wire_len(
     h, w = env.origin_hw
     lh, lw = env.shape
     stride = env.stride
-    r_s, c_s = cells_chk[0]
-    sx0, sy0 = lat_to_px(r_s, c_s, stride, h, w)
-    run_ok = 0
-    for k_st in range(1, 7):
-        nx_p = sx0 + d_ox * (k_st * stride)
-        ny_p = sy0 + d_oy * (k_st * stride)
-        if not (0 <= nx_p < w and 0 <= ny_p < h):
-            break
-        r_n, c_n = px_to_lat(nx_p, ny_p, stride, lh, lw)
-        if cf.comp_body_lat[r_n, c_n] or env.blocked_lat[r_n, c_n]:
-            break
-        if cf.ink_support[r_n, c_n] >= 0.25:
-            run_ok += 1
-        else:
-            break
-    return run_ok
+    best_run = 0
+    for r_s, c_s in cells_chk[:3]:
+        sx0, sy0 = lat_to_px(r_s, c_s, stride, h, w)
+        run_ok = 0
+        for k_st in range(1, 7):
+            nx_p = sx0 + d_ox * (k_st * stride)
+            ny_p = sy0 + d_oy * (k_st * stride)
+            if not (0 <= nx_p < w and 0 <= ny_p < h):
+                break
+            r_n, c_n = px_to_lat(nx_p, ny_p, stride, lh, lw)
+            if cf.comp_body_lat[r_n, c_n] or env.blocked_lat[r_n, c_n]:
+                break
+            if cf.ink_support[r_n, c_n] >= 0.25:
+                run_ok += 1
+            else:
+                break
+        if run_ok > best_run:
+            best_run = run_ok
+    return best_run
 
 
 def _seed_ext_port_terminal(
@@ -643,9 +659,11 @@ def _probe_best_port_direction(
         giving winning ``wire_lattice`` seeds, optional ``work_px`` direct hit, step distance,
         unit vector, crossing-axis lock flag, and continuing ink run length.
     """
-    _, _, bw, bh = el.bbox
+    bx, by, bw, bh = el.bbox
     px_f, py_f = float(port.x), float(port.y)
     is_ind_tap = _is_ind_tap_port(port, prof)
+    is_ind_end = prof.is_coil and not is_ind_tap
+    is_vert_coil = bh >= bw
 
     best_cells: List[Tuple[int, int]] = []
     best_hit: Optional[Tuple[int, float, float, int]] = None
@@ -656,14 +674,25 @@ def _probe_best_port_direction(
     best_cont_len = 0
 
     for ox, oy in uniq_dirs:
+        perp_cur = perp_half
         if prof.is_transistor:
             max_step = _transistor_max_step_out(el.bbox, px_f, py_f, ox, oy, base_step_out, env.stroke_w)
         elif is_ind_tap:
             max_step = max(base_step_out, int(round(0.75 * min(bw, bh))) + 12)
+        elif is_ind_end and ((is_vert_coil and abs(ox) > 0.7) or ((not is_vert_coil) and abs(oy) > 0.7)):
+            # Sideways 90-degree exit from a coil's top/bottom (or left/right) end loop:
+            # reach cleanly across the coil width and widen perpendicular sweep to reach the outer end edge.
+            max_step = max(base_step_out, int(round(0.75 * min(bw, bh))) + 12)
+            edge_dist = (
+                min(abs(py_f - by), abs(py_f - (by + bh)))
+                if is_vert_coil
+                else min(abs(px_f - bx), abs(px_f - (bx + bw)))
+            )
+            perp_cur = min(14, max(perp_half, int(math.ceil(edge_dist)) + 4))
         else:
             max_step = base_step_out
         cells_d, hit_d, step_d, lock_d = _probe_port_exit_cells(
-            px_f, py_f, ox, oy, max_step, perp_half, c_idx, env, min_hv
+            px_f, py_f, ox, oy, max_step, perp_cur, c_idx, env, min_hv
         )
         has_strong = any(env.cf.ink_support[r, c] >= 0.25 for r, c in cells_d)
         if cells_d and has_strong:
@@ -671,7 +700,7 @@ def _probe_best_port_direction(
                 return cells_d, hit_d, step_d, (ox, oy), lock_d, 0
             cont_len = _continuing_wire_len(cells_d, ox, oy, env)
             dir_sc = cont_len * 10 + min(4, len(cells_d))
-            if cont_len >= 2:
+            if cont_len >= 2 and not prof.is_coil:
                 return cells_d, hit_d, step_d, (ox, oy), lock_d, cont_len
             if dir_sc > best_dir_score:
                 best_cells, best_hit, best_step, best_dir = cells_d, hit_d, step_d, (ox, oy)
@@ -777,6 +806,17 @@ def _find_smeared_rim_exit_cell(
         out_dirs_rim.append((0.0, -1.0))
     elif rim_y >= by + bh - max(4.0, 0.18 * bh):
         out_dirs_rim.append((0.0, 1.0))
+    if el.comp_type in ("ind", "ind_tapped"):
+        # Side-exiting coil end loops can sit near top/bottom (or left/right) corners:
+        # include both sideways escape vectors ordered nearest-wall first.
+        extra_dirs = (
+            [(-1.0, 0.0), (1.0, 0.0)] if rim_x <= el.cx else [(1.0, 0.0), (-1.0, 0.0)]
+            if bh >= bw
+            else ([(0.0, -1.0), (0.0, 1.0)] if rim_y <= el.cy else [(0.0, 1.0), (0.0, -1.0)])
+        )
+        for ed in extra_dirs:
+            if ed not in out_dirs_rim:
+                out_dirs_rim.append(ed)
     dx_r, dy_r = rim_x - el.cx, rim_y - el.cy
     dl = math.hypot(dx_r, dy_r) or 1.0
     out_dirs_rim.append((dx_r / dl, dy_r / dl))

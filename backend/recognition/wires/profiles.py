@@ -198,6 +198,7 @@ _IND_PROFILE = ComponentWireProfile(
     family="ind",
     body_shape="axial",
     is_coil=True,
+    axial_pad_uses_stroke=True,
     register_two_pin_orientation=True,
     kp_transverse_frac=0.50,
     kp_transverse_min=18,
@@ -205,6 +206,7 @@ _IND_PROFILE = ComponentWireProfile(
     kp_orient_min_sep_frac=0.38,
     use_end_pins_for_orientation=True,
     probe_dir_mode="ind",
+    prefer_continuing_lead=True,
     rim_fallback_always=True,
 )
 
@@ -212,6 +214,7 @@ _IND_TAPPED_PROFILE = ComponentWireProfile(
     family="ind",
     body_shape="axial",
     is_coil=True,
+    axial_pad_uses_stroke=True,
     register_two_pin_orientation=False,
     kp_transverse_frac=0.50,
     kp_transverse_min=18,
@@ -219,6 +222,7 @@ _IND_TAPPED_PROFILE = ComponentWireProfile(
     kp_orient_min_sep_frac=0.38,
     use_end_pins_for_orientation=True,
     probe_dir_mode="ind",
+    prefer_continuing_lead=True,
     rim_fallback_always=True,
 )
 

@@ -19,6 +19,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 import cv2
 import numpy as np
 
+from backend.common.geometry import point_to_segment_dist as _point_to_segment_dist
 from backend.common.scale import px as _spx
 from backend.recognition.core.types import Element, Pin
 from backend.recognition.core.vector_graph import AnnotatedTextToken
@@ -601,6 +602,7 @@ class _NNPinCtx:
     fw: int
     fh: int
     geom_cache: Optional[_SnapCache] = None
+    tri_info: Optional[_TriInfo] = None
 
     @property
     def fx1(self) -> int:
@@ -683,6 +685,11 @@ def _make_nn_pin_ctx(
     else:
         work_frame = frame
     fx0, fy0, fw, fh = [int(v) for v in work_frame]
+    tri_info: Optional[_TriInfo] = None
+    if _is_triangle_like(element):
+        fitted = _fit_opamp_triangle_geom_cached(clean_bin, work_frame, snap_cache)
+        if fitted is not None and len(fitted) >= 4 and (len(fitted) < 5 or float(fitted[4]) >= 0.40):
+            tri_info = (fitted[0], fitted[1], fitted[2], fitted[3])
     return _NNPinCtx(
         gray=gray,
         clean_bin=clean_bin,
@@ -698,7 +705,103 @@ def _make_nn_pin_ctx(
         fw=fw,
         fh=fh,
         geom_cache=snap_cache,
+        tri_info=tri_info,
     )
+
+
+def _reconcile_triangle_pin_side(
+    px: float,
+    py: float,
+    cur_side: str,
+    tri_info: _TriInfo,
+    badge_r: float = 0.0,
+) -> str:
+    """Reconcile a triangular op-amp pin's cardinal side against the fitted triangle edges.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: Pin `(px, py)` in `work_px`, initial `cur_side` (`"L"|"R"|"T"|"B"`), fitted `tri_info`, and optional `badge_r` in `work_px`.
+    Outputs: Reconciled side character (`"L"`, `"R"`, `"T"`, or `"B"`), guarding genuine apex pins while correcting slanted-edge exit-vector drift.
+    """
+    va, vb, vapex, apex_dir = tri_info
+    if apex_dir in ("R", "L"):
+        v_lo, v_hi = (va, vb) if va[1] <= vb[1] else (vb, va)
+        base_sd = "L" if apex_dir == "R" else "R"
+        apex_sd = apex_dir
+        edges: Tuple[Tuple[str, Tuple[float, float], Tuple[float, float]], ...] = (
+            (base_sd, v_lo, v_hi),
+            ("T", v_lo, vapex),
+            ("B", v_hi, vapex),
+        )
+        tri_base = max(1.0, abs(v_hi[1] - v_lo[1]))
+        tri_alt = max(1.0, abs(vapex[0] - 0.5 * (v_lo[0] + v_hi[0])))
+    else:
+        v_lo, v_hi = (va, vb) if va[0] <= vb[0] else (vb, va)
+        base_sd = "T" if apex_dir == "D" else "B"
+        apex_sd = "B" if apex_dir == "D" else "T"
+        edges = (
+            (base_sd, v_lo, v_hi),
+            ("L", v_lo, vapex),
+            ("R", v_hi, vapex),
+        )
+        tri_base = max(1.0, abs(v_hi[0] - v_lo[0]))
+        tri_alt = max(1.0, abs(vapex[1] - 0.5 * (v_lo[1] + v_hi[1])))
+
+    d_apex = math.hypot(px - vapex[0], py - vapex[1])
+    apex_guard = max(20.0, min(40.0, 0.16 * tri_alt)) + badge_r
+    if cur_side == apex_sd and d_apex <= apex_guard:
+        return cur_side
+
+    edge_dists = sorted(
+        (
+            (_point_to_segment_dist(px, py, a[0], a[1], b[0], b[1]), sd)
+            for sd, a, b in edges
+        ),
+        key=lambda it: it[0],
+    )
+    d_best, best_sd = edge_dists[0]
+    d_second = edge_dists[1][0]
+    if best_sd == cur_side:
+        return cur_side
+
+    dist_by_sd = {sd: d for d, sd in edge_dists}
+    d_cur = d_apex if cur_side == apex_sd else dist_by_sd.get(cur_side, d_apex)
+    tri_min = max(24.0, min(tri_base, tri_alt))
+    max_edge_d = max(18.0, min(36.0, 0.16 * tri_min)) + badge_r
+    min_margin = min(20.0, max(10.0, 0.08 * tri_min))
+    if d_best <= max_edge_d and (d_cur - d_best) >= min_margin and (d_second - d_best) >= 6.0:
+        return best_sd
+    return cur_side
+
+
+def _reconcile_triangle_pin_sides(
+    ctx: _NNPinCtx,
+    parsed: List[Dict[str, Any]],
+    tri_info: _TriInfo,
+    final_frame: Tuple[int, int, int, int],
+) -> None:
+    """Reconcile any remaining mismatched lead sides against `tri_info` and refresh exit ports and `rel_pos`.
+
+    Stage: Stage 3 (IC Pins — NN-Primary Pin Extraction).
+    Inputs: `ctx` (`_NNPinCtx`), mutable `parsed` lead dicts, resolved `tri_info`, and `final_frame` `(x, y, w, h)` in `work_px`.
+    Outputs: Mutates `parsed` in-place whenever a lead's side changes (e.g. canonical-triangle fallback).
+    """
+    ffx, ffy, ffw, ffh = final_frame
+    for ld in parsed:
+        lx, ly = float(ld["x"]), float(ld["y"])
+        old_sd = str(ld["side"])
+        badge_r = float(ld.get("badge_radius", 0.0) or 0.0)
+        new_sd = _reconcile_triangle_pin_side(lx, ly, old_sd, tri_info, badge_r)
+        if new_sd == old_sd:
+            continue
+        ld["side"] = new_sd
+        conn, port_x, port_y = _verify_nn_pin_exit_wire(ctx.ink_u8, lx, ly, None, None, new_sd, badge_r)
+        ld["connected"] = bool(conn)
+        ld["port_x"] = round(float(port_x), 1)
+        ld["port_y"] = round(float(port_y), 1)
+        if new_sd in ("T", "B"):
+            ld["rel_pos"] = round(max(0.0, min(1.0, (lx - ffx) / max(1.0, float(ffw)))), 4)
+        else:
+            ld["rel_pos"] = round(max(0.0, min(1.0, (ly - ffy) / max(1.0, float(ffh)))), 4)
 
 
 def _nn_pin_side(
@@ -747,11 +850,19 @@ def _parse_nn_pin_leads(
 
     for det in assoc_pins:
         px, py, ex, ey, ibbox, conf = _extract_nn_pin_keypoints(det)
-        side = _nn_pin_side(ctx, px, py, ex, ey)
+        raw_side = _nn_pin_side(ctx, px, py, ex, ey)
 
         is_badge, badge_r, badge_crop = _detect_nn_pin_circular_badge(ctx.gray, ctx.clean_bin, px, py, ibbox)
+        side = raw_side
+        ex_eff, ey_eff = ex, ey
+        if ctx.tri_info is not None:
+            side = _reconcile_triangle_pin_side(
+                px, py, raw_side, ctx.tri_info, badge_r if is_badge else 0.0
+            )
+            if side != raw_side:
+                ex_eff, ey_eff = None, None
         connected, port_x, port_y = _verify_nn_pin_exit_wire(
-            ink_u8, px, py, ex, ey, side, badge_r if is_badge else 0.0
+            ink_u8, px, py, ex_eff, ey_eff, side, badge_r if is_badge else 0.0
         )
 
         if ctx.valid_rect_frame and not is_badge and not is_tri_el_init:
@@ -787,7 +898,7 @@ def _parse_nn_pin_leads(
         if is_badge and badge_r > 0.0:
             lead["badge_radius"] = float(badge_r)
         parsed.append(lead)
-        raw_meta.append((px, py, ex, ey, ibbox, badge_crop))
+        raw_meta.append((px, py, ex_eff, ey_eff, ibbox, badge_crop))
     return parsed, raw_meta
 
 
@@ -1057,8 +1168,10 @@ def _extract_leads_from_vision_ic_pins(
     tri_info: Optional[_TriInfo] = None
     if _is_triangle_like(element):
         tri_info = _nn_triangle_info(ctx, parsed, final_frame)
-        if tri_info is not None and not has_badges:
-            parsed = _reject_off_triangle_nn_pins(ctx, parsed, tri_info, final_frame)
+        if tri_info is not None:
+            _reconcile_triangle_pin_sides(ctx, parsed, tri_info, final_frame)
+            if not has_badges:
+                parsed = _reject_off_triangle_nn_pins(ctx, parsed, tri_info, final_frame)
 
     return final_frame, parsed, tri_info, has_badges
 
@@ -1577,6 +1690,8 @@ __all__ = [
     "_parse_nn_pin_leads",
     "_prefilter_and_snap_ic_elements",
     "_probe_circled_badge_exit_wire",
+    "_reconcile_triangle_pin_side",
+    "_reconcile_triangle_pin_sides",
     "_reject_off_triangle_nn_pins",
     "_resolve_association_geometry",
     "_resolve_ic_without_valid_frame",

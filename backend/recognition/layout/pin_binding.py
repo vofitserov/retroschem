@@ -454,6 +454,7 @@ def _assign_axial_plus_side_pins(
     wpin_by_name = {str(wp["name"]): wp for wp in wpins}
     side_set = {s.upper() for s in side_pin_names}
 
+    used_side_touches: List[PinTouch] = []
     for sp_name in side_pin_names:
         if sp_name not in wpin_by_name:
             continue
@@ -470,6 +471,7 @@ def _assign_axial_plus_side_pins(
         )
         if hit is not None:
             pin_assign[sp_name] = hit.net_name
+            used_side_touches.append(hit)
 
     p0, p1 = wpin_by_name.get("1"), wpin_by_name.get("2")
     if p0 is not None and p1 is not None:
@@ -478,12 +480,14 @@ def _assign_axial_plus_side_pins(
         distinct_touch_nets = {t.net_name for t in touches if t.net_name}
 
         def _is_side_touch(t: PinTouch) -> bool:
-            """Return True if a touch's port name belongs to a side or coil-tap terminal.
+            """Return True if a touch's port name or identity belongs to a side or coil-tap terminal.
 
             Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Pin Binding).
             Inputs: `t` (`PinTouch` with optional `port_name` metadata).
             Outputs: `bool` indicating whether `t` should be excluded from axial end pins.
             """
+            if any(t is st for st in used_side_touches):
+                return True
             raw_pn = str(t.port_name or "").strip()
             mapped_up = name_map.get(raw_pn, raw_pn).upper()
             return mapped_up in side_set or (
@@ -491,18 +495,30 @@ def _assign_axial_plus_side_pins(
             )
 
         axial_touches = [t for t in touches if not _is_side_touch(t)]
-        if is_ind_like and tap_used_nets and len(distinct_touch_nets - tap_used_nets) >= 2:
-            # Prefer non-tap nets for end pins when at least 2 distinct end nets exist
-            non_tap_ax = [
-                t for t in axial_touches
-                if (t.net_name not in tap_used_nets)
-                or (t.from_keypoint and str(t.port_name or "").lower() in ("p0", "p1", "1", "2"))
-            ]
-            if non_tap_ax:
-                axial_touches = non_tap_ax
-        pin_assign.update(
-            _assign_2pin_along_world_axis(el, p0, p1, axial_touches or list(touches), name_map, is_polarized=False)
-        )
+        if is_ind_like and tap_used_nets:
+            if len(distinct_touch_nets - tap_used_nets) >= 2:
+                # Prefer non-tap nets for end pins when at least 2 distinct end nets exist
+                non_tap_ax = [
+                    t for t in axial_touches
+                    if (t.net_name not in tap_used_nets)
+                    or (t.from_keypoint and str(t.port_name or "").lower() in ("p0", "p1", "1", "2"))
+                ]
+                if non_tap_ax:
+                    axial_touches = non_tap_ax
+            else:
+                # Never short a missing coil end pin onto a middle-tap net unless explicitly
+                # proven by an end-pin keypoint touch.
+                axial_touches = [
+                    t for t in axial_touches
+                    if (t.net_name not in tap_used_nets)
+                    or (t.from_keypoint and str(t.port_name or "").lower() in ("p0", "p1", "1", "2"))
+                ]
+        if axial_touches or (not is_ind_like):
+            pin_assign.update(
+                _assign_2pin_along_world_axis(
+                    el, p0, p1, axial_touches if axial_touches else list(touches), name_map, is_polarized=False
+                )
+            )
 
     # 2-terminal rheostat/preset variable resistors: look for a 3rd perpendicular touch, else tie W to end pin 2/1
     if el.comp_type == "varres" and "W" in wpin_by_name and "W" not in pin_assign:

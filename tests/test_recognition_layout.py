@@ -554,3 +554,61 @@ def test_layout_stage_build_route_prune_and_sync_ic_pin_nets():
     assert pin_nets_by_num["1"] == topo.component_pin_nets[ic_comp.id]["1"]
     assert pin_nets_by_num["2"] == topo.component_pin_nets[ic_comp.id]["2"]
     assert pin_nets_by_num["1"] != pin_nets_by_num["2"]
+
+
+def test_global_rail_clusters_keep_independent_grounded_windings_and_stems_separate():
+    """Separate grounded coil windings, parallel stems, and adjacent GND anchors stay unmerged while short-stub pins still connect."""
+    # 1. Parallel non-collinear stems 32u apart must NOT merge; collinear crossing gaps <= 32u DO merge.
+    assert not layout_router._corridor_segs_connect((160, 200, 160, 320), (192, 200, 192, 320))
+    assert not layout_router._corridor_segs_connect((100, 160, 240, 160), (100, 192, 240, 192))
+    assert layout_router._corridor_segs_connect((96, 272, 176, 272), (208, 272, 288, 272))
+    assert layout_router._corridor_segs_connect((208, 272, 288, 272), (288, 272, 288, 464))
+
+    # 2. Transformer bottom pins 64u apart with separate GND symbols stay 2 independent clusters (no cross-core jumper).
+    specs_tx = layout_router._split_global_rail_into_spatial_clusters(
+        "0",
+        comp_pins=[(480, 272), (544, 272)],
+        anchors=[(432, 320), (592, 320)],
+        corridor_segs=[
+            (432, 288, 448, 288),
+            (432, 288, 432, 320),
+            (576, 288, 592, 288),
+            (592, 288, 592, 320),
+        ],
+        pin_sides={},
+        ic_pin_pts=set(),
+    )
+    term_sets_tx = [set(sp.terminals) for sp in specs_tx]
+    assert len(term_sets_tx) == 2
+    assert {(480, 272), (432, 320)} in term_sets_tx
+    assert {(544, 272), (592, 320)} in term_sets_tx
+
+    # 3. Row of adjacent independent vertical GND drops (80u apart) never merges anchor-to-anchor.
+    specs_row = layout_router._split_global_rail_into_spatial_clusters(
+        "0",
+        comp_pins=[(416, 240), (496, 352), (576, 400)],
+        anchors=[(416, 464), (496, 464), (576, 464)],
+        corridor_segs=[
+            (416, 288, 416, 464),
+            (496, 352, 496, 464),
+            (576, 416, 576, 464),
+        ],
+        pin_sides={},
+        ic_pin_pts=set(),
+    )
+    assert len(specs_row) == 3
+
+    # 4. Short-stub un-anchored pin connects directly to its own closer GND anchor without bridging to a neighbor stem.
+    specs_stub = layout_router._split_global_rail_into_spatial_clusters(
+        "0",
+        comp_pins=[(160, 240), (224, 240)],
+        anchors=[(160, 272), (224, 320)],
+        corridor_segs=[(224, 240, 224, 320)],
+        pin_sides={},
+        ic_pin_pts=set(),
+    )
+    term_sets_stub = [set(sp.terminals) for sp in specs_stub]
+    assert len(term_sets_stub) == 2
+    assert {(160, 240), (160, 272)} in term_sets_stub
+    assert {(224, 240), (224, 320)} in term_sets_stub
+

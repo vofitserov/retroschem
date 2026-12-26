@@ -416,6 +416,13 @@ def _label_floating_custom_pins(
     for pt, tnet in sorted(pins.custom_connected_pin_coords.items()):
         if wire_idx.point_on_wire(pt) or (pt in lbl_pts_now) or (pins.pin_coord_counts.get(pt, 0) > 1):
             continue
+        # Never emit a synthetic orphan NET### badge on an unanchored single-pin dead-end stub.
+        if (
+            re.fullmatch(r"N\d{3,}", tnet)
+            and len(set(pins.tnet_to_pin_coords.get(tnet, ()))) < 2
+            and not wire_idx.wires_by_net.get(tnet)
+        ):
+            continue
         emit_name = tnet_to_emit_name.get(tnet)
         if not emit_name:
             if tnet == "0":

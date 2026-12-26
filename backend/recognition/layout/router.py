@@ -166,12 +166,43 @@ def _pt_to_orth_seg_dist(px: int, py: int, seg: Tuple[int, int, int, int]) -> fl
     return math.hypot(dx, dy)
 
 
+def _corridor_segs_connect(
+    seg_a: Tuple[int, int, int, int],
+    seg_b: Tuple[int, int, int, int],
+) -> bool:
+    """Return True if two orthogonal corridor segments touch or bridge a crossing gap along the same track.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Router)
+    Inputs: `seg_a`, `seg_b` (`(x1, y1, x2, y2)` tuples in `schematic_grid` 16u).
+    Outputs: `bool` — merges collinear parallel segments within `16u` laterally / `32u` longitudinally
+        and orthogonal segments within `32u`, without merging separate parallel stems `>= 32u` apart.
+    """
+    ax0, ay0, ax1, ay1 = seg_a
+    bx0, by0, bx1, by1 = seg_b
+    alo_x, ahi_x = (ax0, ax1) if ax0 <= ax1 else (ax1, ax0)
+    alo_y, ahi_y = (ay0, ay1) if ay0 <= ay1 else (ay1, ay0)
+    blo_x, bhi_x = (bx0, bx1) if bx0 <= bx1 else (bx1, bx0)
+    blo_y, bhi_y = (by0, by1) if by0 <= by1 else (by1, by0)
+    a_horiz = alo_y == ahi_y and alo_x < ahi_x
+    b_horiz = blo_y == bhi_y and blo_x < bhi_x
+    a_vert = alo_x == ahi_x and alo_y < ahi_y
+    b_vert = blo_x == bhi_x and blo_y < bhi_y
+    if a_horiz and b_horiz:
+        return abs(alo_y - blo_y) <= 16 and ahi_x + 32 >= blo_x and bhi_x + 32 >= alo_x
+    if a_vert and b_vert:
+        return abs(alo_x - blo_x) <= 16 and ahi_y + 32 >= blo_y and bhi_y + 32 >= alo_y
+    return ahi_x + 32 >= blo_x and bhi_x + 32 >= alo_x and ahi_y + 32 >= blo_y and bhi_y + 32 >= alo_y
+
+
 def _build_global_rail_clusters_uf(
     all_pts: Sequence[SchPt],
     anchor_set: Set[SchPt],
     corridor_segs: Sequence[Tuple[int, int, int, int]],
 ) -> UnionFind[int]:
-    """Build a Union-Find grouping touching corridor segments and nearby pins/anchors of a global rail.
+    """Build a Union-Find grouping connected corridor runs and their local pins/anchors of a global rail.
+
+    Preserves independent local ground/power drops (e.g. separate GND symbols on opposite windings of
+    a transformer or adjacent shunt components) instead of merging distinct anchored branches by proximity.
 
     Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Router)
     Inputs: `all_pts` (`Sequence[SchPt]`), `anchor_set` (`Set[SchPt]`), and `corridor_segs` (`Sequence[Tuple[int, int, int, int]]`) in `schematic_grid` (16u).
@@ -182,38 +213,76 @@ def _build_global_rail_clusters_uf(
     for k in range(n_s + n_p):
         uf.add(k)
 
-    # 1. Connect corridor segments whose bounding boxes touch or lie within <= 32u
+    # 1. Connect corridor segments that share a corner/tee or bridge a collinear crossing break
     for i in range(n_s):
-        ax0, ay0, ax1, ay1 = corridor_segs[i]
-        alo_x, ahi_x = (ax0, ax1) if ax0 <= ax1 else (ax1, ax0)
-        alo_y, ahi_y = (ay0, ay1) if ay0 <= ay1 else (ay1, ay0)
+        seg_i = corridor_segs[i]
         for j in range(i + 1, n_s):
-            bx0, by0, bx1, by1 = corridor_segs[j]
-            blo_x, bhi_x = (bx0, bx1) if bx0 <= bx1 else (bx1, bx0)
-            blo_y, bhi_y = (by0, by1) if by0 <= by1 else (by1, by0)
-            if ahi_x + 32 >= blo_x and bhi_x + 32 >= alo_x and ahi_y + 32 >= blo_y and bhi_y + 32 >= alo_y:
+            if _corridor_segs_connect(seg_i, corridor_segs[j]):
                 uf.union(i, j)
 
-    # 2. Attach each pin / anchor to all nearby corridor segments (<= 64u)
+    # Pre-index anchor indices for nearest-anchor checks
+    anchor_indices = [i for i, pt in enumerate(all_pts) if pt in anchor_set]
+
+    # 2. Attach each pin / anchor to touching corridor segments (<= 16u) or its single closest
+    #    corridor segment (<= 32u for anchors so GND/flag symbols never grab a distant neighbor
+    #    stem; <= 80u for component pins, preferring a strictly closer direct anchor for short stubs).
     for p_i, (px, py) in enumerate(all_pts):
         p_node = n_s + p_i
-        best_s, best_d = -1, 96.0
+        is_anchor = all_pts[p_i] in anchor_set
+        max_seg_d = 32.0001 if is_anchor else 80.0001
+        best_s, best_d = -1, max_seg_d
+        touched_direct = False
         for s_i, seg in enumerate(corridor_segs):
             d = _pt_to_orth_seg_dist(px, py, seg)
-            if d <= 48.0:
+            if d <= 16.0:
                 uf.union(p_node, s_i)
+                touched_direct = True
             if d < best_d:
                 best_d, best_s = d, s_i
-        if best_s >= 0 and best_d <= 80.0:
+        if not touched_direct and best_s >= 0:
+            if (not is_anchor) and anchor_indices:
+                best_a_idx = -1
+                best_a_d = best_d
+                for a_i in anchor_indices:
+                    ax, ay = all_pts[a_i]
+                    da = math.hypot(px - ax, py - ay)
+                    if da < best_a_d:
+                        best_a_d, best_a_idx = da, a_i
+                if best_a_idx >= 0:
+                    uf.union(p_node, n_s + best_a_idx)
+                    continue
             uf.union(p_node, best_s)
 
-    # 3. Also connect pins/anchors directly within <= 96u of an anchor (or <= 64u pin-to-pin)
+    # 3a. Connect still-unanchored pins (e.g. short stub directly to a GND symbol with no traced
+    #     segment) to their single nearest anchor within <= 96u Manhattan distance. Never merge
+    #     anchor-to-anchor or two already-anchored clusters.
+    anchored_roots: Set[int] = {uf.find(n_s + a_i) for a_i in anchor_indices}
     for i in range(n_p):
+        if all_pts[i] in anchor_set or uf.find(n_s + i) in anchored_roots:
+            continue
+        px1, py1 = all_pts[i]
+        best_a_idx = -1
+        best_md = 97
+        for a_i in anchor_indices:
+            ax, ay = all_pts[a_i]
+            md = abs(px1 - ax) + abs(py1 - ay)
+            if md < best_md:
+                best_md, best_a_idx = md, a_i
+        if best_a_idx >= 0:
+            uf.union(n_s + i, n_s + best_a_idx)
+            anchored_roots.add(uf.find(n_s + i))
+
+    # 3b. Only connect two still-unanchored pins directly within <= 64u Manhattan distance.
+    anchored_roots = {uf.find(n_s + a_i) for a_i in anchor_indices}
+    for i in range(n_p):
+        if all_pts[i] in anchor_set or uf.find(n_s + i) in anchored_roots:
+            continue
         px1, py1 = all_pts[i]
         for j in range(i + 1, n_p):
+            if all_pts[j] in anchor_set or uf.find(n_s + j) in anchored_roots:
+                continue
             px2, py2 = all_pts[j]
-            thr = 96 if (all_pts[i] in anchor_set or all_pts[j] in anchor_set) else 64
-            if abs(px1 - px2) + abs(py1 - py2) <= thr:
+            if abs(px1 - px2) + abs(py1 - py2) <= 64:
                 uf.union(n_s + i, n_s + j)
     return uf
 
@@ -838,6 +907,7 @@ __all__ = [
     "_collect_ext_port_pin_locs",
     "_collect_pin_outward_sides_and_soft_interiors",
     "_compute_net_bbox_g",
+    "_corridor_segs_connect",
     "_drop_net_merging_labels",
     "_emit_clean_same_net_junctions",
     "_emit_ground_labels",
