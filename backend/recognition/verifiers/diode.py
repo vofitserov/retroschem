@@ -595,6 +595,22 @@ def classify_diode_or_polcap(
 # ---------------------------------------------------------------------------
 
 
+def _is_diagonal_diode_element(el: Element) -> bool:
+    """Return True if a diode/zener element's first two vision pins span diagonally (~45 degrees)."""
+    if el.comp_type not in ("diode", "zener"):
+        return False
+    pts = [
+        (float(p.x), float(p.y))
+        for p in (el.pins or ())[:2]
+        if p.x is not None and p.y is not None
+    ]
+    if len(pts) < 2:
+        return False
+    dx = abs(pts[1][0] - pts[0][0])
+    dy = abs(pts[1][1] - pts[0][1])
+    return max(dx, dy) >= 10.0 and min(dx, dy) >= 0.35 * max(dx, dy)
+
+
 def reconcile_diodes_and_polcaps_pixel(
     binary: np.ndarray,
     elements: List[Element],
@@ -606,13 +622,18 @@ def reconcile_diodes_and_polcaps_pixel(
 
     Stage: Stage 3 (Verifiers — Diode & Polcap Geometry).
     Inputs: `binary` `work_px` mask, `elements` list of `Element`s, and optional `gray`/`bgr` images.
-    Outputs: None; sets `el.polarity.pixel_diode_verdict` (`'polcap'`) or `pixel_verified_diode` (`True`) in place.
+    Outputs: None; sets `el.polarity.pixel_diode_verdict` (`'polcap'`), `pixel_verified_diode` (`True`),
+        or `diagonal_bridge_diode` (`True`) in place.
     """
     if not elements:
         return
 
     for el in elements:
         if el.comp_type not in ("polcap", "diode", "zener"):
+            continue
+
+        if _is_diagonal_diode_element(el):
+            el.ensure_polarity().diagonal_bridge_diode = True
             continue
 
         analysis = classify_diode_or_polcap(binary, el.bbox, gray=gray, bgr=bgr)

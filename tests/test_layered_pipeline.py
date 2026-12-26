@@ -17,14 +17,14 @@ import numpy as np
 import pytest
 
 from backend.recognition.pipeline import recognize
-from backend.recognition.stages.s1_scan import _preprocess_vintage_image, decode_gif_bytes
+from backend.recognition.stages.scan import _preprocess_vintage_image, decode_gif_bytes
 from backend.models import CVOptions, ComponentModel
 from backend.recognition.report import render_layer_previews
-from backend.recognition.stages.s2_ocr import extract_text_layer, heal_wire_intersections_across_mask
-from backend.recognition.stages.s3_components import extract_components_layer
-from backend.recognition.stages.s4_outlines import BackgroundLayer
-from backend.recognition.stages.s6_layout import extract_line_layer
-from backend.recognition.stages.s7_values import (
+from backend.recognition.stages.ocr import extract_text_layer, heal_wire_intersections_across_mask
+from backend.recognition.stages.components import extract_components_layer
+from backend.recognition.stages.outlines import BackgroundLayer
+from backend.recognition.stages.layout import extract_line_layer
+from backend.recognition.stages.values import (
     _update_component_type_preserving_pins,
     label_circuit_from_layers,
 )

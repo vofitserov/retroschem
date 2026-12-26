@@ -51,6 +51,7 @@ from backend.vintage_library import (
     snap_to_grid,
 )
 
+from .diode_bridge import layout_diode_bridges
 from .pin_binding import (
     _FLIP_180,
     _align_component_orientations_to_trace,
@@ -89,7 +90,15 @@ def _resolve_grid_pin_collisions(
     occupied_pin_net: Dict[Tuple[int, int], str] = {}
     collision_order = sorted(
         components,
-        key=lambda c: (0 if (c.custom_pins or (c.annotations or {}).get("magnetic_group_id")) else 1),
+        key=lambda c: (
+            0
+            if (
+                c.custom_pins
+                or (c.annotations or {}).get("magnetic_group_id")
+                or (c.annotations or {}).get("diode_bridge_id")
+            )
+            else 1
+        ),
     )
     for comp in collision_order:
         pin_assign = comp_pin_tnet.get(comp.id, {})
@@ -808,7 +817,8 @@ def _align_two_pins_to_tracks(
     for c_idx, (el, comp) in enumerate(zip(comp_elements, components)):
         if c_idx in skip_idxs or comp.custom_pins or comp.type not in two_pin_or_var:
             continue
-        if (comp.annotations or {}).get("magnetic_group_id"):
+        ann = comp.annotations or {}
+        if ann.get("magnetic_group_id") or ann.get("diode_bridge_id"):
             continue
         pa = al.comp_pin_tnet.get(comp.id, {})
         wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
@@ -891,14 +901,17 @@ def _align_components_to_wire_tracks(
     comp_pin_tnet: Dict[str, Dict[str, str]],
     seg_grid_map: Dict[int, Tuple[int, int, int, int]],
     px_to_sch: Callable[[float, float], Tuple[int, int]],
+    *,
+    bridge_locked: Optional[Set[int]] = None,
 ) -> None:
-    """Run wire-track-first placement across ICs, magnetic groups, transistors, passives, and ports.
+    """Run wire-track-first placement across ICs, magnetic groups, diode bridges, transistors, passives, and ports.
 
     Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Placement).
     Inputs: `trace` (`GraphTraceResult` in `work_px`); `comp_elements` (`Sequence[Element]`
         in `work_px`); `components` (`Sequence[ComponentModel]` in `schematic_grid` 16u);
         `comp_pin_tnet` (`Dict[str, Dict[str, str]]`); `seg_grid_map` (`Dict[int, Tuple[int, int, int, int]]`
-        in `schematic_grid` 16u); `px_to_sch` (`work_px -> schematic_grid` 16u callable).
+        in `schematic_grid` 16u); `px_to_sch` (`work_px -> schematic_grid` 16u callable);
+        `bridge_locked` (`Optional[Set[int]]` pre-laid-out diode bridge component indices).
     Outputs: `None`; mutates `components` positions and custom IC geometry in place.
     """
     if not components:
@@ -907,10 +920,13 @@ def _align_components_to_wire_tracks(
     if trace.traced_segments:
         _anchor_ic_pins_to_tracks(al, comp_elements, components, px_to_sch)
     al.start_locking(components)
+    for b_idx in (bridge_locked or ()):
+        al.lock_comp_pins(components[b_idx])
     mag_locked = align_magnetic_groups_on_grid(al, comp_elements, components, comp_pin_tnet)
+    locked_two_pins = set(mag_locked) | set(bridge_locked or ())
     if trace.traced_segments:
         _align_transistors_to_tracks(al, comp_elements, components)
-        _align_two_pins_to_tracks(al, comp_elements, components, locked_indices=mag_locked)
+        _align_two_pins_to_tracks(al, comp_elements, components, locked_indices=locked_two_pins)
         _align_ext_ports_to_tracks(al, comp_elements, components)
 
 
@@ -948,7 +964,8 @@ def _separate_overlapping_2pin_bodies(
 
     two_pins: List[Tuple[ComponentModel, str, int, int, int]] = []  # (comp, orient, fixed, lo, hi)
     for c in components:
-        if c.custom_pins or (c.annotations or {}).get("magnetic_group_id"):
+        ann = c.annotations or {}
+        if c.custom_pins or ann.get("magnetic_group_id") or ann.get("diode_bridge_id"):
             continue
         wps = get_world_pins(c.type, c.x, c.y, c.rotation)
         if len(wps) != 2:
@@ -1026,6 +1043,74 @@ def _separate_overlapping_2pin_bodies(
                         cb.y += db
                     items[idx] = (ca, loa + da, hia + da)
                     items[idx + 1] = (cb, lob + db, hib + db)
+                    break
+
+    # Also separate perpendicular (+) crossing 2-pin symbol bodies (e.g., partial/clipped
+    # diagonal bridges or dense clusters where a horizontal part crosses a vertical part).
+    h_parts = [
+        (c, int(min(wps[0]["x"], wps[1]["x"])), int(max(wps[0]["x"], wps[1]["x"])), int(wps[0]["y"]))
+        for c, ori, _, _, _ in two_pins
+        if ori == "H"
+        for wps in (get_world_pins(c.type, c.x, c.y, c.rotation),)
+        if len(wps) == 2
+    ]
+    v_parts = [
+        (c, int(wps[0]["x"]), int(min(wps[0]["y"], wps[1]["y"])), int(max(wps[0]["y"], wps[1]["y"])))
+        for c, ori, _, _, _ in two_pins
+        if ori == "V"
+        for wps in (get_world_pins(c.type, c.x, c.y, c.rotation),)
+        if len(wps) == 2
+    ]
+    for hi_idx, (ch, hx0, hx1, hy) in enumerate(h_parts):
+        for vi_idx, (cv, vx, vy0, vy1) in enumerate(v_parts):
+            if not (hx0 < vx < hx1 and vy0 < hy < vy1):
+                continue
+            occ_other = _all_pin_nets({ch.id, cv.id})
+
+            def _shift_ok(comp_m: ComponentModel, dx: int, dy: int, other: ComponentModel) -> bool:
+                pm = comp_pin_tnet.get(comp_m.id, {})
+                po = comp_pin_tnet.get(other.id, {})
+                other_pts = {
+                    (int(wp["x"]), int(wp["y"])): po.get(wp["name"], f"__NC_{other.id}_{wp['name']}")
+                    for wp in get_world_pins(other.type, other.x, other.y, other.rotation)
+                }
+                for wp in get_world_pins(comp_m.type, comp_m.x + dx, comp_m.y + dy, comp_m.rotation):
+                    pt = (int(wp["x"]), int(wp["y"]))
+                    nm = pm.get(wp["name"], f"__NC_{comp_m.id}_{wp['name']}")
+                    if pt in occ_other and occ_other[pt] != nm:
+                        return False
+                    if pt in other_pts and other_pts[pt] != nm:
+                        return False
+                return True
+
+            # Minimal displacement to clear the crossing along H's y or V's x
+            d_hy_up = vy0 - hy
+            d_hy_dn = vy1 - hy
+            d_vx_lt = hx0 - vx
+            d_vx_rt = hx1 - vx
+            moves = sorted(
+                [
+                    (abs(d_hy_up), "H", 0, d_hy_up),
+                    (abs(d_hy_dn), "H", 0, d_hy_dn),
+                    (abs(d_vx_lt), "V", d_vx_lt, 0),
+                    (abs(d_vx_rt), "V", d_vx_rt, 0),
+                ],
+                key=lambda item: item[0],
+            )
+            for _, which, dx, dy in moves:
+                if abs(dx) > 4 * step or abs(dy) > 4 * step:
+                    continue
+                if which == "H" and _shift_ok(ch, dx, dy, cv):
+                    ch.x += dx
+                    ch.y += dy
+                    hy += dy
+                    h_parts[hi_idx] = (ch, hx0 + dx, hx1 + dx, hy)
+                    break
+                if which == "V" and _shift_ok(cv, dx, dy, ch):
+                    cv.x += dx
+                    cv.y += dy
+                    vx += dx
+                    v_parts[vi_idx] = (cv, vx, vy0 + dy, vy1 + dy)
                     break
 
 
@@ -1283,7 +1368,18 @@ def place_components_on_grid(
             tr_pins=tr_pins,
         )
 
-    _align_components_to_wire_tracks(trace, comp_elements, components, comp_pin_tnet, seg_grid_map, px_to_sch)
+    bridge_locked = layout_diode_bridges(
+        trace, comp_elements, components, comp_pin_tnet, seg_grid_map, px_to_sch
+    )
+    _align_components_to_wire_tracks(
+        trace,
+        comp_elements,
+        components,
+        comp_pin_tnet,
+        seg_grid_map,
+        px_to_sch,
+        bridge_locked=bridge_locked,
+    )
     _reconcile_partial_border_components(trace, comp_elements, components, comp_pin_tnet, px_to_sch)
     _resolve_grid_pin_collisions(components, comp_pin_tnet)
     _separate_overlapping_2pin_bodies(components, comp_pin_tnet)

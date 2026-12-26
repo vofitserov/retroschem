@@ -42,7 +42,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from backend.models import CVOptions
-from backend.recognition.stages.s1_scan import _preprocess_vintage_image
+from backend.recognition.stages.scan import _preprocess_vintage_image
 from backend.ocr.electronics_ocr import clear_electronics_ocr_cache, set_electronics_ocr_weights_override
 from backend.ocr.classify import classify_text_token
 from backend.ocr.extract import extract_ocr_tokens

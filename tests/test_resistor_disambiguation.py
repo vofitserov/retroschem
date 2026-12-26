@@ -33,7 +33,7 @@ import numpy as np
 import pytest
 
 from backend.recognition.pipeline import recognize
-from backend.recognition.stages.s1_scan import _preprocess_vintage_image
+from backend.recognition.stages.scan import _preprocess_vintage_image
 from backend.models import CVOptions
 from backend.ocr.associate import annotate_elements_with_ocr
 from backend.ocr.classify import classify_text_token

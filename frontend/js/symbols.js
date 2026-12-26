@@ -871,23 +871,41 @@ function drawComponentLabels(ctx, comp, bb, lightMode) {
   }
 
   const lineStep = 18;
+  const labelSide = String(comp.annotations?.label_side || "").toLowerCase();
   if (isHoriz) {
     ctx.textAlign = "center";
     const n = labelLines.length;
-    labelLines.forEach((ln, idx) => {
-      ctx.font = ln.font;
-      ctx.fillStyle = ln.color;
-      ctx.fillText(ln.text, cx, bb.y0 - 5 - (n - 1 - idx) * lineStep);
-    });
+    if (labelSide === "bottom") {
+      labelLines.forEach((ln, idx) => {
+        ctx.font = ln.font;
+        ctx.fillStyle = ln.color;
+        ctx.fillText(ln.text, cx, bb.y1 + 12 + idx * lineStep);
+      });
+    } else {
+      labelLines.forEach((ln, idx) => {
+        ctx.font = ln.font;
+        ctx.fillStyle = ln.color;
+        ctx.fillText(ln.text, cx, bb.y0 - 5 - (n - 1 - idx) * lineStep);
+      });
+    }
   } else {
-    ctx.textAlign = "left";
     const n = labelLines.length;
     const startY = cy - ((n - 1) * lineStep) / 2 + 5;
-    labelLines.forEach((ln, idx) => {
-      ctx.font = ln.font;
-      ctx.fillStyle = ln.color;
-      ctx.fillText(ln.text, bb.x1 + 9, startY + idx * lineStep);
-    });
+    if (labelSide === "left") {
+      ctx.textAlign = "right";
+      labelLines.forEach((ln, idx) => {
+        ctx.font = ln.font;
+        ctx.fillStyle = ln.color;
+        ctx.fillText(ln.text, bb.x0 - 9, startY + idx * lineStep);
+      });
+    } else {
+      ctx.textAlign = "left";
+      labelLines.forEach((ln, idx) => {
+        ctx.font = ln.font;
+        ctx.fillStyle = ln.color;
+        ctx.fillText(ln.text, bb.x1 + 9, startY + idx * lineStep);
+      });
+    }
   }
   ctx.restore();
 }

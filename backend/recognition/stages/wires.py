@@ -24,7 +24,7 @@ import numpy as np
 from backend.common.color import non_neutral_ink_mask
 from backend.models import ComponentModel, WireModel
 from backend.recognition.core import Element, StageContext
-from backend.recognition.stages.s2_ocr import heal_wire_intersections_across_mask
+from backend.recognition.stages.ocr import heal_wire_intersections_across_mask
 from backend.recognition.wires.body_masks import (
     _build_component_body_masks,
     _fill_small_pinholes,
@@ -308,9 +308,9 @@ def build_cached_neural_cost_field(
         )
     except Exception as exc:
         if ctx is not None:
-            ctx.degrade("s5_wires", "failed building cached neural WireCostField", exc=exc)
+            ctx.degrade("wires", "failed building cached neural WireCostField", exc=exc)
         else:
-            _log.warning("s5_wires.build_cached_neural_cost_field: failed building cached neural WireCostField", exc_info=True)
+            _log.warning("wires.build_cached_neural_cost_field: failed building cached neural WireCostField", exc_info=True)
         return None
 
 

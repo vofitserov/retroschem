@@ -7,7 +7,7 @@ Covers:
   3. Real-tile execution with `PipelineConfig(strict=True)` and `RETROSCHEM_STRICT=1`
      producing ZERO `meta["degraded"]` events.
   4. Forced stage failures raising `StageDegradationError` in strict mode and recording
-     structured `meta["degraded"]` entries in non-strict mode (`plan_tiles`, `s5_wires`, `s7_values`).
+     structured `meta["degraded"]` entries in non-strict mode (`plan_tiles`, `wires`, `values`).
   5. Single global `apply_magnetic_grouping_and_sync_taps` call on multi-tile sheets (even with
      `wire_field_mode="off"`) and single global OCR labeling pass on both 1-tile and multi-tile sheets.
 """
@@ -35,9 +35,9 @@ from backend.recognition.core import (
     StageDegradationError,
     VerifierFlags,
 )
-from backend.recognition.stages import s3_components, s5_wires
-from backend.recognition.stages.s2_ocr import TextLayer
-from backend.recognition.stages.s4_outlines import BackgroundLayer
+from backend.recognition import stages
+from backend.recognition.stages.ocr import TextLayer
+from backend.recognition.stages.outlines import BackgroundLayer
 from backend.recognition.core.vector_graph import AnnotatedTextToken, VectorGraph
 from backend.recognition.stages import fusion as fusion_mod
 from backend.recognition.stages.fusion import (
@@ -416,14 +416,14 @@ def test_verifier_flag_ocr_type_reconcile_toggle_and_lightweight_contract():
         return els, toks
 
     els_off, toks_off = _make_scene()
-    n_off = s3_components.ocr_type_reconcile(
+    n_off = stages.components.ocr_type_reconcile(
         els_off, toks_off, verifiers=VerifierFlags(ocr_type_reconcile=False)
     )
     assert n_off == 0
     assert [e.comp_type for e in els_off] == ["res", "cap", "diode"]
 
     els_on, toks_on = _make_scene()
-    n_on = s3_components.ocr_type_reconcile(
+    n_on = stages.components.ocr_type_reconcile(
         els_on, toks_on, verifiers=VerifierFlags(ocr_type_reconcile=True)
     )
     assert n_on == 3
@@ -439,7 +439,7 @@ def test_verifier_flag_ocr_type_reconcile_toggle_and_lightweight_contract():
 
 
 def test_extract_components_layer_passes_ctx_verifiers_to_fusion():
-    """`s3_components.extract_components_layer` threads `ctx.config.verifiers` directly to fusion."""
+    """`stages.components.extract_components_layer` threads `ctx.config.verifiers` directly to fusion."""
     h, w = 240, 240
     gray = np.full((h, w), 255, dtype=np.uint8)
     binary = np.zeros((h, w), dtype=np.uint8)
@@ -490,7 +490,7 @@ def test_extract_components_layer_passes_ctx_verifiers_to_fusion():
             verifiers=VerifierFlags(polcap_plus=False),
         )
     )
-    comp_off = s3_components.extract_components_layer(
+    comp_off = stages.components.extract_components_layer(
         bg, txt, use_vision_model=True, enable_local_ocr=False, ctx=ctx_off, get_detector_fn=lambda: _CapPlusDet()
     )
     assert comp_off.elements[0].comp_type == "cap"
@@ -504,7 +504,7 @@ def test_extract_components_layer_passes_ctx_verifiers_to_fusion():
             verifiers=VerifierFlags(polcap_plus=True),
         )
     )
-    comp_on = s3_components.extract_components_layer(
+    comp_on = stages.components.extract_components_layer(
         bg, txt, use_vision_model=True, enable_local_ocr=False, ctx=ctx_on, get_detector_fn=lambda: _CapPlusDet()
     )
     assert comp_on.elements[0].comp_type == "polcap"
@@ -543,8 +543,8 @@ def test_real_tiles_succeed_under_strict_mode_with_zero_degradations(
 # ---------------------------------------------------------------------------
 
 
-def test_forced_s7_values_error_strict_vs_nonstrict(monkeypatch: pytest.MonkeyPatch):
-    """Forced `s7_values` OCR failure raises `StageDegradationError` when strict and records `meta['degraded']` when lenient."""
+def test_forced_values_error_strict_vs_nonstrict(monkeypatch: pytest.MonkeyPatch):
+    """Forced `values` OCR failure raises `StageDegradationError` when strict and records `meta['degraded']` when lenient."""
     if not TILE_01.is_file():
         pytest.skip("tile_01_mic_preamp.png not present")
 
@@ -555,23 +555,23 @@ def test_forced_s7_values_error_strict_vs_nonstrict(monkeypatch: pytest.MonkeyPa
     raw = TILE_01.read_bytes()
 
     res_lenient = recognize(raw, filename=TILE_01.name, config=PipelineConfig(strict=False))
-    s7_events = [ev for ev in res_lenient.meta["degraded"] if ev["stage"] == "s7_values"]
+    s7_events = [ev for ev in res_lenient.meta["degraded"] if ev["stage"] == "values"]
     assert len(s7_events) == 1
     assert s7_events[0]["exception_type"] == "RuntimeError"
     assert "forced s7 ocr crash" in s7_events[0]["message"]
 
-    with pytest.raises(StageDegradationError, match=r"\[s7_values\]") as exc_info:
+    with pytest.raises(StageDegradationError, match=r"\[values\]") as exc_info:
         recognize(raw, filename=TILE_01.name, config=PipelineConfig(strict=True))
-    assert exc_info.value.event.stage == "s7_values"
+    assert exc_info.value.event.stage == "values"
     assert isinstance(exc_info.value.__cause__, RuntimeError)
 
     monkeypatch.setenv("RETROSCHEM_STRICT", "1")
-    with pytest.raises(StageDegradationError, match=r"\[s7_values\]"):
+    with pytest.raises(StageDegradationError, match=r"\[values\]"):
         recognize(raw, filename=TILE_01.name, options=CVOptions())
 
 
-def test_forced_s5_magnetic_grouping_error_strict_vs_nonstrict(monkeypatch: pytest.MonkeyPatch):
-    """Forced `s5_wires` magnetic grouping failure raises in strict mode and degrades cleanly when non-strict."""
+def test_forced_wires_magnetic_grouping_error_strict_vs_nonstrict(monkeypatch: pytest.MonkeyPatch):
+    """Forced `wires` magnetic grouping failure raises in strict mode and degrades cleanly when non-strict."""
     img = np.full((320, 420, 3), 255, dtype=np.uint8)
     cv2.line(img, (100, 100), (100, 220), (0, 0, 0), 3)
     cv2.line(img, (180, 100), (180, 220), (0, 0, 0), 3)
@@ -605,17 +605,17 @@ def test_forced_s5_magnetic_grouping_error_strict_vs_nonstrict(monkeypatch: pyte
 
     monkeypatch.setattr(det_mod, "get_detector", lambda *a, **kw: _TwoIndDetector())
     monkeypatch.setattr(
-        s5_wires,
+        stages.wires,
         "apply_magnetic_grouping_and_sync_taps",
         lambda *a, **kw: (_ for _ in ()).throw(RuntimeError("forced mag crash")),
     )
 
     cfg_lenient = PipelineConfig(enable_ocr=False, use_vision_model=True, wire_field_mode="off", strict=False)
     res_lenient = recognize(raw, filename="mag_err.png", config=cfg_lenient)
-    assert any(ev["stage"] == "s5_wires" and "forced mag crash" in ev["message"] for ev in res_lenient.meta["degraded"])
+    assert any(ev["stage"] == "wires" and "forced mag crash" in ev["message"] for ev in res_lenient.meta["degraded"])
 
     cfg_strict = PipelineConfig(enable_ocr=False, use_vision_model=True, wire_field_mode="off", strict=True)
-    with pytest.raises(StageDegradationError, match=r"\[s5_wires\].*magnetic grouping failed"):
+    with pytest.raises(StageDegradationError, match=r"\[wires\].*magnetic grouping failed"):
         recognize(raw, filename="mag_err.png", config=cfg_strict)
 
 
@@ -732,7 +732,7 @@ def test_single_global_magnetic_grouping_on_multitile_sheet(monkeypatch: pytest.
     import backend.vision_model.detector as det_mod
     import backend.vision_model.tiler as tiler_mod
 
-    orig_mag = s5_wires.apply_magnetic_grouping_and_sync_taps
+    orig_mag = stages.wires.apply_magnetic_grouping_and_sync_taps
     mag_calls = {"n": 0}
 
     def _spy_mag(*a: Any, **kw: Any) -> Any:
@@ -742,7 +742,7 @@ def test_single_global_magnetic_grouping_on_multitile_sheet(monkeypatch: pytest.
     monkeypatch.setattr(det_mod, "get_detector", lambda *a, **kw: _TxDetector())
     monkeypatch.setattr(tiler_mod, "estimate_symbol_scale_and_plan_tiles", lambda *a, **kw: fixed_plan)
     monkeypatch.setattr(tiler_mod, "detect_non_circuit_blocks", lambda *a, **kw: [])
-    monkeypatch.setattr(s5_wires, "apply_magnetic_grouping_and_sync_taps", _spy_mag)
+    monkeypatch.setattr(stages.wires, "apply_magnetic_grouping_and_sync_taps", _spy_mag)
 
     # Works cleanly even with wire_field_mode="off" (no longer gated on outlines.probs_u8!)
     cfg = PipelineConfig(enable_ocr=False, use_vision_model=True, wire_field_mode="off", strict=True)
@@ -760,7 +760,7 @@ def test_single_global_magnetic_grouping_on_multitile_sheet(monkeypatch: pytest.
 def test_single_global_ocr_labeling_pass_on_1tile_and_legacy_env_deprecation(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ):
-    """1-tile runs `annotate_elements_with_ocr` ONCE (in s7_values, not s3_components), and legacy RETROSCHEM_TILED_OCR logs deprecation."""
+    """1-tile runs `annotate_elements_with_ocr` ONCE (in values, not components), and legacy RETROSCHEM_TILED_OCR logs deprecation."""
     if not TILE_01.is_file():
         pytest.skip("tile_01_mic_preamp.png not present")
 
@@ -770,7 +770,7 @@ def test_single_global_ocr_labeling_pass_on_1tile_and_legacy_env_deprecation(
     assert any("RETROSCHEM_TILED_OCR" in r.message and "deprecated" in r.message for r in caplog.records)
 
     orig_assoc = ocr_associate_mod.annotate_elements_with_ocr
-    orig_rec = s3_components.ocr_type_reconcile
+    orig_rec = stages.components.ocr_type_reconcile
     counts = {"assoc": 0, "reconcile": 0}
 
     def _spy_assoc(*a: Any, **kw: Any) -> Any:
@@ -782,7 +782,7 @@ def test_single_global_ocr_labeling_pass_on_1tile_and_legacy_env_deprecation(
         return orig_rec(*a, **kw)
 
     monkeypatch.setattr(ocr_associate_mod, "annotate_elements_with_ocr", _spy_assoc)
-    monkeypatch.setattr(s3_components, "ocr_type_reconcile", _spy_rec)
+    monkeypatch.setattr(stages.components, "ocr_type_reconcile", _spy_rec)
 
     res = recognize(TILE_01.read_bytes(), filename=TILE_01.name, config=PipelineConfig(strict=True))
     assert counts["reconcile"] == 1

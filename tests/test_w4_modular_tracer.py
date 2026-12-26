@@ -25,7 +25,7 @@ from backend.netlist import extract_point_to_net, extract_topology
 from backend.recognition import report as rec_report
 from backend.recognition.layout import placement as layout_placement
 from backend.recognition.layout import router as layout_router
-from backend.recognition.stages import s5_wires
+from backend.recognition import stages
 from backend.recognition.wires import body_masks as wire_body_masks
 from backend.recognition.wires import schema as wire_schema
 from backend.recognition.wires import tracer as wire_tracer
@@ -221,7 +221,7 @@ def test_strip_red_annotation_ink_uses_generic_non_neutral_mask():
     cv2.line(bgr_red, (100, 200), (500, 200), (15, 15, 15), 3)     # black wire
     cv2.line(bgr_red, (300, 194), (300, 206), (40, 40, 220), 3)    # red annotation touching wire
     no_txt = np.where(cv2.cvtColor(bgr_red, cv2.COLOR_BGR2GRAY) < 200, 255, 0).astype(np.uint8)
-    cleaned = s5_wires.strip_red_annotation_ink(no_txt, bgr_red, 2.5)
+    cleaned = stages.wires.strip_red_annotation_ink(no_txt, bgr_red, 2.5)
     assert cleaned[80, 100] == 0, "Red annotation ink should be stripped"
     assert cleaned[200, 200] > 0, "Black wire ink must survive"
 
@@ -229,5 +229,5 @@ def test_strip_red_annotation_ink_uses_generic_non_neutral_mask():
     bgr_multi = bgr_red.copy()
     cv2.rectangle(bgr_multi, (300, 300), (460, 380), (40, 220, 40), -1)  # green patch
     no_txt_m = np.where(cv2.cvtColor(bgr_multi, cv2.COLOR_BGR2GRAY) < 200, 255, 0).astype(np.uint8)
-    untouched = s5_wires.strip_red_annotation_ink(no_txt_m, bgr_multi, 2.5)
+    untouched = stages.wires.strip_red_annotation_ink(no_txt_m, bgr_multi, 2.5)
     assert untouched is no_txt_m

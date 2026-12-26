@@ -12,11 +12,11 @@ from backend.recognition.layout.placement import _assign_2pin_along_world_axis
 from backend.recognition.wires.schema import GraphTraceResult, PinTouch
 from backend.recognition.ic.frame_snap import _fit_opamp_triangle_geom
 from backend.recognition.ic.nn_pins import extract_ic_pins_and_numbers
-from backend.recognition.stages.s2_ocr import TextLayer
-from backend.recognition.stages.s3_components import ComponentsLayer
-from backend.recognition.stages.s4_outlines import BackgroundLayer
-from backend.recognition.stages.s6_layout import LineLayer
-from backend.recognition.stages.s7_values import label_circuit_from_layers
+from backend.recognition.stages.ocr import TextLayer
+from backend.recognition.stages.components import ComponentsLayer
+from backend.recognition.stages.outlines import BackgroundLayer
+from backend.recognition.stages.layout import LineLayer
+from backend.recognition.stages.values import label_circuit_from_layers
 from backend.recognition.core import Element
 from backend.recognition.core.vector_graph import VectorGraph
 from backend.ocr.associate import annotate_elements_with_ocr

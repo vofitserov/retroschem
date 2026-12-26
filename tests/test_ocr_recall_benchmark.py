@@ -33,7 +33,7 @@ import numpy as np
 import pytest
 
 from backend.models import CVOptions
-from backend.recognition.stages.s1_scan import _preprocess_vintage_image
+from backend.recognition.stages.scan import _preprocess_vintage_image
 from training.pipeline.golden_eval import (
     DEFAULT_GOLDEN_MANIFEST_PATH,
     load_golden_exclusions,

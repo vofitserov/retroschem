@@ -31,11 +31,11 @@ from backend.netlist import extract_topology, generate_spice_netlist
 from backend.simulator import run_simulation
 from backend.recognition.core import Element, Pin
 from backend.recognition.ports.nn_ports import ExternalPort, detect_external_edge_ports
-from backend.recognition.stages.s2_ocr import extract_text_layer
-from backend.recognition.stages.s3_components import extract_components_layer
-from backend.recognition.stages.s4_outlines import BackgroundLayer
-from backend.recognition.stages.s6_layout import extract_line_layer
-from backend.recognition.stages.s7_values import label_circuit_from_layers
+from backend.recognition.stages.ocr import extract_text_layer
+from backend.recognition.stages.components import extract_components_layer
+from backend.recognition.stages.outlines import BackgroundLayer
+from backend.recognition.stages.layout import extract_line_layer
+from backend.recognition.stages.values import label_circuit_from_layers
 from backend.recognition.core.vector_graph import AnnotatedTextToken
 from backend.vintage_library import GRID_SIZE, SYMBOL_LIBRARY, get_world_pins
 from backend.vision_model.detector import DEFAULT_WEIGHTS_PATH, VisionDetector

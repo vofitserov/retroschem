@@ -199,7 +199,7 @@ def _collect_orientation_axis_boxes(
         )
     except Exception as exc:
         if ctx is not None:
-            ctx.degrade("s1_scan", "page orientation box detection failed", exc=exc)
+            ctx.degrade("scan", "page orientation box detection failed", exc=exc)
         return 0.0, 0.0, [], []
     if not dets:
         return 0.0, 0.0, [], []
@@ -364,7 +364,7 @@ def _load_orientation_ocr_deps(
         return ocr, recognize_general_ocr_crops, electronics_domain_bonus
     except Exception as exc:
         if ctx is not None:
-            ctx.degrade("s1_scan", "page orientation OCR unavailable", exc=exc)
+            ctx.degrade("scan", "page orientation OCR unavailable", exc=exc)
         return None
 
 
@@ -441,7 +441,7 @@ def detect_page_orientation_90(
         preds = recognize_crops_fn(crops + crops_180, strip_borders=True)
     except Exception as exc:
         if ctx is not None:
-            ctx.degrade("s1_scan", "page orientation crop OCR failed", exc=exc)
+            ctx.degrade("scan", "page orientation crop OCR failed", exc=exc)
         return 0
 
     if len(preds) < 2 * n:
@@ -528,7 +528,7 @@ def probe_symbol_span_from_image(
             detector = _det_mod.get_detector()
     except Exception as exc:
         if ctx is not None:
-            ctx.degrade("s1_scan", "symbol span probe detector load failed", exc=exc)
+            ctx.degrade("scan", "symbol span probe detector load failed", exc=exc)
         return None
     if detector is None or not detector.is_available:
         return None
@@ -539,7 +539,7 @@ def probe_symbol_span_from_image(
         res = detector.detect(gray, force_tiling=False, auto_scale_tiling=False)
     except Exception as exc:
         if ctx is not None:
-            ctx.degrade("s1_scan", "symbol span probe detect failed", exc=exc)
+            ctx.degrade("scan", "symbol span probe detect failed", exc=exc)
         return None
     return probe_symbol_span(res)
 

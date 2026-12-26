@@ -14,7 +14,7 @@ import pytest
 
 from backend.common.geometry import iou_cover_xywh
 from backend.common.scale import PARAMS_PATH, registry
-from backend.recognition.stages.s1_scan import (
+from backend.recognition.stages.scan import (
     probe_symbol_span_from_image as _probe_symbol_span,
     _remove_halftone_stipple_bands,
 )
@@ -75,7 +75,7 @@ def test_probe_symbol_span_shared_and_consistent(monkeypatch):
     )
     assert probe_symbol_span(res_excl) is None
 
-    # s1_scan.probe_symbol_span_from_image delegates to canonical probe_symbol_span
+    # scan.probe_symbol_span_from_image delegates to canonical probe_symbol_span
     class _FakeDet:
         is_available = True
 

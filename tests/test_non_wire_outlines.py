@@ -2,8 +2,8 @@
 Unit and real-schematic regression tests for Phase 1 Non-Wire Outline Guardrails
 and Post-YOLO / Post-OCR Outline Refinement:
   - `backend.recognition.wires.repair` (Detector 1 dash-dot & Detector 3 dashed guards)
-  - `backend.recognition.stages.s4_outlines.build_post_component_exclude_mask`
-  - `backend.recognition.stages.s4_outlines.refine_dotted_outlines_post_components`
+  - `backend.recognition.stages.outlines.build_post_component_exclude_mask`
+  - `backend.recognition.stages.outlines.refine_dotted_outlines_post_components`
   - Real-tile regressions: Pioneer SX-626 Q13, Toshiba SA-500 GND bars & CCT-IF-,
     Pioneer SX-3700 V1, Pioneer SX-550 PIN_30/PIN_1/PIN_8, Toshiba SA-725 T103,
     and Yamaha CR-620 PCB border.
@@ -20,10 +20,10 @@ import numpy as np
 import pytest
 
 from backend.recognition.pipeline import recognize
-from backend.recognition.stages.s1_scan import _preprocess_vintage_image
+from backend.recognition.stages.scan import _preprocess_vintage_image
 from backend.models import CVOptions
 from backend.netlist import extract_topology
-from backend.recognition.stages import s2_ocr, s3_components, s4_outlines
+from backend.recognition import stages
 from backend.recognition.wires.repair import estimate_wire_stroke_width
 
 
@@ -45,20 +45,20 @@ def _run_perception_only(
         update_scale(stroke_w=context_stroke_width(binary))
         bin_u8 = np.where(binary > 0, 255, 0).astype(np.uint8)
         sw = estimate_wire_stroke_width(bin_u8)
-        text_layer = s2_ocr.extract_text_layer(
+        text_layer = stages.ocr.extract_text_layer(
             gray, bin_u8, bgr=bgr, stroke_w=sw, enable_ocr=enable_ocr,
             is_dense_sheet=is_dense_sheet, min_wire_length=min_wire_length,
         )
         update_scale(text_h=median_text_height(text_layer.tokens))
-        bg_layer = s4_outlines.BackgroundLayer(orig_gray=gray, orig_binary=bin_u8, orig_bgr=bgr, stroke_width=sw)
-        comp_layer = s3_components.extract_components_layer(
+        bg_layer = stages.outlines.BackgroundLayer(orig_gray=gray, orig_binary=bin_u8, orig_bgr=bgr, stroke_width=sw)
+        comp_layer = stages.components.extract_components_layer(
             bg_layer, text_layer, is_dense_sheet=is_dense_sheet,
             use_vision_model=use_vision_model, enable_local_ocr=enable_ocr,
         )
         return SimpleNamespace(background=bg_layer, text=text_layer, components=comp_layer)
-from backend.recognition.stages.s2_ocr import extract_text_layer
-from backend.recognition.stages.s3_components import extract_components_layer
-from backend.recognition.stages.s4_outlines import (
+from backend.recognition.stages.ocr import extract_text_layer
+from backend.recognition.stages.components import extract_components_layer
+from backend.recognition.stages.outlines import (
     BackgroundLayer,
     build_post_component_exclude_mask,
     refine_dotted_outlines_post_components,

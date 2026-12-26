@@ -1,4 +1,4 @@
-"""Per-tile perception (`s1_scan`, `s2_ocr`, `s3_components`, tile `s4_outlines` probs).
+"""Per-tile perception (`scan`, `ocr`, `components`, tile `outlines` probs).
 
 Stage: Stage 0 (Tiling/Planning — Per-Tile Perception Execution).
 Layer 1 of ``backend/recognition/tiling/`` (imports ``TilePlan`` from ``.planner`` only):
@@ -26,7 +26,7 @@ from backend.common.scale import (
 )
 from backend.ocr.engine import _get_ocr_worker_engines, use_ocr_engine
 from backend.recognition.core import Junction, StageContext, TileMasks, TileResult, TileSpec
-from backend.recognition.stages import s1_scan, s2_ocr, s3_components, s4_outlines, s5_wires
+from backend.recognition import stages
 from backend.recognition.wires.repair import estimate_wire_stroke_width
 from backend.vision_model.scale_norm import detector_input_rescale
 
@@ -66,12 +66,12 @@ def _run_single_tile_stages(
     Outputs: Dict bundle of `bg_layer`, `text_layer`, `comp_layer`, pre-wire OCR counts, preprocessed rasters, scale, and skew metadata.
     """
     cfg = ctx.config
-    with ctx.stage("s1_scan"):
-        sym_norm = s1_scan.compute_symbol_normalization(
+    with ctx.stage("scan"):
+        sym_norm = stages.scan.compute_symbol_normalization(
             tile_bgr, cfg, get_detector_fn=get_detector_fn, ctx=ctx
         )
         pre_info: Dict[str, Any] = {}
-        gray, binary, resize_scale, skew_deg, is_dense_sheet = s1_scan.preprocess_vintage_image(
+        gray, binary, resize_scale, skew_deg, is_dense_sheet = stages.scan.preprocess_vintage_image(
             tile_bgr,
             cfg,
             scale_override=(sym_norm["factor"] if (sym_norm and sym_norm["applied"]) else None),
@@ -82,14 +82,14 @@ def _run_single_tile_stages(
             nn_rescale = float(pre_info.get("policy_scale", 1.0)) / max(1e-6, float(resize_scale))
             sym_norm["nn_rescale"] = round(nn_rescale, 4)
         h, w = binary.shape
-        bgr_work = s1_scan.align_bgr_work(tile_bgr, (h, w), resize_scale, skew_deg)
+        bgr_work = stages.scan.align_bgr_work(tile_bgr, (h, w), resize_scale, skew_deg)
         update_scale(stroke_w=context_stroke_width(binary))
 
     with detector_input_rescale(nn_rescale):
-        with ctx.stage("s2_ocr"):
+        with ctx.stage("ocr"):
             bin_u8 = np.where(binary > 0, 255, 0).astype(np.uint8)
             sw = estimate_wire_stroke_width(bin_u8)
-            text_layer = s2_ocr.extract_text_layer(
+            text_layer = stages.ocr.extract_text_layer(
                 gray,
                 bin_u8,
                 bgr=bgr_work,
@@ -101,11 +101,11 @@ def _run_single_tile_stages(
             )
             update_scale(text_h=median_text_height(text_layer.tokens))
 
-        with ctx.stage("s3_components"):
-            bg_layer = s4_outlines.BackgroundLayer(
+        with ctx.stage("components"):
+            bg_layer = stages.outlines.BackgroundLayer(
                 orig_gray=gray, orig_binary=bin_u8, orig_bgr=bgr_work, stroke_width=sw
             )
-            comp_layer = s3_components.extract_components_layer(
+            comp_layer = stages.components.extract_components_layer(
                 bg_layer,
                 text_layer,
                 is_dense_sheet=is_dense_sheet,
@@ -117,14 +117,14 @@ def _run_single_tile_stages(
                 get_detector_fn=get_detector_fn,
             )
             # Component-anchored OCR rescues + lightweight pre-wire type reconciliation
-            # (full OCR value/RefDes association runs ONCE globally in Stage 7 `s7_values`).
+            # (full OCR value/RefDes association runs ONCE globally in Stage 7 `values`).
             pre_annotated_counts: Optional[Tuple[int, int]] = None
             if cfg.enable_ocr and comp_layer.elements:
                 ordered_for_ocr = sorted(
                     [el for el in comp_layer.elements if el.comp_type != "ext_port"],
                     key=lambda e: (int(e.cy // 40), int(e.cx)),
                 )
-                pre_annotated_counts = s3_components.reconcile_pre_wire_ocr_types(
+                pre_annotated_counts = stages.components.reconcile_pre_wire_ocr_types(
                     bg_layer,
                     text_layer,
                     comp_layer,
@@ -349,18 +349,18 @@ def _run_multi_tile_stages(
     """
     tile_cfg = child_ctx.config
     with use_scale(), use_ocr_engine(ocr_engine):
-        with child_ctx.stage("s1_scan"):
-            gray, binary, rs, skew, dense = s1_scan.preprocess_vintage_image(
+        with child_ctx.stage("scan"):
+            gray, binary, rs, skew, dense = stages.scan.preprocess_vintage_image(
                 tile_bgr, tile_cfg, scale_override=R_eff
             )
             h, w = binary.shape
-            bgr_work = s1_scan.align_bgr_work(tile_bgr, (h, w), rs, skew)
+            bgr_work = stages.scan.align_bgr_work(tile_bgr, (h, w), rs, skew)
             update_scale(stroke_w=context_stroke_width(binary))
 
-        with child_ctx.stage("s2_ocr"):
+        with child_ctx.stage("ocr"):
             bin_u8 = np.where(binary > 0, 255, 0).astype(np.uint8)
             sw = estimate_wire_stroke_width(bin_u8)
-            text = s2_ocr.extract_text_layer(
+            text = stages.ocr.extract_text_layer(
                 gray,
                 bin_u8,
                 bgr=bgr_work,
@@ -372,9 +372,9 @@ def _run_multi_tile_stages(
             )
             update_scale(text_h=median_text_height(text.tokens))
 
-        with child_ctx.stage("s3_components"):
-            bg = s4_outlines.BackgroundLayer(orig_gray=gray, orig_binary=bin_u8, orig_bgr=bgr_work, stroke_width=sw)
-            comp = s3_components.extract_components_layer(
+        with child_ctx.stage("components"):
+            bg = stages.outlines.BackgroundLayer(orig_gray=gray, orig_binary=bin_u8, orig_bgr=bgr_work, stroke_width=sw)
+            comp = stages.components.extract_components_layer(
                 bg,
                 text,
                 is_dense_sheet=dense,
@@ -389,10 +389,10 @@ def _run_multi_tile_stages(
             _, _, lx0, ly0, cw, ch = core_slice
 
             # Tile-local component-anchored OCR rescues + lightweight pre-wire type check
-            # (full global RefDes/value association runs ONCE on the stitched sheet in s7_values).
+            # (full global RefDes/value association runs ONCE on the stitched sheet in values).
             if tile_cfg.enable_ocr and comp.elements:
                 circuit_els = [el for el in comp.elements if el.comp_type != "ext_port"]
-                s3_components.reconcile_pre_wire_ocr_types(
+                stages.components.reconcile_pre_wire_ocr_types(
                     bg,
                     text,
                     comp,
@@ -402,8 +402,8 @@ def _run_multi_tile_stages(
                     ctx=child_ctx,
                 )
 
-        # Strip single-hue colored annotations (magnetic grouping runs ONCE globally in s5_wires)
-        wire_no_text_bin = s5_wires.strip_red_annotation_ink(text.no_text_binary, bg.orig_bgr, bg.stroke_width)
+        # Strip single-hue colored annotations (magnetic grouping runs ONCE globally in wires)
+        wire_no_text_bin = stages.wires.strip_red_annotation_ink(text.no_text_binary, bg.orig_bgr, bg.stroke_width)
 
     return bg, text, comp, wire_no_text_bin, rs, dense, w, h, core_slice
 
@@ -490,7 +490,7 @@ def perceive_tile(
     ocr_engine: Any = None,
     get_detector_fn: Optional[Callable[[], Any]] = None,
 ) -> TileResult:
-    """Execute perception stages `s1..s3` (+ tile `s4_outlines` probs) on one tile.
+    """Execute perception stages `scan`/`ocr`/`components` (+ tile `outlines` probs) on one tile.
 
     Stage: Stage 0 (Tiling/Planning — Tile Perception Entrypoint).
     Inputs:

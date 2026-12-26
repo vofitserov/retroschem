@@ -77,10 +77,10 @@ from backend.recognition.report import (
     build_layers_catalog as legacy_build_layers_catalog,
     render_layer_previews as legacy_render_layer_previews,
 )
-from backend.recognition.stages.s2_ocr import TextLayer
-from backend.recognition.stages.s3_components import ComponentsLayer, JunctionPoint
-from backend.recognition.stages.s4_outlines import BackgroundLayer
-from backend.recognition.stages.s6_layout import LineLayer
+from backend.recognition.stages.ocr import TextLayer
+from backend.recognition.stages.components import ComponentsLayer, JunctionPoint
+from backend.recognition.stages.outlines import BackgroundLayer
+from backend.recognition.stages.layout import LineLayer
 from backend.recognition.core.vector_graph import (
     AnnotatedTextToken,
     VecSegment,

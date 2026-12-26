@@ -9,8 +9,8 @@ Covers:
      (`meta["config"]`, `meta["stage_timings_s"]`, `meta["degraded"]`), and parity
      with `cv_pipeline.extract_schematic_from_gif` for both 1-tile and multi-tile sheets.
   4. Strict-mode `StageDegradationError` vs non-strict `meta["degraded"]` recording
-     across `s3_components`, `s4_outlines`, and multi-tile `plan_tiles`.
-  5. Single-source-of-truth `s5_wires` helpers (`prune_disconnected_ext_ports`,
+     across `components`, `outlines`, and multi-tile `plan_tiles`.
+  5. Single-source-of-truth `wires` helpers (`prune_disconnected_ext_ports`,
      `build_rail_and_port_flags`) and legacy facade re-export identities.
 """
 
@@ -52,7 +52,7 @@ from backend.recognition.report import (
     net_sort_key,
     render_layer_previews,
 )
-from backend.recognition.stages import s5_wires
+from backend.recognition import stages
 from backend.recognition.tiling import plan_tiles, stitch_tiles
 from backend.recognition.ports.nn_ports import ExternalPort
 from backend.recognition.core.vector_graph import AnnotatedTextToken
@@ -153,15 +153,15 @@ def test_recognition_stages_tiling_pipeline_obey_strict_dag():
                     )
 
     # Verify strict topological order among stage modules:
-    # s1_scan < s2_ocr < s4_outlines < s3_components < s5_wires < s6_layout < s7_values
+    # scan < ocr < outlines < components < wires < layout < values
     stage_order = {
-        "s1_scan": 1,
-        "s2_ocr": 2,
-        "s4_outlines": 3,
-        "s3_components": 4,
-        "s5_wires": 5,
-        "s6_layout": 6,
-        "s7_values": 7,
+        "scan": 1,
+        "ocr": 2,
+        "outlines": 3,
+        "components": 4,
+        "wires": 5,
+        "layout": 6,
+        "values": 7,
     }
     for stage_name, rank in stage_order.items():
         path = STAGES_DIR / f"{stage_name}.py"
@@ -171,7 +171,11 @@ def test_recognition_stages_tiling_pipeline_obey_strict_dag():
                 f"Stage {stage_name} must not import higher layer {imp!r}"
             )
             for other_stage, other_rank in stage_order.items():
-                if other_stage != stage_name and other_stage in imp:
+                if other_stage == stage_name:
+                    continue
+                if imp in (f".{other_stage}", f"backend.recognition.stages.{other_stage}") or imp.startswith(
+                    (f".{other_stage}.", f"backend.recognition.stages.{other_stage}.")
+                ):
                     assert other_rank < rank, (
                         f"Backwards stage dependency: {stage_name} (rank {rank}) -> {other_stage} (rank {other_rank})"
                     )
@@ -305,7 +309,7 @@ def test_recognize_1tile_schema_observability_and_cv_pipeline_parity(monkeypatch
     assert meta["config"]["strict"] is False
     assert meta["degraded"] == []
     timings = meta["stage_timings_s"]
-    for stage_key in ("s1_scan", "plan_tiles", "s2_ocr", "s3_components", "stitch_tiles", "s5_wires", "s6_layout", "s7_values", "report"):
+    for stage_key in ("scan", "plan_tiles", "ocr", "components", "stitch_tiles", "wires", "layout", "values", "report"):
         assert stage_key in timings and timings[stage_key] >= 0.0
     assert isinstance(res.vector_summary, dict)
     assert isinstance(res.previews, dict) and "original" in res.previews
@@ -394,7 +398,7 @@ def test_recognize_multitile_auto_routing_and_observability(monkeypatch):
     assert meta["tiling_stats"]["cut_ends"] == 0
     assert meta["degraded"] == []
     assert isinstance(meta["config"], dict)
-    for k in ("s1_scan", "plan_tiles", "stitch_tiles", "s4_outlines", "s5_wires", "s6_layout", "s7_values", "report"):
+    for k in ("scan", "plan_tiles", "stitch_tiles", "outlines", "wires", "layout", "values", "report"):
         assert k in meta["stage_timings_s"]
     resistors = [c for c in res.schematic.components if c.type == "res"]
     assert len(resistors) == 2
@@ -424,25 +428,25 @@ def test_strict_mode_raises_stage_degradation_error_and_nonstrict_records_event(
     res = recognize(png_bytes, filename="lenient.png", config=cfg_lenient)
     assert len(res.meta["degraded"]) >= 1
     ev = res.meta["degraded"][0]
-    assert ev["stage"] == "s3_components"
+    assert ev["stage"] == "components"
     assert ev["exception_type"] == "RuntimeError"
     assert "simulated onnx crash" in ev["message"]
 
     # Strict via PipelineConfig(strict=True)
     cfg_strict = PipelineConfig(enable_ocr=False, use_vision_model=True, wire_field_mode="off", strict=True)
-    with pytest.raises(StageDegradationError, match=r"\[s3_components\].*vision detector failed") as exc_info:
+    with pytest.raises(StageDegradationError, match=r"\[components\].*vision detector failed") as exc_info:
         recognize(png_bytes, filename="strict.png", config=cfg_strict)
-    assert exc_info.value.event.stage == "s3_components"
+    assert exc_info.value.event.stage == "components"
     assert isinstance(exc_info.value.__cause__, RuntimeError)
 
     # Strict via RETROSCHEM_STRICT=1 environment variable
     monkeypatch.setenv("RETROSCHEM_STRICT", "1")
-    with pytest.raises(StageDegradationError, match=r"\[s3_components\]"):
+    with pytest.raises(StageDegradationError, match=r"\[components\]"):
         recognize(png_bytes, filename="strict_env.png", options=CVOptions(enable_ocr=False, use_vision_model=True))
 
 
-def test_strict_mode_raises_on_s4_outlines_failure(monkeypatch):
-    """Strict mode also raises `StageDegradationError` when `s4_outlines` wire_field fails."""
+def test_strict_mode_raises_on_outlines_failure(monkeypatch):
+    """Strict mode also raises `StageDegradationError` when `outlines` wire_field fails."""
     import backend.vision_model.detector as det_mod
     import backend.vision_model.wire_field_infer as wf_mod
 
@@ -465,17 +469,17 @@ def test_strict_mode_raises_on_s4_outlines_failure(monkeypatch):
     png_bytes = _encode_png_bytes(img)
 
     cfg_strict = PipelineConfig(enable_ocr=False, use_vision_model=True, strict=True)
-    with pytest.raises(StageDegradationError, match=r"\[s4_outlines\]"):
+    with pytest.raises(StageDegradationError, match=r"\[outlines\]"):
         recognize(png_bytes, filename="wf_strict.png", config=cfg_strict)
 
 
 # ---------------------------------------------------------------------------
-# 5. Single-Source-of-Truth `s5_wires` Helpers
+# 5. Single-Source-of-Truth `wires` Helpers
 # ---------------------------------------------------------------------------
 
 
-def test_s5_wires_prune_disconnected_ext_ports_and_rail_flags():
-    """Verify `s5_wires.prune_disconnected_ext_ports` & `build_rail_and_port_flags`."""
+def test_wires_prune_disconnected_ext_ports_and_rail_flags():
+    """Verify `stages.wires.prune_disconnected_ext_ports` & `build_rail_and_port_flags`."""
     c_res = ComponentModel(id="c1", refdes="R1", type="res", x=160, y=160, rotation="R0")
     c_ep_wired = ComponentModel(id="c2", refdes="PIN_1", type="ext_port", x=320, y=160, rotation="R0")
     c_ep_orphan = ComponentModel(id="c3", refdes="PIN_2", type="ext_port", x=640, y=480, rotation="R0")
@@ -494,7 +498,7 @@ def test_s5_wires_prune_disconnected_ext_ports_and_rail_flags():
         net_to_comp_indices={"N1": {0, 1}, "N9": [2]},
     )
 
-    kept_c, kept_e = s5_wires.prune_disconnected_ext_ports(
+    kept_c, kept_e = stages.wires.prune_disconnected_ext_ports(
         [c_res, c_ep_wired, c_ep_orphan], els, ext_port_start_idx=1, wire_models=wires, trace_result=trace
     )
     assert [c.id for c in kept_c] == ["c1", "c2"]
@@ -510,7 +514,7 @@ def test_s5_wires_prune_disconnected_ext_ports_and_rail_flags():
         AnnotatedTextToken(text="+12V", raw_text="+12V", cx=400.0, cy=100.0, bbox=(380, 90, 40, 20), score=0.9, role="net"),
     ]
     ep = ExternalPort(x=100.0, y=100.0, pin_number="1", label_name="PIN_1", edge_side="L", wire_dir="R")
-    flags = s5_wires.build_rail_and_port_flags(toks, [ep])
+    flags = stages.wires.build_rail_and_port_flags(toks, [ep])
     names = [f["name"] for f in flags]
     assert "GND" in names
     assert "+12V" in names

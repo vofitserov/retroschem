@@ -1,8 +1,8 @@
 """Single unified recognition orchestrator (`recognize` / `recognize_sheet_bgr`).
 
 Executes one clean end-to-end DAG for BOTH 1-tile and multi-tile schematics:
-  `s1_scan` -> `plan_tiles` -> `perceive_tiles` -> `stitch_tiles`
-  -> `_finish_sheet` (`s4_outlines` -> `s5_wires` -> `s6_layout` -> `s7_values` -> `report`)
+  `scan` -> `plan_tiles` -> `perceive_tiles` -> `stitch_tiles`
+  -> `_finish_sheet` (`outlines` -> `wires` -> `layout` -> `values` -> `report`)
 
 Records per-stage timings, frozen configuration, and recoverable degradations via
 `StageContext`, exposing them in `meta["config"]`, `meta["stage_timings_s"]`, and
@@ -41,7 +41,7 @@ from backend.recognition.report import (
     render_layer_previews,
     serialize_ocr_tokens,
 )
-from backend.recognition.stages import s1_scan, s4_outlines, s5_wires, s6_layout, s7_values
+from backend.recognition import stages
 from backend.recognition.tiling import TilePlan, _shift_port_dict, perceive_tiles, plan_tiles, stitch_tiles
 from backend.recognition.wires.schema import GraphTraceResult
 from backend.recognition.core.vector_graph import AnnotatedTextToken
@@ -129,7 +129,7 @@ class _FinishPrep:
 
 @dataclass
 class _SheetStagesOutput:
-    """Shared output of unified sheet-global Stages 5 (`s5_wires`) and 6 (`s6_layout`)."""
+    """Shared output of unified sheet-global Stages 5 (`wires`) and 6 (`layout`)."""
 
     components: List[ComponentModel]
     comp_elements: List[Element]
@@ -177,7 +177,7 @@ def _run_magnetic_grouping(
     if sum(1 for el in comp_elements if el.comp_type in ("ind", "ind_tapped")) < 2:
         return None
     try:
-        _, core_bar_mask = s5_wires.apply_magnetic_grouping_and_sync_taps(
+        _, core_bar_mask = stages.wires.apply_magnetic_grouping_and_sync_taps(
             comp_elements,
             components,
             binary=prep.core_ink_bin,
@@ -189,7 +189,7 @@ def _run_magnetic_grouping(
         )
         return core_bar_mask
     except Exception as exc:
-        ctx.degrade("s5_wires", "magnetic grouping failed", exc=exc)
+        ctx.degrade("wires", "magnetic grouping failed", exc=exc)
         return None
 
 
@@ -216,9 +216,9 @@ def _run_sheet_wire_and_layout(
     yolo_crossings = [c.to_tuple(rounded=round_pts) for c in state.crossings]
 
     t_tr0 = time.perf_counter()
-    with ctx.stage("s5_wires"):
+    with ctx.stage("wires"):
         core_bar_mask = _run_magnetic_grouping(ctx, state, prep, comp_elements, components)
-        cost_field = s5_wires.build_cached_neural_cost_field(
+        cost_field = stages.wires.build_cached_neural_cost_field(
             bgr=state.work_bgr,
             gray=state.work_gray,
             no_text_bin=prep.wire_no_text_bin,
@@ -236,7 +236,7 @@ def _run_sheet_wire_and_layout(
             el_masks=prep.el_masks,
             ctx=ctx,
         )
-        trace = s5_wires.trace_wires(
+        trace = stages.wires.trace_wires(
             no_text_bin=prep.wire_no_text_bin,
             vg=state.vector_graph,
             comp_elements=comp_elements,
@@ -263,8 +263,8 @@ def _run_sheet_wire_and_layout(
     prep.release_rasters()
 
     t_rt0 = time.perf_counter()
-    with ctx.stage("s6_layout"):
-        components, comp_elements, wire_models, junction_models, labels = s6_layout.route_schematic_grid(
+    with ctx.stage("layout"):
+        components, comp_elements, wire_models, junction_models, labels = stages.layout.route_schematic_grid(
             trace=trace,
             comp_elements=comp_elements,
             components=components,
@@ -344,8 +344,8 @@ def _prepare_single_tile_finish_inputs(state: SheetState) -> _FinishPrep:
     bundle = getattr(state, "_single_tile_bundle")
     bg_layer, text_layer = bundle["bg_layer"], bundle["text_layer"]
 
-    state.net_flags = s5_wires.build_rail_and_port_flags(state.tokens_work, state.external_ports)
-    wire_no_text_bin = s5_wires.strip_red_annotation_ink(
+    state.net_flags = stages.wires.build_rail_and_port_flags(state.tokens_work, state.external_ports)
+    wire_no_text_bin = stages.wires.strip_red_annotation_ink(
         text_layer.no_text_binary, bg_layer.orig_bgr, bg_layer.stroke_width
     )
     core_ink_bin = bg_layer.orig_binary
@@ -386,8 +386,8 @@ def _prepare_multi_tile_finish_inputs(
 
     bundle = getattr(state, "_multi_tile_bundle")
     R_eff = grid.resize_scale
-    with ctx.stage("s4_outlines"):
-        outlines = s4_outlines.stitch_sheet_outlines(
+    with ctx.stage("outlines"):
+        outlines = stages.outlines.stitch_sheet_outlines(
             paste_order=bundle["paste_order"],
             tile_results=state.tile_results,
             global_no_text_bin=state.no_text_bin,
@@ -453,7 +453,7 @@ def _run_sheet_labeling(
             merged_dotted[k] = max(int(merged_dotted.get(k, 0)), int(v))
         sheet_out.trace.dotted_counts = merged_dotted
 
-        line_layer = s6_layout.LineLayer(
+        line_layer = stages.layout.LineLayer(
             components=sheet_out.components,
             comp_elements=sheet_out.comp_elements,
             wires=sheet_out.wires,
@@ -467,8 +467,8 @@ def _run_sheet_labeling(
         )
         populate_diagnostic_vector_graph(comp_layer.vector_graph, line_layer.trace_result, state.all_elements)
 
-        with ctx.stage("s7_values"):
-            components, labels, notes, labeling_stats = s7_values.label_circuit_from_layers(
+        with ctx.stage("values"):
+            components, labels, notes, labeling_stats = stages.values.label_circuit_from_layers(
                 bg_layer,
                 text_layer,
                 comp_layer,
@@ -484,9 +484,9 @@ def _run_sheet_labeling(
     t_post0 = time.perf_counter()
     sheet_tokens: Sequence[AnnotatedTextToken] = state.tokens
     notes = []
-    with ctx.stage("s7_values"):
+    with ctx.stage("values"):
         if cfg.enable_ocr:
-            sheet_tokens, notes = s7_values.associate_sheet_ocr(
+            sheet_tokens, notes = stages.values.associate_sheet_ocr(
                 sheet_out.components,
                 sheet_out.wires,
                 sheet_tokens,
@@ -622,7 +622,7 @@ def _finalize_multi_tile_report(
     sheet_tokens = label_aux["sheet_tokens"]
 
     topo_final = extract_topology(schematic)
-    s6_layout.sync_ic_pin_nets(components, topo_final)
+    stages.layout.sync_ic_pin_nets(components, topo_final)
 
     detected_modules = build_detected_modules(components, W, H, plan.estimated_symbol_px)
     layers_meta = build_tiled_layers_meta(
@@ -764,7 +764,7 @@ def _finish_sheet(
     """
     grid = _resolve_sheet_grid(ctx, state)
 
-    components_init, comp_elements_init, ext_port_start_idx = s6_layout.build_line_layer_components(
+    components_init, comp_elements_init, ext_port_start_idx = stages.layout.build_line_layer_components(
         state.elements,
         state.external_ports,
         px_to_sch=grid.px_to_sch,
@@ -918,8 +918,8 @@ def recognize(
         cfg = config if config is not None else PipelineConfig.from_options(options)
         ctx = StageContext(config=cfg)
 
-        with ctx.stage("s1_scan"):
-            prep = s1_scan.prepare_scan(image_bytes, cfg, ctx=ctx)
+        with ctx.stage("scan"):
+            prep = stages.scan.prepare_scan(image_bytes, cfg, ctx=ctx)
 
         return recognize_sheet_bgr(
             bgr=prep.bgr,

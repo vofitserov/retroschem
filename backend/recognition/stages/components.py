@@ -3,7 +3,7 @@
 Executes YOLOv11n-pose detection on the text-masked grayscale canvas, fuses
 detections with the configurable verifier pipeline (`fuse_vision_and_vector_geometry`
 gated by `VerifierFlags`), extracts IC perimeter pins on the original scan,
-delegates post-YOLO 6-ch neural outline extraction to `s4_outlines` (strictly
+delegates post-YOLO 6-ch neural outline extraction to `outlines` (strictly
 before external-port detection so `detect_external_edge_ports` receives
 `dotted_mask` and `border_tracks`), runs component-anchored OCR token rescues
 (`rescue_component_anchored_tokens`), and exposes the lightweight pre-wire
@@ -37,8 +37,8 @@ from backend.ocr.associate import _refine_comp_type_from_evidence, apply_comp_ty
 from backend.recognition.core import Element, StageContext, VerifierFlags
 from backend.recognition.ic import enrich_ic_elements_with_pins
 from backend.recognition.ports import ExternalPort, detect_external_edge_ports
-from backend.recognition.stages.s2_ocr import TextLayer
-from backend.recognition.stages.s4_outlines import BackgroundLayer, extract_tile_outlines
+from backend.recognition.stages.ocr import TextLayer
+from backend.recognition.stages.outlines import BackgroundLayer, extract_tile_outlines
 from backend.recognition.core.vector_graph import AnnotatedTextToken, VectorGraph
 from backend.recognition.verifiers.transistor_pins import TRANSISTOR_TYPES
 
@@ -217,9 +217,9 @@ def _run_tile_vision_detection(
         return vision_res, detector
     except Exception as exc:
         if ctx is not None:
-            ctx.degrade("s3_components", "vision detector failed", exc=exc)
+            ctx.degrade("components", "vision detector failed", exc=exc)
             if log is not None:
-                active_log.warning("s3_components.extract_components_layer: vision detector failed", exc_info=True)
+                active_log.warning("components.extract_components_layer: vision detector failed", exc_info=True)
         else:
             active_log.warning("layers.extract_components_layer: vision detector failed", exc_info=True)
         return None, None
@@ -305,7 +305,7 @@ def _run_post_fusion_enrichment(
     )
 
     if ctx is not None:
-        with ctx.stage("s4_outlines"):
+        with ctx.stage("outlines"):
             extract_tile_outlines(
                 bg_layer, text_layer, elements, vg=vg, allow_neural=use_vision_model, ctx=ctx
             )
@@ -480,9 +480,9 @@ def ocr_oversized_ic_tokens(
             raw_res, _ = eng(cv2.cvtColor(sm_ch, cv2.COLOR_GRAY2BGR))
         except Exception as exc:
             if ctx is not None:
-                ctx.degrade("s3_components", "oversized IC OCR engine call failed", exc=exc)
+                ctx.degrade("components", "oversized IC OCR engine call failed", exc=exc)
             else:
-                _log.warning("s3_components.ocr_oversized_ic_tokens: OCR engine call failed", exc_info=True)
+                _log.warning("components.ocr_oversized_ic_tokens: OCR engine call failed", exc_info=True)
             continue
         for item in raw_res or []:
             if len(item) < 3:
@@ -610,9 +610,9 @@ def _run_guarded_rescue(
         return fn()
     except Exception as exc:
         if ctx is not None:
-            ctx.degrade("s3_components", f"{label} failed", exc=exc)
+            ctx.degrade("components", f"{label} failed", exc=exc)
         else:
-            _log.warning("s3_components.rescue_component_anchored_tokens: %s failed", label, exc_info=True)
+            _log.warning("components.rescue_component_anchored_tokens: %s failed", label, exc_info=True)
         return [] if default is None else default
 
 
@@ -827,9 +827,9 @@ def ocr_type_reconcile(
         return _run_ocr_type_reconcile(circuit_els, tokens, search_radius=search_radius)
     except Exception as exc:
         if ctx is not None:
-            ctx.degrade("s3_components", "ocr_type_reconcile failed", exc=exc)
+            ctx.degrade("components", "ocr_type_reconcile failed", exc=exc)
         else:
-            _log.warning("s3_components.ocr_type_reconcile: failed", exc_info=True)
+            _log.warning("components.ocr_type_reconcile: failed", exc_info=True)
         return 0
 
 

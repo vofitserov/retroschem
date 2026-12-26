@@ -31,7 +31,7 @@ from fastapi.testclient import TestClient
 
 from backend import main as main_mod
 from backend.recognition.pipeline import recognize
-from backend.recognition.stages.s1_scan import decode_gif_bytes, rotate_image_ccw
+from backend.recognition.stages.scan import decode_gif_bytes, rotate_image_ccw
 from backend.erc_validator import run_erc
 from backend.fullres_previews import FullResAssetCache
 from backend.ltspice_asc import (

@@ -20,7 +20,7 @@ from backend.recognition.core import Element, IcInfo, Pin
 from backend.recognition.layout.placement import _build_snapped_wire_tracks
 from backend.recognition.layout.router import project_trace_to_schematic_grid
 from backend.recognition.wires.schema import GraphTraceResult, PinTouch, TraceSegment
-from backend.recognition.stages.s7_values import _update_component_type_preserving_pins
+from backend.recognition.stages.values import _update_component_type_preserving_pins
 from backend.vintage_library import get_world_pins, snap_to_grid
 
 

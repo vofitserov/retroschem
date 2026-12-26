@@ -60,8 +60,11 @@ def _is_3pin_crystal(el: Element) -> bool:
     )
 
 
+_DIAG_TWO_PIN_TYPES = frozenset({"diode", "zener", "cap", "polcap", "varcap"})
+
+
 def _is_diagonal_element(el: Element) -> bool:
-    """Check whether a diode or zener is oriented diagonally (~45 degrees, e.g., rectifier bridge arm).
+    """Check whether a diode, zener, or capacitor is oriented diagonally (~45 degrees, e.g., rectifier bridge arm).
 
     Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
     Inputs: `el` (Stage 3 ``Element`` with optional ``polarity`` metadata and ``pins`` in ``work_px``).
@@ -76,6 +79,126 @@ def _is_diagonal_element(el: Element) -> bool:
         if max(dx, dy) >= 10.0 and min(dx, dy) >= 0.35 * max(dx, dy):
             return True
     return False
+
+
+def _diagonal_lead_axis(
+    el: Element,
+    solid_bin: Optional[np.ndarray] = None,
+    *,
+    near_diag_neighbor: bool = False,
+) -> Optional[Tuple[float, float]]:
+    """Return unit lead-axis vector ``(ux, uy)`` for a ~45-degree diode/capacitor, or ``None``.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+    Inputs: `el` (Stage 3 ``Element`` in ``work_px``), optional `solid_bin` (2D ``uint8`` ink mask),
+        and `near_diag_neighbor` (``True`` when another keypoint-diagonal bridge component lies nearby,
+        allowing structure-tensor fallback when one keypoint is slightly noisy).
+    Outputs: Unit ``(ux, uy)`` lead direction in ``work_px``, or ``None`` if element is orthogonal.
+    """
+    if el.comp_type not in _DIAG_TWO_PIN_TYPES:
+        return None
+    pts = [(float(p.x), float(p.y)) for p in (el.pins or ())[:2] if p.x is not None and p.y is not None]
+    if len(pts) >= 2:
+        dx = pts[1][0] - pts[0][0]
+        dy = pts[1][1] - pts[0][1]
+        adx, ady = abs(dx), abs(dy)
+        if max(adx, ady) >= 10.0 and min(adx, ady) >= 0.35 * max(adx, ady):
+            d = math.hypot(dx, dy)
+            return (dx / d, dy / d)
+
+    if near_diag_neighbor and solid_bin is not None:
+        bx, by, bw, bh = el.bbox
+        if bw >= 16 and bh >= 16 and 0.68 <= (bw / float(bh)) <= 1.48:
+            h, w = solid_bin.shape[:2]
+            pad = min(4, bw // 6, bh // 6)
+            x0, y0 = max(0, bx + pad), max(0, by + pad)
+            x1, y1 = min(w, bx + bw - pad), min(h, by + bh - pad)
+            if x1 - x0 >= 10 and y1 - y0 >= 10:
+                sub = solid_bin[y0:y1, x0:x1].astype(np.float32)
+                gx = cv2.Sobel(sub, cv2.CV_32F, 1, 0, ksize=3)
+                gy = cv2.Sobel(sub, cv2.CV_32F, 0, 1, ksize=3)
+                energy = float(np.sum(gx * gx + gy * gy))
+                if energy > 1e-3:
+                    c2 = float(np.sum(gx * gx - gy * gy))
+                    s2 = float(np.sum(2.0 * gx * gy))
+                    coherence = math.hypot(c2, s2) / energy
+                    ang = 0.5 * math.atan2(s2, c2)
+                    ang_deg = abs(math.degrees(ang))
+                    if 22.0 <= ang_deg <= 68.0 and coherence >= 0.08:
+                        return (math.cos(ang), math.sin(ang))
+    return None
+
+
+def _paint_diagonal_two_pin_body(
+    el: Element,
+    solid_bin: np.ndarray,
+    axis_u: Tuple[float, float],
+    stroke_w: float,
+    pad_stroke: int,
+    prof: ComponentWireProfile,
+) -> _CroppedMask:
+    """Rasterize a tight 45-degree rotated rectangle body mask for a diagonal diode or capacitor.
+
+    Avoids the oversized axis-aligned bbox corners that otherwise swallow inner bridge junctions,
+    diagonal leads, and adjacent parallel snubber capacitors.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+    Inputs: `el` (Stage 3 ``Element``), `solid_bin` (2D ``uint8`` ink mask in ``work_px``),
+        `axis_u` (unit lead vector ``(ux, uy)``), `stroke_w`, `pad_stroke`, and `prof`.
+    Outputs: Rotated ``_CroppedMask`` tightly covering only the symbol plates/body in ``work_px``.
+    """
+    h, w = solid_bin.shape[:2]
+    bx, by, bw, bh = el.bbox
+    ux, uy = axis_u
+    nx, ny = -uy, ux
+
+    vis_pts = _vision_pin_points(el, prof)
+    if len(vis_pts) == 2:
+        kp_dist = math.hypot(vis_pts[1][0] - vis_pts[0][0], vis_pts[1][1] - vis_pts[0][1])
+        mx = 0.5 * (vis_pts[0][0] + vis_pts[1][0])
+        my = 0.5 * (vis_pts[0][1] + vis_pts[1][1])
+        # Keep midpoint within the central bbox region if a keypoint was noisy
+        if not (bx + 0.2 * bw <= mx <= bx + 0.8 * bw and by + 0.2 * bh <= my <= by + 0.8 * bh):
+            mx, my = float(el.cx), float(el.cy)
+    else:
+        kp_dist = 0.0
+        mx, my = float(el.cx), float(el.cy)
+
+    min_dim = float(min(bw, bh))
+    max_dim = float(max(bw, bh))
+    is_cap = prof.body_shape == "capacitor"
+    if is_cap:
+        # Cover both parallel plates tightly while keeping the diagonal leads and inner bridge dots open
+        base_u = max(6.5, 0.22 * max_dim)
+        half_u = min(base_u, 0.40 * kp_dist) if kp_dist >= 14.0 else base_u
+        half_u = max(6.0, half_u + max(1.0, 0.35 * stroke_w))
+        half_n = max(8.0, min(0.38 * min_dim + 1.5, 0.44 * max_dim))
+    else:
+        # Cover diode triangle + cathode bar tightly while leaving empty bbox corners free
+        base_u = max(8.0, 0.32 * math.hypot(bw, bh))
+        half_u = min(base_u, 0.46 * kp_dist) if kp_dist >= 14.0 else base_u
+        half_u = max(7.5, half_u + max(1.0, 0.30 * stroke_w))
+        half_n = max(8.0, min(0.32 * min_dim + pad_stroke, 0.42 * max_dim))
+
+    corners = np.array(
+        [
+            [mx - half_u * ux - half_n * nx, my - half_u * uy - half_n * ny],
+            [mx + half_u * ux - half_n * nx, my + half_u * uy - half_n * ny],
+            [mx + half_u * ux + half_n * nx, my + half_u * uy + half_n * ny],
+            [mx - half_u * ux + half_n * nx, my - half_u * uy + half_n * ny],
+        ],
+        dtype=np.float32,
+    )
+    x0 = max(0, int(math.floor(float(np.min(corners[:, 0])))))
+    y0 = max(0, int(math.floor(float(np.min(corners[:, 1])))))
+    x1 = min(w, int(math.ceil(float(np.max(corners[:, 0])))) + 1)
+    y1 = min(h, int(math.ceil(float(np.max(corners[:, 1])))) + 1)
+    if x1 <= x0 or y1 <= y0:
+        return _CroppedMask.empty(h, w)
+    crop = np.zeros((y1 - y0, x1 - x0), dtype=np.uint8)
+    poly = np.round(corners - np.array([[x0, y0]], dtype=np.float32)).astype(np.int32)
+    cv2.fillConvexPoly(crop, poly, 255)
+    return _CroppedMask(h, w, x0, y0, crop)
 
 
 def _fill_small_pinholes(binary: np.ndarray, max_area: int = 10) -> np.ndarray:
@@ -932,6 +1055,14 @@ def _build_component_body_masks(
     two_pin_is_horiz: Dict[int, bool] = {}
     pad_stroke = max(2, int(round(stroke_w * 0.65)))
 
+    # Precompute keypoint-confirmed diagonal diodes/caps so nearby 45-degree snubber caps
+    # with one slightly noisy keypoint also receive tight rotated masks.
+    diag_seed_centers: List[Tuple[int, float, float, float]] = [
+        (i, float(e.cx), float(e.cy), float(max(e.bbox[2], e.bbox[3])))
+        for i, e in enumerate(comp_elements)
+        if e.comp_type in _DIAG_TWO_PIN_TYPES and _is_diagonal_element(e)
+    ]
+
     for idx, el in enumerate(comp_elements):
         bx, by, bw, bh = el.bbox
         prof = get_element_wire_profile(el)
@@ -944,7 +1075,15 @@ def _build_component_body_masks(
             is_horiz = _infer_2pin_is_horiz(el, solid_bin)
             if shape == "capacitor" or (prof.register_two_pin_orientation and not _is_tapped_coil(el)):
                 two_pin_is_horiz[idx] = is_horiz
-            m = _paint_two_pin_body(el, solid_bin, is_horiz, stroke_w, pad_stroke, prof)
+            near_diag = any(
+                oi != idx and math.hypot(el.cx - ocx, el.cy - ocy) <= 2.8 * max(float(max(bw, bh)), odim)
+                for oi, ocx, ocy, odim in diag_seed_centers
+            )
+            diag_axis = _diagonal_lead_axis(el, solid_bin, near_diag_neighbor=near_diag)
+            if diag_axis is not None:
+                m = _paint_diagonal_two_pin_body(el, solid_bin, diag_axis, stroke_w, pad_stroke, prof)
+            else:
+                m = _paint_two_pin_body(el, solid_bin, is_horiz, stroke_w, pad_stroke, prof)
         elif shape == "crystal":
             crystal_horiz: Optional[bool] = None
             if not _is_3pin_crystal(el):
@@ -1118,7 +1257,7 @@ def _build_diag_zone_mask(
     lh: int,
     lw: int,
 ) -> np.ndarray:
-    """Build a lattice mask tightly bounding transistor rims and diagonal bridge diodes where 45-degree steps are allowed.
+    """Build a lattice mask tightly bounding transistor rims and diagonal bridge clusters where 45-degree steps are allowed.
 
     Algorithm stage: Stage 5 (Wire Tracing — Body Masks / Analytical Cost).
     Inputs: `h`, `w` (image size in ``work_px``), `comp_elements` (Stage 3 elements in ``work_px``),
@@ -1126,11 +1265,14 @@ def _build_diag_zone_mask(
     Outputs: 2D ``(lh, lw)`` bool mask in ``wire_lattice`` restricting diagonal edges away from orthogonal rails.
     """
     zone = np.zeros((lh, lw), dtype=np.bool_)
+    diag_els: List[Element] = []
     for el in comp_elements:
         prof = get_component_wire_profile(el.comp_type)
         if prof.diag_zone_mode == "never":
             continue
         is_diag = _is_diagonal_element(el) if prof.diag_zone_mode == "when_diagonal" else False
+        if is_diag and el.comp_type in _DIAG_TWO_PIN_TYPES:
+            diag_els.append(el)
         bx, by, bw, bh = el.bbox
         pad = prof.compute_diag_zone_pad(bw, bh, is_diagonal=is_diag)
         if pad is None:
@@ -1138,6 +1280,42 @@ def _build_diag_zone_mask(
         r0, c0 = px_to_lat(bx - pad, by - pad, stride, lh, lw)
         r1, c1 = px_to_lat(bx + bw + pad, by + bh + pad, stride, lh, lw)
         zone[r0 : r1 + 1, c0 : c1 + 1] = True
+
+    # For clusters of >=2 nearby diagonal diodes/caps (e.g., diamond rectifier bridges and their
+    # parallel snubber capacitors), open 45-degree stepping across the full diamond envelope so
+    # long diagonal bridge arms reach all four outer vertices cleanly.
+    n_d = len(diag_els)
+    if n_d >= 2:
+        visited = [False] * n_d
+        for i in range(n_d):
+            if visited[i]:
+                continue
+            cluster = [i]
+            visited[i] = True
+            q = [i]
+            while q:
+                cur = q.pop()
+                ea = diag_els[cur]
+                da = float(max(ea.bbox[2], ea.bbox[3]))
+                for j in range(n_d):
+                    if visited[j]:
+                        continue
+                    eb = diag_els[j]
+                    db = float(max(eb.bbox[2], eb.bbox[3]))
+                    if math.hypot(ea.cx - eb.cx, ea.cy - eb.cy) <= 4.2 * max(da, db):
+                        visited[j] = True
+                        cluster.append(j)
+                        q.append(j)
+            if len(cluster) >= 2:
+                x0 = min(diag_els[k].bbox[0] for k in cluster)
+                y0 = min(diag_els[k].bbox[1] for k in cluster)
+                x1 = max(diag_els[k].bbox[0] + diag_els[k].bbox[2] for k in cluster)
+                y1 = max(diag_els[k].bbox[1] + diag_els[k].bbox[3] for k in cluster)
+                avg_dim = sum(max(diag_els[k].bbox[2], diag_els[k].bbox[3]) for k in cluster) / len(cluster)
+                pad_c = max(24, int(round(0.65 * avg_dim)))
+                r0, c0 = px_to_lat(x0 - pad_c, y0 - pad_c, stride, lh, lw)
+                r1, c1 = px_to_lat(x1 + pad_c, y1 + pad_c, stride, lh, lw)
+                zone[r0 : r1 + 1, c0 : c1 + 1] = True
     return zone
 
 

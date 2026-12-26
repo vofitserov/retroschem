@@ -30,8 +30,8 @@ import numpy as np
 import pytest
 
 from backend.models import CVOptions
-from backend.recognition.stages.s1_scan import _preprocess_vintage_image, decode_gif_bytes
-from backend.recognition.stages.s2_ocr import extract_text_layer
+from backend.recognition.stages.scan import _preprocess_vintage_image, decode_gif_bytes
+from backend.recognition.stages.ocr import extract_text_layer
 from backend.ocr.extract import extract_ocr_tokens
 from backend.ocr.text_remover import (
     TextRemovalBox,

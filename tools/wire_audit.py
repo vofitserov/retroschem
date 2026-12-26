@@ -1048,12 +1048,12 @@ def _run_pipeline_on_tile(
         update_scale,
         use_scale,
     )
-    from backend.recognition.stages.s1_scan import (
+    from backend.recognition.stages.scan import (
         _preprocess_vintage_image,
         compute_symbol_normalization as _symbol_normalization,
         decode_gif_bytes,
     )
-    from backend.recognition.stages import s2_ocr, s3_components, s4_outlines, s6_layout, s7_values
+    from backend.recognition import stages
     from backend.models import CVOptions
     from backend.recognition.wires.repair import estimate_wire_stroke_width
     from backend.vision_model.scale_norm import detector_input_rescale
@@ -1089,7 +1089,7 @@ def _run_pipeline_on_tile(
             update_scale(stroke_w=context_stroke_width(binary))
             bin_u8 = np.where(binary > 0, 255, 0).astype(np.uint8)
             sw = estimate_wire_stroke_width(bin_u8)
-            text_layer = s2_ocr.extract_text_layer(
+            text_layer = stages.ocr.extract_text_layer(
                 gray,
                 bin_u8,
                 bgr=bgr_work,
@@ -1099,8 +1099,8 @@ def _run_pipeline_on_tile(
                 min_wire_length=opts.min_wire_length,
             )
             update_scale(text_h=median_text_height(text_layer.tokens))
-            bg_layer = s4_outlines.BackgroundLayer(orig_gray=gray, orig_binary=bin_u8, orig_bgr=bgr_work, stroke_width=sw)
-            comp_layer = s3_components.extract_components_layer(
+            bg_layer = stages.outlines.BackgroundLayer(orig_gray=gray, orig_binary=bin_u8, orig_bgr=bgr_work, stroke_width=sw)
+            comp_layer = stages.components.extract_components_layer(
                 bg_layer,
                 text_layer,
                 is_dense_sheet=is_dense_sheet,
@@ -1113,17 +1113,17 @@ def _run_pipeline_on_tile(
                     [el for el in comp_layer.elements if el.comp_type != "ext_port"],
                     key=lambda e: (int(e.cy // 40), int(e.cx)),
                 )
-                pre_annotated_counts = s3_components.reconcile_pre_wire_ocr_types(
+                pre_annotated_counts = stages.components.reconcile_pre_wire_ocr_types(
                     bg_layer, text_layer, comp_layer, ordered_for_ocr, is_dense_sheet=is_dense_sheet
                 )
-            line_layer = s6_layout.extract_line_layer(
+            line_layer = stages.layout.extract_line_layer(
                 bg_layer,
                 text_layer,
                 comp_layer,
                 resize_scale=resize_scale,
                 grid_scale_mult=float(opts.grid_scale),
             )
-            labeled_components, labels, _notes, _stats = s7_values.label_circuit_from_layers(
+            labeled_components, labels, _notes, _stats = stages.values.label_circuit_from_layers(
                 bg_layer,
                 text_layer,
                 comp_layer,

@@ -26,7 +26,7 @@ if str(REPO_ROOT) not in sys.path:
 
 from backend.models import CVOptions
 from backend.recognition.ic.frame_snap import _fit_opamp_triangle_geom
-from backend.recognition.stages.s1_scan import (
+from backend.recognition.stages.scan import (
     _preprocess_vintage_image,
     detect_page_orientation_90,
     rotate_image_ccw,

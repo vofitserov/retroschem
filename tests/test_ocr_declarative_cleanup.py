@@ -33,7 +33,7 @@ from backend.ocr import (
 )
 from backend.recognition.core import Element, IcInfo, PolarityInfo
 from backend.recognition.core.vector_graph import AnnotatedTextToken
-from backend.recognition.stages import s3_components
+from backend.recognition import stages
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -76,7 +76,7 @@ def test_retired_dead_ocr_helpers_and_parts_shim():
     assert not hasattr(text_remover_masks, "_score_plus_cross_patch")
     assert not hasattr(text_remover, "_score_plus_cross_patch")
     assert not hasattr(large_sheet, "reconcile_polcap_diode_spatial")
-    assert hasattr(s3_components, "reconcile_polcap_diode_spatial")
+    assert hasattr(stages.components, "reconcile_polcap_diode_spatial")
 
     # Stale compat kwargs removed from function signatures
     assert "limit_side_len" not in inspect.signature(engine._pad_crop_for_native_ocr).parameters
@@ -124,8 +124,8 @@ def test_retired_dead_ocr_helpers_and_parts_shim():
         ("backend/ocr/repair.py", "_split_suffix_int_unit", 3),
         ("backend/ocr/associate_res.py", "_recover_clipped_resistor_refdes", 3),
         ("backend/ocr/associate_res.py", "_resolve_contextual_rkm_subohm", 3),
-        ("backend/recognition/stages/s3_components.py", "rescue_component_anchored_tokens", 3),
-        ("backend/recognition/stages/s3_components.py", "_merge_rescued_tokens", 3),
+        ("backend/recognition/stages/components.py", "rescue_component_anchored_tokens", 3),
+        ("backend/recognition/stages/components.py", "_merge_rescued_tokens", 3),
     ],
 )
 def test_refactored_ocr_hotspots_respect_nesting_depth_cap(rel_path: str, fn_name: str, max_allowed_depth: int):
@@ -245,7 +245,7 @@ def test_merge_rescued_tokens_vertical_and_refdes_modes():
         AnnotatedTextToken("R12", "R12", 50.0, 50.0, (40, 40, 20, 20), 0.88, "refdes", "res"),
         AnnotatedTextToken("R99", "R99", 150.0, 50.0, (140, 40, 20, 20), 0.80, "refdes", "res"),
     ]
-    merged, added = s3_components._merge_rescued_tokens(existing, rescued, role_mode="refdes")
+    merged, added = stages.components._merge_rescued_tokens(existing, rescued, role_mode="refdes")
     assert added == 1
     assert [t.text for t in merged] == ["10k", "R12"]
 
@@ -321,6 +321,6 @@ def test_component_anchored_rescues_share_single_clean_image_and_single_crnn_bat
     text_layer = SimpleNamespace(tokens=list(existing), counts_by_category={}, counts_by_direction={})
     comp_layer = SimpleNamespace(fusion_stats={"vision_active": True})
 
-    s3_components.rescue_component_anchored_tokens(bg_layer, text_layer, comp_layer, els)
+    stages.components.rescue_component_anchored_tokens(bg_layer, text_layer, comp_layer, els)
     assert clean_calls == 1, f"Expected 1 shared clean_image_for_vertical_ocr call, got {clean_calls}"
     assert infer_calls == 1, f"Expected 1 shared _infer_probs_batched CRNN call, got {infer_calls}"

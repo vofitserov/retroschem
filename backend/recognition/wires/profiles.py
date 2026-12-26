@@ -189,6 +189,9 @@ _CAP_PROFILE = ComponentWireProfile(
     plate_expand_min=6,
     kp_transverse_frac=0.72,
     kp_transverse_min=22,
+    diag_zone_mode="when_diagonal",
+    diag_zone_pad_frac=0.38,
+    diag_zone_pad_bounds=(12, 22),
 )
 
 _IND_PROFILE = ComponentWireProfile(

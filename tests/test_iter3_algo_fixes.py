@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from backend.recognition.pipeline import recognize
-from backend.recognition.stages.s1_scan import _preprocess_vintage_image
+from backend.recognition.stages.scan import _preprocess_vintage_image
 from backend.models import CVOptions
 from backend.netlist import extract_topology
 from backend.recognition.wires.body_masks import _build_component_body_masks

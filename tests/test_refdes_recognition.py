@@ -18,7 +18,7 @@ import pytest
 
 from backend.models import CVOptions, ComponentModel
 from backend.recognition.pipeline import recognize
-from backend.recognition.stages.s7_values import _finalize_labeled_components
+from backend.recognition.stages.values import _finalize_labeled_components
 from backend.ocr.associate import _compatibility_weight, annotate_elements_with_ocr
 from backend.ocr.classify import classify_text_token
 from backend.recognition.core import Element

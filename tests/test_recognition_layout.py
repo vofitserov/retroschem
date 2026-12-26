@@ -1,8 +1,8 @@
-"""Unit & architecture tests for `backend/recognition/layout` and `s6_layout.py` (Phase 2).
+"""Unit & architecture tests for `backend/recognition/layout` and `stages/layout.py` (Phase 2).
 
 Covers:
   1. Strict DAG isolation, zero deferred in-function imports, and clean subprocess import
-     isolation for `backend/recognition/layout/` and `backend/recognition/stages/s6_layout.py`.
+     isolation for `backend/recognition/layout/` and `backend/recognition/stages/layout.py`.
   2. Strict separation between pre-routing component placement (`placement.py`) and pure
      Steiner A* routing / wire cleanup / junction & label emission (`router.py`):
        - Canonical `__module__` ownership of placement-mutation vs pure-routing helpers.
@@ -11,7 +11,7 @@ Covers:
          placed component `(x, y, rotation, custom_pins)` during routing.
        - Wire-only fallback when `components` is empty, plus `bind_transistor_fn` hook.
   3. Canonical `backend.recognition.layout` exports and retired legacy facade verification.
-  4. `s6_layout.py` behavior (`build_line_layer_components`, `route_schematic_grid`,
+  4. `stages/layout.py` behavior (`build_line_layer_components`, `route_schematic_grid`,
      orphan `ext_port` pruning, IC pin net binding, `sync_ic_pin_nets`).
 """
 
@@ -48,7 +48,7 @@ from backend.recognition.layout import pin_binding as layout_pin_binding
 from backend.recognition.layout import placement as layout_placement
 from backend.recognition.layout import planar as layout_planar
 from backend.recognition.layout import router as layout_router
-from backend.recognition.stages import s6_layout
+from backend.recognition import stages
 from backend.recognition.ports.nn_ports import ExternalPort
 from backend.recognition.core import Element, IcInfo, Pin, PolarityInfo
 from backend.recognition.wires.schema import GraphTraceResult, PinTouch, TraceSegment
@@ -56,7 +56,7 @@ from backend.vintage_library import get_world_pins, snap_to_grid
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 LAYOUT_DIR = REPO_ROOT / "backend" / "recognition" / "layout"
-S6_LAYOUT_PATH = REPO_ROOT / "backend" / "recognition" / "stages" / "s6_layout.py"
+LAYOUT_STAGE_PATH = REPO_ROOT / "backend" / "recognition" / "stages" / "layout.py"
 
 
 def _parse_imports(path: Path) -> List[str]:
@@ -131,6 +131,7 @@ def test_layout_package_obeys_strict_dag_and_zero_deferred_imports():
         "__init__.py",
         "astar.py",
         "cleanup.py",
+        "diode_bridge.py",
         "grid_index.py",
         "labels.py",
         "pin_binding.py",
@@ -149,17 +150,19 @@ def test_layout_package_obeys_strict_dag_and_zero_deferred_imports():
 
     # Strict acyclic intra-package DAG: exact allowed dependency edges per submodule
     allowed_dag = {
+        "diode_bridge": set(),
         "pin_binding": set(),
         "planar": set(),
-        "placement": {"pin_binding"},
+        "placement": {"diode_bridge", "pin_binding"},
         "grid_index": {"planar"},
         "astar": {"planar", "grid_index"},
         "cleanup": {"planar", "placement"},
         "labels": {"planar", "placement"},
         "router": {"placement", "planar", "grid_index", "astar", "cleanup", "labels"},
-        "__init__": {"placement", "router"},
+        "__init__": {"diode_bridge", "placement", "router"},
     }
     topo_order = [
+        "diode_bridge",
         "pin_binding",
         "planar",
         "placement",
@@ -186,12 +189,12 @@ def test_layout_package_obeys_strict_dag_and_zero_deferred_imports():
             for wire_model in ("WireModel", "JunctionModel", "NetLabelModel"):
                 assert wire_model not in imp, f"{plc_name} must not import {wire_model}: {imp!r}"
 
-    # s6_layout.py imports directly from backend.recognition.layout, not graph_tracer/grid_router
-    s6_imports = _parse_imports(S6_LAYOUT_PATH)
-    assert any("backend.recognition.layout" in imp for imp in s6_imports)
+    # stages/layout.py imports directly from backend.recognition.layout, not graph_tracer/grid_router
+    layout_stage_imports = _parse_imports(LAYOUT_STAGE_PATH)
+    assert any("backend.recognition.layout" in imp for imp in layout_stage_imports)
     for bad in ("graph_tracer", "grid_placement", "grid_router", "cv_pipeline", "layers", "tiled_layered"):
-        assert not any(bad in imp for imp in s6_imports), f"s6_layout.py should not import {bad}"
-    assert _find_deferred_imports(S6_LAYOUT_PATH) == []
+        assert not any(bad in imp for imp in layout_stage_imports), f"stages/layout.py should not import {bad}"
+    assert _find_deferred_imports(LAYOUT_STAGE_PATH) == []
 
 
 def test_layout_import_is_isolated_in_fresh_subprocess():
@@ -464,16 +467,16 @@ def test_layout_package_exports_and_retired_facades():
     assert layout_pkg.enforce_strictly_connected_wires is enforce_strictly_connected_wires
     assert hasattr(layout_placement, "_reconcile_partial_border_components")
     assert hasattr(layout_placement, "_separate_overlapping_2pin_bodies")
-    assert not hasattr(s6_layout, "trace_and_project_schematic_topology")
+    assert not hasattr(stages.layout, "trace_and_project_schematic_topology")
 
 
 # ---------------------------------------------------------------------------
-# 4. `s6_layout.py` Behavior
+# 4. `stages/layout.py` Behavior
 # ---------------------------------------------------------------------------
 
 
-def test_s6_layout_build_route_prune_and_sync_ic_pin_nets():
-    """`s6_layout` places components, routes directly via `backend.recognition.layout`,
+def test_layout_stage_build_route_prune_and_sync_ic_pin_nets():
+    """`stages.layout` places components, routes directly via `backend.recognition.layout`,
     prunes orphan `ext_port`s, binds traced IC pin nets, and syncs final topology nets."""
     px_to_sch = lambda x, y: (snap_to_grid(x), snap_to_grid(y))
 
@@ -495,7 +498,7 @@ def test_s6_layout_build_route_prune_and_sync_ic_pin_nets():
     ep_connected = ExternalPort(x=96.0, y=192.0, pin_number="1", label_name="IN_1", edge_side="L", wire_dir="R")
     ep_orphan = ExternalPort(x=640.0, y=480.0, pin_number="2", label_name="NC_2", edge_side="R", wire_dir="L")
 
-    comps, comp_els, ext_start = s6_layout.build_line_layer_components(
+    comps, comp_els, ext_start = stages.layout.build_line_layer_components(
         [el_ic, el_r1],
         [ep_connected, ep_orphan],
         px_to_sch=px_to_sch,
@@ -529,7 +532,7 @@ def test_s6_layout_build_route_prune_and_sync_ic_pin_nets():
         two_pin_is_horiz={r1_idx: True},
     )
 
-    comps_out, els_out, wires, juncs, labels = s6_layout.route_schematic_grid(
+    comps_out, els_out, wires, juncs, labels = stages.layout.route_schematic_grid(
         trace=trace,
         comp_elements=comp_els,
         components=comps,
@@ -545,7 +548,7 @@ def test_s6_layout_build_route_prune_and_sync_ic_pin_nets():
 
     # Final topology sync updates `ic_pins[*]['net']` cleanly
     topo = extract_topology(SchematicModel(components=comps_out, wires=wires, junctions=juncs, labels=labels))
-    s6_layout.sync_ic_pin_nets(comps_out, topo)
+    stages.layout.sync_ic_pin_nets(comps_out, topo)
     ic_comp = next(c for c in comps_out if c.type == "ic")
     pin_nets_by_num: Dict[str, str] = {str(ip["pin"]): str(ip.get("net", "")) for ip in ic_comp.annotations["ic_pins"]}
     assert pin_nets_by_num["1"] == topo.component_pin_nets[ic_comp.id]["1"]

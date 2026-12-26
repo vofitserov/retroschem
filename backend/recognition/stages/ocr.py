@@ -676,9 +676,9 @@ def extract_text_layer(
         active_cfg = _ocr_recall_cfg.get_ocr_recall_config()
     except Exception as exc:
         if ctx is not None:
-            ctx.degrade("s2_ocr", "failed to load OCR recall config", exc=exc)
+            ctx.degrade("ocr", "failed to load OCR recall config", exc=exc)
         else:
-            _log.warning("s2_ocr.extract_text_layer: failed to load OCR recall config", exc_info=True)
+            _log.warning("ocr.extract_text_layer: failed to load OCR recall config", exc_info=True)
         active_cfg = None
 
     if active_cfg is not None and getattr(active_cfg, "text_remover_enable_pass2_cleanup", False):
@@ -723,9 +723,9 @@ def extract_text_layer(
                 )
         except Exception as exc:
             if ctx is not None:
-                ctx.degrade("s2_ocr", "pass-2 residual text cleanup failed", exc=exc)
+                ctx.degrade("ocr", "pass-2 residual text cleanup failed", exc=exc)
             else:
-                _log.warning("s2_ocr.extract_text_layer: pass-2 cleanup failed", exc_info=True)
+                _log.warning("ocr.extract_text_layer: pass-2 cleanup failed", exc_info=True)
 
     final_text_mask = ((bin_u8 > 0) & (no_text_binary == 0)).astype(np.uint8) * 255
 

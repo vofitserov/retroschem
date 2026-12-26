@@ -8,7 +8,7 @@ sheets using native `Element` instances (zero synthetic reconstruction from `Com
     single-tile, `annotate_large_sheet_elements` + borderline reconciliation for multi-tile)
   - Applies pin-preserving type/rotation updates, collision-free RefDes assignment,
     vintage value/SPICE model normalization, IC pin net binding, and unmatched notes
-  - Routes recoverable OCR failures through `ctx.degrade("s7_values", ...)`
+  - Routes recoverable OCR failures through `ctx.degrade("values", ...)`
 """
 
 from __future__ import annotations
@@ -27,14 +27,14 @@ from backend.ocr import large_sheet as _ocr_large_sheet
 from backend.recognition.core import Element, StageContext
 from backend.recognition.ic import bind_traced_nets_to_ic_pins
 from backend.recognition.stages.fusion import TYPE_FAMILY
-from backend.recognition.stages.s2_ocr import TextLayer
-from backend.recognition.stages.s3_components import (
+from backend.recognition.stages.ocr import TextLayer
+from backend.recognition.stages.components import (
     ComponentsLayer,
     reconcile_polcap_diode_spatial,
     rescue_component_anchored_tokens,
 )
-from backend.recognition.stages.s4_outlines import BackgroundLayer
-from backend.recognition.stages.s6_layout import LineLayer, merge_element_annotations
+from backend.recognition.stages.outlines import BackgroundLayer
+from backend.recognition.stages.layout import LineLayer, merge_element_annotations
 from backend.recognition.core.vector_graph import AnnotatedTextToken
 from backend.recognition.verifiers.diode import sync_diode_zener_rotation
 from backend.recognition.verifiers.polarity_tta import part_number_overrides_polarity
@@ -772,9 +772,9 @@ def _label_single_tile_components(
                     _copy_element_fields(el, src_el)
         except Exception as exc:
             if ctx is not None:
-                ctx.degrade("s7_values", "OCR element association failed", exc=exc)
+                ctx.degrade("values", "OCR element association failed", exc=exc)
             else:
-                _log.warning("s7_values.label_sheet_components: OCR association failed", exc_info=True)
+                _log.warning("values.label_sheet_components: OCR association failed", exc_info=True)
 
     circuit_pairs = [(c, el) for c, el in zip(components, comp_elements) if c.type != "ext_port"]
     ext_port_pairs = [(c, el) for c, el in zip(components, comp_elements) if c.type == "ext_port"]
@@ -837,9 +837,9 @@ def _label_multi_tile_components(
         _reconcile_borderline_classes_with_ocr(elements_mt)
     except Exception as exc:
         if ctx is not None:
-            ctx.degrade("s7_values", "global sheet OCR association failed", exc=exc)
+            ctx.degrade("values", "global sheet OCR association failed", exc=exc)
         else:
-            _log.warning("s7_values.label_sheet_components: global sheet OCR association failed", exc_info=True)
+            _log.warning("values.label_sheet_components: global sheet OCR association failed", exc_info=True)
         return sheet_tokens_out, [], _empty_labeling_stats(
             unlabeled_refdes=len(elements_mt),
             tokens_total=len(sheet_tokens_out),

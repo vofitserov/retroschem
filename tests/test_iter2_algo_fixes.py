@@ -5,7 +5,7 @@ import cv2
 import numpy as np
 
 from backend.models import CVOptions
-from backend.recognition.stages.s1_scan import _preprocess_vintage_image
+from backend.recognition.stages.scan import _preprocess_vintage_image
 from backend.recognition.ports.nn_ports import detect_external_edge_ports
 from backend.recognition.layout.placement import _assign_3pin_crystal_pins
 from backend.recognition.wires.schema import PinTouch

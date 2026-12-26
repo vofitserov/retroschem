@@ -31,7 +31,7 @@ import pytest
 from PIL import Image
 
 from backend.recognition.pipeline import recognize
-from backend.recognition.stages.s1_scan import (
+from backend.recognition.stages.scan import (
     decode_gif_bytes,
     detect_page_orientation_90,
     rotate_image_ccw,

@@ -229,7 +229,7 @@ def test_text_remover_empty_and_interwire_connector_protection() -> None:
 
 
 def test_text_remover_pass2_public_contract_preserved() -> None:
-    """Active Pass-2 entrypoints and guards stay functional for `s2_ocr.py` and existing tests."""
+    """Active Pass-2 entrypoints and guards stay functional for `ocr.py` and existing tests."""
     blank = np.zeros((100, 140), dtype=np.uint8)
     gray = np.full((100, 140), 255, dtype=np.uint8)
     res, telem = verify_and_clean_residual_text_pass2(gray, blank)

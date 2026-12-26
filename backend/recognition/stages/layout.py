@@ -24,10 +24,10 @@ from backend.recognition.layout import (
     project_trace_to_schematic_grid,
     route_placed_components,
 )
-from backend.recognition.stages.s2_ocr import TextLayer
-from backend.recognition.stages.s3_components import ComponentsLayer
-from backend.recognition.stages.s4_outlines import BackgroundLayer
-from backend.recognition.stages.s5_wires import (
+from backend.recognition.stages.ocr import TextLayer
+from backend.recognition.stages.components import ComponentsLayer
+from backend.recognition.stages.outlines import BackgroundLayer
+from backend.recognition.stages.wires import (
     apply_magnetic_grouping_and_sync_taps,
     build_cached_neural_cost_field,
     build_rail_and_port_flags,
@@ -439,7 +439,7 @@ def extract_line_layer(
         return layer4_net_flags, trace_res
 
     if ctx is not None:
-        with ctx.stage("s5_wires"):
+        with ctx.stage("wires"):
             layer4_net_flags, trace_result = _run_s5()
     else:
         layer4_net_flags, trace_result = _run_s5()
@@ -468,7 +468,7 @@ def extract_line_layer(
         return comps_out, els_out, wires_out, juncs_out, labels_out
 
     if ctx is not None:
-        with ctx.stage("s6_layout"):
+        with ctx.stage("layout"):
             components, comp_elements, sch_wires, sch_junctions, labels = _run_s6()
     else:
         components, comp_elements, sch_wires, sch_junctions, labels = _run_s6()

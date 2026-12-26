@@ -87,7 +87,7 @@ from backend.recognition.ic.nn_pins import (  # noqa: F401
     _strip_chromatic_red_pink,
     enrich_ic_elements_with_pins,
 )
-from backend.recognition.stages.s1_scan import (  # noqa: F401
+from backend.recognition.stages.scan import (  # noqa: F401
     _preprocess_vintage_image,
     detect_page_orientation_90,
     rotate_image_ccw,

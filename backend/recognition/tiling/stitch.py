@@ -34,7 +34,7 @@ from backend.recognition.core import (
 )
 from backend.recognition.ports import ExternalPort
 from backend.recognition.ports.switch_pins import label_switch_pin_clusters
-from backend.recognition.stages import s3_components, s5_wires
+from backend.recognition import stages
 from backend.recognition.stages.fusion import TYPE_FAMILY
 from backend.recognition.core.vector_graph import AnnotatedTextToken, VectorGraph
 from backend.vintage_library import GRID_SIZE
@@ -893,7 +893,7 @@ def _paste_tile_core_rasters(
                 has_dotted_mask = True
             elif tr.is_ic_tile:
                 global_dotted_mask[gy0 : gy0 + ch, gx0 : gx0 + cw] = 0
-        # Drop per-tile raster refs immediately (keep `probs_core` for s4_outlines.stitch_sheet_outlines)
+        # Drop per-tile raster refs immediately (keep `probs_core` for outlines.stitch_sheet_outlines)
         tr.masks.no_text_core = None
         tr.masks.dotted_core = None
         tr.masks.core_bar_core = None
@@ -1134,7 +1134,7 @@ def _build_work_rasters_and_ic_ocr(
         if big_ic_boxes:
             try:
                 gray_native = work_gray if (W_work == W and H_work == H) else cv2.cvtColor(bgr, cv2.COLOR_BGR2GRAY)
-                extra_ic_toks = s3_components.ocr_oversized_ic_tokens(
+                extra_ic_toks = stages.components.ocr_oversized_ic_tokens(
                     gray_native, bgr, big_ic_boxes, sheet_tokens, ctx=ctx
                 )
                 if extra_ic_toks:
@@ -1217,7 +1217,7 @@ def _assemble_multi_tile_sheet_state(inputs: SheetAssemblyInputs) -> SheetState:
             sym_px=float(sym_px_sheet or 68.0),
             existing_labels=non_sw_labels,
         )
-    global_net_flags = s5_wires.build_rail_and_port_flags(global_tokens_work, global_external_ports)
+    global_net_flags = stages.wires.build_rail_and_port_flags(global_tokens_work, global_external_ports)
     global_vg = VectorGraph(
         width=W_work,
         height=H_work,

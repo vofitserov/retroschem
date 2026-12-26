@@ -41,7 +41,7 @@ from backend.recognition.core import (
     TileFrame,
     TileSpec,
 )
-from backend.recognition.stages import s2_ocr, s3_components, s4_outlines, s6_layout, s7_values
+from backend.recognition import stages
 from backend.recognition.ports.nn_ports import ExternalPort
 from backend.vision_model.schema import CLASS_TO_ID, VisionDetection, VisionKeypoint, VisionResult
 from backend.vision_model.tiler import LargeSheetTilePlan, TileWindow
@@ -95,8 +95,8 @@ def test_perceive_tile_runs_perception_only_without_layer4_or_stage5(monkeypatch
         called["stage5"] += 1
         raise AssertionError("label_circuit_from_layers must not be called during tile perception")
 
-    monkeypatch.setattr(s6_layout, "extract_line_layer", _boom_l4)
-    monkeypatch.setattr(s7_values, "label_circuit_from_layers", _boom_s5)
+    monkeypatch.setattr(stages.layout, "extract_line_layer", _boom_l4)
+    monkeypatch.setattr(stages.values, "label_circuit_from_layers", _boom_s5)
 
     gray = np.full((256, 256), 255, dtype=np.uint8)
     cv2.line(gray, (32, 128), (224, 128), 0, 3)
@@ -118,9 +118,9 @@ def test_perceive_tile_runs_perception_only_without_layer4_or_stage5(monkeypatch
     assert tr.tile_id == "t0"
 
     # Diagnostic metadata & previews must still succeed gracefully when lines is None
-    bg = s4_outlines.BackgroundLayer.from_scan(gray, binary, bgr=bgr)
-    tl = s2_ocr.extract_text_layer(gray, binary, bgr=bgr, enable_ocr=False)
-    cl = s3_components.extract_components_layer(bg, tl, use_vision_model=False, enable_local_ocr=False)
+    bg = stages.outlines.BackgroundLayer.from_scan(gray, binary, bgr=bgr)
+    tl = stages.ocr.extract_text_layer(gray, binary, bgr=bgr, enable_ocr=False)
+    cl = stages.components.extract_components_layer(bg, tl, use_vision_model=False, enable_local_ocr=False)
     decomp = SimpleNamespace(background=bg, text=tl, components=cl, lines=None, labeled_components=[], labels=[], notes=[], labeling_stats={})
     meta = rec_report.build_layered_decomposition_meta(decomp)
     assert meta["lines"]["wire_count"] == 0
@@ -338,7 +338,7 @@ def test_extract_tiled_layered_global_v2_end_to_end_zero_seams(monkeypatch):
         l4_calls["n"] += 1
         raise AssertionError("Per-tile extract_line_layer MUST NOT be called in global tiled pipeline!")
 
-    monkeypatch.setattr(s6_layout, "extract_line_layer", _forbid_layer4)
+    monkeypatch.setattr(stages.layout, "extract_line_layer", _forbid_layer4)
 
     res = rec_pipeline.recognize_sheet_bgr(
         bgr=img,

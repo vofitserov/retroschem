@@ -1,7 +1,7 @@
 """
 Comprehensive unit and real-tile tests for:
   1. Dotted, short/medium/bold dashed, and dash-dot non-wire outline suppression
-     (`backend/recognition/wires/repair.py` + `stages/s4_outlines.py` + `wires/tracer.py`),
+     (`backend/recognition/wires/repair.py` + `stages/outlines.py` + `wires/tracer.py`),
   2. External edge-pin / board-terminal recognition + pin-number OCR
      (`backend/recognition/ports/`), and
   3. V2 soft-cost faint-wire tracing & strict zero-short guards
@@ -20,7 +20,7 @@ import numpy as np
 import pytest
 from PIL import Image
 
-from backend.recognition.stages.s1_scan import _preprocess_vintage_image
+from backend.recognition.stages.scan import _preprocess_vintage_image
 from backend.models import CVOptions
 from backend.recognition.ports.nn_ports import ExternalPort, detect_external_edge_ports
 from backend.recognition.wires.schema import PinTouch, TraceSegment

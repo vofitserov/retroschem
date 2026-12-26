@@ -13,7 +13,7 @@ from backend.recognition.core.vector_graph import AnnotatedTextToken, VectorGrap
 from backend.recognition.layout.placement import place_components_on_grid
 from backend.recognition.ports.nn_ports import ExternalPort, detect_external_edge_ports
 from backend.recognition.ports.switch_pins import label_switch_pin_clusters
-from backend.recognition.stages.s5_wires import prune_disconnected_ext_ports
+from backend.recognition.stages.wires import prune_disconnected_ext_ports
 from backend.recognition.wires.body_masks import _build_component_body_masks
 from backend.recognition.wires.schema import GraphTraceResult, TraceSegment
 from backend.recognition.wires.tracer import trace_pin_connectivity

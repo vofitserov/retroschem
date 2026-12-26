@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from backend.common import part_registry as reg
-from backend.recognition.stages.s1_scan import detect_page_orientation_90
+from backend.recognition.stages.scan import detect_page_orientation_90
 from backend.ltspice_asc import export_ltspice_asc, import_ltspice_asc
 from backend.models import (
     ComponentModel,

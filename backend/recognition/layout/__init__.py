@@ -8,9 +8,11 @@ DAG inside ``backend/recognition/layout/``:
     and border-clipped partial component reconciliation.
   - ``planar`` (Layer 0): planar wire coalescing, axis-unified ``_GridWireIndex``,
     ``enforce_strictly_connected_wires``, and ``_emit_clean_same_net_junctions``.
-  - ``placement`` (Layer 1 -> ``pin_binding``): wire-track clustering & alignment,
-    collision/overlap separation, pin outward-side/axis indexing,
-    ``GridPlacementResult``, ``place_components_on_grid``, ``SchPt``.
+  - ``diode_bridge`` (Layer 0): full-wave diode bridge detection, snubber cap
+    pairing, and canonical planar 2x2 LTspice-native placement.
+  - ``placement`` (Layer 1 -> ``pin_binding``, ``diode_bridge``): wire-track
+    clustering & alignment, collision/overlap separation, pin outward-side/axis
+    indexing, ``GridPlacementResult``, ``place_components_on_grid``, ``SchPt``.
   - ``grid_index`` (Layer 1 -> ``planar``): ``CorridorDistanceField``,
     ``_ObstacleMap``, and axis-unified 2-layer (H/V) ``_RouterOccupancy``.
   - ``astar`` (Layer 2 -> ``planar``, ``grid_index``): ``NetRouteSpec``,
@@ -27,6 +29,11 @@ DAG inside ``backend/recognition/layout/``:
 
 from __future__ import annotations
 
+from .diode_bridge import (
+    DiodeBridgeGroup,
+    find_diode_bridges,
+    layout_diode_bridges,
+)
 from .placement import (
     GridPlacementResult,
     SchPt,
@@ -46,11 +53,14 @@ from .router import (
 __all__ = [
     "AStarRouteResult",
     "CorridorDistanceField",
+    "DiodeBridgeGroup",
     "GridPlacementResult",
     "GridPt",
     "NetRouteSpec",
     "SchPt",
     "enforce_strictly_connected_wires",
+    "find_diode_bridges",
+    "layout_diode_bridges",
     "place_components_on_grid",
     "project_trace_to_schematic_grid",
     "route_placed_components",

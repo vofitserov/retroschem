@@ -18,7 +18,7 @@ import numpy as np
 from backend.common.scale import param as _sp, px as _spx
 from backend.recognition.core.types import Element, Pin
 
-from .body_masks import _gnd_anchor_px, _is_tapped_coil
+from .body_masks import _gnd_anchor_px, _is_diagonal_element, _is_tapped_coil
 from .profiles import ComponentWireProfile, get_element_wire_profile
 from .schema import (
     _DIR_VECS,
@@ -150,6 +150,31 @@ def _port_probe_directions(
             cand_dirs.append(_DIR_VECS[_OPPOSITE_SIDE[tr_ctrl_side]])
     elif p.probe_dir_mode == "cardinal_only" and pside in _DIR_VECS:
         cand_dirs.append(_DIR_VECS[pside])
+    elif el.comp_type in ("diode", "zener", "cap", "polcap", "varcap") and _is_diagonal_element(el):
+        # Diagonal 45-degree component (e.g., rectifier bridge diode or parallel snubber cap):
+        # probe outward along the pin-to-pin axis and canonical 45-degree diagonal first,
+        # falling back to the two bracketing cardinals of that quadrant if a keypoint is shifted.
+        other_pins = [
+            pt for pt in (el.pins or ())
+            if pt is not port and pt.x is not None and pt.y is not None
+        ]
+        qx, qy = rad_vec
+        if other_pins:
+            op = other_pins[0]
+            adx, ady = px_f - float(op.x), py_f - float(op.y)
+            alen = math.hypot(adx, ady)
+            if alen >= 4.0:
+                qx, qy = adx / alen, ady / alen
+                cand_dirs.append((qx, qy))
+        sx = 1.0 if qx >= 0.0 else -1.0
+        sy = 1.0 if qy >= 0.0 else -1.0
+        inv_s2 = 0.70710678
+        cand_dirs.append((sx * inv_s2, sy * inv_s2))
+        cand_dirs.append(rad_vec)
+        if pside in _DIR_VECS:
+            cand_dirs.append(_DIR_VECS[pside])
+        cand_dirs.append((sx, 0.0))
+        cand_dirs.append((0.0, sy))
     else:
         if pside in _DIR_VECS:
             cand_dirs.append(_DIR_VECS[pside])
@@ -314,7 +339,15 @@ def _sweep_probe_step_offsets(
         r, c = px_to_lat(sx_i, sy_i, stride, lh, lw)
         if cf.comp_body_lat[r, c] or env.blocked_lat[r, c] or env.no_sw[r, c]:
             continue
-        if (probe.probe_h_only and cf.cost_h[r, c] >= 100.0) or (probe.probe_v_only and cf.cost_v[r, c] >= 100.0):
+        in_diag_wire = (
+            cf.diag_zone_lat is not None
+            and bool(cf.diag_zone_lat[r, c])
+            and float(cf.cost_d[r, c]) < 10.0
+        )
+        if not in_diag_wire and (
+            (probe.probe_h_only and cf.cost_h[r, c] >= 100.0)
+            or (probe.probe_v_only and cf.cost_v[r, c] >= 100.0)
+        ):
             continue
         if cf.ink_support[r, c] >= 0.25:
             probe.saw_ink_outside_own = True
@@ -325,7 +358,7 @@ def _sweep_probe_step_offsets(
                 probe.ink_cells.append((r, c))
                 if probe.first_ink_step is None:
                     probe.first_ink_step = max(0, step)
-        elif probe.min_hv[r, c] <= 26.0 and not probe.crossed_xing:
+        elif (probe.min_hv[r, c] <= 26.0 or float(cf.cost_d[r, c]) <= 26.0) and not probe.crossed_xing:
             if (r, c) not in probe.seen_soft:
                 probe.seen_soft.add((r, c))
                 probe.soft_cells.append((r, c))

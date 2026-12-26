@@ -850,7 +850,7 @@ class TestWireField6ChRuntimeIntegration(unittest.TestCase):
 
         from backend.recognition.core import Element, Pin
         from backend.recognition.report import render_layer_previews
-        from backend.recognition.stages import s2_ocr, s3_components, s4_outlines, s6_layout
+        from backend.recognition import stages
         from backend.recognition.core.vector_graph import VectorGraph
         from backend.vision_model import wire_field_infer as wf
 
@@ -898,8 +898,8 @@ class TestWireField6ChRuntimeIntegration(unittest.TestCase):
             pins=[Pin(name="p0", x=340.0, y=160.0, side="L", source="vision")],
         )
 
-        bg = s4_outlines.BackgroundLayer.from_scan(gray, binary, bgr=bgr)
-        tl = s2_ocr.extract_text_layer(gray, binary, bgr=bgr, enable_ocr=False)
+        bg = stages.outlines.BackgroundLayer.from_scan(gray, binary, bgr=bgr)
+        tl = stages.ocr.extract_text_layer(gray, binary, bgr=bgr, enable_ocr=False)
         vg = VectorGraph(width=w, height=h, avg_stroke_width=2.0)
 
         old_wf = os.environ.get("RETROSCHEM_WIRE_FIELD")
@@ -910,10 +910,10 @@ class TestWireField6ChRuntimeIntegration(unittest.TestCase):
             with (
                 mock.patch.object(wf, "get_wire_field_predictor", return_value=pred),
                 mock.patch.object(wf, "is_wire_field_available", return_value=True),
-                mock.patch.object(s4_outlines, "refine_dotted_outlines_post_components", side_effect=AssertionError("Heuristic should be skipped when 6-ch neural outlines active")),
+                mock.patch.object(stages.outlines, "refine_dotted_outlines_post_components", side_effect=AssertionError("Heuristic should be skipped when 6-ch neural outlines active")),
             ):
                 # Layer 3 post-component neural outline extraction runs wire_field ONCE and caches probs
-                s4_outlines.extract_tile_outlines(bg, tl, [r1, r2], vg=vg, allow_neural=True)
+                stages.outlines.extract_tile_outlines(bg, tl, [r1, r2], vg=vg, allow_neural=True)
                 self.assertEqual(sess.call_count, 1)
                 self.assertTrue(bg.neural_outlines_used)
                 self.assertIsNotNone(bg.neural_probs_u8)
@@ -924,9 +924,9 @@ class TestWireField6ChRuntimeIntegration(unittest.TestCase):
                 # Crossing solid horizontal wire at y=160 stays intact (not erased into dotted_mask!)
                 self.assertEqual(int(np.count_nonzero(bg.dotted_mask[159:162, 118:123])), 0)
 
-                comp = s3_components.ComponentsLayer(vector_graph=vg, elements=[r1, r2], grounds=[])
+                comp = stages.components.ComponentsLayer(vector_graph=vg, elements=[r1, r2], grounds=[])
                 # Layer 4 reuses cached bg.neural_probs_u8 with ZERO additional ONNX calls!
-                line_layer = s6_layout.extract_line_layer(bg, tl, comp)
+                line_layer = stages.layout.extract_line_layer(bg, tl, comp)
                 self.assertEqual(sess.call_count, 1, "Layer 4 made a redundant ONNX forward pass!")
                 r1_nets = set(line_layer.trace_result.element_pin_nets.get("R1", {}).values())
                 r2_nets = set(line_layer.trace_result.element_pin_nets.get("R2", {}).values())

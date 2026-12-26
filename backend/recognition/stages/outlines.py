@@ -3,8 +3,8 @@
 Stage: Stage 4 (Outlines — Neural Non-Wire Outline Detection & Stitching).
 Single source of truth for:
   - `BackgroundLayer` container (scan + cached 6-ch `neural_probs_u8` + outline masks/tracks)
-  - Per-tile 6-ch `wire_field` outline extraction (`extract_tile_outlines`) cached for `s5_wires`
-  - Multi-tile stitched 6-ch `wire_field` outline extraction (`stitch_sheet_outlines`) cached for `s5_wires`
+  - Per-tile 6-ch `wire_field` outline extraction (`extract_tile_outlines`) cached for `wires`
+  - Multi-tile stitched 6-ch `wire_field` outline extraction (`stitch_sheet_outlines`) cached for `wires`
   - Post-component exclusion mask & outline refinement helpers (`build_post_component_exclude_mask`,
     `refine_dotted_outlines_post_components`) used by offline teachers & datagen.
 """
@@ -20,7 +20,7 @@ import cv2
 import numpy as np
 
 from backend.recognition.core import Element, StageContext
-from backend.recognition.stages.s2_ocr import TextLayer, heal_wire_intersections_across_mask
+from backend.recognition.stages.ocr import TextLayer, heal_wire_intersections_across_mask
 from backend.recognition.wires.body_masks import (
     _build_component_body_masks,
     _fill_small_pinholes,
@@ -109,7 +109,7 @@ class BackgroundLayer:
 
 @dataclass
 class SheetOutlinesResult:
-    """Outputs of multi-tile stitched 6-ch neural outline assembly (consumed by `s5_wires` & `report`)."""
+    """Outputs of multi-tile stitched 6-ch neural outline assembly (consumed by `wires` & `report`)."""
 
     dotted_mask: np.ndarray
     has_dotted_mask: bool
@@ -119,7 +119,7 @@ class SheetOutlinesResult:
     dotted_counts_override: Optional[Dict[str, int]] = None
     dotted_pixels_total: int = 0
     dotted_preview_mask: Optional[np.ndarray] = None
-    # Cached stitched 6-ch lattice probs + component masks for `s5_wires.build_cached_neural_cost_field`
+    # Cached stitched 6-ch lattice probs + component masks for `wires.build_cached_neural_cost_field`
     probs_u8: Optional[np.ndarray] = None
     comp_body_mask: Optional[np.ndarray] = None
     el_masks: Optional[Any] = None
@@ -381,9 +381,9 @@ def extract_tile_outlines(
             use_neural = _wfi.is_neural_outlines_enabled(pred)
     except Exception as exc:
         if ctx is not None:
-            ctx.degrade("s4_outlines", "neural outline availability check failed", exc=exc)
+            ctx.degrade("outlines", "neural outline availability check failed", exc=exc)
         else:
-            _log.warning("s4_outlines.extract_tile_outlines: neural outline check failed", exc_info=True)
+            _log.warning("outlines.extract_tile_outlines: neural outline check failed", exc_info=True)
         use_neural = False
 
     if not (use_neural and pred is not None):
@@ -454,10 +454,10 @@ def extract_tile_outlines(
         bg_layer.neural_probs_stride = 0
         bg_layer.neural_outlines_used = False
         if ctx is not None:
-            ctx.degrade("s4_outlines", "6-ch neural outline pass failed", exc=exc)
+            ctx.degrade("outlines", "6-ch neural outline pass failed", exc=exc)
         else:
             _log.warning(
-                "s4_outlines.extract_tile_outlines: 6-ch neural outline pass failed; skipping outline refinement",
+                "outlines.extract_tile_outlines: 6-ch neural outline pass failed; skipping outline refinement",
                 exc_info=True,
             )
 
@@ -545,9 +545,9 @@ def _should_use_sheet_neural_outlines(
         return bool(any_tile_6ch or _wfi.is_neural_outlines_enabled())
     except Exception as exc:
         if ctx is not None:
-            ctx.degrade("s4_outlines", "sheet neural outline check failed", exc=exc)
+            ctx.degrade("outlines", "sheet neural outline check failed", exc=exc)
         else:
-            _log.warning("s4_outlines.stitch_sheet_outlines: neural outline check failed", exc_info=True)
+            _log.warning("outlines.stitch_sheet_outlines: neural outline check failed", exc_info=True)
         return False
 
 
@@ -808,10 +808,10 @@ def stitch_sheet_outlines(
             for o in tile_results:
                 _clear_tile_probs_core(o)
             if ctx is not None:
-                ctx.degrade("s4_outlines", "global 6-ch neural outline assembly failed", exc=exc)
+                ctx.degrade("outlines", "global 6-ch neural outline assembly failed", exc=exc)
             else:
                 _log.warning(
-                    "s4_outlines.stitch_sheet_outlines: global 6-ch neural outline assembly failed; falling back cleanly",
+                    "outlines.stitch_sheet_outlines: global 6-ch neural outline assembly failed; falling back cleanly",
                     exc_info=True,
                 )
     else:
