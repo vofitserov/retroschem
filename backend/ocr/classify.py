@@ -1202,7 +1202,7 @@ def classify_token_category(tok: AnnotatedTextToken) -> str:
     hint = tok.comp_hint
     txt_u = (tok.text or "").strip().upper()
     if role == "part_number":
-        if hint in ("npn", "pnp", "njf", "pjf", "nmos", "pmos"):
+        if hint in ("npn", "pnp", "njf", "pjf", "nmos", "pmos", "nmos_dg"):
             return "transistor_code"
         if hint in ("ic", "opamp", "opamp2"):
             return "ic_code"

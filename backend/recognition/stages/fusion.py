@@ -32,6 +32,7 @@ from backend.recognition.coils.tap_probe import (
 from backend.recognition.core.config import VerifierFlags
 from backend.recognition.core.types import CoilInfo, Element, Pin
 from backend.recognition.core.vector_graph import VectorGraph
+from backend.recognition.verifiers import dual_gate_mosfet as _dual_gate_mosfet_mod
 from backend.recognition.verifiers import polarity_tta as _polarity_tta_mod
 from backend.recognition.verifiers import transistor_arrow as _transistor_arrow_mod
 from backend.recognition.verifiers.diode import reconcile_diodes_and_polcaps_pixel
@@ -65,6 +66,7 @@ TYPE_FAMILY: Dict[str, str] = {
     "pjf": "transistor",
     "nmos": "transistor",
     "pmos": "transistor",
+    "nmos_dg": "transistor",
     "opamp": "ic",
     "opamp2": "ic",
     "ic": "ic",
@@ -612,6 +614,7 @@ def _verify_bjt_polarity_tta(vctx: VerifierContext) -> None:
     if not vctx.vision_active or vctx.gray is None:
         return
     _transistor_arrow_mod.annotate_transistor_pixels(vctx.elements, vctx.gray)
+    _dual_gate_mosfet_mod.annotate_dual_gate_mosfets(vctx.elements, vctx.gray)
     if any(el.comp_type in ("npn", "pnp") for el in vctx.elements):
         det = vctx.detector if vctx.detector is not None else _detector_mod.get_detector()
         _polarity_tta_mod.refine_bjt_polarity(vctx.gray, vctx.elements, det)

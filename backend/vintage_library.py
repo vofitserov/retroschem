@@ -292,6 +292,22 @@ SYMBOL_LIBRARY: Dict[str, SymbolDef] = {
         bbox=(0, 0, 64, 96),
         default_model="BS250",
     ),
+    "nmos_dg": SymbolDef(
+        comp_type="nmos_dg",
+        ltspice_symbol="nmos_dg",
+        display_name="Dual-Gate N-MOSFET",
+        prefix="Q",
+        category="Transistor",
+        default_value="3SK40",
+        pins=(
+            PinDef("D", 96, 32, 1),
+            PinDef("G2", 0, 32, 2),
+            PinDef("G1", 0, 64, 3),
+            PinDef("S", 96, 64, 4),
+        ),
+        bbox=(0, 16, 96, 80),
+        default_model="3SK40",
+    ),
     "opamp": SymbolDef(
         comp_type="opamp",
         ltspice_symbol="Opamps\\opamp",
@@ -1162,7 +1178,7 @@ def normalize_vintage_value(text: str, comp_type: str = "res") -> str:
         return ""
     s = text.strip()
     # Don't mutate device model names or SPICE source functions like SINE(...) / AC 1
-    if comp_type in ("npn", "pnp", "njf", "pjf", "nmos", "pmos", "diode", "zener", "opamp", "opamp2", "ic", "antenna", "transformer", "crystal"):
+    if comp_type in ("npn", "pnp", "njf", "pjf", "nmos", "pmos", "nmos_dg", "diode", "zener", "opamp", "opamp2", "ic", "antenna", "transformer", "crystal"):
         return s
     if re.search(r"(?i)\b(sin|sine|pulse|ac|exp|pwl)\b", s):
         return s

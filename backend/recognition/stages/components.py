@@ -1292,6 +1292,17 @@ def reconcile_pre_wire_ocr_types(
         ctx=ctx,
         search_radius=search_radius,
     )
+    unverified_dg = [
+        el
+        for el in circuit_elements
+        if el.comp_type == "nmos_dg" and not (el.vector_evidence or {}).get("dual_gate_verified")
+    ]
+    if unverified_dg and bg_layer.gray is not None:
+        from backend.recognition.verifiers.dual_gate_mosfet import annotate_dual_gate_mosfets
+        from backend.recognition.verifiers.transistor_arrow import annotate_transistor_pixels
+
+        annotate_transistor_pixels(unverified_dg, bg_layer.gray)
+        annotate_dual_gate_mosfets(unverified_dg, bg_layer.gray)
     return rescued_count, types_refined
 
 

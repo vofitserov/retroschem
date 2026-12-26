@@ -61,6 +61,7 @@ def build_component_refdes_prefix_tables() -> Tuple[Dict[str, List[str]], Dict[s
         "pjf": (("npn", "njf"), ()),
         "nmos": (("npn", "nmos"), ()),
         "pmos": (("npn", "nmos"), ()),
+        "nmos_dg": (("npn", "nmos"), ()),
         "ic": (("ic", "opamp"), ("Q",)),
         "opamp": (("opamp", "ic"), ("Q",)),
         "opamp2": (("opamp", "ic"), ("Q",)),

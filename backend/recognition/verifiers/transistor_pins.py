@@ -18,9 +18,10 @@ from backend.common.geometry import point_to_segment_dist
 from backend.recognition.core.types import Pin
 from backend.vintage_library import get_world_pins
 
-TRANSISTOR_TYPES = frozenset({"npn", "pnp", "njf", "pjf", "nmos", "pmos"})
+TRANSISTOR_TYPES = frozenset({"npn", "pnp", "njf", "pjf", "nmos", "pmos", "nmos_dg"})
 ALL_ROTATIONS: Tuple[str, ...] = ("R0", "R90", "R180", "R270", "M0", "M90", "M180", "M270")
 ROLES: Tuple[str, ...] = ("B", "C", "E")
+DG_ROLES: Tuple[str, ...] = ("D", "G2", "G1", "S")
 _MIN_NAMING_CONF = 0.5  # weaker keypoints are unreliable: their roles fall back to lead directions
 _ROLE_OF = {"B": "B", "G": "B", "C": "C", "D": "C", "E": "E", "S": "E"}
 _BJT_NAME = {"B": "B", "C": "C", "E": "E"}
@@ -108,7 +109,7 @@ def conventional_rotations(comp_type: str) -> Tuple[str, ...]:
     Inputs: `comp_type` transistor type (`npn`/`njf`/`nmos` prefer E/S below C/D; `pnp`/`pjf`/`pmos` above).
     Outputs: 8-tuple of rotation codes ordered for tie-breaking when unnamed leads fit either chirality.
     """
-    want_e_below = comp_type in ("npn", "njf", "nmos")
+    want_e_below = comp_type in ("npn", "njf", "nmos", "nmos_dg")
 
     def penalty(rot: str) -> int:
         """Score whether `rot` places emitter/source on the conventional side of collector/drain.
@@ -117,6 +118,10 @@ def conventional_rotations(comp_type: str) -> Tuple[str, ...]:
         Inputs: `rot` LTspice rotation code.
         Outputs: `0` if `rot` matches the conventional polarity orientation, else `1`.
         """
+        if comp_type == "nmos_dg":
+            sd = stock_dual_gate_dirs(rot)
+            e_below = sd["S"][1] > sd["D"][1] + 1e-6
+            return 0 if e_below == want_e_below else 1
         sd = stock_role_dirs(comp_type, rot)
         e_below = sd["E"][1] > sd["C"][1] + 1e-6
         return 0 if e_below == want_e_below else 1
@@ -344,6 +349,159 @@ def resolve_transistor_pins(
         weights = {r: (1.0 if r in named else 0.5) for r in role_dir}
         rot = best_rotation(comp_type, role_dir, weights, prefer=(ref_rot, cur_rot))[0]
     return {pin_name(comp_type, r): n for r, n in role_net.items()}, rot
+
+
+def stock_dual_gate_dirs(rotation: str) -> Dict[str, Tuple[float, float]]:
+    """Compute unit direction vectors from pin-box center to `(D, G2, G1, S)` for one `nmos_dg` rotation.
+
+    Stage: Stage 6 (Verifiers — Transistor Pin Binding & Orientation).
+    Inputs: LTspice `rotation` code (`R0..M270`).
+    Outputs: Dict mapping each pin name in `("D", "G2", "G1", "S")` to unit `(dx, dy)`.
+    """
+    pins = get_world_pins("nmos_dg", 0, 0, rotation)
+    if len(pins) != 4:
+        return {}
+    xs = [float(p["x"]) for p in pins]
+    ys = [float(p["y"]) for p in pins]
+    cx, cy = 0.5 * (min(xs) + max(xs)), 0.5 * (min(ys) + max(ys))
+    out: Dict[str, Tuple[float, float]] = {}
+    for p in pins:
+        nm = str(p["name"]).upper()
+        if nm in DG_ROLES:
+            dx, dy = float(p["x"]) - cx, float(p["y"]) - cy
+            n = math.hypot(dx, dy) or 1.0
+            out[nm] = (dx / n, dy / n)
+    return out
+
+
+def _best_dual_gate_rotation(
+    role_dirs: Dict[str, Tuple[float, float]],
+    weights: Optional[Dict[str, float]] = None,
+    prefer: Iterable[str] = (),
+) -> Tuple[str, float]:
+    """Select the LTspice rotation of `nmos_dg` minimizing directional mismatch to observed pins.
+
+    Stage: Stage 6 (Verifiers — Transistor Pin Binding & Orientation).
+    Inputs: `role_dirs` (`pin_name -> (dx, dy)`), optional `weights`, and tie-break `prefer` order.
+    Outputs: `(best_rot, best_cost)` across all 8 LTspice rotations.
+    """
+    order = list(dict.fromkeys(list(prefer) + list(ALL_ROTATIONS)))
+    unit: Dict[str, Tuple[float, float]] = {}
+    for r, (dx, dy) in role_dirs.items():
+        n = math.hypot(dx, dy)
+        if n > 1e-6:
+            unit[r] = (dx / n, dy / n)
+    best_rot, best_cost = order[0], float("inf")
+    for rot in order:
+        sd = stock_dual_gate_dirs(rot)
+        cost = 0.0
+        for r, (ux, uy) in unit.items():
+            if r in sd:
+                w = (weights or {}).get(r, 1.0)
+                cost += w * ((ux - sd[r][0]) ** 2 + (uy - sd[r][1]) ** 2)
+        if cost < best_cost - 1e-6:
+            best_rot, best_cost = rot, cost
+    return best_rot, best_cost
+
+
+def resolve_dual_gate_mosfet_pins(
+    center: Tuple[float, float],
+    size: float,
+    touches: Sequence,
+    pins: Sequence[Pin],
+    is_anchored: Callable[[str], bool],
+    cur_rot: str,
+    ring: Optional[Sequence[float]] = None,
+) -> Tuple[Dict[str, str], str]:
+    """Bind traced nets to 4-pin dual-gate MOSFET terminals `(D, G2, G1, S)` and pick 8-way rotation.
+
+    Stage: Stage 6 (Verifiers — Transistor Pin Binding & Orientation).
+    Inputs: `center` and `size` in `work_px`, Stage 5 `touches`, Stage 3 `pins`, `is_anchored`
+        predicate, `cur_rot`, and optional fitted `ring` `(cx, cy, R, hw)`.
+    Outputs: `(pin_name_to_net_dict, best_rotation)` matching all bound leads across `R0..M270`.
+    """
+    cx, cy = (float(ring[0]), float(ring[1])) if ring else center
+    cands, penalty, net_dir, specks = _filter_ring_touches_and_specks(touches, cx, cy, size, ring, is_anchored)
+
+    kp: Dict[str, Tuple[float, float, float]] = {}
+    for p in pins:
+        nm = str(p.name or "").upper()
+        conf = 1.0 if p.conf is None else float(p.conf)
+        if nm in DG_ROLES and p.x is not None and p.y is not None and conf >= _MIN_NAMING_CONF and nm not in kp:
+            kp[nm] = (float(p.x), float(p.y), conf)
+
+    named: Dict[str, Tuple[str, float, Tuple[float, float]]] = {}
+    for t in touches:
+        nm = str(t.port_name or "").upper() if t.from_keypoint else ""
+        if nm not in DG_ROLES or nm in named or nm not in kp or t.net_name in specks:
+            continue
+        if t.net_name not in cands:
+            cands.append(t.net_name)
+        named[nm] = (t.net_name, kp[nm][2], (float(t.x), float(t.y)))
+
+    for nm, (kx, ky, kc) in kp.items():
+        if nm in named:
+            continue
+        used = {v[0] for v in named.values()}
+        near = [(math.hypot(t.x - kx, t.y - ky), t) for t in touches if t.net_name in cands and t.net_name not in used]
+        if not near:
+            continue
+        d, t = min(near, key=lambda it: it[0])
+        kdx, kdy, tdx, tdy = kx - cx, ky - cy, float(t.x) - cx, float(t.y) - cy
+        cos = (kdx * tdx + kdy * tdy) / ((math.hypot(kdx, kdy) * math.hypot(tdx, tdy)) or 1.0)
+        if d <= 0.45 * size and cos >= 0.85:
+            named[nm] = (t.net_name, 0.8 * kc, (kx, ky))
+
+    role_net: Dict[str, str] = {r: v[0] for r, v in named.items()}
+    role_dir: Dict[str, Tuple[float, float]] = {r: (v[2][0] - cx, v[2][1] - cy) for r, v in named.items()}
+    ref_rot = _best_dual_gate_rotation(role_dir, prefer=(cur_rot,))[0] if named else cur_rot
+
+    rem_roles = [r for r in DG_ROLES if r not in role_net]
+    rem_nets = [n for n in cands if n not in role_net.values()]
+    if rem_roles and rem_nets:
+        sd = stock_dual_gate_dirs(ref_rot)
+        cost = np.zeros((len(rem_nets), len(rem_roles)))
+        for i, n in enumerate(rem_nets):
+            dx, dy = net_dir[n]
+            dl = math.hypot(dx, dy) or 1.0
+            for j, r in enumerate(rem_roles):
+                cost[i, j] = (dx / dl - sd[r][0]) ** 2 + (dy / dl - sd[r][1]) ** 2 + penalty.get(n, 0.0)
+        ri, ci = linear_sum_assignment(cost)
+        for i, j in zip(ri, ci):
+            if cost[i, j] <= 1.25:
+                r, n = rem_roles[j], rem_nets[i]
+                role_net[r] = n
+                role_dir[r] = net_dir[n]
+
+    # Fallback: an unassigned role may share a net ONLY with a touch strictly in its own quadrant
+    sd_ref = stock_dual_gate_dirs(ref_rot)
+    for r in DG_ROLES:
+        if r in role_net:
+            continue
+        best_t = None
+        sx, sy = sd_ref[r]
+        for t in touches:
+            if t.net_name not in cands or not _touch_on_circle(t, cx, cy, size, ring):
+                continue
+            dx, dy = float(t.x) - cx, float(t.y) - cy
+            dl = math.hypot(dx, dy)
+            if dl < 0.2 * size:
+                continue
+            # Must lie strictly in the same quadrant (never steal D's net onto S or G2's onto G1)
+            if (dx * sx <= 0.0) or (dy * sy <= 0.0):
+                continue
+            cos = (dx * sx + dy * sy) / dl
+            if cos > 0.90 and (best_t is None or cos > best_t[0]):
+                best_t = (cos, t.net_name, (dx, dy))
+        if best_t is not None:
+            role_net[r] = best_t[1]
+            role_dir[r] = best_t[2]
+
+    rot = ref_rot
+    if role_dir:
+        weights = {r: (1.0 if r in named else 0.5) for r in role_dir}
+        rot = _best_dual_gate_rotation(role_dir, weights, prefer=(ref_rot, cur_rot))[0]
+    return role_net, rot
 
 
 def _cardinal_vec(dx: float, dy: float) -> Tuple[float, float]:

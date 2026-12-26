@@ -491,6 +491,84 @@
     },
     "spice_card": ".model BS250 PMOS(Vto=-2.2 Kp=0.08 Lambda=0.015 Cgs=30p Cgd=12p)"
   },
+  "3SK40": {
+    "kind": "nmos_dg",
+    "era": "1970s Hitachi TO-72",
+    "desc": "N-channel silicon dual-gate depletion RF MOSFET (FM front-end RF amp / mixer)",
+    "params": {
+      "Vto": -1.6,
+      "Kp": 0.014,
+      "Lambda": 0.015,
+      "Cgs": 4.5e-12,
+      "Cgd": 3e-14
+    },
+    "spice_card": ".subckt 3SK40 D G2 G1 S\nM2 D G2 mid S 3SK40_INT\nM1 mid G1 S S 3SK40_INT\n.model 3SK40_INT NMOS(Vto=-1.6 Kp=0.014 Lambda=0.015 Cgs=4.5p Cgd=0.03p)\n.ends 3SK40"
+  },
+  "3SK45": {
+    "kind": "nmos_dg",
+    "era": "1970s Hitachi TO-72",
+    "desc": "N-channel silicon dual-gate depletion VHF/FM RF MOSFET (Pioneer / Yamaha front-end)",
+    "params": {
+      "Vto": -1.5,
+      "Kp": 0.016,
+      "Lambda": 0.015,
+      "Cgs": 4.2e-12,
+      "Cgd": 2.5e-14
+    },
+    "spice_card": ".subckt 3SK45 D G2 G1 S\nM2 D G2 mid S 3SK45_INT\nM1 mid G1 S S 3SK45_INT\n.model 3SK45_INT NMOS(Vto=-1.5 Kp=0.016 Lambda=0.015 Cgs=4.2p Cgd=0.025p)\n.ends 3SK45"
+  },
+  "3SK35": {
+    "kind": "nmos_dg",
+    "era": "1970s Hitachi / Toshiba TO-72",
+    "desc": "N-channel silicon dual-gate depletion RF MOSFET (Toshiba SA-500 FM tuner)",
+    "params": {
+      "Vto": -1.8,
+      "Kp": 0.012,
+      "Lambda": 0.015,
+      "Cgs": 5.0e-12,
+      "Cgd": 3e-14
+    },
+    "spice_card": ".subckt 3SK35 D G2 G1 S\nM2 D G2 mid S 3SK35_INT\nM1 mid G1 S S 3SK35_INT\n.model 3SK35_INT NMOS(Vto=-1.8 Kp=0.012 Lambda=0.015 Cgs=5.0p Cgd=0.03p)\n.ends 3SK35"
+  },
+  "3SK59": {
+    "kind": "nmos_dg",
+    "era": "1970s Hitachi / NEC",
+    "desc": "Low-noise N-channel dual-gate depletion FM RF MOSFET (Pioneer SX-780)",
+    "params": {
+      "Vto": -1.5,
+      "Kp": 0.018,
+      "Lambda": 0.015,
+      "Cgs": 4.0e-12,
+      "Cgd": 2.5e-14
+    },
+    "spice_card": ".subckt 3SK59 D G2 G1 S\nM2 D G2 mid S 3SK59_INT\nM1 mid G1 S S 3SK59_INT\n.model 3SK59_INT NMOS(Vto=-1.5 Kp=0.018 Lambda=0.015 Cgs=4.0p Cgd=0.025p)\n.ends 3SK59"
+  },
+  "3SK73": {
+    "kind": "nmos_dg",
+    "era": "1970s/1980s NEC / Toshiba",
+    "desc": "High-gain N-channel dual-gate depletion VHF/FM RF MOSFET (Pioneer SX-3700)",
+    "params": {
+      "Vto": -1.6,
+      "Kp": 0.02,
+      "Lambda": 0.015,
+      "Cgs": 4.0e-12,
+      "Cgd": 2.5e-14
+    },
+    "spice_card": ".subckt 3SK73 D G2 G1 S\nM2 D G2 mid S 3SK73_INT\nM1 mid G1 S S 3SK73_INT\n.model 3SK73_INT NMOS(Vto=-1.6 Kp=0.02 Lambda=0.015 Cgs=4.0p Cgd=0.025p)\n.ends 3SK73"
+  },
+  "40673": {
+    "kind": "nmos_dg",
+    "era": "1970s RCA TO-72",
+    "desc": "Gate-protected N-channel dual-gate depletion RF MOSFET",
+    "params": {
+      "Vto": -1.7,
+      "Kp": 0.015,
+      "Lambda": 0.015,
+      "Cgs": 6.0e-12,
+      "Cgd": 2e-14
+    },
+    "spice_card": ".subckt 40673 D G2 G1 S\nM2 D G2 mid S 40673_INT\nM1 mid G1 S S 40673_INT\n.model 40673_INT NMOS(Vto=-1.7 Kp=0.015 Lambda=0.015 Cgs=6.0p Cgd=0.02p)\n.ends 40673"
+  },
   "1N4148": {
     "kind": "diode",
     "era": "1960s DO-35 Glass",

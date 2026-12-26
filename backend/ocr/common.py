@@ -41,7 +41,7 @@ def _load_ocr_normalizations() -> Dict[str, Any]:
 
 
 _RE_REFDES = re.compile(
-    r"^(XTAL|ANT|VR|RV|VC|TC|TR|ZD|CR|IC|CF|R|C|L|T|D|Q|J|M|U|V|B|I|X|Y|Z|F)(\d{1,3}[A-Za-z]?)$",
+    r"^(XTAL|ANT|FET|VR|RV|VC|TC|TR|ZD|CR|IC|CF|R|C|L|T|D|Q|J|M|U|V|B|I|X|Y|Z|F)(\d{1,3}[A-Za-z]?)$",
     re.IGNORECASE,
 )
 
@@ -53,7 +53,10 @@ REFDES_TWO_LETTER_PREFIXES: FrozenSet[str] = frozenset(
 _VALID_SINGLE_REFDES_TYPES: FrozenSet[str] = frozenset(
     {"res", "cap", "npn", "ind", "diode", "transformer", "opamp", "njf"}
 )
-_TWO_LETTER_ALT: str = "|".join(p for p in _REFDES_PREFIX_TO_HINT if p in REFDES_TWO_LETTER_PREFIXES)
+_TWO_LETTER_ALT: str = "|".join(
+    [p for p in ("FET",) if p in _REFDES_PREFIX_TO_HINT]
+    + [p for p in _REFDES_PREFIX_TO_HINT if p in REFDES_TWO_LETTER_PREFIXES]
+)
 _VALID_SINGLE_PREFS: str = "".join(
     p for p, t in _REFDES_PREFIX_TO_HINT.items() if len(p) == 1 and t in _VALID_SINGLE_REFDES_TYPES
 )
@@ -281,7 +284,7 @@ _RE_SHORT_NUM_OR_VOLT = re.compile(
 # Public API 2: Component-Type-Compatible Weighted Global Annotation
 # ---------------------------------------------------------------------------
 
-_TRANSISTOR_TYPES: Set[str] = {"npn", "pnp", "njf", "pjf", "nmos", "pmos"}
+_TRANSISTOR_TYPES: Set[str] = {"npn", "pnp", "njf", "pjf", "nmos", "pmos", "nmos_dg"}
 
 
 _RES_TYPES: Set[str] = {"res", "varres"}

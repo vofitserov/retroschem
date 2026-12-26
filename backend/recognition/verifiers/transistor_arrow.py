@@ -302,7 +302,7 @@ def annotate_transistor_pixels(elements: Sequence[Element], gray: Optional[np.nd
     if gray is None:
         return
     for el in elements:
-        if el.comp_type not in ("npn", "pnp", "njf", "pjf", "nmos", "pmos"):
+        if el.comp_type not in ("npn", "pnp", "njf", "pjf", "nmos", "pmos", "nmos_dg"):
             continue
         bbox = tuple(int(v) for v in el.bbox)
         crop_ring = _crop_and_ring(gray, bbox)

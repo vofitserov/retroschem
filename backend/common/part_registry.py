@@ -45,6 +45,7 @@ VINTAGE_MODELS: Dict[str, Dict[str, Any]] = _load_vintage_models()
 REFDES_PREFIX_TO_TYPE: Dict[str, str] = {
     "XTAL": "crystal",
     "ANT": "antenna",
+    "FET": "nmos",
     "VR": "varres",
     "RV": "varres",
     "VC": "varcap",
@@ -139,6 +140,8 @@ PART_FAMILY_RULES: List[Tuple[re.Pattern[str], str]] = [
     (re.compile(r"^2[S5][CD]\d{3,4}[A-Z]{0,2}(?:-(?:O|Y|GR|BL|P|Q|R|E|F|G|L|D|C|B))?$"), "npn"),
     (re.compile(r"^2[S5]K\d{2,4}[A-Z]{0,2}(?:-(?:O|Y|GR|BL|P|Q|R|E|F|G|L|D|C|B))?$"), "njf"),
     (re.compile(r"^2[S5]J\d{2,4}[A-Z]{0,2}(?:-(?:O|Y|GR|BL|P|Q|R|E|F|G|L|D|C|B))?$"), "pjf"),
+    # Japanese JIS Dual-Gate RF MOSFETs (3SK35, 3SK40, 3SK45, 3SK59, 3SK73, etc.)
+    (re.compile(r"^3[S5]K\d{2,4}[A-Z]{0,2}(?:-(?:O|Y|GR|BL|P|Q|R|E|F|G|L|D|C|B|M|V))?$"), "nmos_dg"),
     # Japanese JIS Diodes (with low-DPI 5<->S tolerance)
     (re.compile(r"^1[S5]\d{4}[A-Z]{0,2}$"), "diode"),
     (re.compile(r"^1SS\d{2,4}[A-Z]?$"), "diode"),
@@ -200,6 +203,11 @@ PART_FAMILY_RULES: List[Tuple[re.Pattern[str], str]] = [
     (re.compile(r"^(?:NE|SE|LM|TLC|ICM)?55[56][A-Z]?$"), "ic"),
     (re.compile(r"^LM(?:38[03467]|3886|31[17]|33[79]|393|78\d\d|79\d\d|13700|391[45])[A-Z0-9-]*$"), "ic"),
     (re.compile(r"^LM\d{3,4}[A-Z]{0,2}$"), "ic"),
+    # Dual-Gate RF MOSFETs (RCA / Pro-Electron / JEDEC / Motorola)
+    (re.compile(r"^40(?:673|82[023])[A-Z]?$"), "nmos_dg"),
+    (re.compile(r"^BF9(?:6[01]|8[12]|98)[A-Z]?$"), "nmos_dg"),
+    (re.compile(r"^3N(?:140|141|159|187|20[014]|211)[A-Z]?$"), "nmos_dg"),
+    (re.compile(r"^MFE300[67][A-Z]?$"), "nmos_dg"),
     # MOSFETs (before general 2N / BS / IRF)
     (re.compile(r"^IRF9\d{3}[A-Z]?$"), "pmos"),
     (re.compile(r"^IR[FL][Z]?\d{2,4}[A-Z]?$"), "nmos"),
@@ -239,12 +247,19 @@ GENERIC_SPICE_MODEL_TEMPLATES: Dict[str, str] = {
     "pjf": ".model {name} PJF(Beta=0.9m Vto=-2.0 Lambda=3.0m Cgd=2.0p Cgs=5.0p Is=1e-14)",
     "nmos": ".model {name} NMOS(Vto=2.0 Kp=0.12 Lambda=0.01 Cgs=25p Cgd=10p)",
     "pmos": ".model {name} PMOS(Vto=-2.0 Kp=0.08 Lambda=0.015 Cgs=30p Cgd=12p)",
+    "nmos_dg": (
+        ".subckt {name} D G2 G1 S\n"
+        "M2 D G2 mid S {name}_INT\n"
+        "M1 mid G1 S S {name}_INT\n"
+        ".model {name}_INT NMOS(Vto=-1.6 Kp=0.014 Lambda=0.015 Cgs=4p Cgd=0.03p)\n"
+        ".ends {name}"
+    ),
     "diode": ".model {name} D(Is=2.52n Rs=0.6 N=1.75 Cjo=4p Bv=100 Ibv=100u)",
     "zener": ".model {name} D(Is=2.5n Rs=1.5 N=1.7 Bv=5.1 Ibv=20m Cjo=45p)",
 }
 
 _RE_JIS_HFE_SUFFIX = re.compile(
-    r"^(2[S5][ABCDKJ]\d{3,4}[A-Z]?)(-(?:O|Y|GR|BL|P|Q|R|E|F|G|L|D|C|B))$"
+    r"^((?:2[S5][ABCDKJ]|3[S5]K)\d{2,4}[A-Z]?)(-(?:O|Y|GR|BL|P|Q|R|E|F|G|L|D|C|B|M|V))$"
 )
 _RE_GRADE_SUFFIX = re.compile(r"[A-Z-]{1,2}")
 _RE_VALUE_LIKE = re.compile(r"^\d+(?:\.\d+)?(?:[VvAaΩ]|[KkMmUuNnPp][FfHhVvAaΩ]?)?$")
@@ -385,6 +400,15 @@ def lookup_part_spice_model(
                 parts = card.split(None, 2)
                 if len(parts) == 3:
                     return f".model {safe_name} {parts[2]}"
+            if card.startswith(".subckt "):
+                safe_name = _sanitize_spice_model_name(raw)
+                lines = card.splitlines()
+                head = lines[0].split(None, 2)
+                if len(head) == 3:
+                    lines[0] = f".subckt {safe_name} {head[2]}"
+                if lines and lines[-1].strip().lower().startswith(".ends"):
+                    lines[-1] = f".ends {safe_name}"
+                return "\n".join(lines)
             return card or None
         eff_kind = hint
     elif comp_type:

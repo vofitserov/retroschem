@@ -275,6 +275,7 @@ _VISION_PIN_TO_LTSPICE: Dict[str, Dict[str, str]] = {
     "pjf": {"G": "G", "D": "D", "S": "S"},
     "nmos": {"G": "G", "D": "D", "S": "S"},
     "pmos": {"G": "G", "D": "D", "S": "S"},
+    "nmos_dg": {"D": "D", "G2": "G2", "G1": "G1", "S": "S", "G": "G1"},
     "opamp": {"in_pos": "IN+", "in_neg": "IN-", "out": "OUT"},
     "opamp2": {"in_pos": "IN+", "in_neg": "IN-", "out": "OUT"},
     "crystal": {"p0": "1", "p1": "2", "gnd": "GND", "1": "1", "2": "2", "3": "GND", "GND": "GND"},
@@ -283,7 +284,7 @@ _VISION_PIN_TO_LTSPICE: Dict[str, Dict[str, str]] = {
     "ext_port": {"pin": "1", "p0": "1", "1": "1"},
 }
 
-_TRANSISTOR_TYPES: frozenset[str] = frozenset({"npn", "pnp", "njf", "pjf", "nmos", "pmos"})
+_TRANSISTOR_TYPES: frozenset[str] = frozenset({"npn", "pnp", "njf", "pjf", "nmos", "pmos", "nmos_dg"})
 _SYMMETRIC_2PIN_TYPES: frozenset[str] = frozenset({"cap", "varcap", "res", "ind", "crystal"})
 _POLARIZED_2PIN_TYPES: frozenset[str] = frozenset({"polcap", "diode", "zener", "voltage", "current"})
 

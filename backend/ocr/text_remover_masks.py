@@ -131,7 +131,7 @@ def is_plus_cross_cc(patch_bool: np.ndarray) -> bool:
 # Fast Coarse YOLOv11n-Pose Symbol Protection
 # ---------------------------------------------------------------------------
 
-_ROUND_SYMBOL_TYPES = frozenset({"npn", "pnp", "njf", "pjf", "nmos", "pmos", "voltage", "current"})
+_ROUND_SYMBOL_TYPES = frozenset({"npn", "pnp", "njf", "pjf", "nmos", "pmos", "nmos_dg", "voltage", "current"})
 
 
 def _extract_ic_or_opamp_frame_wall(

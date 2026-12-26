@@ -169,6 +169,32 @@ def _resolve_custom_symbol_specs(
     sym_sigs: Dict[str, Tuple[Any, ...]] = {}
 
     for comp in schematic.components:
+        if comp.type == "nmos_dg":
+            sym_dg = SYMBOL_LIBRARY["nmos_dg"]
+            sym_name = "nmos_dg"
+            comp_id_to_sym[comp.id] = sym_name
+            if sym_name not in sym_specs:
+                norm_dg = [
+                    {
+                        "name": p.name,
+                        "dx": p.dx,
+                        "dy": p.dy,
+                        "order": p.order,
+                        "side": "L" if p.dx == 0 else "R",
+                        "connected": True,
+                    }
+                    for p in sym_dg.pins
+                ]
+                sym_specs[sym_name] = {
+                    "sym_name": sym_name,
+                    "value": "3SK40",
+                    "bbox": sym_dg.bbox,
+                    "pins": norm_dg,
+                    "shape": "nmos_dg",
+                    "apex_dir": "",
+                    "flipped_pol": False,
+                }
+            continue
         if comp.type in ("ind", "ind_tapped", "npn", "pnp", "njf", "pjf", "nmos", "pmos"):
             # Tapped inductors & inline-pin BJTs/FETs export natively as standard LTspice symbols
             continue
@@ -371,6 +397,23 @@ def export_ltspice_asy_files(schematic: SchematicModel) -> Dict[str, str]:
                         lines.append(f"LINE Normal {gx} {gy - 4} {gx} {gy + 4}")
 
             desc = f"RetroSchem auto-generated triangular OpAmp IC symbol ({len(pins)} pins)"
+        elif shape == "nmos_dg":
+            # Circled 4-terminal dual-gate N-channel depletion MOSFET (D, G2, G1, S)
+            lines.append("CIRCLE Normal 16 16 80 80")
+            # Left gate leads & separated vertical insulated gate bars
+            lines.append("LINE Normal 0 32 36 32")
+            lines.append("LINE Normal 36 24 36 42")
+            lines.append("LINE Normal 0 64 36 64")
+            lines.append("LINE Normal 36 54 36 72")
+            # Vertical channel bar + Drain (top-right) + Source & substrate tie (bottom-right)
+            lines.append("LINE Normal 46 24 46 72")
+            lines.append("LINE Normal 46 32 96 32")
+            lines.append("LINE Normal 46 64 96 64")
+            lines.append("LINE Normal 46 48 64 48")
+            lines.append("LINE Normal 64 48 64 64")
+            lines.append("LINE Normal 46 48 54 44")
+            lines.append("LINE Normal 46 48 54 52")
+            desc = "RetroSchem auto-generated 4-terminal Dual-Gate N-MOSFET symbol (3SK40 / 3SK45)"
         elif shape == "crystal3":
             # 3-pin ceramic crystal filter (`Z101 10.7MM` style): split top bars + piezo rect + bottom T bar
             lines.append("LINE Normal 16 0 16 18")
@@ -1309,6 +1352,7 @@ _ASC_DEVICE_EMITTERS: Dict[str, _AscEmitter] = {
     "pjf": _emit_asc_semiconductor,
     "nmos": _emit_asc_semiconductor,
     "pmos": _emit_asc_semiconductor,
+    "nmos_dg": _emit_asc_semiconductor,
     "diode": _emit_asc_semiconductor,
     "zener": _emit_asc_semiconductor,
     "res": _emit_asc_passive_or_source,
@@ -1400,8 +1444,9 @@ def _emit_asc_notes_and_directives(
     if include_models:
         for m in state.used_models:
             card = lookup_part_spice_model(m, generic_fallback=True)
-            if card and card.startswith(".model"):
-                state.lines.append(f"TEXT {directive_x} {directive_y} Left 2 !{card}")
+            if card and (card.startswith(".model") or card.startswith(".subckt")):
+                safe_card = card.replace("\n", "\\n")
+                state.lines.append(f"TEXT {directive_x} {directive_y} Left 2 !{safe_card}")
                 directive_y += 24
 
 
@@ -1508,6 +1553,7 @@ _LTSPICE_SYM_TO_TYPE: Dict[str, str] = {
     "pjf": "pjf",
     "nmos": "nmos",
     "pmos": "pmos",
+    "nmos_dg": "nmos_dg",
     "voltage": "voltage",
     "current": "current",
     "opamp": "opamp",
@@ -1659,7 +1705,7 @@ def import_ltspice_asc(asc_text: str, title: str = "Imported LTspice Schematic")
                         current_comp.type = "varcap"
                 elif attr_key == "Value":
                     current_comp.value = attr_val
-                    if current_comp.type in ("npn", "pnp", "njf", "pjf", "nmos", "pmos", "diode", "zener", "opamp", "opamp2", "ic"):
+                    if current_comp.type in ("npn", "pnp", "njf", "pjf", "nmos", "pmos", "nmos_dg", "diode", "zener", "opamp", "opamp2", "ic"):
                         if attr_val in VINTAGE_MODELS:
                             current_comp.model = attr_val
                         if current_comp.type == "ic":

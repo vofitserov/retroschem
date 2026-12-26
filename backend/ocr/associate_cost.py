@@ -127,7 +127,7 @@ def _detect_ic_pin_tokens(
 
 
 _NON_CONTAINER_SYMBOL_TYPES = frozenset(
-    {"cap", "polcap", "varcap", "res", "varres", "ind", "diode", "zener", "gnd", "crystal", "npn", "pnp", "njf", "pjf", "nmos", "pmos", "ext_port"}
+    {"cap", "polcap", "varcap", "res", "varres", "ind", "diode", "zener", "gnd", "crystal", "npn", "pnp", "njf", "pjf", "nmos", "pmos", "nmos_dg", "ext_port"}
 )
 
 
@@ -202,8 +202,10 @@ def _same_family_compatibility_weight(
     if tok.role == "refdes" and ctype in ("npn", "pnp"):
         if hint == "npn":
             return 0.56
-        if hint in ("nmos", "pmos", "njf", "pjf"):
+        if hint in ("nmos", "pmos", "nmos_dg", "njf", "pjf"):
             return 0.95
+    if tok.role == "part_number" and ctype in ("nmos", "nmos_dg") and hint == "nmos_dg":
+        return 0.45
     return 0.62
 
 
@@ -290,6 +292,9 @@ def _compatibility_weight(tok: AnnotatedTextToken, el: Element) -> Optional[floa
         if ctype in ("ic", "antenna", "zener", "crystal"):
             return 0.48
         return 0.52
+
+    if tok.role == "part_number" and ctype == "nmos_dg" and hint in ("npn", "pnp", "njf", "pjf"):
+        return None
 
     t_fam = _family_of(hint)
     e_fam = _family_of(ctype)
@@ -418,7 +423,7 @@ def _header_label_reach(
     tok_header_norm = row.large_el_norm
     if (
         not p.is_value_pass
-        and el.comp_type in ("npn", "pnp", "njf", "pjf", "nmos", "pmos", "ic", "opamp", "opamp2")
+        and el.comp_type in ("npn", "pnp", "njf", "pjf", "nmos", "pmos", "nmos_dg", "ic", "opamp", "opamp2")
         and tok.role in ("refdes", "part_number")
         and tok.cy < el.cy
         and abs(tok.cx - el.cx) <= max(180.0, 1.55 * max(bw, bh))

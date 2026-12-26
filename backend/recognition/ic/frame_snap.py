@@ -134,10 +134,14 @@ def measure_ic_frame_walls(
     if hx1 <= hx0 + 4 or vy1 <= vy0 + 4:
         return (0.0, 0.0, 0.0, 0.0)
 
-    t_cov = float(ink[max(0, y0 - 2) : min(ih, y0 + 3), hx0:hx1].max(axis=0).mean())
-    b_cov = float(ink[max(0, y1 - 2) : min(ih, y1 + 3), hx0:hx1].max(axis=0).mean())
-    l_cov = float(ink[vy0:vy1, max(0, x0 - 2) : min(iw, x0 + 3)].max(axis=1).mean())
-    r_cov = float(ink[vy0:vy1, max(0, x1 - 2) : min(iw, x1 + 3)].max(axis=1).mean())
+    # Scale wall-sampling half-band mildly with wall span so wide/tall DIP packages
+    # (~800-1000 px) tolerate slight (~0.5 deg) scan skew without missing corners.
+    tol_h = min(6, max(2, int(round(bw / 160.0))))
+    tol_v = min(6, max(2, int(round(bh / 160.0))))
+    t_cov = float(ink[max(0, y0 - tol_h) : min(ih, y0 + tol_h + 1), hx0:hx1].max(axis=0).mean())
+    b_cov = float(ink[max(0, y1 - tol_h) : min(ih, y1 + tol_h + 1), hx0:hx1].max(axis=0).mean())
+    l_cov = float(ink[vy0:vy1, max(0, x0 - tol_v) : min(iw, x0 + tol_v + 1)].max(axis=1).mean())
+    r_cov = float(ink[vy0:vy1, max(0, x1 - tol_v) : min(iw, x1 + tol_v + 1)].max(axis=1).mean())
     return (t_cov, b_cov, l_cov, r_cov)
 
 
@@ -224,6 +228,90 @@ def _trim_ic_wing(
     return None
 
 
+def _trace_horiz_wall_pair_extent(
+    ink: np.ndarray,
+    mid_x: int,
+    x_min: int,
+    x_max: int,
+    y_top: int,
+    y_bot: int,
+    *,
+    step: int,
+    max_y_drift: int,
+    max_gap: int = 10,
+) -> int:
+    """Walk outward from `mid_x` while both top and bottom IC walls remain present, tracking gentle scan skew.
+
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: Binary `ink` `(H, W)`, start `mid_x`, bounds `[x_min, x_max]`, initial wall rows `(y_top, y_bot)` in `work_px`, `step` (`-1` or `+1`), `max_y_drift` in px, and `max_gap` in px.
+    Outputs: Outermost `x` coordinate in `[x_min, x_max]` where both walls were observed.
+    """
+    ih = ink.shape[0]
+    cur_t = float(y_top)
+    cur_b = float(y_bot)
+    last_good = mid_x
+    gap = 0
+    x = mid_x
+    while x_min <= x <= x_max:
+        it = int(round(cur_t))
+        ib = int(round(cur_b))
+        t_hit = bool(np.any(ink[max(0, it - 2) : min(ih, it + 3), x]))
+        b_hit = bool(np.any(ink[max(0, ib - 2) : min(ih, ib + 3), x]))
+        if t_hit and b_hit:
+            last_good = x
+            gap = 0
+            # Gently follow slow scan tilt only on clean horizontal wall pixels (not at vertical pin crossings)
+            for is_top, cur_y, y_ref in ((True, cur_t, y_top), (False, cur_b, y_bot)):
+                ic = int(round(cur_y))
+                lo_c, hi_c = max(0, ic - 5), min(ih, ic + 6)
+                if hi_c - lo_c >= 7 and ink[lo_c, x] == 0 and ink[hi_c - 1, x] == 0:
+                    ys = np.nonzero(ink[lo_c:hi_c, x])[0]
+                    if ys.size:
+                        mid_local = float(lo_c) + 0.5 * float(ys[0] + ys[-1])
+                        updated = 0.85 * cur_y + 0.15 * mid_local
+                        updated = max(float(y_ref - max_y_drift), min(float(y_ref + max_y_drift), updated))
+                        if is_top:
+                            cur_t = updated
+                        else:
+                            cur_b = updated
+        else:
+            gap += 1
+            if gap > max_gap:
+                break
+        x += step
+    return last_good
+
+
+def _refine_vertical_ic_wall(
+    ink: np.ndarray,
+    mid_y0: int,
+    mid_y1: int,
+    cand_x: int,
+    x_lo: int,
+    x_hi: int,
+) -> int:
+    """Refine a candidate left or right IC vertical wall x-coordinate using tilt-tolerant column coverage.
+
+    Stage: Stage 3 (IC Pins — Frame Snapping & Triangle Geometry).
+    Inputs: Binary `ink` `(H, W)`, interior vertical slice `[mid_y0, mid_y1)`, initial `cand_x`, and search window `[x_lo, x_hi]` in `work_px`.
+    Outputs: Refined vertical wall x-coordinate in `work_px` (or unchanged `cand_x` if no wall >= 0.55 exists).
+    """
+    iw = ink.shape[1]
+    xa, xb = max(0, x_lo), min(iw, x_hi + 1)
+    if xb <= xa or mid_y1 <= mid_y0 + 4:
+        return cand_x
+    strip = ink[mid_y0:mid_y1, xa:xb]
+    dil = cv2.dilate(strip, np.ones((1, 3), np.uint8)).mean(axis=0)
+    if not dil.size or float(dil.max()) < 0.55:
+        return cand_x
+    best_x = xa + int(np.argmax(dil))
+    raw_lo, raw_hi = max(xa, best_x - 2), min(xb, best_x + 3)
+    raw_win = ink[mid_y0:mid_y1, raw_lo:raw_hi].mean(axis=0)
+    if raw_win.size and float(raw_win.max()) >= 0.45:
+        return raw_lo + int(np.argmax(raw_win))
+    return best_x
+
+
 def _snap_ic_lr_walls(
     ink: np.ndarray,
     bx: int,
@@ -242,39 +330,36 @@ def _snap_ic_lr_walls(
     Outputs: `(snapped_x0, snapped_x1)` left/right wall x coordinates in `work_px`.
     """
     ih, iw = ink.shape[:2]
-    wall_top = ink[max(0, snapped_y0 - 2) : min(ih, snapped_y0 + 3), x0 : x1 + 1].max(axis=0)
-    wall_bot = ink[max(0, snapped_y1 - 2) : min(ih, snapped_y1 + 3), x0 : x1 + 1].max(axis=0)
-    wall_both = ((wall_top > 0) & (wall_bot > 0)).astype(np.uint8)
-    wall_closed = cv2.morphologyEx(wall_both.reshape(1, -1), cv2.MORPH_CLOSE, np.ones((1, 11), np.uint8)).ravel()
-    mid_rel = max(0, min(len(wall_closed) - 1, (bx + bw // 2) - x0))
+    mid_x = max(x0, min(x1, bx + bw // 2))
+    has_mid_both = (
+        bool(np.any(ink[max(0, snapped_y0 - 2) : min(ih, snapped_y0 + 3), max(x0, mid_x - 5) : min(x1 + 1, mid_x + 6)]))
+        and bool(np.any(ink[max(0, snapped_y1 - 2) : min(ih, snapped_y1 + 3), max(x0, mid_x - 5) : min(x1 + 1, mid_x + 6)]))
+    )
 
-    if top_found and bot_found and wall_closed[mid_rel] > 0:
-        lx = mid_rel
-        while lx > 0 and wall_closed[lx - 1] > 0:
-            lx -= 1
-        rx = mid_rel
-        while rx + 1 < len(wall_closed) and wall_closed[rx + 1] > 0:
-            rx += 1
-        cand_x0, cand_x1 = x0 + lx, x0 + rx
+    if top_found and bot_found and has_mid_both:
+        max_y_drift = min(14, max(4, int(round(max(bw, 1) * 0.018))))
+        cand_x0 = _trace_horiz_wall_pair_extent(
+            ink, mid_x, x0, x1, snapped_y0, snapped_y1, step=-1, max_y_drift=max_y_drift
+        )
+        cand_x1 = _trace_horiz_wall_pair_extent(
+            ink, mid_x, x0, x1, snapped_y0, snapped_y1, step=1, max_y_drift=max_y_drift
+        )
         mid_y0 = max(0, snapped_y0 + max(3, int((snapped_y1 - snapped_y0) * 0.14)))
         mid_y1 = min(ih, snapped_y1 - max(3, int((snapped_y1 - snapped_y0) * 0.14)))
         if mid_y1 > mid_y0 + 8 and (cand_x1 - cand_x0) >= max(28, int(bw * 0.60)):
-            l_win = ink[mid_y0:mid_y1, max(0, cand_x0 - 4) : min(iw, cand_x0 + 8)].mean(axis=0)
-            r_win = ink[mid_y0:mid_y1, max(0, cand_x1 - 8) : min(iw, cand_x1 + 5)].mean(axis=0)
-            if l_win.size and float(l_win.max()) >= 0.55:
-                cand_x0 = max(0, cand_x0 - 4) + int(np.argmax(l_win))
-            if r_win.size and float(r_win.max()) >= 0.55:
-                cand_x1 = max(0, cand_x1 - 8) + int(np.argmax(r_win))
+            cand_x0 = _refine_vertical_ic_wall(ink, mid_y0, mid_y1, cand_x0, cand_x0 - 10, cand_x0 + 10)
+            cand_x1 = _refine_vertical_ic_wall(ink, mid_y0, mid_y1, cand_x1, cand_x1 - 10, cand_x1 + 10)
             span_x = cand_x1 - cand_x0
             if span_x >= 80:
                 max_trim = min(72, int(span_x * 0.18))
+                tol_h = min(6, max(2, int(round(span_x / 160.0))))
                 col_full = ink[mid_y0:mid_y1, cand_x0 : cand_x1 + 1].mean(axis=0)
-                top_3 = ink[max(0, snapped_y0 - 1) : min(ih, snapped_y0 + 2), cand_x0 : cand_x1 + 1].max(axis=0)
-                bot_3 = ink[max(0, snapped_y1 - 1) : min(ih, snapped_y1 + 2), cand_x0 : cand_x1 + 1].max(axis=0)
-                r_rel = _trim_ic_wing(col_full, top_3, bot_3, max(12, span_x - max_trim), span_x - 10, from_right=True, span_x=span_x)
+                top_band = ink[max(0, snapped_y0 - tol_h) : min(ih, snapped_y0 + tol_h + 1), cand_x0 : cand_x1 + 1].max(axis=0)
+                bot_band = ink[max(0, snapped_y1 - tol_h) : min(ih, snapped_y1 + tol_h + 1), cand_x0 : cand_x1 + 1].max(axis=0)
+                r_rel = _trim_ic_wing(col_full, top_band, bot_band, max(12, span_x - max_trim), span_x - 10, from_right=True, span_x=span_x)
                 if r_rel is not None:
                     cand_x1 = cand_x0 + r_rel
-                l_rel = _trim_ic_wing(col_full, top_3, bot_3, 10, min((cand_x1 - cand_x0) - 12, max_trim), from_right=False, span_x=span_x)
+                l_rel = _trim_ic_wing(col_full, top_band, bot_band, 10, min((cand_x1 - cand_x0) - 12, max_trim), from_right=False, span_x=span_x)
                 if l_rel is not None:
                     cand_x0 = cand_x0 + l_rel
         return cand_x0, cand_x1
@@ -990,11 +1075,13 @@ __all__ = [
     "_point_to_bbox_edge_dist",
     "_point_to_segment_dist",
     "_point_to_triangle_edge_dist",
+    "_refine_vertical_ic_wall",
     "_round_tri_vertices",
     "_sample_circular_ring_coverage",
     "_side_min_separations",
     "_snap_ic_frame_cached",
     "_strip_chromatic_red_pink",
+    "_trace_horiz_wall_pair_extent",
     "has_valid_ic_frame",
     "measure_ic_frame_walls",
     "resolve_opamp_apex_dir",

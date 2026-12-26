@@ -78,7 +78,7 @@ def _transistor_control_side(el: Element) -> Optional[str]:
         ``B``/``G`` pin, or ``None`` if no control pin has a valid cardinal side.
     """
     for pt_c in el.pins:
-        if str(pt_c.name or "").upper() in ("B", "G") and pt_c.side in _DIR_VECS:
+        if str(pt_c.name or "").upper() in ("B", "G", "G1", "G2") and pt_c.side in _DIR_VECS:
             return str(pt_c.side)
     return None
 
@@ -301,6 +301,50 @@ def _collect_crossing_exit_cells(
                     probe.first_ink_step = max(0, step)
 
 
+def _are_both_coils(c_idx: int, other_ci: int, env: _TraceEnv) -> bool:
+    """Return True when both component indices refer to inductor/coil elements.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Terminal Seeding).
+    Inputs: ``c_idx``/``other_ci`` (``int`` indices into ``env.comp_elements``), ``env``
+        (``_TraceEnv``).
+    Outputs: ``True`` if both indices are valid and have ``comp_type`` in
+        ``("ind", "ind_tapped")``; otherwise ``False``.
+    """
+    els = env.comp_elements
+    if not (0 <= c_idx < len(els) and 0 <= other_ci < len(els)):
+        return False
+    return (
+        els[c_idx].comp_type in ("ind", "ind_tapped")
+        and els[other_ci].comp_type in ("ind", "ind_tapped")
+    )
+
+
+def _direct_hit_allowed(
+    c_idx: int,
+    other_ci: int,
+    step: int,
+    probe: _RayProbeState,
+    env: _TraceEnv,
+) -> bool:
+    """Verify whether a ray hitting another component body represents an electrical contact.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Terminal Seeding).
+    Inputs: ``c_idx``/``other_ci`` (``int`` component indices), ``step`` (``int`` ray step
+        in ``work_px``), ``probe`` (``_RayProbeState``), ``env`` (``_TraceEnv``).
+    Outputs: ``True`` if wire ink was observed outside the source body or a tight non-coil
+        butt contact occurred with ink on the ray; ``False`` across empty air gaps between
+        two coils (e.g. magnetically coupled transformer windings).
+    """
+    if probe.saw_ink_outside_own:
+        return True
+    if _are_both_coils(c_idx, other_ci, env):
+        return False
+    return (
+        (probe.steps_outside_own <= 2 and probe.saw_ink_on_ray)
+        or (step <= 6 and probe.saw_ink_on_ray)
+    )
+
+
 def _sweep_probe_step_offsets(
     cx_s: float,
     cy_s: float,
@@ -338,11 +382,7 @@ def _sweep_probe_step_offsets(
                 and probe.direct_hit is None
                 and abs(off) <= 2
                 and step >= 0
-                and (
-                    probe.saw_ink_outside_own
-                    or (probe.steps_outside_own <= 2 and probe.saw_ink_on_ray)
-                    or (step <= 6 and probe.saw_ink_on_ray)
-                )
+                and _direct_hit_allowed(probe.c_idx, oc, step, probe, env)
             ):
                 probe.direct_hit = (oc, float(sx_i), float(sy_i), max(0, step))
             continue
@@ -389,6 +429,8 @@ def _probe_port_exit_cells(
     c_idx: int,
     env: _TraceEnv,
     min_hv: Optional[np.ndarray] = None,
+    *,
+    skip_sweep_inside_own: bool = False,
 ) -> Tuple[List[Tuple[int, int]], Optional[Tuple[int, float, float, int]], int, bool]:
     """Step outward from a port coordinate to find the first walkable lattice seed cells outside its body.
 
@@ -396,7 +438,9 @@ def _probe_port_exit_cells(
     Inputs: ``px_f``/``py_f`` (port origin in ``work_px``), ``ox``/``oy`` (unit ray vector),
         ``max_step_out``/``perp_half`` (``int`` ray reach and sweep half-width in ``work_px``),
         ``c_idx`` (``int`` component index), ``env`` (``_TraceEnv``), ``min_hv``
-        (``Optional[np.ndarray]`` ``(lh, lw)`` minimum H/V cost in ``wire_lattice``).
+        (``Optional[np.ndarray]`` ``(lh, lw)`` minimum H/V cost in ``wire_lattice``),
+        ``skip_sweep_inside_own`` (``bool``; when ``True``, defer perpendicular offset sweeps
+        until the ray centerline exits ``c_idx``'s own body mask).
     Outputs: 4-tuple ``(seed_cells, direct_hit, first_step, locked_axis)`` containing
         ``wire_lattice`` ``(r, c)`` seeds, optional ``(other_ci, hit_x, hit_y, step)`` in
         ``work_px``, first-hit step distance, and whether a crossing zone locked the axis.
@@ -433,17 +477,16 @@ def _probe_port_exit_cells(
         if step >= 0 and _px_has_wire_ink(cxi, cyi, cf.ink_px, cf.solid_bin, has_neural_outline):
             probe.saw_ink_on_ray = True
         if step >= 0 and oc_c >= 0 and oc_c != c_idx:
-            if (
-                probe.saw_ink_outside_own
-                or (probe.steps_outside_own <= 2 and probe.saw_ink_on_ray)
-                or (step <= 6 and probe.saw_ink_on_ray)
-            ):
+            if _direct_hit_allowed(c_idx, oc_c, step, probe, env):
                 probe.direct_hit = (oc_c, float(cxi), float(cyi), max(0, step))
             break
         if step >= 0 and oc_c == -1:
             probe.steps_outside_own += 1
             if _px_has_wire_ink(cxi, cyi, cf.ink_px, cf.solid_bin, has_neural_outline):
                 probe.saw_ink_outside_own = True
+
+        if skip_sweep_inside_own and oc_c == c_idx:
+            continue
 
         rc_r, rc_c = px_to_lat(cx_s, cy_s, stride, lh, lw)
         if step >= 1 and env.no_sw[rc_r, rc_c]:
@@ -667,6 +710,7 @@ def _probe_best_port_direction(
 
     best_cells: List[Tuple[int, int]] = []
     best_hit: Optional[Tuple[int, float, float, int]] = None
+    fallback_hit: Optional[Tuple[int, float, float, int]] = None
     best_step = 999
     best_dir = uniq_dirs[0]
     best_lock_axis = False
@@ -675,11 +719,14 @@ def _probe_best_port_direction(
 
     for ox, oy in uniq_dirs:
         perp_cur = perp_half
+        is_sideways_coil_end = is_ind_end and (
+            (is_vert_coil and abs(ox) > 0.7) or ((not is_vert_coil) and abs(oy) > 0.7)
+        )
         if prof.is_transistor:
             max_step = _transistor_max_step_out(el.bbox, px_f, py_f, ox, oy, base_step_out, env.stroke_w)
         elif is_ind_tap:
             max_step = max(base_step_out, int(round(0.75 * min(bw, bh))) + 12)
-        elif is_ind_end and ((is_vert_coil and abs(ox) > 0.7) or ((not is_vert_coil) and abs(oy) > 0.7)):
+        elif is_sideways_coil_end:
             # Sideways 90-degree exit from a coil's top/bottom (or left/right) end loop:
             # reach cleanly across the coil width and widen perpendicular sweep to reach the outer end edge.
             max_step = max(base_step_out, int(round(0.75 * min(bw, bh))) + 12)
@@ -692,7 +739,16 @@ def _probe_best_port_direction(
         else:
             max_step = base_step_out
         cells_d, hit_d, step_d, lock_d = _probe_port_exit_cells(
-            px_f, py_f, ox, oy, max_step, perp_cur, c_idx, env, min_hv
+            px_f,
+            py_f,
+            ox,
+            oy,
+            max_step,
+            perp_cur,
+            c_idx,
+            env,
+            min_hv,
+            skip_sweep_inside_own=is_sideways_coil_end,
         )
         has_strong = any(env.cf.ink_support[r, c] >= 0.25 for r, c in cells_d)
         if cells_d and has_strong:
@@ -705,12 +761,21 @@ def _probe_best_port_direction(
             if dir_sc > best_dir_score:
                 best_cells, best_hit, best_step, best_dir = cells_d, hit_d, step_d, (ox, oy)
                 best_lock_axis, best_dir_score, best_cont_len = lock_d, dir_sc, cont_len
-        if cells_d and not best_cells:
-            best_cells, best_step, best_dir, best_lock_axis = cells_d, step_d, (ox, oy), lock_d
-        if hit_d is not None and best_hit is None:
-            best_hit = hit_d
+        elif cells_d and not best_cells:
+            best_cells, best_hit, best_step, best_dir, best_lock_axis = (
+                cells_d, hit_d, step_d, (ox, oy), lock_d,
+            )
+        if hit_d is not None and fallback_hit is None:
+            fallback_hit = hit_d
 
-    return best_cells, best_hit, best_step, best_dir, best_lock_axis, best_cont_len
+    return (
+        best_cells,
+        (best_hit if best_cells else fallback_hit),
+        best_step,
+        best_dir,
+        best_lock_axis,
+        best_cont_len,
+    )
 
 
 def _seed_component_keypoint_ports(
@@ -940,11 +1005,11 @@ def _seed_component_rim_fallbacks(
     stride = env.stride
     bx, by, bw, bh = el.bbox
     is_2pin = c_idx in env.two_pin_is_horiz
-    expected_min = 2 if is_2pin else 3
+    expected_min = 2 if is_2pin else (4 if el.comp_type == "nmos_dg" else 3)
     tr_ring = (el.polarity.body_ring if el.polarity is not None else None) if prof.is_transistor else None
     needs_rim = (
         prof.rim_fallback_always
-        or (prof.is_transistor and (len(kp_seeded_pts) < 3 or bool(tr_weak_kps)))
+        or (prof.is_transistor and (len(kp_seeded_pts) < expected_min or bool(tr_weak_kps)))
         or _is_tapped_coil(el)
         or len(kp_seeded_pts) < max(expected_min, len(el.pins))
     )
@@ -953,12 +1018,12 @@ def _seed_component_rim_fallbacks(
 
     tr_target_kps: List[Tuple[float, float]] = list(tr_weak_kps)
     tr_has_all3_high_conf = False
-    if prof.is_transistor and len(el.pins) >= 3:
+    if prof.is_transistor and len(el.pins) >= expected_min:
         hc_ports = [
             p for p in el.pins
             if p.x is not None and p.y is not None and (1.0 if p.conf is None else float(p.conf)) >= 0.70
         ]
-        if len(hc_ports) >= 3:
+        if len(hc_ports) >= expected_min:
             tr_has_all3_high_conf = True
             for p in hc_ports:
                 px_u, py_u = float(p.x), float(p.y)

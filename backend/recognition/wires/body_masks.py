@@ -645,6 +645,46 @@ class _CroppedMask:
         return self.to_dense()[key]
 
 
+def _find_plate_thin_neck_edge(
+    solid_bin: np.ndarray,
+    is_horiz: bool,
+    mid: int,
+    limit: int,
+    step: int,
+    perp_a: int,
+    perp_b: int,
+    perp_thr: int,
+    neck_thr: int,
+) -> Optional[int]:
+    """Locate the outermost plate row/column before a thin single-wire lead neck.
+
+    Prevents capacitor body masks and `_expand_plate_edges` from jumping past a thin
+    exiting lead and swallowing an adjacent junction dot or perpendicular T-wire.
+
+    Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
+    Inputs: `solid_bin` (``uint8`` in ``work_px``), `is_horiz`, axial walk bounds `mid` -> `limit`
+        by `step` (`-1` or `+1`), transverse slice `[perp_a, perp_b)`, plate width `perp_thr`,
+        and thin-lead ceiling `neck_thr`.
+    Outputs: Outermost plate coordinate `int` if a wide plate cleanly narrows to a thin lead neck
+        before `limit`, otherwise ``None``.
+    """
+    if neck_thr >= perp_thr or step == 0:
+        return None
+    saw_plate = False
+    last_plate = mid
+    for pos in range(mid, limit, step):
+        strip = solid_bin[perp_a:perp_b, pos] if is_horiz else solid_bin[pos, perp_a:perp_b]
+        idxs = np.nonzero(strip > 0)[0]
+        cnt = int(idxs.size)
+        span = int(idxs[-1] - idxs[0] + 1) if cnt > 0 else 0
+        if cnt >= perp_thr and span >= perp_thr:
+            saw_plate = True
+            last_plate = pos
+        elif saw_plate and 0 < cnt <= neck_thr and span <= neck_thr:
+            return last_plate
+    return None
+
+
 def _expand_plate_edges(
     solid_bin: np.ndarray,
     x0: int,
@@ -657,49 +697,96 @@ def _expand_plate_edges(
     bh: int,
     is_horiz: bool,
     max_ext: int,
+    *,
+    stroke_w: float = 0.0,
+    pad_stroke: int = 2,
+    trim_at_thin_neck: bool = False,
 ) -> Tuple[int, int, int, int]:
     """Expand an axial body rectangle outward to absorb thick capacitor or diode plate bars.
 
+    When `trim_at_thin_neck` is True (non-variable capacitors), any side where an interior
+    plate has already narrowed to a thin single-wire lead neck is clamped right outside the
+    plate instead of expanding onward into adjacent junction dots or T-wires.
+
     Algorithm stage: Stage 5 (Wire Tracing — Body Masks).
     Inputs: `solid_bin` (2D ``uint8`` ink mask in ``work_px``), initial rectangle ``(x0, x1, y0, y1)``
-        and bbox ``(bx, by, bw, bh)`` in ``work_px``, `is_horiz` (lead axis), `max_ext` (max outward pixels).
+        and bbox ``(bx, by, bw, bh)`` in ``work_px``, `is_horiz` (lead axis), `max_ext` (max outward pixels),
+        optional `stroke_w`, `pad_stroke`, and `trim_at_thin_neck`.
     Outputs: Updated ``(x0, x1, y0, y1)`` rectangle bounds in ``work_px``.
     """
     h, w = solid_bin.shape
+    expand_lo = True
+    expand_hi = True
     if is_horiz:
         perp_thr = max(9, int(round(bh * 0.42)))
         ya_p, yb_p = max(0, by - 2), min(h, by + bh + 2)
-        for _ in range(max_ext):
-            if 0 <= x0 - 1 < w:
-                ys_ink = np.nonzero(solid_bin[ya_p:yb_p, x0 - 1] > 0)[0]
-                if ys_ink.size >= perp_thr and int(ys_ink[-1] - ys_ink[0] + 1) >= perp_thr:
-                    x0 -= 1
-                    continue
-            break
-        for _ in range(max_ext):
-            if 0 <= x1 < w:
-                ys_ink = np.nonzero(solid_bin[ya_p:yb_p, x1] > 0)[0]
-                if ys_ink.size >= perp_thr and int(ys_ink[-1] - ys_ink[0] + 1) >= perp_thr:
-                    x1 += 1
-                    continue
-            break
+        if trim_at_thin_neck and bw >= 12 and stroke_w > 0.0:
+            neck_thr = min(perp_thr - 1, max(8, int(round(stroke_w * 2.2))))
+            mid_x = max(0, min(w - 1, bx + bw // 2))
+            pad_cap = min(2, max(1, pad_stroke))
+            neg_edge = _find_plate_thin_neck_edge(
+                solid_bin, True, mid_x, max(0, x0) - 1, -1, ya_p, yb_p, perp_thr, neck_thr
+            )
+            if neg_edge is not None:
+                x0 = max(x0, neg_edge - pad_cap)
+                expand_lo = False
+            pos_edge = _find_plate_thin_neck_edge(
+                solid_bin, True, mid_x, min(w, x1), 1, ya_p, yb_p, perp_thr, neck_thr
+            )
+            if pos_edge is not None:
+                x1 = min(x1, pos_edge + 1 + pad_cap)
+                expand_hi = False
+        if expand_lo:
+            for _ in range(max_ext):
+                if 0 <= x0 - 1 < w:
+                    ys_ink = np.nonzero(solid_bin[ya_p:yb_p, x0 - 1] > 0)[0]
+                    if ys_ink.size >= perp_thr and int(ys_ink[-1] - ys_ink[0] + 1) >= perp_thr:
+                        x0 -= 1
+                        continue
+                break
+        if expand_hi:
+            for _ in range(max_ext):
+                if 0 <= x1 < w:
+                    ys_ink = np.nonzero(solid_bin[ya_p:yb_p, x1] > 0)[0]
+                    if ys_ink.size >= perp_thr and int(ys_ink[-1] - ys_ink[0] + 1) >= perp_thr:
+                        x1 += 1
+                        continue
+                break
     else:
         perp_thr = max(9, int(round(bw * 0.42)))
         xa_p, xb_p = max(0, bx - 2), min(w, bx + bw + 2)
-        for _ in range(max_ext):
-            if 0 <= y0 - 1 < h:
-                xs_ink = np.nonzero(solid_bin[y0 - 1, xa_p:xb_p] > 0)[0]
-                if xs_ink.size >= perp_thr and int(xs_ink[-1] - xs_ink[0] + 1) >= perp_thr:
-                    y0 -= 1
-                    continue
-            break
-        for _ in range(max_ext):
-            if 0 <= y1 < h:
-                xs_ink = np.nonzero(solid_bin[y1, xa_p:xb_p] > 0)[0]
-                if xs_ink.size >= perp_thr and int(xs_ink[-1] - xs_ink[0] + 1) >= perp_thr:
-                    y1 += 1
-                    continue
-            break
+        if trim_at_thin_neck and bh >= 12 and stroke_w > 0.0:
+            neck_thr = min(perp_thr - 1, max(8, int(round(stroke_w * 2.2))))
+            mid_y = max(0, min(h - 1, by + bh // 2))
+            pad_cap = min(2, max(1, pad_stroke))
+            neg_edge = _find_plate_thin_neck_edge(
+                solid_bin, False, mid_y, max(0, y0) - 1, -1, xa_p, xb_p, perp_thr, neck_thr
+            )
+            if neg_edge is not None:
+                y0 = max(y0, neg_edge - pad_cap)
+                expand_lo = False
+            pos_edge = _find_plate_thin_neck_edge(
+                solid_bin, False, mid_y, min(h, y1), 1, xa_p, xb_p, perp_thr, neck_thr
+            )
+            if pos_edge is not None:
+                y1 = min(y1, pos_edge + 1 + pad_cap)
+                expand_hi = False
+        if expand_lo:
+            for _ in range(max_ext):
+                if 0 <= y0 - 1 < h:
+                    xs_ink = np.nonzero(solid_bin[y0 - 1, xa_p:xb_p] > 0)[0]
+                    if xs_ink.size >= perp_thr and int(xs_ink[-1] - xs_ink[0] + 1) >= perp_thr:
+                        y0 -= 1
+                        continue
+                break
+        if expand_hi:
+            for _ in range(max_ext):
+                if 0 <= y1 < h:
+                    xs_ink = np.nonzero(solid_bin[y1, xa_p:xb_p] > 0)[0]
+                    if xs_ink.size >= perp_thr and int(xs_ink[-1] - xs_ink[0] + 1) >= perp_thr:
+                        y1 += 1
+                        continue
+                break
     return x0, x1, y0, y1
 
 
@@ -926,7 +1013,20 @@ def _paint_two_pin_body(
     max_ext = p.compute_plate_expand_max_ext(stroke_w)
     if max_ext > 0:
         x0, x1, y0, y1 = _expand_plate_edges(
-            solid_bin, x0, x1, y0, y1, bx, by, bw, bh, is_horiz, max_ext
+            solid_bin,
+            x0,
+            x1,
+            y0,
+            y1,
+            bx,
+            by,
+            bw,
+            bh,
+            is_horiz,
+            max_ext,
+            stroke_w=stroke_w,
+            pad_stroke=pad_stroke,
+            trim_at_thin_neck=(el.comp_type in ("cap", "polcap")),
         )
     return _CroppedMask.from_rect(h, w, x0, y0, x1, y1)
 

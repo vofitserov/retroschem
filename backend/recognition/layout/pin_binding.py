@@ -41,6 +41,7 @@ from backend.recognition.verifiers.transistor_pins import (
     best_rotation,
     detect_inline_transistor_pins,
     pin_name as tr_pin_name,
+    resolve_dual_gate_mosfet_pins,
     resolve_transistor_pins,
     role_of,
 )
@@ -261,6 +262,35 @@ def _bind_transistor_pins(
     return pin_nets
 
 
+def _bind_dual_gate_mosfet_pins(
+    c_idx: int,
+    el: Element,
+    comp: ComponentModel,
+    touches: Sequence[PinTouch],
+    trace: GraphTraceResult,
+) -> Dict[str, str]:
+    """Bind 4-pin dual-gate MOSFET terminals `(D, G2, G1, S)` and pick 8-way chirality.
+
+    Algorithm stage: Stage 6 (Schematic Grid Layout & A* Routing — Pin Binding).
+    Inputs: `c_idx`, `el` (`work_px`), `comp` (`schematic_grid`), `touches`, `trace`.
+    Outputs: `Dict[str, str]` mapping `D`/`G2`/`G1`/`S` to traced net names; mutates `comp`
+        rotation/coords to match the observed lead quadrants.
+    """
+    tr_size = float(max(1, min(el.bbox[2], el.bbox[3])))
+    ring = el.polarity.body_ring if el.polarity is not None else None
+    pin_nets, rot = resolve_dual_gate_mosfet_pins(
+        (float(el.cx), float(el.cy)),
+        tr_size,
+        touches,
+        el.pins or (),
+        lambda n: _is_anchored_net(n, c_idx, trace.net_to_comp_indices),
+        (comp.rotation or "R0").upper(),
+        ring=ring,
+    )
+    _set_rotation_preserving_pin_midpoint(comp, el, rot)
+    return pin_nets
+
+
 def _align_component_orientations_to_trace(
     trace: GraphTraceResult,
     comp_elements: List[Element],
@@ -289,6 +319,8 @@ def _align_component_orientations_to_trace(
         wpins = get_world_pins(comp.type, comp.x, comp.y, comp.rotation)
         if len(wpins) == 2 and comp.type in (_SYMMETRIC_2PIN_TYPES | _POLARIZED_2PIN_TYPES):
             _align_two_pin_orientation(c_idx, el, comp, touches, wpins, trace)
+        elif comp.type == "nmos_dg" and len(wpins) == 4:
+            tr_pins[c_idx] = _bind_dual_gate_mosfet_pins(c_idx, el, comp, touches, trace)
         elif comp.type in _TRANSISTOR_TYPES and len(wpins) == 3:
             tr_pins[c_idx] = _bind_fn(c_idx, el, comp, touches, trace)
     return tr_pins

@@ -18,7 +18,7 @@ from backend.common.geometry import UnionFind
 from backend.recognition.core.types import Element
 
 
-_TRANSISTOR_TYPES = ("npn", "pnp", "njf", "pjf", "nmos", "pmos")
+_TRANSISTOR_TYPES = ("npn", "pnp", "njf", "pjf", "nmos", "pmos", "nmos_dg")
 
 
 def _name_module_from_composition(

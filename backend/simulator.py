@@ -183,6 +183,7 @@ _TRANSISTOR_DEFAULTS: Dict[str, Tuple[str, float]] = {
     "pjf": ("2N5460", -1.0),
     "nmos": ("2N7000", 1.0),
     "pmos": ("BS250", -1.0),
+    "nmos_dg": ("3SK40", 1.0),
 }
 
 
@@ -484,7 +485,11 @@ class _MNACircuit:
             info = VINTAGE_MODELS[default_m]
         p = dict(info["params"])
         p["pol"] = pol
-        self.devices.append(_CompiledDevice(comp, nodes, params=p))
+        dev_nodes = list(nodes)
+        if comp.type == "nmos_dg":
+            # Allocate hidden cascode midpoint node between upper (G2) and lower (G1) channels
+            dev_nodes.append(self._alloc_branch())
+        self.devices.append(_CompiledDevice(comp, dev_nodes, params=p))
 
     def _compile_opamp(
         self, comp: ComponentModel, _sym: Any, _pmap: Dict[str, str], nodes: List[int], _ctx: _CompileContext
@@ -559,6 +564,7 @@ class _MNACircuit:
         "pjf": _compile_transistor,
         "nmos": _compile_transistor,
         "pmos": _compile_transistor,
+        "nmos_dg": _compile_transistor,
         "opamp": _compile_opamp,
         "opamp2": _compile_opamp,
         "ic": _compile_ic,
@@ -741,16 +747,18 @@ class _MNACircuit:
         return id_val, ig, gm, gds, ggs
 
     def _eval_mosfet(
-        self, dev: _CompiledDevice, vgs: float, vds: float, gmin: float
+        self, dev: _CompiledDevice, vgs: float, vds: float, gmin: float, *, signed_vth: bool = False
     ) -> Tuple[float, float, float]:
         """Evaluate Level-1 Shichman-Hodges MOSFET drain current, `gm`, and `gds` with lambda modulation.
 
         Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
-        Inputs: `dev` (`_CompiledDevice`); `vgs`, `vds` (float) N-MOSFET-normalized voltages; `gmin` (float).
+        Inputs: `dev` (`_CompiledDevice`); `vgs`, `vds` (float) N-MOSFET-normalized voltages;
+            `gmin` (float); `signed_vth` (True preserves negative depletion-mode `Vto`).
         Outputs: Tuple `(Id, gm, gds)` giving drain current (A) and channel partial conductances (S).
         """
         p = dev.params
-        vth = abs(p.get("Vto", 2.0))
+        raw_vto = float(p.get("Vto", -1.6 if signed_vth else 2.0))
+        vth = raw_vto if signed_vth else abs(raw_vto)
         kp = p.get("Kp", 0.1)
         lam = p.get("Lambda", 0.01)
 
@@ -1046,6 +1054,26 @@ class _MNACircuit:
         id_eq = pol * (id_val - gm * vgs - gds * vds)
         self._stamp_fet_channel(ctx, nd, ng, ns, gm, gds, id_eq)
 
+    def _stamp_mna_dual_gate_mosfet(self, dev: _CompiledDevice, ctx: _StampContext) -> None:
+        """Stamp a 4-terminal depletion dual-gate MOSFET as two series cascode NMOS channels.
+
+        Algorithm stage: Stage 8: Circuit Domain / MNA Simulator.
+        Inputs: `dev` (`_CompiledDevice` with nodes `[D, G2, G1, S, mid]`); `ctx` (`_StampContext`).
+        Outputs: Mutates `ctx.A` and `ctx.rhs` for upper (G2) and lower (G1) channels plus `gmin` on `mid`.
+        """
+        nd, ng2, ng1, ns, nmid = dev.nodes[0], dev.nodes[1], dev.nodes[2], dev.nodes[3], dev.nodes[4]
+        ctx.A[nmid, nmid] += ctx.gmin
+        # Lower stage M1: drain=mid, gate=G1, source=S
+        vgs1 = self._v(ctx.x, ng1) - self._v(ctx.x, ns)
+        vds1 = self._v(ctx.x, nmid) - self._v(ctx.x, ns)
+        id1, gm1, gds1 = self._eval_mosfet(dev, vgs1, vds1, ctx.gmin, signed_vth=True)
+        self._stamp_fet_channel(ctx, nmid, ng1, ns, gm1, gds1, id1 - gm1 * vgs1 - gds1 * vds1)
+        # Upper stage M2: drain=D, gate=G2, source=mid
+        vgs2 = self._v(ctx.x, ng2) - self._v(ctx.x, nmid)
+        vds2 = self._v(ctx.x, nd) - self._v(ctx.x, nmid)
+        id2, gm2, gds2 = self._eval_mosfet(dev, vgs2, vds2, ctx.gmin, signed_vth=True)
+        self._stamp_fet_channel(ctx, nd, ng2, nmid, gm2, gds2, id2 - gm2 * vgs2 - gds2 * vds2)
+
     def _stamp_mna_opamp(self, dev: _CompiledDevice, ctx: _StampContext) -> None:
         """Stamp linearized op-amp input resistance, ground bias conditioning, and output VCVS stage.
 
@@ -1142,6 +1170,7 @@ class _MNACircuit:
         "pjf": _stamp_mna_jfet,
         "nmos": _stamp_mna_mosfet,
         "pmos": _stamp_mna_mosfet,
+        "nmos_dg": _stamp_mna_dual_gate_mosfet,
         "opamp": _stamp_mna_opamp,
         "opamp2": _stamp_mna_opamp,
         "ic": _stamp_mna_ic,
@@ -1238,7 +1267,7 @@ class _MNACircuit:
 
             # Damping factor when large node jump occurs with active semiconductors
             if max_dv > 0.6 and any(
-                d.comp.type in ("diode", "zener", "npn", "pnp", "njf", "pjf", "nmos", "pmos", "opamp", "opamp2")
+                d.comp.type in ("diode", "zener", "npn", "pnp", "njf", "pjf", "nmos", "pmos", "nmos_dg", "opamp", "opamp2")
                 for d in self.devices
             ):
                 alpha = min(1.0, 0.6 / max_dv)
@@ -1424,6 +1453,14 @@ class _MNACircuit:
         Inputs: `dev`; `Ac` complex matrix; `_rhsc`; `jw`; `_dc_x`; `_ac_ids`.
         Outputs: Mutates `Ac` in place with `j*w*Cgs` and `j*w*Cgd` admittances.
         """
+        if dev.comp.type == "nmos_dg":
+            nd, ng2, ng1, ns, nmid = dev.nodes[0], dev.nodes[1], dev.nodes[2], dev.nodes[3], dev.nodes[4]
+            cgs = dev.params.get("Cgs", 4.5e-12)
+            cgd = dev.params.get("Cgd", 3e-14)
+            self._stamp_g(Ac, ng1, ns, jw * cgs)
+            self._stamp_g(Ac, ng2, nmid, jw * cgs)
+            self._stamp_g(Ac, ng2, nd, jw * cgd)
+            return
         nd, ng, ns = dev.nodes[0], dev.nodes[1], dev.nodes[2]
         self._stamp_g(Ac, ng, ns, jw * dev.params.get("Cgs", 4e-12))
         self._stamp_g(Ac, ng, nd, jw * dev.params.get("Cgd", 2e-12))
@@ -1538,6 +1575,7 @@ class _MNACircuit:
         "pjf": _stamp_ac_fet,
         "nmos": _stamp_ac_fet,
         "pmos": _stamp_ac_fet,
+        "nmos_dg": _stamp_ac_fet,
         "opamp": _stamp_ac_opamp,
         "opamp2": _stamp_ac_opamp,
         "voltage": _stamp_ac_source,
@@ -1864,6 +1902,24 @@ class _MNACircuit:
         """
         ct = dev.comp.type
         nodes = dev.nodes
+        if ct == "nmos_dg":
+            nd, ng2, ng1, ns, nmid = nodes[0], nodes[1], nodes[2], nodes[3], nodes[4]
+            vg1s = self._v(dc_x, ng1) - self._v(dc_x, ns)
+            vg2s = self._v(dc_x, ng2) - self._v(dc_x, ns)
+            vds = self._v(dc_x, nd) - self._v(dc_x, ns)
+            vds1 = self._v(dc_x, nmid) - self._v(dc_x, ns)
+            id_val, *_ = self._eval_mosfet(dev, vg1s, vds1, GMIN_DEFAULT, signed_vth=True)
+            vov = vg1s - float(dev.params.get("Vto", -1.6))
+            region = "Cutoff" if vov <= 0 else ("Saturation" if vds >= vov else "Triode / Linear")
+            return {
+                "refdes": disp_ref,
+                "type": "Dual-Gate NMOS",
+                "value": dev.comp.model or dev.comp.value,
+                "v_drop": round(vds, 4),
+                "current_ma": round(id_val * 1e3, 4),
+                "power_mw": round(abs(vds * id_val) * 1e3, 3),
+                "status": f"{region} (Vg1s={vg1s:.2f}V, Vg2s={vg2s:.2f}V, Vds={vds:.2f}V)",
+            }
         pol = dev.params["pol"]
         vgs = pol * (self._v(dc_x, nodes[1]) - self._v(dc_x, nodes[2]))
         vds = pol * (self._v(dc_x, nodes[0]) - self._v(dc_x, nodes[2]))
@@ -1962,6 +2018,7 @@ class _MNACircuit:
         "pjf": _summarize_fet,
         "nmos": _summarize_fet,
         "pmos": _summarize_fet,
+        "nmos_dg": _summarize_fet,
         "opamp": _summarize_opamp,
         "opamp2": _summarize_opamp,
         "ic": _summarize_ic,

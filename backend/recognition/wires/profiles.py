@@ -336,6 +336,7 @@ COMPONENT_WIRE_PROFILES: Dict[str, ComponentWireProfile] = {
     "pjf": _TRANSISTOR_PROFILE,
     "nmos": _TRANSISTOR_PROFILE,
     "pmos": _TRANSISTOR_PROFILE,
+    "nmos_dg": _TRANSISTOR_PROFILE,
     "voltage": _SOURCE_PROFILE,
     "current": _SOURCE_PROFILE,
     "opamp": _OPAMP_PROFILE,

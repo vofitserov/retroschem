@@ -223,7 +223,7 @@ function buildPalette() {
   container.innerHTML = "";
   const order = [
     "res", "varres", "cap", "polcap", "varcap", "ind", "transformer", "crystal",
-    "diode", "zener", "npn", "pnp", "njf", "pjf", "nmos", "pmos",
+    "diode", "zener", "npn", "pnp", "njf", "pjf", "nmos", "pmos", "nmos_dg",
     "opamp", "opamp2", "ic", "antenna", "voltage", "current",
   ];
   for (const key of order) {

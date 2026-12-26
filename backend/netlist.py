@@ -773,7 +773,11 @@ def _emit_spice_transistor(
     Outputs: None; appends transistor card (duplicating source as bulk for MOSFETs) and records `model_name`.
     """
     _ = (sym, pin_map, val)
-    if comp.type in ("nmos", "pmos"):
+    if comp.type == "nmos_dg":
+        # 4-terminal dual-gate MOSFET modeled as a SPICE cascode subcircuit (D G2 G1 S)
+        x_inst = inst if inst.upper().startswith("X") else f"X{inst}"
+        state.lines.append(f"{x_inst} {nodes[0]} {nodes[1]} {nodes[2]} {nodes[3]} {model_name}")
+    elif comp.type in ("nmos", "pmos"):
         state.lines.append(f"{inst} {nodes[0]} {nodes[1]} {nodes[2]} {nodes[2]} {model_name}")
     else:
         state.lines.append(f"{inst} {nodes[0]} {nodes[1]} {nodes[2]} {model_name}")
@@ -905,6 +909,7 @@ _SPICE_DEVICE_EMITTERS: Dict[str, _SpiceEmitter] = {
     "pjf": _emit_spice_transistor,
     "nmos": _emit_spice_transistor,
     "pmos": _emit_spice_transistor,
+    "nmos_dg": _emit_spice_transistor,
     "opamp": _emit_spice_opamp,
     "opamp2": _emit_spice_opamp,
     "ic": _emit_spice_ic,

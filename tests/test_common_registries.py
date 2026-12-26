@@ -87,8 +87,8 @@ def test_vintage_models_json_parity_and_reexport_identity():
     assert list(raw_json.keys()) == list(part_registry.VINTAGE_MODELS.keys())
     assert vintage_library.VINTAGE_MODELS is part_registry.VINTAGE_MODELS
 
-    assert len(raw_json) == 49
-    expected_kinds = {"npn", "pnp", "njf", "pjf", "nmos", "pmos", "diode", "zener", "opamp", "opamp2", "ic"}
+    assert len(raw_json) == 55
+    expected_kinds = {"npn", "pnp", "njf", "pjf", "nmos", "pmos", "nmos_dg", "diode", "zener", "opamp", "opamp2", "ic"}
     observed_kinds = set()
     for model_name, info in raw_json.items():
         assert set(info.keys()) == {"kind", "era", "desc", "params", "spice_card"}, f"Unexpected keys in {model_name}"

@@ -359,12 +359,13 @@ def _check_semiconductor_sanity(
     Inputs: comp (ComponentModel), cname (display name), pin_nets (ordered pin net names), collector (_ERCIssueCollector).
     Outputs: None; appends SHORTED_TRANSISTOR error or UNKNOWN_MODEL warning issues to collector.
     """
-    if comp.type in ("npn", "pnp", "njf", "pjf", "nmos", "pmos"):
+    if comp.type in ("npn", "pnp", "njf", "pjf", "nmos", "pmos", "nmos_dg"):
         if len(set(pin_nets)) == 1:
+            n_lbl = "four" if comp.type == "nmos_dg" else "three"
             collector.add(
                 "error",
                 "SHORTED_TRANSISTOR",
-                f"All three terminals of {cname} are shorted to '{pin_nets[0]}'.",
+                f"All {n_lbl} terminals of {cname} are shorted to '{pin_nets[0]}'.",
                 "Verify the transistor wiring against the original GIF diagram.",
                 x=comp.x,
                 y=comp.y,

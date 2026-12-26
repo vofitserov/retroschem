@@ -54,7 +54,7 @@ _log = logging.getLogger(__name__)
 
 _DIODE_TYPES: Set[str] = {"diode", "zener"}
 _MODEL_FROM_PART_TYPES = frozenset(
-    {"npn", "pnp", "njf", "pjf", "nmos", "pmos", "diode", "zener", "opamp", "opamp2", "ic"}
+    {"npn", "pnp", "njf", "pjf", "nmos", "pmos", "nmos_dg", "diode", "zener", "opamp", "opamp2", "ic"}
 )
 _DEFAULT_GRID_OFFSET = 48.0
 _ROLE_ALIAS_MAP = {"B": "B", "G": "B", "C": "C", "D": "C", "E": "E", "S": "E"}

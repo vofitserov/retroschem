@@ -550,3 +550,64 @@ def test_toshiba_sa400_th9014p_pin4_placed_on_top_slanted_edge() -> None:
     assert left_names == ["5", "6"], f"Base wall should contain only input pins 5 & 6, got {left_names}"
     assert cp_by_name["2"]["side"] == "R"
 
+
+def test_snap_and_validate_wide_slightly_tilted_ic_frame() -> None:
+    """Wide DIP-16 box (~960x360) with ~0.6 deg scan skew still snaps to full outer walls and validates."""
+    h, w = 640, 1280
+    img = np.zeros((h, w), dtype=np.uint8)
+    # Four slightly tilted corners (~0.6 deg clockwise: +10px y drop across 960px width, -4px x drift across 360px height)
+    pts = np.array([[160, 130], [1120, 140], [1116, 500], [156, 490]], dtype=np.int32)
+    cv2.polylines(img, [pts], isClosed=True, color=255, thickness=4)
+    # Add pin leads along top and bottom walls to ensure vertical crossings don't derail wall tracking
+    for k in range(8):
+        px = 240 + k * 110
+        yt = int(round(130 + (px - 160) * 10.0 / 960.0))
+        yb = int(round(490 + (px - 156) * 10.0 / 960.0))
+        cv2.line(img, (px, yt - 50), (px, yt), 255, 3)
+        cv2.line(img, (px, yb), (px, yb + 50), 255, 3)
+
+    # Clipped YOLO bbox missing ~140px on the left and ~120px on the right
+    raw_bbox = (300, 120, 700, 395)
+    snapped = frame_snap.snap_ic_bbox_to_frame(img, raw_bbox)
+    sx, sy, sw, sh = snapped
+    assert abs(sx - 158) <= 6, f"Expected left wall near 158, got {snapped}"
+    assert abs((sx + sw) - 1118) <= 6, f"Expected right wall near 1118, got {snapped}"
+    assert abs(sh - 360) <= 10, f"Expected height near 360, got {snapped}"
+    assert frame_snap.has_valid_ic_frame(img, snapped) is True, (
+        f"Tilted wide IC frame rejected: covs={frame_snap.measure_ic_frame_walls(img, snapped)}"
+    )
+
+
+@pytest.mark.parametrize(
+    ("tile_rel", "expected_part"),
+    [
+        ("training/sources/tiles/images/pioneer_sx626_val_003_ic.png", "HA1137"),
+        ("training/sources/tiles/images/pioneer_sx626_val_004_ic.png", "HA1137"),
+        ("training/sources/tiles/images/pioneer_sx626_tr_015_ic.png", "HA1138"),
+    ],
+)
+def test_pioneer_sx626_wide_dips_keep_full_snapped_frame_and_margins(
+    tile_rel: str,
+    expected_part: str,
+) -> None:
+    """Regression: wide tilted Pioneer SX-626 DIP-16s (HA1137/HA1138) snap cleanly to full walls with left/right margins."""
+    from pathlib import Path
+    from backend.recognition.pipeline import recognize
+
+    tile_path = Path(tile_rel)
+    if not tile_path.exists():
+        pytest.skip(f"Real IC tile fixture missing: {tile_rel}")
+
+    sch = recognize(tile_path.read_bytes(), filename=tile_path.name).schematic
+    ics = [c for c in sch.components if c.type == "ic" and c.custom_bbox and c.custom_pins]
+    assert ics, f"Expected at least one custom-pin IC in {tile_path.name}"
+    comp = next((c for c in ics if expected_part in (c.part_number or "")), ics[0])
+    x0, _, x1, _ = comp.custom_bbox
+    top_pins = sorted((p for p in comp.custom_pins if p["side"] == "T"), key=lambda p: p["dx"])
+    assert len(comp.custom_pins) == 16, f"Expected 16 pins on {expected_part}, got {len(comp.custom_pins)}"
+    assert len(top_pins) == 8
+    # Outermost pins must retain realistic package end margins (not jammed 16u against a clipped wall)
+    assert (top_pins[0]["dx"] - x0) >= 48, f"Left wall clipped on {tile_path.name}: x0={x0}, p_left={top_pins[0]}"
+    assert (x1 - top_pins[-1]["dx"]) >= 48, f"Right wall clipped on {tile_path.name}: x1={x1}, p_right={top_pins[-1]}"
+
+

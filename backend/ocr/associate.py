@@ -61,7 +61,7 @@ from .common import (
 from .repair import _repair_noisy_refdes_pair
 
 
-_BJT_FET_TYPES = ("npn", "pnp", "njf", "pjf", "nmos", "pmos")
+_BJT_FET_TYPES = ("npn", "pnp", "njf", "pjf", "nmos", "pmos", "nmos_dg")
 _RE_MULT_SUFFIX = r"(?i)[x×]\s*[2-6]\s*$"
 
 
@@ -323,9 +323,23 @@ def _guard_non_triangle_ic(el: Element, _old: str, _hint: str) -> bool:
     return str(shape).lower() != "triangle"
 
 
+def _guard_not_verified_dual_gate(el: Element, _old: str, _hint: str) -> bool:
+    """Prevent visually verified 4-pin dual-gate MOSFETs from downgrading to 3-pin transistors.
+
+    Stage: Stage 3 & Stage 7 (Semantic Labeling — Component Type Transition Table).
+    Inputs: Element `el` (with optional `vector_evidence["dual_gate_verified"]`), `_old`, `_hint`.
+    Outputs: `False` when `el` is visually confirmed as a 4-pin dual-gate MOSFET; else `True`.
+    """
+    return not bool((el.vector_evidence or {}).get("dual_gate_verified", False))
+
+
 _COMP_TYPE_TRANSITIONS: Dict[Tuple[str, str, str], _TransitionGuard] = {
     **{
-        ("part_number", old, hint): (_guard_bjt_polarity if {old, hint} == {"npn", "pnp"} else _guard_always)
+        ("part_number", old, hint): (
+            _guard_not_verified_dual_gate
+            if old == "nmos_dg"
+            else (_guard_bjt_polarity if {old, hint} == {"npn", "pnp"} else _guard_always)
+        )
         for old in _TRANSISTOR_TYPES
         for hint in _TRANSISTOR_TYPES
         if old != hint
@@ -346,6 +360,8 @@ _COMP_TYPE_TRANSITIONS: Dict[Tuple[str, str, str], _TransitionGuard] = {
     ("refdes", "pnp", "njf"): _guard_always,
     ("refdes", "npn", "nmos"): _guard_always,
     ("refdes", "pnp", "nmos"): _guard_always,
+    ("refdes", "npn", "nmos_dg"): _guard_always,
+    ("refdes", "pnp", "nmos_dg"): _guard_always,
     ("value", "diode", "zener"): _guard_always,
     ("value", "cap", "polcap"): _guard_always,
     ("value", "voltage", "polcap"): _guard_always,
@@ -512,7 +528,7 @@ def _suppress_dc_voltage_callouts(
     ic_bjt_els = [
         el
         for el in elements
-        if el.comp_type in ("ic", "opamp", "opamp2", "npn", "pnp", "njf", "pjf", "nmos", "pmos")
+        if el.comp_type in ("ic", "opamp", "opamp2", "npn", "pnp", "njf", "pjf", "nmos", "pmos", "nmos_dg")
     ]
     for tok in tokens:
         if tok.role == "value" and _get_token_extra(tok).get("dc_voltage_callout"):

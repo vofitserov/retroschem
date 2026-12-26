@@ -60,6 +60,7 @@ const TRANSISTOR_CIRCLE_DEFAULTS = {
   pjf:  { cx: 38, cy: 48, r: 26, maxR: 48 },
   nmos: { cx: 38, cy: 48, r: 26, maxR: 48 },
   pmos: { cx: 38, cy: 48, r: 26, maxR: 48 },
+  nmos_dg: { cx: 48, cy: 48, r: 32, maxR: 56 },
 };
 
 function getTransistorCircle(comp, imageTransform) {
@@ -105,6 +106,21 @@ export function mirrorToggle(rot = "R0") {
 }
 
 export const FALLBACK_SYMBOLS = {
+  nmos_dg: {
+    comp_type: "nmos_dg",
+    ltspice_symbol: "nmos_dg",
+    display_name: "Dual-Gate N-MOSFET",
+    prefix: "Q",
+    category: "Transistor",
+    default_value: "3SK40",
+    pins: [
+      { name: "D", dx: 96, dy: 32, order: 1 },
+      { name: "G2", dx: 0, dy: 32, order: 2 },
+      { name: "G1", dx: 0, dy: 64, order: 3 },
+      { name: "S", dx: 96, dy: 64, order: 4 },
+    ],
+    bbox: [0, 16, 96, 80],
+  },
   varres: {
     comp_type: "varres",
     ltspice_symbol: "res",
@@ -678,6 +694,48 @@ function drawMosfet({ comp, line, circle, imageTransform }) {
   line(48, midY, 48, sY);
 }
 
+function drawDualGateMosfet({ ctx, comp, p, line, poly, circle, strokeColor, imageTransform }) {
+  const { cx, cy, r } = getTransistorCircle(comp, imageTransform);
+  circle(cx, cy, r);
+  const gateX = Math.max(12, cx - 0.30 * r);
+  const chX = Math.min(82, gateX + Math.max(8, Math.round(0.26 * r)));
+  const barHalf = Math.min(40, Math.max(20, 0.72 * r));
+  const gGap = Math.max(4, Math.round(0.14 * r));
+  const g2Y = 32;
+  const g1Y = 64;
+  const dY = 32;
+  const sY = 64;
+
+  // Two insulated gate leads and separated vertical gate bars (G2 upper, G1 lower)
+  line(0, g2Y, gateX, g2Y);
+  line(gateX, Math.min(g2Y - 6, cy - barHalf), gateX, Math.max(g2Y + 3, cy - gGap));
+  line(0, g1Y, gateX, g1Y);
+  line(gateX, Math.min(g1Y - 3, cy + gGap), gateX, Math.max(g1Y + 6, cy + barHalf));
+
+  // Continuous depletion-mode vertical channel bar
+  ctx.save();
+  ctx.lineWidth = Math.max(2.6, Math.min(4.0, r * 0.10));
+  line(chX, Math.min(dY - 6, cy - barHalf), chX, Math.max(sY + 6, cy + barHalf));
+  ctx.restore();
+
+  // Drain (top-right) and Source (bottom-right) leads
+  line(chX, dY, 96, dY);
+  line(chX, sY, 96, sY);
+
+  // Inward-pointing N-channel substrate arrow tied to Source
+  const subX = Math.min(88, chX + Math.max(14, Math.round(0.46 * r)));
+  line(chX, cy, subX, cy);
+  line(subX, cy, subX, sY);
+  ctx.fillStyle = strokeColor;
+  const aLen = Math.max(8, Math.min(12, 0.30 * r));
+  const aHalf = Math.max(4, Math.min(6, 0.16 * r));
+  drawArrowHead(poly, subX, cy, chX + 1, cy, 1.0, aLen, aHalf);
+  const [jx, jy] = p(subX, sY);
+  ctx.beginPath();
+  ctx.arc(jx, jy, 2.4, 0, Math.PI * 2);
+  ctx.fill();
+}
+
 function drawOpamp(g) {
   if (g.hasCustomPins) return drawCustomTriangleOpamp(g);
   drawStandardOpamp(g);
@@ -753,6 +811,7 @@ export const SYMBOL_RENDERERS = Object.freeze({
   pjf: drawJfet,
   nmos: drawMosfet,
   pmos: drawMosfet,
+  nmos_dg: drawDualGateMosfet,
   opamp: drawOpamp,
   opamp2: drawOpamp,
   ic: drawIc,
@@ -826,7 +885,7 @@ function drawComponentLabels(ctx, comp, bb, lightMode) {
   const partNum = (comp.part_number || "").trim();
   const rawVal = (comp.value || "").trim();
   const modelStr = (comp.model || "").trim();
-  const semiTypes = ["ic", "opamp", "opamp2", "npn", "pnp", "njf", "pjf", "nmos", "pmos", "diode", "zener"];
+  const semiTypes = ["ic", "opamp", "opamp2", "npn", "pnp", "njf", "pjf", "nmos", "pmos", "nmos_dg", "diode", "zener"];
 
   const labelLines = [];
   const refClean = (comp.refdes || "").trim();
