@@ -68,6 +68,17 @@ DATASET_META: Dict[str, Dict[str, Any]] = {
             "staged by the autonomous self-improvement loop."
         ),
     },
+    "ingested_sheets": {
+        "name": "Studio Ingested Sheets",
+        "origin": "real",
+        "task": "pose",
+        "rel_dir": "sources/ingested",
+        "editable": True,
+        "description": (
+            "Full vintage schematics uploaded in R&D Studio or sliced from Storefront "
+            "uploads into overlapping ~1024px training tiles for inspection and labeling."
+        ),
+    },
     # --- Synthetically generated datasets (origin="synthetic") ---
     "gemini_ic_tiles": {
         "name": "Gemini Synthetic IC Tiles",
@@ -110,6 +121,7 @@ DATASET_ORDER: Tuple[str, ...] = (
     "gemini_ocr_dataset",
     "external_port_examples",
     "self_improve_staging",
+    "ingested_sheets",
     "gemini_ic_tiles",
     "synth_pose_circuits",
     "synth_text_tiles",

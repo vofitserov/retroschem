@@ -1,33 +1,47 @@
 /**
- * RetroSchem Storefront Controller:
- * Upload schematic image -> Archive for future training -> Render converted schematic
- * interactively via shared Layered Conversion Viewer -> $1.00 payment checkout -> Server-gated downloads.
+ * RetroSchem Public Storefront Controller
+ *
+ * Single-window flow:
+ * Upload or pick an example schematic -> Inspect over original scan ->
+ * Make minor edits (components, values, wires, junctions) -> Live ERC &
+ * DC/AC/Transient Simulator -> Instant free downloads (regenerated from edits).
+ *
+ * Payment checkout stays wired and activates automatically if the backend
+ * reports RETROSCHEM_BILLING_MODE != "free".
  */
 
 import { api } from "./api.js";
 import { SchematicEditor } from "./canvas.js";
-import {
-  createLayeredConversionViewer,
-  escapeHtml,
-  getJobLayerUrl,
-  getJobOriginalUrl,
-} from "./layered_viewer.js";
+import { escapeHtml } from "./layered_catalog.js";
 import { showToast } from "./ui_utils.js";
-import { ImageZoomViewer, createCropModal } from "./zoom_viewer.js";
+import { createWorkbenchDockController } from "./workbench_dock.js";
+import { createWorkbenchSimController } from "./workbench_sim.js";
+import { createCropModal } from "./zoom_viewer.js";
 
 const $ = (id) => document.getElementById(id);
 
 const state = {
   symbolLib: {},
+  modelsLib: {},
   selectedFile: null,
   selectedFileDataUrl: null,
   selectedFileObjectUrl: null,
-  activeCrop: null, // { x, y, w, h } normalized
   currentJob: null,
-  activeView: "schematic",
-  paymentMode: "demo",
+  isEdited: false,
+  paymentMode: "free",
   pendingOrderId: null,
   tokensByJob: loadSavedTokens(),
+  // Shared with workbench_dock & workbench_sim controllers
+  meta: null,
+  ocrTokens: [],
+  erc: null,
+  sim: null,
+  ascText: "",
+  cirText: "",
+  activeCodeTab: "asc",
+  activeProbes: [],
+  probeColors: {},
+  validateTimer: null,
 };
 
 function loadSavedTokens() {
@@ -44,36 +58,260 @@ function saveToken(jobId, token) {
   try {
     localStorage.setItem("retroschem_paid_tokens", JSON.stringify(state.tokensByJob));
   } catch {
-    // Ignore storage quota issues
+    // ignore quota issues
   }
 }
 
-// Shared Conversion & 5-Stage Layered Viewer bound to Storefront's legacy DOM IDs
-const viewer = createLayeredConversionViewer({
-  mode: "bind",
-  rootEl: $("storefrontViewerPanel"),
-  defaultView: "schematic",
-  wireZoomControls: false,
-  createRenderer: (canvas, callbacks) => new SchematicEditor(canvas, callbacks),
-  createZoomViewer: (wrap, img, callbacks) => new ImageZoomViewer(wrap, img, callbacks),
-  onViewChange: (mode) => {
-    state.activeView = mode;
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function downloadTextFile(filename, text, mimeType = "text/plain;charset=utf-8") {
+  downloadBlob(new Blob([text], { type: mimeType }), filename);
+}
+
+function safeSlug(title) {
+  return (
+    (title || "vintage_circuit")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "_")
+      .replace(/^_|_$/g, "") || "circuit"
+  );
+}
+
+function getJobOriginalUrl(job) {
+  if (!job) return "";
+  return (
+    job.preview_urls?.original ||
+    (job.job_id ? `/api/jobs/${encodeURIComponent(job.job_id)}/image/original` : "")
+  );
+}
+
+function switchDockPane(paneId) {
+  document.querySelectorAll(".dock-tab").forEach((b) => {
+    const active = b.dataset.pane === paneId;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-selected", active ? "true" : "false");
+  });
+  document.querySelectorAll(".dock-pane").forEach((p) => {
+    p.classList.toggle("active", p.id === paneId);
+  });
+  if (paneId === "paneSim") {
+    requestAnimationFrame(() => simCtrl.refreshSimPlots());
+  }
+}
+
+function showLandingView() {
+  document.body.classList.remove("mode-workspace");
+  document.body.classList.add("mode-landing");
+  $("landingView").hidden = false;
+  $("workspaceView").hidden = true;
+  $("wsHeaderMeta").hidden = true;
+  $("wsHeaderActions").hidden = true;
+  $("btnBackToWorkspace").hidden = !state.currentJob;
+}
+
+function showWorkspaceView() {
+  document.body.classList.remove("mode-landing");
+  document.body.classList.add("mode-workspace");
+  $("landingView").hidden = true;
+  $("workspaceView").hidden = false;
+  $("wsHeaderMeta").hidden = false;
+  $("wsHeaderActions").hidden = false;
+  $("btnBackToWorkspace").hidden = true;
+  requestAnimationFrame(() => {
+    editor.resize();
+    editor.fitToView();
+  });
+}
+
+function updateHeaderAndKpis() {
+  const sch = editor.schematic || {};
+  const comps = sch.components || [];
+  const wires = sch.wires || [];
+  const nets = state.erc?.nets?.length ?? 0;
+
+  $("wsTitleLabel").textContent = sch.title || state.currentJob?.title || "Converted Schematic";
+  const dims =
+    state.meta?.orig_width && state.meta?.orig_height
+      ? `${state.meta.orig_width}×${state.meta.orig_height}px · `
+      : "";
+  $("wsMetaPill").textContent = `${dims}${comps.length} parts · ${nets} nets`;
+  $("wsEditedBadge").hidden = !state.isEdited;
+
+  $("kpiComps").textContent = String(comps.length);
+  $("kpiNets").textContent = String(nets);
+  $("kpiWires").textContent = String(wires.length);
+}
+
+function markEdited() {
+  if (!state.currentJob) return;
+  state.isEdited = true;
+  $("wsEditedBadge").hidden = false;
+}
+
+// --- INTERACTIVE SCHEMATIC EDITOR + DOCK + SIMULATOR ---
+
+const editor = new SchematicEditor($("schematicCanvas"), {
+  onChange: () => {
+    markEdited();
+    updateHeaderAndKpis();
+    scheduleValidate();
   },
+  onSelect: (sel) => {
+    dockCtrl.renderInspector(sel);
+    if (sel) {
+      // Gently switch to Inspector when user clicks a part while on Download tab
+      const activePane = document.querySelector(".dock-pane.active")?.id;
+      if (activePane === "paneExport") {
+        // Keep Download tab open unless double-clicking, or let user click Inspector freely.
+      }
+    }
+  },
+  onToolChange: (tool, placeType) => {
+    updateToolButtons(tool, placeType);
+  },
+  onHover: (gx, gy, net) => {
+    $("hudCoords").textContent = `Grid: (${gx}, ${gy})`;
+    $("hudNetHover").textContent = net ? `Net: ${net}` : "";
+  },
+  onToggleProbe: (net) => {
+    simCtrl.toggleProbe(net);
+  },
+  onZoomChange: (pct) => {
+    const el = $("btnCanvasZoomReset");
+    if (el) el.textContent = `${pct}%`;
+  },
+  onToast: (msg) => showToast(msg),
 });
 
-const renderer = viewer.renderer;
-const layerZoomViewer = viewer.layerZoomViewer;
+const dockCtrl = createWorkbenchDockController({
+  state,
+  editor,
+  getLayerSrc: () => "",
+  onShowCVLayer: () => {},
+  scheduleValidate,
+  showToast,
+  downloadTextFile,
+  safeSlug,
+});
 
-// --- FILE SELECTION ---
+const simCtrl = createWorkbenchSimController({
+  state,
+  editor,
+  renderErc: (erc) => {
+    dockCtrl.renderErc(erc);
+    updateHeaderAndKpis();
+  },
+  switchDockPane,
+  showToast,
+});
+
+function updateToolButtons(tool, placeType) {
+  document.querySelectorAll(".tool-btn[data-tool]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.tool === tool);
+  });
+  document.querySelectorAll(".pal-btn").forEach((btn) => {
+    btn.classList.toggle("active", tool === "place" && btn.dataset.type === placeType);
+  });
+  const label =
+    tool === "place" && placeType
+      ? `Place: ${state.symbolLib[placeType]?.display_name || placeType} (R rotate, Esc cancel)`
+      : `Mode: ${tool.toUpperCase()}${tool === "wire" ? " (Space flips bend)" : ""}`;
+  $("hudToolStatus").textContent = label;
+}
+
+function buildPalette() {
+  const container = $("componentPalette");
+  container.innerHTML = "";
+  const order = [
+    "res", "varres", "cap", "polcap", "varcap", "ind", "transformer", "crystal",
+    "diode", "zener", "npn", "pnp", "njf", "pjf", "nmos", "pmos", "nmos_dg",
+    "opamp", "opamp2", "ic", "antenna", "voltage", "current",
+  ];
+  for (const key of order) {
+    const sym = state.symbolLib[key];
+    if (!sym) continue;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "pal-btn";
+    btn.dataset.type = key;
+    btn.title = `${sym.display_name} (${sym.ltspice_symbol}) · Default: ${sym.default_value}`;
+    btn.innerHTML = `<span class="pal-tag">${escapeHtml(sym.prefix)}</span><span>${escapeHtml(sym.display_name)}</span>`;
+    btn.addEventListener("click", () => editor.setTool("place", key));
+    container.appendChild(btn);
+  }
+}
+
+// --- LIVE ERC VALIDATION & AUTO-FIX ---
+
+function scheduleValidate() {
+  clearTimeout(state.validateTimer);
+  state.validateTimer = setTimeout(() => validateNow(false), 240);
+}
+
+async function validateNow(showNotice = false) {
+  if (!editor.schematic) return;
+  let data;
+  try {
+    data = await api.workbench.validate(editor.schematic);
+  } catch {
+    return;
+  }
+  state.ascText = data.asc || "";
+  state.cirText = data.cir || "";
+  dockCtrl.renderErc(data.erc);
+  dockCtrl.renderCodePreview();
+  simCtrl.renderProbeChips();
+  updateHeaderAndKpis();
+  if (showNotice) {
+    showToast(
+      data.erc.valid
+        ? `ERC passed (${data.erc.warning_count} warnings).`
+        : `ERC found ${data.erc.error_count} error(s) and ${data.erc.warning_count} warning(s).`
+    );
+  }
+}
+
+async function runAutoFix() {
+  let data;
+  try {
+    data = await api.workbench.autofix(editor.schematic);
+  } catch (err) {
+    showToast(`Auto-fix failed: ${err.message}`, 3500);
+    return;
+  }
+  if (data.changes?.length) {
+    editor.setSchematic(data.schematic, { pushHistory: true, fit: false });
+    markEdited();
+    state.ascText = data.asc || "";
+    state.cirText = data.cir || "";
+    dockCtrl.renderErc(data.erc);
+    dockCtrl.renderCodePreview();
+    updateHeaderAndKpis();
+    showToast(`Auto-fixed: ${data.changes.join("; ")}`);
+  } else {
+    showToast("No auto-fixable issues found.");
+  }
+}
+
+// --- FILE SELECTION & CONVERSION ---
+
 function handleSelectedFile(file) {
   if (!file) return;
   state.selectedFile = file;
-  state.activeCrop = null;
   $("uploadFileName").textContent = file.name;
   const kb = Math.max(1, Math.round(file.size / 1024));
   $("uploadFileInfo").textContent = `${
     kb >= 1024 ? `${(kb / 1024).toFixed(2)} MB` : `${kb} KB`
-  } · Ready to convert & store`;
+  } · Ready to convert`;
   $("uploadIdle").hidden = true;
   $("uploadSelected").hidden = false;
   $("btnConvertNow").disabled = false;
@@ -88,10 +326,7 @@ function handleSelectedFile(file) {
   $("uploadThumb").src = objUrl;
 }
 
-function setConverting(
-  busy,
-  message = "Running YOLOv11n-pose ONNX + deterministic wire tracer…"
-) {
+function setConverting(busy, message = "Converting schematic image…") {
   $("convertProgress").hidden = !busy;
   $("convertProgressText").textContent = message;
   $("btnConvertNow").disabled = busy || !state.selectedFile;
@@ -100,25 +335,16 @@ function setConverting(
   });
 }
 
-// --- UPLOAD & CONVERT ---
 async function uploadAndConvert(crop = null) {
   if (!state.selectedFile) return;
   setConverting(
     true,
-    crop
-      ? "Converting cropped subcircuit with YOLOv11n-pose…"
-      : "Uploading, archiving for training, and converting schematic…"
+    crop ? "Converting cropped subcircuit…" : "Recognizing components, pins, and wires…"
   );
   try {
-    const job = await api.storefront.uploadJob(state.selectedFile, {
-      storeForTraining: $("chkStoreTraining").checked,
-      crop,
-    });
-    renderJob(job);
-    await refreshStoreStats();
-    showToast(
-      `Converted ${job.schematic?.components?.length ?? 0} components & saved to training archive (#${job.job_id})`
-    );
+    const job = await api.storefront.uploadJob(state.selectedFile, { crop });
+    openJobInWorkspace(job);
+    showToast(`Converted ${job.schematic?.components?.length ?? 0} components — ready to edit, simulate, or download.`);
   } catch (err) {
     showToast(`Conversion error: ${err.message}`, 4500);
   } finally {
@@ -129,22 +355,17 @@ async function uploadAndConvert(crop = null) {
 async function runDemoTile(tileId) {
   const demoMsg =
     tileId === "full_sx550_hires"
-      ? "Running auto-scaled tiled YOLOv11n-pose + boundary-portal wire stitching on full 9527×6806 Pioneer SX-550…"
-      : `Running live YOLOv11n-pose + graph tracer on ${tileId}…`;
+      ? "Converting full Pioneer SX-550 service-manual sheet (this may take a moment)…"
+      : "Converting example schematic…";
   setConverting(true, demoMsg);
   try {
-    const job = await api.storefront.runDemoTile(tileId, {
-      storeForTraining: $("chkStoreTraining").checked,
-    });
+    const job = await api.storefront.runDemoTile(tileId);
     state.selectedFile = null;
     state.selectedFileDataUrl = getJobOriginalUrl(job);
-    renderJob(job);
-    await refreshStoreStats();
-    showToast(
-      `Demo converted (${job.schematic?.components?.length ?? 0} components) & stored for training`
-    );
+    openJobInWorkspace(job);
+    showToast(`Loaded ${job.schematic?.components?.length ?? 0} components — ready to edit, simulate, or download.`);
   } catch (err) {
-    showToast(`Demo error: ${err.message}`, 4500);
+    showToast(`Could not load demo: ${err.message}`, 4500);
   } finally {
     setConverting(false);
   }
@@ -160,128 +381,141 @@ async function loadExistingJob(jobId, sessionId = null) {
       saveToken(job.job_id, job.download_token);
     }
     state.selectedFileDataUrl = getJobOriginalUrl(job);
-    renderJob(job);
+    openJobInWorkspace(job);
     if (sessionId && job.paid) {
-      showToast("Payment verified ($1.00) — all schematic download formats are unlocked!");
+      showToast("Payment verified — all schematic download formats are unlocked!");
       window.history.replaceState({}, "", `/?job_id=${encodeURIComponent(job.job_id)}`);
     }
   } catch (err) {
-    showToast(`Could not load job: ${err.message}`, 4000);
+    showToast(`Could not load schematic: ${err.message}`, 4000);
   }
 }
 
-// --- RENDER CONVERTED SCHEMATIC & PAYWALL STATE ---
-function renderJob(job) {
-  const isNewJob = state.currentJob?.job_id !== job.job_id;
+function openJobInWorkspace(job) {
   state.currentJob = job;
-  if (isNewJob) {
-    // Always land on the instant vector Schematic Canvas for a newly opened job so
-    // heavy full-res raster layers are only fetched when clicked.
-    state.activeView = "schematic";
-  }
+  state.isEdited = false;
+  state.meta = job.meta || {};
   state.paymentMode = job.payment_mode || state.paymentMode;
   if (job.paid && job.download_token) {
     saveToken(job.job_id, job.download_token);
   }
 
-  $("resultStage").hidden = false;
-  $("resultTitle").textContent = job.title || job.filename;
+  // Load schematic into interactive editor + align original scan underlay
+  const sch = job.schematic || {
+    title: job.title || job.filename || "Converted Schematic",
+    sheet_width: 880,
+    sheet_height: 680,
+    components: [],
+    wires: [],
+    junctions: [],
+    labels: [],
+    notes: [],
+  };
+  editor.setSchematic(sch, { pushHistory: false, fit: false });
+  const ghostUrl = getJobOriginalUrl(job);
+  editor.setGhostImage(ghostUrl || null, job.underlay_b64 || null);
 
-  const meta = job.meta || {};
-  const erc = job.erc || {};
-  const comps = job.schematic?.components || [];
-  const modelLabel = meta.vision_model_active
-    ? `${meta.vision_model_name || "YOLOv11n-pose ONNX"} + Graph Tracer`
-    : "Deterministic Vector + Graph Tracer";
-  const subParts = [
-    job.filename,
-    `${meta.orig_width || "?"}×${meta.orig_height || "?"}px`,
-    `Engine: ${modelLabel}`,
-  ];
-  const ts = meta.tiling_stats;
-  const modules = Array.isArray(meta.detected_modules) ? meta.detected_modules : [];
-  if (ts && typeof ts === "object") {
-    const activeTiles = ts.active_tiles ?? ts.active_count ?? 0;
-    const skippedTiles = ts.skipped_tiles ?? ts.skipped_count ?? 0;
-    const totalTiles = ts.total_tiles ?? activeTiles + skippedTiles;
-    const tileBits = [`Tiled ${activeTiles}/${totalTiles} tiles`];
-    if (skippedTiles > 0) tileBits.push(`${skippedTiles} skipped`);
-    if (ts.tile_size) tileBits.push(`${ts.tile_size}px window`);
-    if (ts.stitched_nets != null) tileBits.push(`${ts.stitched_nets} stitched nets`);
-    if (ts.elapsed_ms != null) tileBits.push(`${(ts.elapsed_ms / 1000).toFixed(1)}s`);
-    subParts.push(tileBits.join(" · "));
-
-    const badgeBits = [`Full-Sheet Tiled · ${activeTiles}/${totalTiles} active`];
-    if (modules.length) badgeBits.push(`${modules.length} modules`);
-    $("badgeTilingSummary").textContent = badgeBits.join(" · ");
-    $("badgeTilingSummary").hidden = false;
-  } else {
-    $("badgeTilingSummary").hidden = true;
+  simCtrl.resetSim();
+  if (job.erc) {
+    dockCtrl.renderErc(job.erc);
+    simCtrl.applyDefaultProbes(job.erc.nets, null);
   }
-  $("resultSubline").textContent = subParts.join(" · ");
+  dockCtrl.renderInspector(null);
 
-  // Badges
-  const trStored = Boolean(job.training_archive?.stored);
-  $("badgeTrainingStored").textContent = trStored
-    ? `Stored for Training · #${job.job_id}`
-    : `Converted · #${job.job_id}`;
-  $("badgeTrainingStored").className = `status-badge ${trStored ? "badge-teal" : "badge-neutral"}`;
-
-  if (job.paid) {
-    $("badgePaymentState").textContent = "Paid $1.00 · Downloads Unlocked";
-    $("badgePaymentState").className = "status-badge badge-green";
-  } else {
-    $("badgePaymentState").textContent = `Preview Mode · ${job.price_display || "$1.00"} to Download`;
-    $("badgePaymentState").className = "status-badge badge-amber";
-  }
-
-  if (erc.error_count > 0) {
-    $("badgeErcState").textContent = `ERC: ${erc.error_count} Err / ${erc.warning_count} Warn`;
-    $("badgeErcState").className = "status-badge badge-red";
-  } else if (erc.warning_count > 0) {
-    $("badgeErcState").textContent = `ERC: ${erc.warning_count} Warning(s)`;
-    $("badgeErcState").className = "status-badge badge-amber";
-  } else {
-    $("badgeErcState").textContent = "ERC: PASS";
-    $("badgeErcState").className = "status-badge badge-green";
-  }
-
-  // Metrics strip
-  $("mComps").textContent = String(comps.length);
-  $("mNets").textContent = String(erc.node_count ?? 0);
-  $("mJunctions").textContent = String(meta.vision_junctions ?? meta.junctions_detected ?? 0);
-  $("mCrossings").textContent = String(meta.vision_crossings ?? 0);
-  $("mArchiveId").textContent = `#${job.job_id}`;
-
-  // Training confirmation card
-  $("trArchiveId").textContent = job.job_id;
-  $("trPath").textContent = job.training_archive?.storage_path || `data/training_store/${job.job_id}`;
-  $("trLabels").textContent = `${job.training_archive?.yolo_label_count ?? 0} YOLO pose labels`;
-  $("trHash").textContent = job.training_archive?.sha256_short || "—";
-
-  // Delegate schematic canvas, All 5 Layers grid, raster layer views, Layer Contents Explorer & parts drawer
-  viewer.loadJob(job, { initialView: state.activeView });
-
-  renderDownloadPanel(job);
   $("btnCropActive").hidden = !state.selectedFile;
+  renderDownloadPanel(job);
+  updateBillingChrome();
+  updateHeaderAndKpis();
+  switchDockPane("paneExport");
+  showWorkspaceView();
 
-  $("resultStage").scrollIntoView({ behavior: "smooth", block: "start" });
+  // Populate live .asc / .cir preview via validate endpoint
+  validateNow(false);
+}
+
+// --- DOWNLOAD & OPTIONAL CHECKOUT ---
+
+function updateBillingChrome() {
+  const isFree = state.paymentMode === "free";
+  const pill = $("billingPill");
+  const heroPill = $("heroPricePill");
+  if (isFree) {
+    pill.textContent = "Free Export";
+    pill.className = "pill-mode free";
+    if (heroPill) {
+      heroPill.textContent = "Free Download";
+      heroPill.classList.add("feat-pill-free");
+    }
+    $("priceTagBox").className = "price-tag price-tag-free";
+    $("priceTagAmt").textContent = "Free";
+    $("priceTagMeta").textContent = "instant";
+  } else if (state.paymentMode === "stripe") {
+    pill.textContent = "$1.00 Export";
+    pill.className = "pill-mode live";
+    if (heroPill) heroPill.textContent = "$1.00 All Formats";
+    $("priceTagBox").className = "price-tag";
+    $("priceTagAmt").textContent = "$1";
+    $("priceTagMeta").textContent = "one-time";
+  } else {
+    pill.textContent = "Test Checkout · $1.00";
+    pill.className = "pill-mode demo";
+    if (heroPill) heroPill.textContent = "$1.00 All Formats";
+    $("priceTagBox").className = "price-tag";
+    $("priceTagAmt").textContent = "$1";
+    $("priceTagMeta").textContent = "one-time";
+  }
+}
+
+async function handleExportFormat(opt, btnEl) {
+  const job = state.currentJob;
+  if (!job) return;
+  const isFree = state.paymentMode === "free";
+  const token = job.download_token || state.tokensByJob[job.job_id] || null;
+
+  if (!isFree && !(job.paid && token)) {
+    startCheckoutFlow();
+    return;
+  }
+
+  const prevText = btnEl.textContent;
+  btnEl.disabled = true;
+  btnEl.textContent = "Exporting…";
+  try {
+    const { blob, filename } = await api.storefront.exportEdited(
+      job.job_id,
+      opt.format,
+      editor.schematic,
+      { token }
+    );
+    downloadBlob(blob, filename);
+    showToast(`Downloaded ${filename}`);
+  } catch (err) {
+    if (err.status === 402) {
+      startCheckoutFlow();
+    } else {
+      showToast(`Export error: ${err.message}`, 4000);
+    }
+  } finally {
+    btnEl.disabled = false;
+    btnEl.textContent = prevText;
+  }
 }
 
 function renderDownloadPanel(job) {
-  const paid = Boolean(job.paid && job.download_token);
-  $("lockedCtaBlock").hidden = paid;
-  $("unlockedBanner").hidden = !paid;
+  const isFree = state.paymentMode === "free";
+  const unlocked = isFree || Boolean(job.paid && job.download_token);
 
-  if (paid) {
-    $("unlockedSubtext").textContent = `Order verified (${
-      job.payment_provider === "stripe" ? "Stripe" : "Test Checkout"
-    }) · Click any format below to download.`;
-  } else {
+  $("lockedCtaBlock").hidden = unlocked;
+  $("unlockedBanner").hidden = !unlocked || isFree;
+
+  if (!unlocked) {
     $("checkoutModeHint").textContent =
       job.payment_mode === "stripe"
         ? "Powered by Stripe Checkout · $1.00 USD one-time payment"
-        : "Test Checkout Mode active locally · Set STRIPE_SECRET_KEY for live Stripe";
+        : "Test Checkout Mode active locally";
+  } else if (!isFree) {
+    $("unlockedTitle").textContent = "Unlocked — Paid $1.00";
+    $("unlockedSubtext").textContent = "Click any format below to export your current schematic.";
   }
 
   const list = $("downloadFormatList");
@@ -298,14 +532,14 @@ function renderDownloadPanel(job) {
     )}</small>`;
     li.appendChild(info);
 
-    if (paid && opt.url) {
-      const a = document.createElement("a");
-      a.className =
+    if (unlocked) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className =
         opt.format === "zip" ? "btn btn-success btn-xs" : "btn btn-secondary btn-xs";
-      a.href = opt.url;
-      a.download = "";
-      a.textContent = opt.format === "zip" ? "Download ZIP" : `Download ${opt.ext}`;
-      li.appendChild(a);
+      btn.textContent = opt.format === "zip" ? "Download ZIP" : `Download ${opt.ext}`;
+      btn.addEventListener("click", () => handleExportFormat(opt, btn));
+      li.appendChild(btn);
     } else {
       const lockBtn = document.createElement("button");
       lockBtn.type = "button";
@@ -319,30 +553,23 @@ function renderDownloadPanel(job) {
   }
 }
 
-// --- $1.00 PAYMENT FLOW ---
 async function startCheckoutFlow() {
   const job = state.currentJob;
   if (!job) return;
   $("checkoutError").hidden = true;
-
   try {
     const session = await api.storefront.createCheckout(job.job_id);
-
     if (session.already_paid && session.download_token) {
       saveToken(job.job_id, session.download_token);
       await loadExistingJob(job.job_id);
       return;
     }
-
     if (session.mode === "stripe" && session.checkout_url) {
       window.location.href = session.checkout_url;
       return;
     }
-
-    // Local Test Checkout Modal
     state.pendingOrderId = session.order_id;
-    $("chkItemTitle").textContent = `${job.title || job.filename} — All 5 Formats`;
-    $("demoModeNotice").hidden = false;
+    $("chkItemTitle").textContent = `${editor.schematic?.title || job.filename} — All 5 Formats`;
     $("checkoutDialog").showModal();
   } catch (err) {
     showToast(`Checkout error: ${err.message}`, 4500);
@@ -353,7 +580,6 @@ async function confirmLocalPayment(event) {
   event.preventDefault();
   const job = state.currentJob;
   if (!job) return;
-
   const email = $("chkEmail").value.trim() || null;
   $("checkoutError").hidden = true;
   $("btnConfirmPay").disabled = true;
@@ -367,10 +593,10 @@ async function confirmLocalPayment(event) {
     if (updatedJob.download_token) {
       saveToken(updatedJob.job_id, updatedJob.download_token);
     }
+    state.currentJob = { ...state.currentJob, ...updatedJob };
     $("checkoutDialog").close();
-    renderJob(updatedJob);
-    await refreshStoreStats();
-    showToast("Payment complete ($1.00) — all 5 schematic download formats are now unlocked!");
+    renderDownloadPanel(state.currentJob);
+    showToast("Payment complete ($1.00) — all download formats are now unlocked!");
   } catch (err) {
     $("checkoutError").textContent = err.message;
     $("checkoutError").hidden = false;
@@ -380,75 +606,12 @@ async function confirmLocalPayment(event) {
   }
 }
 
-// --- TRAINING ARCHIVE STATS ---
-async function refreshStoreStats() {
-  try {
-    const stats = await api.storefront.stats({ limit: 25 });
-    state.paymentMode = stats.payment_mode || "demo";
-    $("statTrainingCount").textContent = String(stats.training_samples ?? 0);
-    $("totUploads").textContent = String(stats.total_uploads ?? 0);
-    $("totTraining").textContent = String(stats.training_samples ?? 0);
-    $("totSymbols").textContent = String(stats.total_labeled_symbols ?? 0);
-    $("totPaid").textContent = String(stats.paid_downloads ?? 0);
+// --- CROP MODAL ---
 
-    const modePill = $("paymentModePill");
-    if (state.paymentMode === "stripe") {
-      modePill.textContent = "Stripe Live · $1.00";
-      modePill.className = "pill-mode live";
-    } else {
-      modePill.textContent = "Test Checkout · $1.00";
-      modePill.className = "pill-mode demo";
-    }
-
-    const tbody = $("archiveTableBody");
-    tbody.innerHTML = "";
-    const items = stats.items || [];
-    if (!items.length) {
-      tbody.innerHTML =
-        '<tr><td colspan="6" class="empty-cell">No schematics uploaded yet. Drop an image above or try a Pioneer SX-550 demo tile.</td></tr>';
-      return;
-    }
-
-    for (const item of items) {
-      const tr = document.createElement("tr");
-      const trBadge = item.stored_for_training
-        ? `<span class="status-badge badge-teal">Archived (${item.yolo_label_count} labels)</span>`
-        : '<span class="status-badge badge-neutral">Not archived</span>';
-      const payBadge = item.paid
-        ? '<span class="status-badge badge-green">Paid $1.00</span>'
-        : '<span class="status-badge badge-amber">Locked ($1)</span>';
-
-      tr.innerHTML = `
-        <td><strong>${escapeHtml(item.title)}</strong><div class="muted" style="font-size:11px">${escapeHtml(
-          item.filename
-        )} · <span class="mono">#${escapeHtml(item.job_id)}</span></div></td>
-        <td class="mono">${escapeHtml(item.dimensions)}</td>
-        <td>${item.components_count} parts · ${item.nets_count} nets</td>
-        <td>${trBadge}</td>
-        <td>${payBadge}</td>
-        <td><button type="button" class="btn btn-ghost btn-xs" data-open-job="${escapeHtml(
-          item.job_id
-        )}">Open</button></td>
-      `;
-      tr.querySelector("[data-open-job]").addEventListener("click", () =>
-        loadExistingJob(item.job_id)
-      );
-      tbody.appendChild(tr);
-    }
-  } catch (err) {
-    console.error("Failed loading store stats:", err);
-  }
-}
-
-// --- CROP DIALOG (ZOOMABLE & PANNABLE) ---
 let cropModal = null;
 
 function openCropModal() {
-  const cropSrc =
-    state.selectedFileDataUrl ||
-    getJobOriginalUrl(state.currentJob) ||
-    getJobLayerUrl(state.currentJob, "original") ||
-    state.currentJob?.preview_urls?.original;
+  const cropSrc = state.selectedFileDataUrl || getJobOriginalUrl(state.currentJob);
   cropModal?.open(cropSrc);
 }
 
@@ -477,7 +640,9 @@ function setupCropInteractions() {
 }
 
 // --- EVENT WIRING & BOOTSTRAP ---
+
 function wireEvents() {
+  // Dropzone & Upload
   const drop = $("uploadDropZone");
   const input = $("schematicFileInput");
 
@@ -517,90 +682,116 @@ function wireEvents() {
     openCropModal();
   });
   $("btnCropActive").addEventListener("click", () => openCropModal());
-  $("btnNewUpload").addEventListener("click", () => {
-    window.scrollTo({ top: 0, behavior: "smooth" });
-    input.value = "";
-    input.click();
-  });
   $("btnConvertNow").addEventListener("click", () => uploadAndConvert(null));
 
   document.querySelectorAll(".chip-btn[data-demo]").forEach((btn) => {
     btn.addEventListener("click", () => runDemoTile(btn.dataset.demo));
   });
 
-  // Unified Zoom Toolbar for Rendered Schematic Canvas + Raster Layer Views
-  $("btnViewerZoomOut").addEventListener("click", () => {
-    if (viewer.getActiveView() === "schematic") renderer.zoomOut();
-    else layerZoomViewer.zoomOut();
+  // View switching between Landing and Workspace
+  $("brandHomeLink").addEventListener("click", (e) => {
+    if (!state.currentJob) return;
+    e.preventDefault();
+    showLandingView();
   });
-  $("btnViewerZoomReset").addEventListener("click", () => {
-    if (viewer.getActiveView() === "schematic") renderer.resetZoom();
-    else layerZoomViewer.reset100();
+  $("btnNewSchematic").addEventListener("click", () => showLandingView());
+  $("btnBackToWorkspace").addEventListener("click", () => showWorkspaceView());
+
+  // Palette collapse/expand
+  $("btnTogglePalette").addEventListener("click", () => {
+    $("workspaceView").classList.add("palette-collapsed");
+    $("btnExpandPalette").hidden = false;
+    requestAnimationFrame(() => editor.resize());
   });
-  $("btnViewerZoomIn").addEventListener("click", () => {
-    if (viewer.getActiveView() === "schematic") renderer.zoomIn();
-    else layerZoomViewer.zoomIn();
-  });
-  $("btnFitCanvas").addEventListener("click", () => {
-    if (viewer.getActiveView() === "schematic") renderer.fitToView();
-    else layerZoomViewer.fit();
+  $("btnExpandPalette").addEventListener("click", () => {
+    $("workspaceView").classList.remove("palette-collapsed");
+    $("btnExpandPalette").hidden = true;
+    requestAnimationFrame(() => editor.resize());
   });
 
-  // Keyboard zoom shortcuts (+ / - / 0) for raster views (canvas.js handles schematic view)
-  window.addEventListener("keydown", (e) => {
-    const active = viewer.getActiveView();
-    if (active === "schematic" || $("resultStage").hidden) return;
-    if (document.querySelector("dialog[open]")) return;
-    const tag = (e.target?.tagName || "").toLowerCase();
-    if (tag === "input" || tag === "textarea" || tag === "select" || e.target?.isContentEditable) {
-      return;
-    }
-    if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.key === "+" || e.key === "=") {
-      e.preventDefault();
-      layerZoomViewer.zoomIn();
-    } else if (e.key === "-" || e.key === "_") {
-      e.preventDefault();
-      layerZoomViewer.zoomOut();
-    } else if (e.key === "0") {
-      e.preventDefault();
-      layerZoomViewer.reset100();
-    }
+  // Canvas toolbar
+  document.querySelectorAll(".tool-btn[data-tool]").forEach((btn) => {
+    btn.addEventListener("click", () => editor.setTool(btn.dataset.tool));
+  });
+  $("btnRotate").addEventListener("click", () => editor.rotateSelected());
+  $("btnMirror").addEventListener("click", () => editor.mirrorSelected());
+  $("btnDelete").addEventListener("click", () => editor.deleteSelected());
+  $("btnUndo").addEventListener("click", () => editor.undo());
+  $("btnRedo").addEventListener("click", () => editor.redo());
+  $("btnCanvasZoomOut").addEventListener("click", () => editor.zoomOut());
+  $("btnCanvasZoomReset").addEventListener("click", () => editor.resetZoom());
+  $("btnCanvasZoomIn").addEventListener("click", () => editor.zoomIn());
+  $("btnFitView").addEventListener("click", () => editor.fitToView());
+
+  $("ghostOpacity").addEventListener("input", (e) => {
+    const v = parseInt(e.target.value, 10);
+    $("outGhost").textContent = `${v}%`;
+    editor.setGhostOpacity(v / 100);
+  });
+  $("toggleDcOverlay").addEventListener("change", (e) => {
+    editor.showDcOverlay = e.target.checked;
+    editor.render();
+  });
+  $("toggleLightCanvas").addEventListener("change", (e) => {
+    editor.lightMode = e.target.checked;
+    editor.render();
   });
 
+  // Right dock tabs & Header quick actions
+  document.querySelectorAll(".dock-tab").forEach((btn) => {
+    btn.addEventListener("click", () => switchDockPane(btn.dataset.pane));
+  });
+  $("btnHeaderDownload").addEventListener("click", () => switchDockPane("paneExport"));
+  $("btnValidate").addEventListener("click", () => {
+    switchDockPane("paneErc");
+    validateNow(true);
+  });
+  $("btnRunErcPane").addEventListener("click", () => validateNow(true));
+  $("btnAutoFix").addEventListener("click", () => runAutoFix());
+
+  // Checkout modal
   $("btnStartCheckout").addEventListener("click", () => startCheckoutFlow());
   $("checkoutForm").addEventListener("submit", confirmLocalPayment);
   $("btnCloseCheckout").addEventListener("click", () => $("checkoutDialog").close());
   $("btnCancelCheckout").addEventListener("click", () => $("checkoutDialog").close());
-
-  // Light-dismiss backdrop click on native <dialog>
-  const checkoutDlg = $("checkoutDialog");
-  checkoutDlg.addEventListener("click", (e) => {
-    if (e.target === checkoutDlg) checkoutDlg.close();
+  $("checkoutDialog").addEventListener("click", (e) => {
+    if (e.target === $("checkoutDialog")) $("checkoutDialog").close();
   });
 
+  // Sync schematic title edits to top bar
+  $("schTitleInput")?.addEventListener("input", (e) => {
+    const t = e.target.value.trim();
+    if (t) $("wsTitleLabel").textContent = t;
+    markEdited();
+  });
+
+  simCtrl.wireEvents();
+  dockCtrl.wireEvents();
   setupCropInteractions();
-  window.addEventListener("resize", () => viewer.resize());
+  window.addEventListener("resize", () => {
+    if (!$("workspaceView").hidden) editor.resize();
+  });
 }
 
 async function init() {
   wireEvents();
   try {
-    const lib = await api.library();
+    const [lib, stats] = await Promise.all([api.library(), api.storefront.stats()]);
     state.symbolLib = lib.symbols || {};
-    viewer.setLibrary(state.symbolLib);
+    state.modelsLib = lib.models || {};
+    state.paymentMode = stats.payment_mode || "free";
+    editor.setLibrary(state.symbolLib);
+    buildPalette();
+    updateBillingChrome();
   } catch (err) {
-    console.error("Failed loading symbol library:", err);
+    console.error("Failed initializing storefront:", err);
   }
 
-  await refreshStoreStats();
-
-  // Check URL query params (returning from Stripe Checkout or deep-linked job_id)
   const params = new URLSearchParams(window.location.search);
   const jobId = params.get("job_id");
   const sessionId = params.get("session_id");
   if (params.get("payment") === "cancelled") {
-    showToast("Payment cancelled — schematic preview remains available.", 4000);
+    showToast("Payment cancelled — schematic editor remains open.", 4000);
   }
   if (jobId) {
     await loadExistingJob(jobId, sessionId);

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RetroSchem — Unified Training Data Explorer</title>
+  <title>RetroSchem R&amp;D Studio — Training Data, Sheet Tiler &amp; Issue Queue</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='7' fill='%23111822' stroke='%23f5a623' stroke-width='1.5'/%3E%3Cpath d='M4 14h5l2-5 3 10 3-10 2 5h5' fill='none' stroke='%23f5a623' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/css/tokens.css" />
   <link rel="stylesheet" href="/css/layered_viewer.css" />
@@ -23,8 +23,8 @@
           </svg>
         </span>
         <span class="brand-text">
-          <strong>RetroSchem</strong>
-          <small>Unified Training Data Catalog &middot; Real Schematics &amp; Synthetic Sets</small>
+          <strong>RetroSchem R&amp;D Studio</strong>
+          <small>Training Catalog &middot; Sheet Tiler &middot; Storefront Uploads &middot; Issue Queue</small>
         </span>
       </a>
 
@@ -33,14 +33,35 @@
           <span class="dot-live" aria-hidden="true"></span>
           <span id="navTotalTiles" class="tabular-nums">&mdash;</span> labeled tiles
         </span>
-        <a class="btn btn-ghost btn-sm" href="/">Storefront</a>
-        <a class="btn btn-ghost btn-sm" href="/workbench.html">Simulator Workbench</a>
-        <a class="btn btn-nav-active btn-sm" href="/training.html" aria-current="page">Training Data</a>
+        <button id="btnOpenUploadSheet" type="button" class="btn btn-primary-teal btn-sm">
+          + Upload Schematic
+        </button>
+        <a id="linkStorefrontApp" class="btn btn-ghost btn-sm" href="http://localhost:8000/" target="_blank" rel="noopener">Storefront &#8599;</a>
+        <a class="btn btn-ghost btn-sm" href="/workbench.html">Workbench</a>
       </nav>
+    </div>
+
+    <!-- R&D Studio Top-Level Workspace Tabs -->
+    <div class="studio-subnav">
+      <div id="studioNavTabs" class="studio-nav-tabs" role="tablist" aria-label="R&amp;D Studio views">
+        <button type="button" class="studio-nav-tab active" data-studio-tab="catalog" role="tab" aria-selected="true">
+          Training Catalog
+        </button>
+        <button type="button" class="studio-nav-tab" data-studio-tab="sheets" role="tab" aria-selected="false">
+          Ingested Sheets <span id="studioCountSheets" class="origin-tab-count tabular-nums">0</span>
+        </button>
+        <button type="button" class="studio-nav-tab" data-studio-tab="uploads" role="tab" aria-selected="false">
+          Storefront Uploads <span id="studioCountUploads" class="origin-tab-count tabular-nums">0</span>
+        </button>
+        <button type="button" class="studio-nav-tab" data-studio-tab="issues" role="tab" aria-selected="false">
+          Issues Queue <span id="studioCountIssues" class="origin-tab-count tabular-nums">0</span>
+        </button>
+      </div>
     </div>
   </header>
 
   <main id="mainContent" class="page">
+    <div id="catalogMainWrap">
     <!-- Hero, Origin Scope Tabs, Brand Explorer & Dataset Overview -->
     <section class="hero-overview" aria-labelledby="trainingHeading">
       <div class="hero-top-row">
@@ -250,12 +271,91 @@
         </div>
       </nav>
     </section>
+    </div>
+
+    <!-- STUDIO VIEW 2: INGESTED FULL SCHEMATICS & SHEET TILE MAPS -->
+    <section id="studioSheetsSection" class="studio-section" hidden aria-labelledby="sheetsHeading">
+      <div class="studio-section-head">
+        <div>
+          <h2 id="sheetsHeading">Ingested Full Schematics</h2>
+          <p id="sheetsStatusText" class="muted">Upload a full service-manual schematic to automatically slice it into overlapping training tiles and inspect any region via the interactive tile map.</p>
+        </div>
+        <div class="studio-section-actions">
+          <button id="btnRefreshSheets" type="button" class="btn btn-ghost btn-sm">&#8635; Refresh</button>
+        </div>
+      </div>
+      <div id="sheetsEmptyState" class="state-card state-empty" hidden>
+        <strong>No full schematics ingested yet</strong>
+        <p class="muted">Upload a full-page schematic scan (PNG, JPG, GIF, WebP) to split it into overlapping ~1024px training tiles.</p>
+        <button id="btnEmptyUploadSheet" type="button" class="btn btn-primary-teal btn-sm">+ Upload Schematic</button>
+      </div>
+      <div id="sheetsGrid" class="studio-card-grid"></div>
+    </section>
+
+    <!-- STUDIO VIEW 3: STOREFRONT UPLOADS INBOX -->
+    <section id="studioUploadsSection" class="studio-section" hidden aria-labelledby="uploadsHeading">
+      <div class="studio-section-head">
+        <div>
+          <h2 id="uploadsHeading">Storefront Uploads Inbox</h2>
+          <p id="uploadsStatusText" class="muted">Every schematic uploaded through the public Storefront is captured here for inspection, issue flagging, or slicing into training tiles.</p>
+        </div>
+        <div class="studio-section-actions">
+          <button id="btnRefreshUploads" type="button" class="btn btn-ghost btn-sm">&#8635; Refresh</button>
+        </div>
+      </div>
+      <div id="uploadsEmptyState" class="state-card state-empty" hidden>
+        <strong>No Storefront uploads yet</strong>
+        <p class="muted">Schematics uploaded or converted on the public Storefront appear here automatically.</p>
+      </div>
+      <div id="uploadsGrid" class="studio-card-grid"></div>
+    </section>
+
+    <!-- STUDIO VIEW 4: RECOGNITION ISSUES QUEUE -->
+    <section id="studioIssuesSection" class="studio-section" hidden aria-labelledby="issuesHeading">
+      <div class="studio-section-head">
+        <div>
+          <h2 id="issuesHeading">Recognition Issues Queue</h2>
+          <p id="issuesStatusText" class="muted">Flagged recognition bugs across tiles and Storefront uploads with cropped snapshots and copy-ready briefs.</p>
+        </div>
+        <div class="studio-section-actions">
+          <label class="filter-select-wrap">
+            <span>Status</span>
+            <select id="issueFilterStatus">
+              <option value="all">All Statuses</option>
+              <option value="open">Open</option>
+              <option value="in_progress">In Progress</option>
+              <option value="fixed">Fixed</option>
+              <option value="verified">Verified</option>
+            </select>
+          </label>
+          <label class="filter-select-wrap">
+            <span>Category</span>
+            <select id="issueFilterCategory">
+              <option value="all">All Categories</option>
+              <option value="symbol">Symbol</option>
+              <option value="pins">Pins</option>
+              <option value="ocr">OCR / Value</option>
+              <option value="wiring">Wiring</option>
+              <option value="gnd">Ground</option>
+              <option value="layout">Layout</option>
+              <option value="other">Other</option>
+            </select>
+          </label>
+          <button id="btnRefreshIssues" type="button" class="btn btn-ghost btn-sm">&#8635; Refresh</button>
+        </div>
+      </div>
+      <div id="issuesEmptyState" class="state-card state-empty" hidden>
+        <strong>No recognition issues flagged yet</strong>
+        <p class="muted">Open any tile or Storefront upload in the inspector and click <strong>Flag Issue</strong> to draw a box around a recognition problem.</p>
+      </div>
+      <div id="issuesList" class="issues-queue-list"></div>
+    </section>
   </main>
 
-  <!-- Native Full-Viewport Split Interactive Label Inspector Dialog -->
+  <!-- Native Full-Viewport Unified Inspector Dialog (1 Header + 1 Layer Toggle Bar + Single Canvas + Components List) -->
   <dialog id="inspectorDialog" class="inspector-dialog" closedby="any" aria-labelledby="inspectorTitle">
     <div class="inspector-shell">
-      <!-- Inspector Header -->
+      <!-- Row 1: Single Slim Inspector Header -->
       <header class="inspector-header">
         <div class="inspector-header-left">
           <div class="tile-stepper" role="group" aria-label="Step between tiles">
@@ -269,106 +369,170 @@
           </div>
         </div>
 
+        <!-- 3-Way Mode Switch -->
+        <div id="inspectorModeSwitch" class="inspector-mode-switch" role="tablist" aria-label="Inspector mode">
+          <button id="btnModeInspect" type="button" class="mode-pill active" data-imode="inspect" role="tab" aria-selected="true" title="Toggle any Labels and Identified layers together on one canvas">Inspect</button>
+          <button id="btnModeDiff" type="button" class="mode-pill" data-imode="diff" role="tab" aria-selected="false" title="Compare Labels against Identified components (Matched / Missed / Mismatch / Extra)">Diff</button>
+          <button id="btnToggleEditMode" type="button" class="mode-pill" data-imode="edit" role="tab" aria-selected="false" aria-pressed="false" title="Edit ground-truth label boxes and pins (E)">Edit Labels</button>
+        </div>
+
         <div class="inspector-header-right">
-          <span id="unsavedBadge" class="badge badge-unsaved" hidden>Unsaved changes</span>
-          <button id="btnRevertOriginal" type="button" class="btn btn-danger-ghost btn-xs" hidden title="Restore original unedited labels from .bak backup">Revert Original</button>
-          <button id="btnToggleEditMode" type="button" class="btn btn-edit-toggle btn-xs" aria-pressed="false" title="Toggle interactive label editor (E)">Edit Labels</button>
-          <a id="btnOpenRawImg" class="btn btn-ghost btn-xs" href="#" target="_blank" rel="noopener">Raw PNG &#8599;</a>
+          <span id="unsavedBadge" class="badge badge-unsaved" hidden>Unsaved</span>
+          <button id="btnInspectorIssuesCount" type="button" class="btn btn-danger-ghost btn-xs" hidden title="View flagged issues for this tile">0 Issues</button>
+          <button id="btnFlagIssue" type="button" class="btn btn-flag-issue btn-xs" title="Draw a box around a recognition error and add it to the Issues Queue">&#9873; Flag Issue</button>
+          <button id="btnRerunLive" type="button" class="btn btn-secondary btn-xs" title="Run or re-run identification pipeline">&#8635; Re-run</button>
+          <button id="btnRevertOriginal" type="button" class="btn btn-danger-ghost btn-xs" hidden title="Restore original unedited labels from .bak backup">Revert</button>
+          <a id="btnOpenRawImg" class="btn btn-ghost btn-xs" href="#" target="_blank" rel="noopener">Raw &#8599;</a>
           <button id="btnCloseInspector" type="button" class="icon-close" title="Close inspector (Esc)" aria-label="Close label inspector">&times;</button>
         </div>
       </header>
 
-      <!-- Inspector Split Body (Ground-Truth Labels Workspace, mounted into unified viewer grid) -->
+      <!-- Row 2: Single Unified Layer Toggle Bar (directly above the schematic) -->
+      <div id="unifiedLayerBar" class="unified-layer-bar" role="toolbar" aria-label="Toggle Labels and Identified layers">
+        <div class="ulb-groups">
+          <!-- Ground-Truth Labels Toggle Switches -->
+          <div id="ulbGtGroup" class="ulb-group" role="group" aria-label="Ground-truth labels layers">
+            <span class="ulb-group-label ulb-label-gt">Labels</span>
+            <button type="button" class="layer-chip layer-chip-gt" data-layer="gtParts" aria-pressed="false" title="Toggle Labeled Components &amp; Pins (YOLO-Pose + Gemini RefDes/Values)">
+              <span class="lc-dot" aria-hidden="true"></span>Parts <span id="cntGtParts" class="lc-cnt tabular-nums">0</span>
+            </button>
+            <button type="button" class="layer-chip layer-chip-gt" data-layer="gtOcr" aria-pressed="false" title="Toggle Labeled OCR Text Boxes">
+              <span class="lc-dot" aria-hidden="true"></span>OCR <span id="cntGtOcr" class="lc-cnt tabular-nums">0</span>
+            </button>
+            <button type="button" class="layer-chip layer-chip-gt" data-layer="gtPorts" aria-pressed="false" title="Toggle Labeled External Ports">
+              <span class="lc-dot" aria-hidden="true"></span>Ports <span id="cntGtPorts" class="lc-cnt tabular-nums">0</span>
+            </button>
+          </div>
+
+          <span id="ulbSep" class="ulb-sep" aria-hidden="true"></span>
+
+          <!-- Identified Recognition Toggle Switches -->
+          <div id="ulbLiveGroup" class="ulb-group" role="group" aria-label="Identified recognition layers">
+            <span class="ulb-group-label ulb-label-live">Identified</span>
+            <button type="button" class="layer-chip layer-chip-live active" data-layer="liveSchematic" aria-pressed="true" title="Toggle Identified Vector Schematic (symbols, wires, junctions, labels, ERC)">
+              <span class="lc-dot" aria-hidden="true"></span>Schematic
+            </button>
+            <button type="button" class="layer-chip layer-chip-live" data-layer="liveParts" aria-pressed="false" title="Toggle Identified Components, Pins &amp; Topology">
+              <span class="lc-dot" aria-hidden="true"></span>Parts <span id="cntLiveParts" class="lc-cnt tabular-nums">&mdash;</span>
+            </button>
+            <button type="button" class="layer-chip layer-chip-live" data-layer="liveOcr" aria-pressed="false" title="Toggle Identified OCR Text &amp; Bound Values">
+              <span class="lc-dot" aria-hidden="true"></span>OCR <span id="cntLiveOcr" class="lc-cnt tabular-nums">&mdash;</span>
+            </button>
+            <button type="button" class="layer-chip layer-chip-live" data-layer="liveOutlines" aria-pressed="false" title="Toggle Neural Non-Wire Outlines">
+              <span class="lc-dot" aria-hidden="true"></span>Outlines
+            </button>
+            <button type="button" class="layer-chip layer-chip-live" data-layer="liveWires" aria-pressed="false" title="Toggle Traced Wires &amp; Nets">
+              <span class="lc-dot" aria-hidden="true"></span>Wires
+            </button>
+          </div>
+
+          <span class="ulb-sep" aria-hidden="true"></span>
+
+          <!-- Unmodified Original Scan Toggle (turns off all layers temporarily) -->
+          <button id="btnOriginalScan" type="button" class="layer-chip layer-chip-orig" aria-pressed="false" title="View unmodified original scan with all layers turned off">
+            <span class="lc-dot" aria-hidden="true"></span>Original Scan
+          </button>
+        </div>
+
+        <div class="ulb-right">
+          <span id="liveStatusPill" class="ulb-live-status mono" hidden></span>
+
+          <label class="ulb-scan-slider" title="Adjust background scan opacity">
+            <span>Scan</span>
+            <input id="scanOpacitySlider" type="range" min="0" max="100" value="22" />
+          </label>
+
+          <div class="zoom-group" role="group" aria-label="Schematic zoom controls">
+            <button id="btnStageZoomOut" type="button" class="zoom-btn" title="Zoom Out (-)" aria-label="Zoom out">&minus;</button>
+            <button id="btnStageZoomReset" type="button" class="zoom-readout" title="Reset Zoom to 100% (0)" aria-label="Reset zoom to 100%">100%</button>
+            <button id="btnStageZoomIn" type="button" class="zoom-btn" title="Zoom In (+)" aria-label="Zoom in">+</button>
+            <button id="btnStageZoomFit" type="button" class="zoom-btn zoom-fit" title="Fit to View (F)" aria-label="Fit view">Fit</button>
+          </div>
+
+          <details id="displayOptionsMenu" class="display-opts-menu">
+            <summary class="btn btn-ghost btn-xs" title="Display options, paper theme, and labels source">&#9881;</summary>
+            <div class="display-opts-popover card">
+              <div class="opts-section-title">Overlay Details</div>
+              <div class="opts-toggle-grid" role="group" aria-label="Overlay visibility toggles">
+                <button id="toggleBoxes" type="button" class="toggle-chip" aria-pressed="true">Boxes</button>
+                <button id="toggleKeypoints" type="button" class="toggle-chip" aria-pressed="true">Pin Keypoints</button>
+                <button id="toggleTextTags" type="button" class="toggle-chip" aria-pressed="true">Text Tags</button>
+                <button id="toggleJunctions" type="button" class="toggle-chip" aria-pressed="true">Junctions</button>
+              </div>
+              <label class="opts-check-row">
+                <input id="chkStagePaperTheme" type="checkbox" />
+                <span>Light Paper Background</span>
+              </label>
+              <label class="opts-select-row">
+                <span>Labels Source</span>
+                <select id="gtVariantSelect">
+                  <option value="merged">Merged (YOLO + Gemini)</option>
+                  <option value="yolo">YOLO-Pose Only</option>
+                  <option value="gemini">Gemini Audited Only</option>
+                  <option value="pass1" hidden>Pass 1 Audit PNG</option>
+                  <option value="pass2" hidden>Pass 2 Audit PNG</option>
+                </select>
+              </label>
+            </div>
+          </details>
+        </div>
+      </div>
+
+      <!-- Interactive Label Editor Toolbar (ONLY visible while Edit GT mode is active) -->
+      <div id="editorToolbar" class="editor-toolbar" hidden role="toolbar" aria-label="Interactive label editing tools">
+        <div class="editor-toolbar-left">
+          <label class="editor-inline-field">
+            <span>Edit Layer</span>
+            <select id="editorLayerSelect" aria-label="Target annotation layer"></select>
+          </label>
+
+          <div class="editor-tool-group" role="group" aria-label="Canvas edit tools">
+            <button id="btnToolSelect" type="button" class="btn btn-xs editor-tool-btn active" aria-pressed="true" title="Select, move, resize &amp; drag pins (V)">Select</button>
+            <button id="btnToolDraw" type="button" class="btn btn-xs editor-tool-btn" aria-pressed="false" title="Click and drag to draw a new box (B)">+ Draw Box</button>
+          </div>
+
+          <label id="editorDrawClassWrap" class="editor-inline-field">
+            <span>New Class</span>
+            <select id="editorDrawClass" aria-label="Class for newly drawn boxes"></select>
+          </label>
+
+          <button id="btnDeleteSelected" type="button" class="btn btn-danger-ghost btn-xs" disabled title="Delete selected annotation (Delete / Backspace)">Delete</button>
+        </div>
+
+        <div class="editor-toolbar-right">
+          <div class="editor-history-group" role="group" aria-label="Undo and redo history">
+            <button id="btnUndo" type="button" class="btn btn-ghost btn-xs" disabled title="Undo (Ctrl/Cmd+Z)">Undo</button>
+            <button id="btnRedo" type="button" class="btn btn-ghost btn-xs" disabled title="Redo (Ctrl/Cmd+Shift+Z)">Redo</button>
+          </div>
+          <button id="btnCancelEdits" type="button" class="btn btn-ghost btn-xs" title="Discard unsaved changes and exit edit mode">Cancel</button>
+          <button id="btnSaveEdits" type="button" class="btn btn-primary-teal btn-xs" disabled title="Save changes to disk (Ctrl/Cmd+S)">Save Changes</button>
+        </div>
+      </div>
+
+      <!-- Unified Split Body: Single Pan/Zoom Canvas (Left) + Components & Diff List (Right) -->
       <div id="inspectorSplit" class="inspector-split">
-        <!-- LEFT STAGE: Zoomable/Pannable Schematic + Pixel-Aligned Interactive SVG -->
-        <section class="inspector-stage-pane" aria-label="Interactive schematic label canvas">
-          <!-- Annotation Layer Sub-Tabs (zoom controls live in the unified top toolbar) -->
-          <div class="stage-toolbar">
-            <div id="layerModeTabs" class="seg-tabs" role="tablist" aria-label="Annotation overlay layer">
-              <button type="button" class="seg-tab active" data-mode="yolo" role="tab" aria-selected="true">
-                YOLO-Pose <span id="tabCountYolo" class="tab-count tabular-nums">0</span>
-              </button>
-              <button type="button" class="seg-tab" data-mode="gemini" role="tab" aria-selected="false">
-                Gemini Audited <span id="tabCountGemini" class="tab-count tabular-nums">0</span>
-              </button>
-              <button type="button" class="seg-tab" data-mode="ports" role="tab" aria-selected="false">
-                External Ports <span id="tabCountPorts" class="tab-count tabular-nums">0</span>
-              </button>
-              <button type="button" class="seg-tab" data-mode="ocr" role="tab" aria-selected="false">
-                OCR Text <span id="tabCountOcr" class="tab-count tabular-nums">0</span>
-              </button>
-              <button type="button" class="seg-tab" data-mode="pass1" role="tab" aria-selected="false" hidden>
-                Pass 1 PNG
-              </button>
-              <button id="tabBtnPass2" type="button" class="seg-tab" data-mode="pass2" role="tab" aria-selected="false" hidden>
-                Pass 2 PNG
-              </button>
-            </div>
-          </div>
-
-          <!-- Interactive Label Editor Toolbar (visible in Edit Mode) -->
-          <div id="editorToolbar" class="editor-toolbar" hidden role="toolbar" aria-label="Interactive label editing tools">
-            <div class="editor-toolbar-left">
-              <label class="editor-inline-field">
-                <span>Layer</span>
-                <select id="editorLayerSelect" aria-label="Target annotation layer"></select>
-              </label>
-
-              <div class="editor-tool-group" role="group" aria-label="Canvas edit tools">
-                <button id="btnToolSelect" type="button" class="btn btn-xs editor-tool-btn active" aria-pressed="true" title="Select, move, resize &amp; drag pins (V)">Select</button>
-                <button id="btnToolDraw" type="button" class="btn btn-xs editor-tool-btn" aria-pressed="false" title="Click and drag to draw a new box (B)">+ Draw Box</button>
-              </div>
-
-              <label id="editorDrawClassWrap" class="editor-inline-field">
-                <span>New Class</span>
-                <select id="editorDrawClass" aria-label="Class for newly drawn boxes"></select>
-              </label>
-
-              <button id="btnDeleteSelected" type="button" class="btn btn-danger-ghost btn-xs" disabled title="Delete selected annotation (Delete / Backspace)">Delete</button>
-            </div>
-
-            <div class="editor-toolbar-right">
-              <div class="editor-history-group" role="group" aria-label="Undo and redo history">
-                <button id="btnUndo" type="button" class="btn btn-ghost btn-xs" disabled title="Undo (Ctrl/Cmd+Z)">Undo</button>
-                <button id="btnRedo" type="button" class="btn btn-ghost btn-xs" disabled title="Redo (Ctrl/Cmd+Shift+Z)">Redo</button>
-              </div>
-              <button id="btnCancelEdits" type="button" class="btn btn-ghost btn-xs" title="Discard unsaved changes and exit edit mode">Cancel</button>
-              <button id="btnSaveEdits" type="button" class="btn btn-primary-teal btn-xs" disabled title="Save changes to disk (Ctrl/Cmd+S)">Save Changes</button>
-            </div>
-          </div>
-
-          <!-- Overlay Toggles + Per-Class Color Legend -->
-          <div id="overlayControlsBar" class="overlay-controls-bar">
-            <div class="overlay-toggles" role="group" aria-label="Overlay visibility toggles">
-              <button id="toggleBoxes" type="button" class="toggle-chip" aria-pressed="true">Boxes</button>
-              <button id="toggleKeypoints" type="button" class="toggle-chip" aria-pressed="true">Pin Keypoints</button>
-              <button id="toggleTextTags" type="button" class="toggle-chip" aria-pressed="true">Text Tags</button>
-              <button id="toggleJunctions" type="button" class="toggle-chip" aria-pressed="true">Junctions &amp; Crossings</button>
-            </div>
-
-            <div class="class-legend-wrap">
-              <button id="btnShowAllClasses" type="button" class="legend-reset-btn" hidden>Show all</button>
-              <div id="classLegend" class="class-legend" role="group" aria-label="Filter visible classes on this tile"></div>
-            </div>
-          </div>
-
-          <!-- Interactive Pan/Zoom Stage -->
+        <!-- LEFT STAGE: Single Pan/Zoom Canvas stacking Scan + Diagnostic Rasters + Vector Schematic + Unified SVG -->
+        <section class="inspector-stage-pane" aria-label="Unified schematic and labels canvas">
           <div id="stageViewport" class="stage-viewport" tabindex="0" aria-label="Zoomable schematic canvas">
             <div id="stageTransformLayer" class="stage-transform-layer">
               <img id="stageImage" class="stage-image" alt="Schematic tile" decoding="async" fetchpriority="high" />
+              <img id="stageOverlayOutlines" class="stage-layer-img" alt="" hidden decoding="async" />
+              <img id="stageOverlayWires" class="stage-layer-img" alt="" hidden decoding="async" />
+              <canvas id="stageSchematicCanvas" class="stage-schematic-canvas" hidden></canvas>
               <svg id="stageSvg" class="stage-svg" xmlns="http://www.w3.org/2000/svg"></svg>
             </div>
 
             <div id="stageLoading" class="stage-loading" hidden role="status" aria-live="polite">
               <div class="progress-spinner" aria-hidden="true"></div>
-              <span>Loading schematic tile…</span>
+              <span id="stageLoadingText">Loading schematic tile…</span>
             </div>
 
             <div id="stagePinTooltip" class="stage-pin-tooltip mono" hidden></div>
 
             <div class="stage-hud">
-              <span id="stageHudHover" class="stage-hud-hover">Hover or click any box or port &middot; Drag to pan &middot; Scroll to zoom</span>
+              <span id="stageHudHover" class="stage-hud-hover">Toggle Labels or Identified layers above &middot; Drag to pan &middot; Scroll to zoom</span>
               <span class="stage-hud-right">
+                <span id="stageHudErc" class="stage-hud-erc mono" hidden></span>
                 <span id="stageHudCoords" class="mono tabular-nums"></span>
                 <span class="stage-hud-keys">&larr;/&rarr; tile &middot; +/&minus;/0 zoom &middot; Esc close</span>
               </span>
@@ -376,35 +540,9 @@
           </div>
         </section>
 
-        <!-- RIGHT SIDEBAR: Metadata, Audit Summary, Searchable Labels Table, Raw YOLO -->
-        <aside class="inspector-sidebar" aria-label="Tile metadata and labels table">
-          <!-- Metadata, Part Numbers & Audit Summary -->
-          <section class="sidebar-meta">
-            <dl id="inspectorMetaDl" class="inspector-meta-dl"></dl>
-
-            <div id="inspectorPartsBox" class="parts-box" hidden>
-              <span class="audit-box-title">Part #</span>
-              <div id="inspectorPartsChips" class="parts-chips"></div>
-            </div>
-
-            <div id="inspectorAuditBox" class="audit-box" hidden>
-              <div class="audit-box-head">
-                <span class="audit-box-title">Gemini Audit Summary</span>
-                <div class="audit-box-head-right">
-                  <div id="auditDiffBadges" class="audit-diff-badges"></div>
-                  <button id="btnToggleAuditExpand" type="button" class="text-toggle-btn" aria-expanded="false" hidden>More</button>
-                </div>
-              </div>
-              <p id="auditSummaryText" class="audit-summary-text is-clamped"></p>
-            </div>
-
-            <div id="inspectorNotesBox" class="notes-box" hidden>
-              <span class="audit-box-title">Tile Notes</span>
-              <p id="inspectorNotesText" class="notes-text"></p>
-            </div>
-          </section>
-
-          <!-- Inline Selected Annotation Attribute Editor (visible in Edit Mode) -->
+        <!-- RIGHT SIDEBAR: Dedicated Components & Diff List -->
+        <aside class="inspector-sidebar" aria-label="Components and diff list">
+          <!-- Inline Selected Annotation Attribute Editor (ONLY visible in Edit Labels Mode) -->
           <section id="selectedEditorPanel" class="selected-editor-panel" hidden aria-label="Selected annotation attribute editor">
             <div class="selected-editor-head">
               <div class="selected-editor-title-wrap">
@@ -416,17 +554,33 @@
             <div id="selectedEditorBody" class="selected-editor-body"></div>
           </section>
 
-          <!-- Searchable Labels / Ports Table -->
+          <!-- Unified Searchable Components / Diff Table (primary occupant of right box) -->
           <section class="sidebar-table-section" aria-labelledby="labelsTableHeading">
             <div class="labels-panel-head">
-              <h3 id="labelsTableHeading">YOLO-Pose Labels</h3>
-              <span id="labelsTableCount" class="count-pill mono tabular-nums">0</span>
+              <h3 id="labelsTableHeading">Components</h3>
+              <div class="labels-panel-head-right">
+                <div id="listSourcePills" class="mini-pill-group" hidden>
+                  <button type="button" class="mini-pill active" data-src="all">All</button>
+                  <button type="button" class="mini-pill" data-src="gt">Labels</button>
+                  <button type="button" class="mini-pill" data-src="live">Identified</button>
+                </div>
+                <span id="labelsTableCount" class="count-pill mono tabular-nums">0</span>
+              </div>
+            </div>
+
+            <!-- Diff Summary Filter Bar (visible in Diff mode) -->
+            <div id="diffFilterBar" class="diff-filter-bar" hidden role="group" aria-label="Filter diff results">
+              <button type="button" class="diff-chip active" data-diff="all">All <span id="diffCntAll" class="tabular-nums">0</span></button>
+              <button type="button" class="diff-chip diff-chip-missed" data-diff="missed">Missed <span id="diffCntMissed" class="tabular-nums">0</span></button>
+              <button type="button" class="diff-chip diff-chip-mismatched" data-diff="mismatched">Mismatch <span id="diffCntMismatch" class="tabular-nums">0</span></button>
+              <button type="button" class="diff-chip diff-chip-extra" data-diff="extra">Extra <span id="diffCntExtra" class="tabular-nums">0</span></button>
+              <button type="button" class="diff-chip diff-chip-matched" data-diff="matched">Matched <span id="diffCntMatched" class="tabular-nums">0</span></button>
             </div>
 
             <div class="labels-filter-row">
-              <label for="tableFilterSearch" class="sr-only">Filter annotations in this tile</label>
-              <input id="tableFilterSearch" type="search" placeholder="Filter class, RefDes, part #, pin…" />
-              <label for="tableFilterClass" class="sr-only">Filter annotations by class</label>
+              <label for="tableFilterSearch" class="sr-only">Filter components</label>
+              <input id="tableFilterSearch" type="search" placeholder="Filter class, RefDes, value, part #…" />
+              <label for="tableFilterClass" class="sr-only">Filter by class</label>
               <select id="tableFilterClass">
                 <option value="">All classes</option>
               </select>
@@ -440,24 +594,148 @@
             </div>
           </section>
 
-          <!-- Collapsible Raw YOLO-Pose .txt Preview -->
-          <details id="rawYoloDrawer" class="raw-yolo-drawer">
+          <!-- Collapsible Tile Metadata & Gemini Audit (tucked neatly below Components list) -->
+          <details class="sidebar-meta-drawer">
             <summary class="raw-yolo-summary">
               <span class="raw-yolo-summary-left">
                 <span class="raw-yolo-chevron" aria-hidden="true">&#9656;</span>
-                <span>Raw YOLO-Pose <code>.txt</code></span>
-                <span id="rawYoloLineCount" class="muted mono tabular-nums">(0 lines)</span>
+                <span>Tile Info &amp; Audit Notes</span>
               </span>
-              <button id="btnCopyRawYolo" type="button" class="btn btn-secondary btn-xs">Copy</button>
             </summary>
-            <pre id="rawYoloPre" class="raw-yolo-pre mono"></pre>
+            <div class="sidebar-meta">
+              <dl id="inspectorMetaDl" class="inspector-meta-dl"></dl>
+
+              <div id="inspectorPartsBox" class="parts-box" hidden>
+                <span class="audit-box-title">Part #</span>
+                <div id="inspectorPartsChips" class="parts-chips"></div>
+              </div>
+
+              <div id="inspectorAuditBox" class="audit-box" hidden>
+                <div class="audit-box-head">
+                  <span class="audit-box-title">Gemini Audit Summary</span>
+                  <div class="audit-box-head-right">
+                    <div id="auditDiffBadges" class="audit-diff-badges"></div>
+                    <button id="btnToggleAuditExpand" type="button" class="text-toggle-btn" aria-expanded="false" hidden>More</button>
+                  </div>
+                </div>
+                <p id="auditSummaryText" class="audit-summary-text is-clamped"></p>
+              </div>
+
+              <div id="inspectorNotesBox" class="notes-box" hidden>
+                <span class="audit-box-title">Tile Notes</span>
+                <p id="inspectorNotesText" class="notes-text"></p>
+              </div>
+            </div>
           </details>
         </aside>
       </div>
-
-      <!-- Unified Viewer Workspace (shared /js/layered_viewer.js with Labels tab & right-hand details) -->
-      <div id="inspectorLayeredWorkspace" class="inspector-layered-workspace" aria-label="Unified labels and pipeline viewer"></div>
     </div>
+  </dialog>
+
+  <!-- Modal 1: Upload Full Schematic & Auto-Tile -->
+  <dialog id="uploadSheetDialog" class="modal-dialog" aria-labelledby="uploadSheetTitle">
+    <form id="uploadSheetForm" class="modal-card">
+      <div class="modal-head">
+        <div>
+          <span class="eyebrow-sm">R&amp;D Studio Ingest</span>
+          <h3 id="uploadSheetTitle">Upload Full Schematic &amp; Split into Tiles</h3>
+        </div>
+        <button id="btnCloseUploadSheet" type="button" class="icon-close" aria-label="Close">&times;</button>
+      </div>
+      <p class="muted small">Upload a schematic image (PNG, JPG, GIF, WebP). Large sheets are automatically sliced into overlapping ~1024px tiles with empty margins skipped.</p>
+      <div id="sheetDropZone" class="studio-dropzone" tabindex="0" role="button">
+        <input id="sheetFileInput" type="file" accept="image/png,image/jpeg,image/gif,image/bmp,image/webp,.png,.jpg,.jpeg,.gif,.bmp,.webp" hidden />
+        <strong id="sheetFileChosenLabel">Drop a full schematic PNG/JPG/GIF/WebP or click to browse</strong>
+      </div>
+      <div class="studio-form-grid">
+        <label class="field">
+          <span>Brand (optional)</span>
+          <input id="sheetBrandInput" type="text" placeholder="e.g. Pioneer, Yamaha, Marantz" />
+        </label>
+        <label class="field">
+          <span>Model (optional)</span>
+          <input id="sheetModelInput" type="text" placeholder="e.g. SX-750, 2270" />
+        </label>
+      </div>
+      <label class="field">
+        <span>Sheet Name (optional)</span>
+        <input id="sheetNameInput" type="text" placeholder="e.g. Power Amp &amp; Tone Stage" />
+      </label>
+      <div id="sheetUploadProgress" class="progress-bar-wrap" hidden role="status">
+        <div class="progress-spinner" aria-hidden="true"></div>
+        <span>Slicing schematic into adaptive training tiles…</span>
+      </div>
+      <div class="modal-foot">
+        <button id="btnCancelUploadSheet" type="button" class="btn btn-ghost">Cancel</button>
+        <button id="btnSubmitUploadSheet" type="submit" class="btn btn-primary-teal" disabled>Upload &amp; Split into Tiles</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal 2: Interactive Sheet Tile Map -->
+  <dialog id="sheetMapDialog" class="modal-dialog modal-wide" aria-labelledby="sheetMapTitle">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <span class="eyebrow-sm">Sheet Tile Map</span>
+          <h3 id="sheetMapTitle">Schematic Sheet</h3>
+          <p id="sheetMapSub" class="muted small" style="margin:4px 0 0;"></p>
+        </div>
+        <button id="btnCloseSheetMap" type="button" class="icon-close" aria-label="Close">&times;</button>
+      </div>
+      <div class="sheet-map-stage">
+        <div class="sheet-map-inner">
+          <img id="sheetMapImg" alt="Full schematic sheet preview" />
+          <svg id="sheetMapSvg" class="sheet-map-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+        </div>
+      </div>
+      <div class="modal-foot">
+        <button id="btnDoneSheetMap" type="button" class="btn btn-secondary btn-sm">Close</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Modal 3: In-Inspector Flag Recognition Issue -->
+  <dialog id="flagIssueDialog" class="modal-dialog modal-wide" aria-labelledby="flagIssueTitle">
+    <form id="flagIssueForm" class="modal-card">
+      <div class="modal-head">
+        <div>
+          <span class="eyebrow-sm">Algorithm Feedback</span>
+          <h3 id="flagIssueTitle">Flag Recognition Issue</h3>
+          <p id="flagIssueTarget" class="muted mono small" style="margin:3px 0 0;"></p>
+        </div>
+        <button id="btnCloseFlagIssue" type="button" class="icon-close" aria-label="Close">&times;</button>
+      </div>
+      <div class="flag-toolbar">
+        <span id="flagBboxReadout" class="muted mono small">Drag a box over the broken region</span>
+        <button id="btnFlagToggleBackdrop" type="button" class="btn btn-secondary btn-xs" hidden>Show Original Scan</button>
+      </div>
+      <div class="flag-canvas-wrap">
+        <canvas id="flagIssueCanvas"></canvas>
+      </div>
+      <div class="studio-form-grid">
+        <label class="field">
+          <span>Category</span>
+          <select id="flagIssueCategory">
+            <option value="symbol">Symbol Detection / Classification</option>
+            <option value="pins">Pin / Keypoint Placement</option>
+            <option value="ocr">OCR / RefDes / Value</option>
+            <option value="wiring" selected>Wire Tracing / Short / Open</option>
+            <option value="gnd">Ground / Power Rail</option>
+            <option value="layout">Schematic Layout / Rendering</option>
+            <option value="other">Other</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>Issue Description</span>
+          <input id="flagIssueNote" type="text" placeholder="e.g. L101 secondary coil pins shorted across center core" required />
+        </label>
+      </div>
+      <div class="modal-foot">
+        <button id="btnCancelFlagIssue" type="button" class="btn btn-ghost">Cancel</button>
+        <button id="btnSaveFlagIssue" type="submit" class="btn btn-flag-issue" disabled>Save Issue &amp; Crop</button>
+      </div>
+    </form>
   </dialog>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>

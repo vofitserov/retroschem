@@ -78,19 +78,23 @@ export function createLabelEditor({
   }
 
   function updateRawYoloPreview() {
+    const preEl = $("rawYoloPre");
+    if (!preEl) return;
     const detail = state.currentDetail;
     if (!detail) return;
     const rawTxt = state.editor.active
       ? formatDraftRawYoloTxt()
       : (typeof detail.raw_yolo_txt === "string" ? detail.raw_yolo_txt : "");
     const lines = rawTxt ? rawTxt.trim().split(/\r?\n/).filter(Boolean) : [];
-    $("rawYoloLineCount").textContent = `(${lines.length} line${lines.length === 1 ? "" : "s"})`;
-    $("rawYoloPre").textContent = rawTxt.trim()
+    if ($("rawYoloLineCount")) {
+      $("rawYoloLineCount").textContent = `(${lines.length} line${lines.length === 1 ? "" : "s"})`;
+    }
+    preEl.textContent = rawTxt.trim()
       ? rawTxt
       : (detail.kind === "hard_negative"
         ? "# Empty 0-byte label file (verified hard negative tile — 0 objects)"
         : "# No YOLO-Pose .txt label file for this tile");
-    $("btnCopyRawYolo").disabled = !rawTxt.trim();
+    if ($("btnCopyRawYolo")) $("btnCopyRawYolo").disabled = !rawTxt.trim();
   }
 
   function syncYoloGeomFromPx(item, imgW, imgH) {
@@ -409,7 +413,9 @@ export function createLabelEditor({
 
     const toggleBtn = $("btnToggleEditMode");
     toggleBtn.setAttribute("aria-pressed", active ? "true" : "false");
-    toggleBtn.textContent = active ? "Done Editing" : "Edit Labels";
+    toggleBtn.setAttribute("aria-selected", active ? "true" : "false");
+    toggleBtn.classList.toggle("active", active);
+    toggleBtn.textContent = "Edit Labels";
 
     $("unsavedBadge").hidden = !(active && ed.dirty);
     $("btnRevertOriginal").hidden = !state.currentDetail?.has_backup;
@@ -1147,8 +1153,8 @@ export function createLabelEditor({
     $("btnCancelEdits").addEventListener("click", () => exitEditMode(false));
     $("btnSaveEdits").addEventListener("click", () => saveEdits());
 
-    // Copy raw YOLO .txt
-    $("btnCopyRawYolo").addEventListener("click", async (e) => {
+    // Copy raw YOLO .txt (optional element)
+    $("btnCopyRawYolo")?.addEventListener("click", async (e) => {
       e.preventDefault();
       e.stopPropagation();
       const raw = state.editor.active

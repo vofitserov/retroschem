@@ -31,6 +31,17 @@ import {
   state,
   svgEl,
 } from "./state.js";
+import {
+  DIFF_COLORS,
+  appendDiffSvg,
+  appendLiveOcrSvg,
+  appendLivePartsSvg,
+  buildMergedGtComponents,
+  computeGtLiveDiff,
+  extractLiveComponents,
+  extractLiveOcrTokens,
+  renderSchematicToCanvas,
+} from "./unified_layers.js";
 
 // ---------------------------------------------------------------------------
 // Zoom & Pan Stage Controller (Image + Pixel-Aligned SVG)
@@ -262,13 +273,34 @@ export class StageController {
     const vh = this.viewport.clientHeight;
     const sx = ix * this.zoom + this.tx;
     const sy = iy * this.zoom + this.ty;
-    const margin = 70;
-    if (sx < margin || sx > vw - margin || sy < margin || sy > vh - margin) {
-      this.tx = Math.round(vw / 2 - ix * this.zoom);
-      this.ty = Math.round(vh / 2 - iy * this.zoom);
-      this.isFit = false;
-      this._applyTransform();
+    // Do not shift the schematic if the point is already visible in the viewport
+    if (sx >= 4 && sx <= vw - 4 && sy >= 4 && sy <= vh - 4) {
+      return;
     }
+    this.tx = Math.round(vw / 2 - ix * this.zoom);
+    this.ty = Math.round(vh / 2 - iy * this.zoom);
+    this.isFit = false;
+    this._applyTransform();
+  }
+
+  panToBBoxIfOutOfView(x0, y0, bw, bh) {
+    if (!this.width || !this.height) return;
+    const vw = this.viewport.clientWidth;
+    const vh = this.viewport.clientHeight;
+    const sx0 = x0 * this.zoom + this.tx;
+    const sy0 = y0 * this.zoom + this.ty;
+    const sx1 = (x0 + bw) * this.zoom + this.tx;
+    const sy1 = (y0 + bh) * this.zoom + this.ty;
+    // If component bbox is already in view, never shift the schematic
+    if (sx1 > 4 && sx0 < vw - 4 && sy1 > 4 && sy0 < vh - 4) {
+      return;
+    }
+    const cx = x0 + bw * 0.5;
+    const cy = y0 + bh * 0.5;
+    this.tx = Math.round(vw / 2 - cx * this.zoom);
+    this.ty = Math.round(vh / 2 - cy * this.zoom);
+    this.isFit = false;
+    this._applyTransform();
   }
 }
 
@@ -395,12 +427,14 @@ function appendJunctionOrCrossingVisuals(g, idx, cls, color, x0, y0, bw, bh, cx,
 // Stage + Legend + Table Bidirectional View Factory
 // ---------------------------------------------------------------------------
 
-export function createStageView({ onZoomChange } = {}) {
+export function createStageView({ onZoomChange, onFlagDiffItem } = {}) {
   let editorHooks = {
     renderEditHandles: null,
     onSelectionChanged: null,
     onCancelPlaceKp: null,
   };
+  let lastUnifiedItems = new Map(); // ukey -> { bbox, label, liveCompId }
+  let lastDiffResult = null;
 
   const stage = new StageController(
     $("stageViewport"),
@@ -762,54 +796,391 @@ export function createStageView({ onZoomChange } = {}) {
     svg.appendChild(frag);
   }
 
+  function getStageDims() {
+    const img = $("stageImage");
+    const w =
+      state.currentDetail?.width ||
+      state.liveData?.meta?.orig_width ||
+      stage.width ||
+      img?.naturalWidth ||
+      1000;
+    const h =
+      state.currentDetail?.height ||
+      state.liveData?.meta?.orig_height ||
+      stage.height ||
+      img?.naturalHeight ||
+      1000;
+    return [w, h];
+  }
+
+  function renderRedSelectionOutline(svg, bbox) {
+    for (const prev of svg.querySelectorAll(".ov-selection-red-group")) prev.remove();
+    if (!bbox || bbox.length !== 4) return;
+    const pad = 4;
+    const x0 = Math.max(0, bbox[0] - pad);
+    const y0 = Math.max(0, bbox[1] - pad);
+    const bw = Math.max(8, bbox[2] + pad * 2);
+    const bh = Math.max(8, bbox[3] + pad * 2);
+
+    const g = svgEl("g", { class: "ov-selection-red-group", "pointer-events": "none" });
+    g.appendChild(
+      svgEl("rect", {
+        class: "ov-selected-red-halo",
+        x: x0,
+        y: y0,
+        width: bw,
+        height: bh,
+        rx: 4,
+      })
+    );
+    g.appendChild(
+      svgEl("rect", {
+        class: "ov-selected-red-box",
+        x: x0,
+        y: y0,
+        width: bw,
+        height: bh,
+        rx: 4,
+      })
+    );
+    const editLayer = svg.querySelector(".ov-edit-controls");
+    if (editLayer) svg.insertBefore(g, editLayer);
+    else svg.appendChild(g);
+  }
+
+  function applyUnifiedSelectionVisuals() {
+    const svg = $("stageSvg");
+    for (const prev of svg.querySelectorAll(".is-selected")) prev.classList.remove("is-selected");
+    for (const prev of svg.querySelectorAll(".is-hovered")) prev.classList.remove("is-hovered");
+    for (const prev of svg.querySelectorAll(".ov-selection-red-group")) prev.remove();
+    const tbody = $("labelsTableBody");
+    for (const prev of tbody.querySelectorAll("tr.is-selected")) prev.classList.remove("is-selected");
+    for (const prev of tbody.querySelectorAll("tr.is-hovered")) prev.classList.remove("is-hovered");
+
+    if (state.selectedUKey) {
+      const g = svg.querySelector(`.ov-item[data-ukey="${CSS.escape(state.selectedUKey)}"]`);
+      if (g) {
+        g.classList.add("is-selected");
+        svg.appendChild(g);
+      }
+      const row = tbody.querySelector(`tr[data-ukey="${CSS.escape(state.selectedUKey)}"]`);
+      if (row) row.classList.add("is-selected");
+      const entry = lastUnifiedItems.get(state.selectedUKey);
+      if (entry?.bbox) {
+        renderRedSelectionOutline(svg, entry.bbox);
+      }
+    }
+    if (state.hoveredUKey) {
+      const g = svg.querySelector(`.ov-item[data-ukey="${CSS.escape(state.hoveredUKey)}"]`);
+      if (g) {
+        g.classList.add("is-hovered");
+        svg.appendChild(g);
+      }
+      const row = tbody.querySelector(`tr[data-ukey="${CSS.escape(state.hoveredUKey)}"]`);
+      if (row) row.classList.add("is-hovered");
+    }
+  }
+
+  function setUnifiedHover(ukey, infoText = "") {
+    state.hoveredUKey = ukey;
+    applyUnifiedSelectionVisuals();
+    renderSchematicLayer();
+    const hud = $("stageHudHover");
+    if (ukey && infoText) {
+      hud.textContent = infoText;
+    } else if (state.selectedUKey && lastUnifiedItems.has(state.selectedUKey)) {
+      hud.textContent = `Selected: ${lastUnifiedItems.get(state.selectedUKey).summary}`;
+    } else {
+      hud.textContent = "Toggle Labels or Identified layers above · Drag to pan · Scroll to zoom";
+    }
+  }
+
+  function selectUnifiedItem(ukey, source = "svg") {
+    state.selectedUKey = ukey;
+    applyUnifiedSelectionVisuals();
+    renderSchematicLayer();
+    const entry = ukey ? lastUnifiedItems.get(ukey) : null;
+    if (entry) {
+      $("stageHudHover").textContent = `Selected: ${entry.summary}`;
+      if (source === "svg") {
+        const row = $("labelsTableBody").querySelector(`tr[data-ukey="${CSS.escape(ukey)}"]`);
+        row?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      } else if (source === "table" && entry.bbox) {
+        const [x0, y0, bw, bh] = entry.bbox;
+        stage.panToBBoxIfOutOfView(x0, y0, bw, bh);
+      }
+    } else {
+      $("stageHudHover").textContent = "Toggle Labels or Identified layers above · Drag to pan · Scroll to zoom";
+    }
+  }
+
+  function renderMergedGtPartsSvg(svg, gtParts) {
+    const jcFrag = document.createDocumentFragment();
+    const compFrag = document.createDocumentFragment();
+    for (const item of gtParts) {
+      if (item.isAux && !state.overlays.junctions) continue;
+      if (state.hiddenClasses.has(item.cls)) continue;
+      const [x0, y0, bw, bh] = item.bbox;
+      const color = classColor(item.cls);
+      const g = svgEl("g", { class: "ov-item", "data-ukey": item.key });
+
+      if (item.cls === "junction" || item.cls === "crossing") {
+        const cx = item.keypoints[0]?.x ?? (x0 + bw / 2);
+        const cy = item.keypoints[0]?.y ?? (y0 + bh / 2);
+        appendJunctionOrCrossingVisuals(g, item.yoloIdx ?? item.geminiIdx ?? 0, item.cls, color, x0, y0, bw, bh, cx, cy);
+      } else {
+        if (state.overlays.boxes) {
+          g.appendChild(svgEl("rect", { class: "ov-box-halo", x: x0, y: y0, width: bw, height: bh, rx: 3 }));
+          g.appendChild(svgEl("rect", {
+            class: "ov-box",
+            x: x0, y: y0, width: bw, height: bh,
+            fill: color, "fill-opacity": "0.11",
+            stroke: color, rx: 3,
+          }));
+        }
+        if (state.overlays.keypoints && item.keypoints.length > 0) {
+          for (const kp of item.keypoints) {
+            g.appendChild(buildKeypointMarker(kp, color, state.overlays.tags));
+          }
+        }
+        if (state.overlays.tags) {
+          const meta = [item.refdes, item.part_number || item.value].filter(Boolean);
+          const tagText = meta.length ? `${meta.join(" · ")} (${item.cls})` : item.cls;
+          g.appendChild(buildTagGroup(x0, y0, tagText, color, y0 < 24));
+        }
+      }
+
+      const summary = `${item.cls.toUpperCase()}${item.refdes ? ` · ${item.refdes}` : ""}${item.value || item.part_number ? ` · ${item.value || item.part_number}` : ""} (Label)`;
+      lastUnifiedItems.set(item.key, { bbox: item.bbox, summary, liveCompId: null });
+      g.addEventListener("mouseenter", () => setUnifiedHover(item.key, summary));
+      g.addEventListener("mouseleave", () => { if (state.hoveredUKey === item.key) setUnifiedHover(null); });
+      g.addEventListener("click", (e) => {
+        if (stage.didDrag) return;
+        e.stopPropagation();
+        selectUnifiedItem(item.key, "svg");
+      });
+      (item.isAux ? jcFrag : compFrag).appendChild(g);
+    }
+    svg.appendChild(jcFrag);
+    svg.appendChild(compFrag);
+  }
+
+  function renderRasterLayers() {
+    const img = $("stageImage");
+    const vp = $("stageViewport");
+    const isOrig = Boolean(state.showOriginalScan);
+    const isDarkBg = Boolean(!isOrig && !state.paperTheme);
+
+    vp.classList.toggle("is-original-scan", isOrig);
+    vp.classList.toggle("is-dark-schematic", isDarkBg);
+    vp.classList.toggle("is-paper-theme", Boolean(!isOrig && state.paperTheme));
+    img.style.opacity = isOrig
+      ? "1"
+      : String(Math.max(0, Math.min(1, Number(state.scanOpacity ?? 22) / 100)));
+
+    const outImg = $("stageOverlayOutlines");
+    const wireImg = $("stageOverlayWires");
+    const urls = state.liveData?.preview_urls || {};
+    const showOutlines = Boolean(!isOrig && state.layers.liveOutlines && urls.layer_background);
+    const showWires = Boolean(!isOrig && state.layers.liveWires && urls.layer_lines);
+
+    if (outImg) {
+      outImg.hidden = !showOutlines;
+      if (showOutlines && outImg.dataset.src !== urls.layer_background) {
+        outImg.dataset.src = urls.layer_background;
+        outImg.src = urls.layer_background;
+      }
+    }
+    if (wireImg) {
+      wireImg.hidden = !showWires;
+      wireImg.classList.toggle("blend-lighten", showOutlines && showWires);
+      if (showWires && wireImg.dataset.src !== urls.layer_lines) {
+        wireImg.dataset.src = urls.layer_lines;
+        wireImg.src = urls.layer_lines;
+      }
+    }
+
+    const ercEl = $("stageHudErc");
+    if (ercEl) {
+      const erc = state.liveData?.erc;
+      if (erc) {
+        const compsN = state.liveData?.schematic?.components?.length ?? 0;
+        const netsN = erc.nets?.length ?? erc.node_count ?? 0;
+        ercEl.hidden = false;
+        ercEl.textContent =
+          erc.error_count > 0
+            ? `Identified: ${compsN} parts · ${netsN} nets · ERC ${erc.error_count} Err`
+            : `Identified: ${compsN} parts · ${netsN} nets · ERC OK`;
+        ercEl.classList.toggle("is-err", erc.error_count > 0);
+      } else {
+        ercEl.hidden = true;
+      }
+    }
+  }
+
+  function renderSchematicLayer() {
+    const canvas = $("stageSchematicCanvas");
+    if (!canvas) return;
+    const showSch = Boolean(!state.showOriginalScan && state.layers.liveSchematic && state.liveData?.schematic);
+    canvas.hidden = !showSch;
+    if (!showSch) return;
+    const [imgW, imgH] = getStageDims();
+    const selEntry = state.selectedUKey ? lastUnifiedItems.get(state.selectedUKey) : null;
+    const hovEntry = state.hoveredUKey ? lastUnifiedItems.get(state.hoveredUKey) : null;
+    renderSchematicToCanvas(canvas, state.liveData, state.symbolLib, imgW, imgH, {
+      lightMode: Boolean(state.paperTheme),
+      selectedId: selEntry?.liveCompId || null,
+      hoveredId: hovEntry?.liveCompId || null,
+    });
+  }
+
   function renderSvgOverlay() {
     const svg = $("stageSvg");
     svg.textContent = "";
 
+    if (state.showOriginalScan) {
+      $("stageHudHover").textContent = "Viewing unmodified original scan (all layers off) · Click Original Scan or any layer to restore";
+      return;
+    }
+    if (!state.hoveredUKey && !state.selectedUKey && !state.editor.active) {
+      $("stageHudHover").textContent = "Toggle Labels or Identified layers above · Drag to pan · Scroll to zoom";
+    }
+
     const detail = state.currentDetail;
-    const src = getActiveDataSource();
-    if (!detail || !src) return;
-    if (state.activeMode === "pass1" || state.activeMode === "pass2") {
-      $("stageHudHover").textContent = `Viewing pre-rendered ${state.activeMode === "pass1" ? "Pass 1" : "Pass 2"} audit overlay PNG · Scroll to zoom · Drag to pan`;
+    const [imgW, imgH] = getStageDims();
+
+    // 1. Edit GT Mode: exact single-layer editable canvas with drag/resize/keypoint handles
+    if (state.editor.active) {
+      const src = getActiveDataSource();
+      if (!detail || !src) return;
+      const mode = state.activeMode;
+      if (mode === "yolo") {
+        renderYoloSvg(svg, src.yolo_labels || [], imgW, imgH);
+      } else if (mode === "gemini") {
+        renderGeminiSvg(svg, src.gemini_objects || [], imgW, imgH);
+      } else if (mode === "ports") {
+        renderPortsSvg(svg, src.external_ports || [], imgW, imgH);
+      } else if (mode === "ocr") {
+        renderOcrSvg(svg, detail.ocr_tokens || [], imgW, imgH);
+      }
+      if (state.selectedIdx !== null) applySvgStateClass(state.selectedIdx, "is-selected", true);
+      if (state.hoveredIdx !== null) applySvgStateClass(state.hoveredIdx, "is-hovered", true);
+      editorHooks.renderEditHandles?.(svg, imgW, imgH);
       return;
     }
 
-    const imgW = detail.width || stage.width || 1000;
-    const imgH = detail.height || stage.height || 1000;
-    const mode = state.activeMode;
+    lastUnifiedItems.clear();
 
-    if (mode === "yolo") {
-      renderYoloSvg(svg, src.yolo_labels || [], imgW, imgH);
-    } else if (mode === "gemini") {
-      renderGeminiSvg(svg, src.gemini_objects || [], imgW, imgH);
-    } else if (mode === "ports") {
-      renderPortsSvg(svg, src.external_ports || [], imgW, imgH);
-    } else if (mode === "ocr") {
-      renderOcrSvg(svg, detail.ocr_tokens || [], imgW, imgH);
+    // 2. Diff Mode: automatic IoU comparison between Ground Truth & Live Recognition
+    if (state.inspectorMode === "diff") {
+      const gtParts = detail ? buildMergedGtComponents(detail, imgW, imgH, { variant: state.gtVariant === "gemini" ? "gemini" : state.gtVariant === "yolo" ? "yolo" : "merged" }) : [];
+      const liveInfo = extractLiveComponents(state.liveData, imgW, imgH);
+      const diff = computeGtLiveDiff(gtParts, liveInfo.components);
+      lastDiffResult = diff;
+
+      for (const it of diff.items) {
+        const desc =
+          it.status === "missed"
+            ? `MISSED: ${it.cls.toUpperCase()}${it.gt?.refdes ? ` (${it.gt.refdes})` : ""}`
+            : it.status === "mismatched"
+              ? `CLASS MISMATCH: Label ${it.cls} vs Identified ${it.liveCls} (IoU ${Math.round(it.iou * 100)}%)`
+              : it.status === "extra"
+                ? `EXTRA Identified: ${it.liveCls.toUpperCase()}${it.live?.refdes ? ` (${it.live.refdes})` : ""}`
+                : `MATCHED: ${it.cls.toUpperCase()} (IoU ${Math.round(it.iou * 100)}%)`;
+        lastUnifiedItems.set(it.key, {
+          bbox: it.bbox,
+          summary: desc,
+          liveCompId: it.live?.id || null,
+        });
+      }
+
+      appendDiffSvg(svg, diff, {
+        filter: state.diffFilter || "all",
+        overlays: state.overlays,
+        onHover: (k) => setUnifiedHover(k, k ? lastUnifiedItems.get(k)?.summary || "" : ""),
+        onClick: (k) => { if (!stage.didDrag) selectUnifiedItem(k, "svg"); },
+      });
+      applyUnifiedSelectionVisuals();
+      return;
     }
 
-    // Re-apply current hover/selected highlight
-    if (state.selectedIdx !== null) {
-      applySvgStateClass(state.selectedIdx, "is-selected", true);
-    }
-    if (state.hoveredIdx !== null) {
-      applySvgStateClass(state.hoveredIdx, "is-hovered", true);
+    // 3. Inspect Mode: stack every enabled GT and Live vector layer simultaneously!
+    if (detail && state.gtVariant !== "pass1" && state.gtVariant !== "pass2") {
+      if (state.layers.gtParts) {
+        const gtParts = buildMergedGtComponents(detail, imgW, imgH, { variant: state.gtVariant });
+        renderMergedGtPartsSvg(svg, gtParts);
+      }
+      if (state.layers.gtOcr) {
+        const ocrItems = detail.ocr_tokens || [];
+        renderOcrSvg(svg, ocrItems, imgW, imgH);
+        ocrItems.forEach((tok, i) => {
+          const idx = tok.index ?? i;
+          const g = svg.querySelector(`.ov-item[data-idx="${idx}"]:not([data-ukey])`);
+          if (g) {
+            const uk = `gt_ocr_${idx}`;
+            g.setAttribute("data-ukey", uk);
+            lastUnifiedItems.set(uk, { bbox: getBBoxPx(tok, imgW, imgH), summary: `Label OCR: "${tok.text || ""}" (${tok.category || "other"})`, liveCompId: null });
+          }
+        });
+      }
+      if (state.layers.gtPorts) {
+        renderPortsSvg(svg, detail.external_ports || []);
+      }
     }
 
-    // Render interactive resize & keypoint drag handles on top when editing
-    if (state.editor.active) {
-      editorHooks.renderEditHandles?.(svg, imgW, imgH);
+    if (state.liveData) {
+      if (state.layers.liveParts) {
+        const liveInfo = extractLiveComponents(state.liveData, imgW, imgH);
+        for (const c of liveInfo.components) {
+          const meta = [c.refdes, c.value || c.part_number].filter(Boolean).join(" · ");
+          lastUnifiedItems.set(c.key, {
+            bbox: c.bbox,
+            summary: `Identified ${c.cls.toUpperCase()}${meta ? ` · ${meta}` : ""} (${Math.round((c.confidence ?? 1) * 100)}%)`,
+            liveCompId: c.id,
+          });
+        }
+        appendLivePartsSvg(svg, liveInfo, {
+          overlays: state.overlays,
+          hiddenClasses: state.hiddenClasses,
+          onHover: (k) => setUnifiedHover(k, k ? lastUnifiedItems.get(k)?.summary || "" : ""),
+          onClick: (k) => { if (!stage.didDrag) selectUnifiedItem(k, "svg"); },
+        });
+      }
+      if (state.layers.liveOcr) {
+        const liveOcr = extractLiveOcrTokens(state.liveData, imgW, imgH);
+        for (const t of liveOcr) {
+          lastUnifiedItems.set(t.key, {
+            bbox: t.bbox,
+            summary: `Identified OCR: "${t.text}" (${t.category}, ${Math.round(t.score * 100)}%)`,
+            liveCompId: null,
+          });
+        }
+        appendLiveOcrSvg(svg, liveOcr, {
+          overlays: state.overlays,
+          onHover: (k) => setUnifiedHover(k, k ? lastUnifiedItems.get(k)?.summary || "" : ""),
+          onClick: (k) => { if (!stage.didDrag) selectUnifiedItem(k, "svg"); },
+        });
+      }
     }
+
+    applyUnifiedSelectionVisuals();
   }
 
-  function loadStageImageForMode(shouldFit) {
+  function loadStageImageForMode(shouldFit, explicitUrl = null, explicitDims = null) {
     const detail = state.currentDetail;
-    if (!detail) return;
-    const url = getStageImageUrlForMode(detail, state.activeMode);
+    const url =
+      explicitUrl ||
+      (detail
+        ? getStageImageUrlForMode(
+            detail,
+            state.gtVariant === "pass1" || state.gtVariant === "pass2" ? state.gtVariant : "raw"
+          )
+        : "");
+    if (!url) return;
     const img = $("stageImage");
 
-    const w = detail.width || 0;
-    const h = detail.height || 0;
+    const w = explicitDims?.[0] || detail?.width || state.liveData?.meta?.orig_width || 0;
+    const h = explicitDims?.[1] || detail?.height || state.liveData?.meta?.orig_height || 0;
     if (w > 0 && h > 0) {
       stage.setDimensions(w, h);
     }
@@ -818,14 +1189,16 @@ export function createStageView({ onZoomChange } = {}) {
 
     const onDone = () => {
       $("stageLoading").hidden = true;
-      const nw = detail.width || img.naturalWidth;
-      const nh = detail.height || img.naturalHeight;
+      const nw = explicitDims?.[0] || detail?.width || state.liveData?.meta?.orig_width || img.naturalWidth;
+      const nh = explicitDims?.[1] || detail?.height || state.liveData?.meta?.orig_height || img.naturalHeight;
       if (nw > 0 && nh > 0) {
         stage.setDimensions(nw, nh);
       }
       if (shouldFit) {
         requestAnimationFrame(() => stage.fit());
       }
+      renderRasterLayers();
+      renderSchematicLayer();
       renderSvgOverlay();
     };
 
@@ -844,48 +1217,407 @@ export function createStageView({ onZoomChange } = {}) {
     img.src = url;
   }
 
-  function renderClassLegend(sortedGroups, mode) {
+  function renderClassLegend(_sortedGroups, _mode) {
     const legend = $("classLegend");
+    if (!legend) return;
     legend.textContent = "";
-    $("btnShowAllClasses").hidden = state.hiddenClasses.size === 0;
+    if ($("btnShowAllClasses")) $("btnShowAllClasses").hidden = true;
+  }
 
-    for (const [grp, cnt] of sortedGroups) {
-      const hidden = state.hiddenClasses.has(grp);
-      const chip = el("button", "legend-chip tabular-nums");
-      chip.type = "button";
-      chip.setAttribute("aria-pressed", hidden ? "false" : "true");
-      chip.title = `Click to toggle ${grp} · Shift+click to isolate only ${grp}`;
+  function buildUnifiedTableModel() {
+    const detail = state.currentDetail;
+    const [imgW, imgH] = getStageDims();
+    const gtParts = detail
+      ? buildMergedGtComponents(detail, imgW, imgH, {
+          variant: state.gtVariant === "yolo" || state.gtVariant === "gemini" ? state.gtVariant : "merged",
+        })
+      : [];
+    const liveInfo = state.liveData ? extractLiveComponents(state.liveData, imgW, imgH) : null;
+    const liveComps = liveInfo ? liveInfo.components : [];
+    const diff = detail && state.liveData ? computeGtLiveDiff(gtParts, liveComps) : null;
+    lastDiffResult = diff;
 
-      const dot = el("span", "cls-dot");
-      dot.style.background = mode === "ports" ? edgeColor(grp) : classColor(grp);
-      chip.appendChild(dot);
-      chip.appendChild(document.createTextNode(`${grp} (${cnt})`));
+    // Diff Mode
+    if (state.inspectorMode === "diff") {
+      return { kind: "diff", diff, gtParts, liveComps };
+    }
 
-      chip.addEventListener("click", (e) => {
-        if (e.shiftKey) {
-          const allOthersHidden = sortedGroups.every(([g]) => g === grp || state.hiddenClasses.has(g));
-          state.hiddenClasses.clear();
-          if (!allOthersHidden) {
-            for (const [g] of sortedGroups) {
-              if (g !== grp) state.hiddenClasses.add(g);
-            }
-          }
-        } else {
-          if (state.hiddenClasses.has(grp)) {
-            state.hiddenClasses.delete(grp);
-          } else {
-            state.hiddenClasses.add(grp);
-          }
+    // Inspect Mode: assemble rows from toggled layers
+    const wantGtParts = Boolean(detail && state.layers.gtParts);
+    const wantLiveParts = Boolean(state.liveData && (state.layers.liveParts || state.layers.liveSchematic));
+    const wantGtOcr = Boolean(detail && state.layers.gtOcr);
+    const wantLiveOcr = Boolean(state.liveData && state.layers.liveOcr);
+    const wantPorts = Boolean(detail && state.layers.gtPorts);
+
+    if (wantGtParts || wantLiveParts) {
+      const rows = [];
+      if (wantGtParts) {
+        for (const g of gtParts) {
+          const st = diff?.gtStatusMap?.get(g.key)?.status || null;
+          rows.push({
+            ukey: g.key,
+            src: "gt",
+            cls: g.cls,
+            refdes: g.refdes,
+            value: g.part_number || g.value,
+            pins: g.keypoints.length,
+            conf: null,
+            matchStatus: st,
+            bbox: g.bbox,
+            liveCompId: null,
+          });
         }
-        renderClassLegend(sortedGroups, mode);
-        renderSvgOverlay();
+      }
+      if (wantLiveParts) {
+        for (const l of liveComps) {
+          const st = diff?.liveStatusMap?.get(l.key)?.status || null;
+          rows.push({
+            ukey: l.key,
+            src: "live",
+            cls: l.cls,
+            refdes: l.refdes,
+            value: l.part_number || l.value,
+            pins: l.pins.length,
+            conf: l.confidence,
+            matchStatus: st,
+            bbox: l.bbox,
+            liveCompId: l.id,
+          });
+        }
+      }
+      return { kind: "components", rows, hasBothSources: wantGtParts && wantLiveParts };
+    }
+
+    if (wantGtOcr || wantLiveOcr) {
+      const rows = [];
+      if (wantGtOcr) {
+        (detail.ocr_tokens || []).forEach((t, i) => {
+          const idx = t.index ?? i;
+          rows.push({
+            ukey: `gt_ocr_${idx}`,
+            src: "gt",
+            text: t.text || "—",
+            cls: String(t.category || "other").toLowerCase(),
+            orientation: t.orientation || "H",
+            bbox: getBBoxPx(t, imgW, imgH),
+          });
+        });
+      }
+      if (wantLiveOcr) {
+        for (const t of extractLiveOcrTokens(state.liveData, imgW, imgH)) {
+          rows.push({
+            ukey: t.key,
+            src: "live",
+            text: t.text || "—",
+            cls: t.category,
+            orientation: t.orientation,
+            bbox: t.bbox,
+          });
+        }
+      }
+      return { kind: "ocr", rows, hasBothSources: wantGtOcr && wantLiveOcr };
+    }
+
+    if (wantPorts) {
+      const rows = (detail.external_ports || []).map((p, i) => ({
+        ukey: `gt_port_${p.index ?? i}`,
+        src: "gt",
+        cls: "ext_port",
+        pin: p.pin_number || "—",
+        label: p.label_name || p.label || "—",
+        x: Math.round(p.x || 0),
+        y: Math.round(p.y || 0),
+        bbox: [Number(p.x || 0) - 14, Number(p.y || 0) - 14, 28, 28],
+      }));
+      return { kind: "ports", rows, hasBothSources: false };
+    }
+
+    return { kind: "components", rows: [], hasBothSources: false };
+  }
+
+  function renderUnifiedSidebarTable() {
+    const model = buildUnifiedTableModel();
+    const thead = $("labelsTableHead");
+    const tbody = $("labelsTableBody");
+    const diffBar = $("diffFilterBar");
+    const srcPills = $("listSourcePills");
+    thead.textContent = "";
+    tbody.textContent = "";
+
+    const q = state.tableSearch.trim().toLowerCase();
+    const clsFilter = state.tableClass;
+
+    if (model.kind === "diff") {
+      diffBar.hidden = false;
+      srcPills.hidden = true;
+      $("labelsTableHeading").textContent = "Labels vs. Identified Diff";
+
+      const diff = model.diff;
+      const cnts = diff?.counts || { all: 0, missed: 0, mismatched: 0, extra: 0, matched: 0 };
+      $("diffCntAll").textContent = String(cnts.all);
+      $("diffCntMissed").textContent = String(cnts.missed);
+      $("diffCntMismatch").textContent = String(cnts.mismatched);
+      $("diffCntExtra").textContent = String(cnts.extra);
+      $("diffCntMatched").textContent = String(cnts.matched);
+
+      const headRow = document.createElement("tr");
+      for (const c of ["Status", "Component", "IoU", ""]) headRow.appendChild(el("th", "", c));
+      thead.appendChild(headRow);
+
+      if (!state.liveData) {
+        const tr = document.createElement("tr");
+        const td = el("td", "tbl-empty", state.liveLoading ? "Running identification to compute diff…" : "Click Re-run to compare Labels against Identified components.");
+        td.colSpan = 4;
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+        $("labelsTableCount").textContent = "0";
+        return;
+      }
+
+      const items = (diff?.items || []).filter((it) => {
+        if (state.diffFilter !== "all" && it.status !== state.diffFilter) return false;
+        if (clsFilter && it.cls !== clsFilter && it.liveCls !== clsFilter) return false;
+        if (q) {
+          const hay = `${it.status} ${it.cls} ${it.liveCls} ${it.label} ${it.gt?.value || ""} ${it.live?.value || ""}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
       });
 
-      legend.appendChild(chip);
+      $("labelsTableCount").textContent = String(items.length);
+      if (!items.length) {
+        const tr = document.createElement("tr");
+        const td = el("td", "tbl-empty", "No diff items in this filter.");
+        td.colSpan = 4;
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+        return;
+      }
+
+      const frag = document.createDocumentFragment();
+      for (const it of items) {
+        const tr = document.createElement("tr");
+        tr.dataset.ukey = it.key;
+        tr.tabIndex = 0;
+        if (state.selectedUKey === it.key) tr.classList.add("is-selected");
+
+        const stTd = document.createElement("td");
+        const stBadge = el("span", `diff-status-badge st-${it.status}`, it.status === "mismatched" ? "MISMATCH" : it.status.toUpperCase());
+        stTd.appendChild(stBadge);
+        tr.appendChild(stTd);
+
+        const compTd = document.createElement("td");
+        const nameLine =
+          it.status === "mismatched"
+            ? `${it.cls} → ${it.liveCls}`
+            : `${it.cls}${it.label && it.label !== it.cls.toUpperCase() ? ` · ${it.label}` : ""}`;
+        compTd.appendChild(el("strong", "mono", nameLine));
+        const valSub = it.gt?.part_number || it.gt?.value || it.live?.part_number || it.live?.value || "";
+        if (valSub) compTd.appendChild(el("div", "muted small", valSub));
+        tr.appendChild(compTd);
+
+        tr.appendChild(el("td", "mono tabular-nums muted", it.iou > 0 ? `${Math.round(it.iou * 100)}%` : "—"));
+
+        const actTd = document.createElement("td");
+        if (it.status !== "matched") {
+          const flagBtn = el("button", "btn-inline-flag", "⚑");
+          flagBtn.type = "button";
+          flagBtn.title = "Flag this discrepancy in the Issues Queue";
+          flagBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const note =
+              it.status === "missed"
+                ? `Missed ${it.cls}${it.gt?.refdes ? ` (${it.gt.refdes})` : ""}`
+                : it.status === "mismatched"
+                  ? `Misclassified ${it.cls} as ${it.liveCls}${it.gt?.refdes ? ` (${it.gt.refdes})` : ""}`
+                  : `False positive ${it.liveCls}${it.live?.refdes ? ` (${it.live.refdes})` : ""}`;
+            onFlagDiffItem?.({ bbox: it.bbox, category: "symbol", note });
+          });
+          actTd.appendChild(flagBtn);
+        }
+        tr.appendChild(actTd);
+
+        tr.addEventListener("mouseenter", () => setUnifiedHover(it.key, lastUnifiedItems.get(it.key)?.summary || ""));
+        tr.addEventListener("mouseleave", () => { if (state.hoveredUKey === it.key) setUnifiedHover(null); });
+        tr.addEventListener("click", () => selectUnifiedItem(it.key, "table"));
+        frag.appendChild(tr);
+      }
+      tbody.appendChild(frag);
+      return;
     }
+
+    diffBar.hidden = true;
+    srcPills.hidden = !model.hasBothSources;
+
+    if (model.kind === "ocr") {
+      $("labelsTableHeading").textContent = "OCR Text Tokens";
+      const headRow = document.createElement("tr");
+      for (const c of ["Src", "Text", "Category", "Dir"]) headRow.appendChild(el("th", "", c));
+      thead.appendChild(headRow);
+      const filtered = model.rows.filter((r) => {
+        if (model.hasBothSources && state.listSourceFilter !== "all" && r.src !== state.listSourceFilter) return false;
+        if (clsFilter && r.cls !== clsFilter) return false;
+        if (q && !`${r.text} ${r.cls} ${r.src}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+      $("labelsTableCount").textContent = String(filtered.length);
+      if (!filtered.length) {
+        const tr = document.createElement("tr");
+        const td = el("td", "tbl-empty", "No OCR tokens in active layers.");
+        td.colSpan = 4;
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+        return;
+      }
+      const frag = document.createDocumentFragment();
+      for (const r of filtered) {
+        const tr = document.createElement("tr");
+        tr.dataset.ukey = r.ukey;
+        tr.appendChild(el("td", "", ""));
+        tr.lastChild.appendChild(el("span", `src-pill src-${r.src}`, r.src === "gt" ? "LBL" : "ID"));
+        tr.appendChild(el("td", "tbl-refdes mono", r.text));
+        tr.appendChild(el("td", "mono small", r.cls));
+        tr.appendChild(el("td", "mono muted", r.orientation));
+        tr.addEventListener("click", () => selectUnifiedItem(r.ukey, "table"));
+        frag.appendChild(tr);
+      }
+      tbody.appendChild(frag);
+      return;
+    }
+
+    if (model.kind === "ports") {
+      $("labelsTableHeading").textContent = "External Ports";
+      const headRow = document.createElement("tr");
+      for (const c of ["Pin #", "Label", "Pos (px)"]) headRow.appendChild(el("th", "", c));
+      thead.appendChild(headRow);
+      const filtered = model.rows.filter((r) => !q || `${r.pin} ${r.label}`.toLowerCase().includes(q));
+      $("labelsTableCount").textContent = String(filtered.length);
+      const frag = document.createDocumentFragment();
+      for (const r of filtered) {
+        const tr = document.createElement("tr");
+        tr.dataset.ukey = r.ukey;
+        tr.appendChild(el("td", "tbl-refdes", r.pin));
+        tr.appendChild(el("td", "mono", r.label));
+        tr.appendChild(el("td", "tbl-bbox tabular-nums", `${r.x}, ${r.y}`));
+        tr.addEventListener("click", () => {
+          stage.panToImagePoint(r.x, r.y);
+        });
+        frag.appendChild(tr);
+      }
+      tbody.appendChild(frag);
+      return;
+    }
+
+    // Unified Components list (Labels merged, Identified, or Both!)
+    $("labelsTableHeading").textContent =
+      model.hasBothSources
+        ? "Components (Labels + Identified)"
+        : state.layers.liveParts || state.layers.liveSchematic
+          ? (state.layers.gtParts ? "Components" : "Identified Components")
+          : "Labeled Components";
+
+    const headRow = document.createElement("tr");
+    const cols = model.hasBothSources
+      ? ["Src", "Class", "RefDes / Value", "Info"]
+      : ["Class", "RefDes / Value", "Info"];
+    for (const c of cols) headRow.appendChild(el("th", "", c));
+    thead.appendChild(headRow);
+
+    const filtered = model.rows.filter((r) => {
+      if (model.hasBothSources && state.listSourceFilter !== "all" && r.src !== state.listSourceFilter) return false;
+      if (clsFilter && r.cls !== clsFilter) return false;
+      if (q && !`${r.cls} ${r.refdes || ""} ${r.value || ""} ${r.src}`.toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    $("labelsTableCount").textContent =
+      filtered.length === model.rows.length
+        ? String(model.rows.length)
+        : `${filtered.length} / ${model.rows.length}`;
+
+    if (!filtered.length) {
+      const tr = document.createElement("tr");
+      const td = el("td", "tbl-empty", state.liveLoading ? "Identifying components…" : "Toggle Labels or Identified layers above to inspect components.");
+      td.colSpan = cols.length;
+      tr.appendChild(td);
+      tbody.appendChild(tr);
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const r of filtered) {
+      if (!lastUnifiedItems.has(r.ukey)) {
+        const srcTag = r.src === "gt" ? "Label" : "Identified";
+        lastUnifiedItems.set(r.ukey, {
+          bbox: r.bbox,
+          summary: `${srcTag} ${r.cls.toUpperCase()}${r.refdes ? ` · ${r.refdes}` : ""}`,
+          liveCompId: r.liveCompId,
+        });
+      }
+      const tr = document.createElement("tr");
+      tr.dataset.ukey = r.ukey;
+      tr.tabIndex = 0;
+      if (state.selectedUKey === r.ukey) tr.classList.add("is-selected");
+
+      if (model.hasBothSources) {
+        const srcTd = document.createElement("td");
+        const pill = el("span", `src-pill src-${r.src}`, r.src === "gt" ? "LBL" : "ID");
+        pill.title = r.src === "gt" ? "Ground-truth label" : "Identified by algorithm";
+        srcTd.appendChild(pill);
+        tr.appendChild(srcTd);
+      }
+
+      const clsTd = document.createElement("td");
+      const badge = el("span", "tbl-cls-badge");
+      const dot = el("span", "cls-dot");
+      dot.style.background = classColor(r.cls);
+      badge.appendChild(dot);
+      badge.appendChild(document.createTextNode(r.cls || "?"));
+      clsTd.appendChild(badge);
+      tr.appendChild(clsTd);
+
+      const metaTd = document.createElement("td");
+      if (r.refdes) metaTd.appendChild(el("span", "tbl-refdes", r.refdes));
+      if (r.value) metaTd.appendChild(el("span", "tbl-val", r.value));
+      if (!r.refdes && !r.value) metaTd.appendChild(el("span", "muted", "—"));
+      tr.appendChild(metaTd);
+
+      const infoTd = document.createElement("td");
+      infoTd.className = "tbl-pins tabular-nums";
+      if (r.matchStatus) {
+        const mDot = el("span", `match-dot match-${r.matchStatus}`);
+        mDot.title = `vs ${r.src === "gt" ? "Identified" : "Labels"}: ${r.matchStatus}`;
+        infoTd.appendChild(mDot);
+      }
+      if (r.conf != null) {
+        infoTd.appendChild(document.createTextNode(`${Math.round(r.conf * 100)}%`));
+      } else {
+        infoTd.appendChild(document.createTextNode(`${r.pins}p`));
+      }
+      tr.appendChild(infoTd);
+
+      tr.addEventListener("mouseenter", () => setUnifiedHover(r.ukey, lastUnifiedItems.get(r.ukey)?.summary || ""));
+      tr.addEventListener("mouseleave", () => { if (state.hoveredUKey === r.ukey) setUnifiedHover(null); });
+      tr.addEventListener("click", () => selectUnifiedItem(r.ukey, "table"));
+      tr.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          selectUnifiedItem(r.ukey, "table");
+        }
+      });
+      frag.appendChild(tr);
+    }
+    tbody.appendChild(frag);
   }
 
   function renderLabelsTable() {
+    if (!state.editor.active) {
+      renderUnifiedSidebarTable();
+      return;
+    }
+    $("diffFilterBar").hidden = true;
+    $("listSourcePills").hidden = true;
+
     const mode = getEffectiveTableMode();
     const detail = state.currentDetail;
     const items = getCurrentModeItems();
@@ -1052,13 +1784,32 @@ export function createStageView({ onZoomChange } = {}) {
   }
 
   function updateSidebarForMode() {
+    if (!state.editor.active) {
+      const model = buildUnifiedTableModel();
+      const counts = new Map();
+      const sourceList = model.kind === "diff" ? (model.diff?.items || []) : (model.rows || []);
+      for (const it of sourceList) {
+        const k = it.cls || "unknown";
+        counts.set(k, (counts.get(k) || 0) + 1);
+      }
+      const sortedGroups = [...counts.entries()].sort((a, b) => b[1] - a[1]);
+      populateSelect(
+        $("tableFilterClass"),
+        model.kind === "ocr" ? "All categories" : "All classes",
+        sortedGroups.map(([k, cnt]) => ({ value: k, label: `${k} (${cnt})` }))
+      );
+      $("tableFilterClass").value = state.tableClass;
+      renderUnifiedSidebarTable();
+      return;
+    }
+
     const mode = getEffectiveTableMode();
     const items = getCurrentModeItems();
 
     const headingMap = {
-      yolo: "YOLO-Pose Labels",
-      gemini: "Gemini Audited Objects",
-      ports: "External Ports",
+      yolo: "Edit YOLO-Pose",
+      gemini: "Edit Gemini Objects",
+      ports: "Edit External Ports",
       ocr: "OCR Text Tokens",
     };
     $("labelsTableHeading").textContent = headingMap[mode] || "Labels";
@@ -1079,6 +1830,13 @@ export function createStageView({ onZoomChange } = {}) {
 
     renderClassLegend(sortedGroups, mode);
     renderLabelsTable();
+  }
+
+  function renderAll() {
+    renderRasterLayers();
+    renderSchematicLayer();
+    renderSvgOverlay();
+    updateSidebarForMode();
   }
 
   function selectItem(idx, source) {
@@ -1129,7 +1887,7 @@ export function createStageView({ onZoomChange } = {}) {
             stage.panToImagePoint(Number(item.x || 0), Number(item.y || 0));
           } else {
             const [x0, y0, bw, bh] = getBBoxPx(item, detail.width || 1000, detail.height || 1000);
-            stage.panToImagePoint(x0 + bw / 2, y0 + bh / 2);
+            stage.panToBBoxIfOutOfView(x0, y0, bw, bh);
           }
         }
       }
@@ -1249,12 +2007,13 @@ export function createStageView({ onZoomChange } = {}) {
     $("stageViewport").addEventListener("click", (e) => {
       if (stage.didDrag || state.editor.suppressClickOnce) return;
       if (state.editor.active && state.editor.tool !== "select") return;
-      if (!e.target.closest?.(".ov-item, .ov-resize-handle-group, .ov-pin-handle") && state.selectedIdx !== null) {
-        selectItem(null, "svg");
+      if (!e.target.closest?.(".ov-item, .ov-resize-handle-group, .ov-pin-handle")) {
+        if (state.editor.active && state.selectedIdx !== null) selectItem(null, "svg");
+        else if (state.selectedUKey !== null) selectUnifiedItem(null, "svg");
       }
     });
 
-    // Overlay toggles
+    // Overlay toggles (inside compact Display Options popover)
     const toggleMap = [
       ["toggleBoxes", "boxes"],
       ["toggleKeypoints", "keypoints"],
@@ -1262,17 +2021,40 @@ export function createStageView({ onZoomChange } = {}) {
       ["toggleJunctions", "junctions"],
     ];
     for (const [id, key] of toggleMap) {
-      $(id).addEventListener("click", () => {
+      $(id)?.addEventListener("click", () => {
         state.overlays[key] = !state.overlays[key];
         $(id).setAttribute("aria-pressed", state.overlays[key] ? "true" : "false");
         renderSvgOverlay();
       });
     }
 
-    $("btnShowAllClasses").addEventListener("click", () => {
+    $("btnShowAllClasses")?.addEventListener("click", () => {
       state.hiddenClasses.clear();
       updateSidebarForMode();
       renderSvgOverlay();
+    });
+
+    // Diff filter chips
+    $("diffFilterBar")?.addEventListener("click", (e) => {
+      const chip = e.target.closest(".diff-chip");
+      if (!chip) return;
+      state.diffFilter = chip.dataset.diff || "all";
+      for (const b of $("diffFilterBar").querySelectorAll(".diff-chip")) {
+        b.classList.toggle("active", b === chip);
+      }
+      renderSvgOverlay();
+      renderUnifiedSidebarTable();
+    });
+
+    // Source filter pills (All | GT | Live) when both GT and Live components are shown
+    $("listSourcePills")?.addEventListener("click", (e) => {
+      const pill = e.target.closest(".mini-pill");
+      if (!pill) return;
+      state.listSourceFilter = pill.dataset.src || "all";
+      for (const b of $("listSourcePills").querySelectorAll(".mini-pill")) {
+        b.classList.toggle("active", b === pill);
+      }
+      renderUnifiedSidebarTable();
     });
 
     // Expand / collapse Gemini audit summary
@@ -1304,6 +2086,9 @@ export function createStageView({ onZoomChange } = {}) {
     renderClassLegend,
     renderLabelsTable,
     renderSvgOverlay,
+    renderRasterLayers,
+    renderSchematicLayer,
+    renderAll,
     applySvgStateClass,
     applyTableStateClass,
     describeItem,

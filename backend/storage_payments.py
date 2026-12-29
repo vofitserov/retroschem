@@ -252,13 +252,24 @@ class SchematicStore:
 
     @property
     def payment_mode(self) -> str:
-        """Return the active payment mode ('stripe' when key is configured, else 'demo').
+        """Return the active billing mode ('free', 'demo', or 'stripe').
+
+        Controlled by ``RETROSCHEM_BILLING_MODE`` (default ``'free'``; falls back to
+        ``'stripe'`` automatically when ``STRIPE_SECRET_KEY`` is configured and the
+        mode is not explicitly forced to ``'free'``).
 
         Algorithm stage: Web API Layer / Storefront & Workbench (Training Archive & Payment Store).
         Inputs: None.
-        Outputs: Mode string 'stripe' or 'demo'.
+        Outputs: Mode string ``'free'``, ``'demo'``, or ``'stripe'``.
         """
-        return "stripe" if self.stripe_secret_key else "demo"
+        explicit = os.environ.get("RETROSCHEM_BILLING_MODE", "").strip().lower()
+        if explicit in ("free", "demo", "stripe"):
+            if explicit == "stripe" and not self.stripe_secret_key:
+                return "demo"
+            return explicit
+        if self.stripe_secret_key:
+            return "stripe"
+        return "free"
 
     def save_conversion_job(
         self,
@@ -403,6 +414,13 @@ class SchematicStore:
         }
         (job_dir / "metadata.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
 
+        is_free = self.payment_mode == "free"
+        init_paid = 1 if is_free else 0
+        init_paid_at = created_at if is_free else None
+        init_provider = "free" if is_free else None
+        init_price = 0 if is_free else PRICE_CENTS
+        init_token = secrets.token_urlsafe(24) if is_free else None
+
         with self._connect() as conn:
             conn.execute(
                 """
@@ -411,8 +429,8 @@ class SchematicStore:
                     orig_width, orig_height, cropped, store_for_training, training_dir,
                     yolo_label_count, components_count, nets_count, junctions_count,
                     crossings_count, erc_valid, vision_model_active, vision_model_name,
-                    price_cents, paid
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+                    price_cents, paid, paid_at, payment_provider, download_token
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     job_id,
@@ -434,13 +452,18 @@ class SchematicStore:
                     1 if erc_dict.get("valid") else 0,
                     1 if meta.get("vision_model_active") else 0,
                     meta.get("vision_model_name"),
-                    PRICE_CENTS,
+                    init_price,
+                    init_paid,
+                    init_paid_at,
+                    init_provider,
+                    init_token,
                 ),
             )
 
         return self.build_job_response(
             job_id,
             preview_payload=preview_payload,
+            include_download_token=is_free,
             include_inline_previews=True,
         )
 
@@ -461,14 +484,16 @@ class SchematicStore:
         preview_payload: Optional[Dict[str, Any]] = None,
         include_download_token: bool = False,
         include_inline_previews: Optional[bool] = None,
+        include_training_archive: bool = False,
     ) -> Dict[str, Any]:
         """Assemble the storefront API payload for a stored conversion job and its payment status.
 
         Algorithm stage: Web API Layer / Storefront & Workbench (Training Archive & Payment Store).
         Inputs: job_id (str); optional in-memory preview_payload dict; include_download_token (bool)
-            gating token/URL exposure when paid; include_inline_previews (Optional[bool]).
-        Outputs: Response dict with payment metadata, download_options, training_archive summary,
-            schematic/ERC/meta/OCR data, and full-res preview URLs; raises KeyError if missing.
+            gating token/URL exposure when paid; include_inline_previews (Optional[bool]);
+            include_training_archive (bool, default False so internal archive paths stay hidden on public storefront).
+        Outputs: Response dict with payment metadata, download_options, schematic/ERC/meta/OCR data,
+            and full-res preview URLs; raises KeyError if missing.
         """
         row = self.get_job_row(job_id)
         if row is None:
@@ -491,8 +516,9 @@ class SchematicStore:
                 else:
                     preview_payload = {}
 
-        paid = bool(row["paid"])
-        token = row["download_token"] if (paid and include_download_token) else None
+        is_free = self.payment_mode == "free"
+        paid = bool(row["paid"]) or is_free
+        token = row["download_token"] if (paid and (include_download_token or is_free)) else None
 
         download_formats = [
             {
@@ -528,8 +554,9 @@ class SchematicStore:
         ]
         for item in download_formats:
             item["unlocked"] = paid
-            if paid and token:
-                item["url"] = f"/api/jobs/{job_id}/download/{item['format']}?token={token}"
+            if paid:
+                tok_q = f"?token={token}" if token else ""
+                item["url"] = f"/api/jobs/{job_id}/download/{item['format']}{tok_q}"
 
         resp: Dict[str, Any] = {
             "job_id": job_id,
@@ -538,19 +565,12 @@ class SchematicStore:
             "title": row["title"],
             "paid": paid,
             "paid_at": row["paid_at"],
-            "payment_provider": row["payment_provider"],
+            "payment_provider": "free" if is_free else row["payment_provider"],
             "payment_mode": self.payment_mode,
-            "price_cents": int(row["price_cents"]),
-            "price_display": PRICE_DISPLAY,
+            "price_cents": 0 if is_free else int(row["price_cents"]),
+            "price_display": "Free" if is_free else PRICE_DISPLAY,
             "download_token": token,
             "download_options": download_formats,
-            "training_archive": {
-                "stored": bool(row["store_for_training"]),
-                "archive_id": job_id,
-                "sha256_short": row["sha256"][:12],
-                "yolo_label_count": int(row["yolo_label_count"]),
-                "storage_path": f"data/training_store/{job_id}",
-            },
             "schematic": preview_payload.get("schematic"),
             "meta": preview_payload.get("meta"),
             "erc": preview_payload.get("erc"),
@@ -560,6 +580,14 @@ class SchematicStore:
             "vector_summary": preview_payload.get("vector_summary", {}),
             "gif_b64": preview_payload.get("gif_b64") if include_inline_previews else None,
         }
+        if include_training_archive:
+            resp["training_archive"] = {
+                "stored": bool(row["store_for_training"]),
+                "archive_id": job_id,
+                "sha256_short": row["sha256"][:12],
+                "yolo_label_count": int(row["yolo_label_count"]),
+                "storage_path": f"data/training_store/{job_id}",
+            }
         return resp
 
     def get_job_image_layer(self, job_id: str, layer: str) -> Tuple[bytes, str, int, int]:
@@ -867,12 +895,15 @@ class SchematicStore:
         job_id: str,
         fmt: str,
         token: Optional[str],
+        *,
+        override_schematic: Optional[Any] = None,
     ) -> Tuple[bytes, str, str]:
-        """Enforce $1.00 payment verification and return requested schematic download bytes.
+        """Enforce payment verification (when billing is active) and return schematic download bytes.
 
         Algorithm stage: Web API Layer / Storefront & Workbench (Training Archive & Payment Store).
-        Inputs: job_id (str), fmt (str) in {'asc', 'cir', 'json', 'svg', 'zip'}, and
-            token (Optional[str]) matching the job's stored download_token.
+        Inputs: job_id (str), fmt (str) in {'asc', 'cir', 'json', 'svg', 'zip'},
+            token (Optional[str]) matching the job's stored download_token, and optional
+            `override_schematic` (`SchematicModel`) containing user edits to export directly.
         Outputs: Tuple (content_bytes, media_type, download_filename); raises KeyError (404),
             PermissionError (402 unpaid/bad token), or ValueError (400 unsupported format).
         """
@@ -880,25 +911,50 @@ class SchematicStore:
         if row is None:
             raise KeyError(f"Job not found: {job_id}")
 
-        stored_token = row["download_token"] or ""
-        if (not row["paid"]) or (not token) or (not stored_token) or (not hmac.compare_digest(str(token), str(stored_token))):
-            raise PermissionError("Payment of $1.00 is required before downloading this schematic.")
+        if self.payment_mode != "free":
+            stored_token = row["download_token"] or ""
+            if (not row["paid"]) or (not token) or (not stored_token) or (not hmac.compare_digest(str(token), str(stored_token))):
+                raise PermissionError("Payment of $1.00 is required before downloading this schematic.")
 
         job_dir = Path(row["training_dir"])
-        stem = _safe_stem(row["title"] or row["filename"])
+        stem = _safe_stem(
+            (getattr(override_schematic, "title", None) if override_schematic is not None else None)
+            or row["title"]
+            or row["filename"]
+        )
         fmt_low = fmt.lower().strip()
 
-        if fmt_low == "asc":
-            return (job_dir / "schematic.asc").read_bytes(), "text/plain; charset=utf-8", f"{stem}.asc"
-        if fmt_low == "cir":
-            return (job_dir / "schematic.cir").read_bytes(), "text/plain; charset=utf-8", f"{stem}.cir"
-        if fmt_low == "json":
-            return (job_dir / "schematic.json").read_bytes(), "application/json; charset=utf-8", f"{stem}_schematic.json"
-        if fmt_low == "svg":
-            return (job_dir / "vector.svg").read_bytes(), "image/svg+xml; charset=utf-8", f"{stem}.svg"
-        if fmt_low == "zip":
-            buf = io.BytesIO()
-            asy_entries: List[Tuple[str, bytes]] = []
+        if override_schematic is not None:
+            from .ltspice_asc import export_ltspice_asc, export_ltspice_asy_files
+            from .netlist import generate_spice_netlist
+
+            sch_dict = (
+                override_schematic.model_dump()
+                if hasattr(override_schematic, "model_dump")
+                else dict(override_schematic)
+            )
+            # Persist user-edited schematic alongside original extraction for R&D review
+            try:
+                (job_dir / "edited_schematic.json").write_text(
+                    json.dumps(sch_dict, indent=2), encoding="utf-8"
+                )
+            except Exception:
+                _log.warning("storage_payments: could not persist edited_schematic.json", exc_info=True)
+            asc_bytes = export_ltspice_asc(override_schematic).encode("utf-8")
+            cir_bytes = generate_spice_netlist(override_schematic).encode("utf-8")
+            json_bytes = json.dumps(sch_dict, indent=2).encode("utf-8")
+            asy_entries = [
+                (Path(fname).name, content.encode("utf-8"))
+                for fname, content in sorted(export_ltspice_asy_files(override_schematic).items())
+            ]
+            svg_path = job_dir / "vector.svg"
+            svg_bytes = svg_path.read_bytes() if svg_path.exists() else b""
+        else:
+            asc_bytes = (job_dir / "schematic.asc").read_bytes()
+            cir_bytes = (job_dir / "schematic.cir").read_bytes()
+            json_bytes = (job_dir / "schematic.json").read_bytes()
+            svg_bytes = (job_dir / "vector.svg").read_bytes()
+            asy_entries = []
             sym_dir = job_dir / "symbols"
             if sym_dir.is_dir():
                 for p_asy in sorted(sym_dir.glob("*.asy")):
@@ -916,22 +972,33 @@ class SchematicStore:
                     except Exception:
                         _log.warning("storage_payments.get_paid_download: optional step failed", exc_info=True)
 
+        if fmt_low == "asc":
+            return asc_bytes, "text/plain; charset=utf-8", f"{stem}.asc"
+        if fmt_low == "cir":
+            return cir_bytes, "text/plain; charset=utf-8", f"{stem}.cir"
+        if fmt_low == "json":
+            return json_bytes, "application/json; charset=utf-8", f"{stem}_schematic.json"
+        if fmt_low == "svg":
+            return svg_bytes, "image/svg+xml; charset=utf-8", f"{stem}.svg"
+        if fmt_low == "zip":
+            buf = io.BytesIO()
             with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-                zf.writestr(f"{stem}.asc", (job_dir / "schematic.asc").read_bytes())
+                zf.writestr(f"{stem}.asc", asc_bytes)
                 for asy_name, asy_bytes in asy_entries:
                     zf.writestr(asy_name, asy_bytes)
-                zf.writestr(f"{stem}.cir", (job_dir / "schematic.cir").read_bytes())
-                zf.writestr(f"{stem}_schematic.json", (job_dir / "schematic.json").read_bytes())
-                zf.writestr(f"{stem}.svg", (job_dir / "vector.svg").read_bytes())
+                zf.writestr(f"{stem}.cir", cir_bytes)
+                zf.writestr(f"{stem}_schematic.json", json_bytes)
+                if svg_bytes:
+                    zf.writestr(f"{stem}.svg", svg_bytes)
                 asy_readme = "".join(
-                    f"  - {asy_name} (LTspice custom multi-pin IC symbol — keep alongside {stem}.asc)\n"
+                    f"  - {asy_name} (LTspice custom symbol — keep alongside {stem}.asc)\n"
                     for asy_name, _ in asy_entries
                 )
                 zf.writestr(
                     "README.txt",
                     (
                         f"RetroSchem Converted Schematic Bundle\n"
-                        f"Title: {row['title']}\n"
+                        f"Title: {stem}\n"
                         f"Job ID: {job_id}\n"
                         f"Files included:\n"
                         f"  - {stem}.asc (LTspice IV/XVII/24 Version 4 schematic)\n"

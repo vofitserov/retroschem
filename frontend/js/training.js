@@ -1,16 +1,12 @@
 /**
- * RetroSchem Real-Schematic Training Data Explorer — Coordinator
+ * RetroSchem R&D Studio — Unified Single-Canvas Inspector & Explorer Coordinator
  *
- * Orchestrates the modular Training Explorer submodules:
- *   - `./training/state.js`        (constants, shared state, DOM & URL helpers)
- *   - `./training/gallery.js`      (summary KPIs, brand explorer, filters, gallery)
- *   - `./training/stage.js`        (GPU zoom/pan stage, SVG overlays, legend & table sync)
- *   - `./training/label_editor.js` (interactive draw/move/resize/keypoint editor + save/revert)
- *   - `./layered_viewer.js`        (shared live conversion & step-by-step pipeline workspace)
+ * Unifies Ground-Truth training exploration, Live recognition inspection,
+ * GT-vs-Live Diff validation, interactive Label Editing, Sheet Tiling,
+ * Storefront Uploads Inbox, and Recognition Issues Queue inside one clean UI.
  */
 
 import { api } from "./api.js";
-import { createLayeredConversionViewer } from "./layered_viewer.js";
 import { createGalleryController } from "./training/gallery.js";
 import { createLabelEditor } from "./training/label_editor.js";
 import { createStageView } from "./training/stage.js";
@@ -18,12 +14,10 @@ import {
   $,
   DEFAULT_STAGE_HUD_TEXT,
   brandBadgeClass,
-  buildGtSummaryFromDetail,
   chooseDefaultMode,
   el,
   formatKind,
   formatSplit,
-  getActiveDataSource,
   getEditableLayers,
   getIdleHudText,
   readFiltersFromUrl,
@@ -33,16 +27,21 @@ import {
   updateTabCountsUI,
   writeFiltersToUrl,
 } from "./training/state.js";
+import { createStudioController } from "./training/studio.js";
 
 // ---------------------------------------------------------------------------
 // Module Controllers & Cross-Hooks
 // ---------------------------------------------------------------------------
 
-let layeredViewer = null;
+let activeUploadJob = null;
 
 const stageView = createStageView({
   onZoomChange: (pct) => {
-    layeredViewer?.setCustomZoomPercent(pct);
+    const elZoom = $("btnStageZoomReset");
+    if (elZoom) elZoom.textContent = `${pct}%`;
+  },
+  onFlagDiffItem: (prefill) => {
+    studio.openFlagIssueModal(prefill);
   },
 });
 const { stage } = stageView;
@@ -53,9 +52,9 @@ const gallery = createGalleryController({
 
 const labelEditor = createLabelEditor({
   stageView,
-  syncModeTabsUI,
-  setInspectorMode,
-  setInspectorWorkspace,
+  syncModeTabsUI: syncInspectorControlsUI,
+  setInspectorMode: setEditSubLayer,
+  setInspectorWorkspace: () => {},
   renderSidebarMetadata,
   syncSavedDetailIntoGallery,
 });
@@ -69,82 +68,93 @@ stageView.setEditorHooks({
   onCancelPlaceKp: () => labelEditor.setEditorTool("select"),
 });
 
-// ---------------------------------------------------------------------------
-// Shared Conversion & Pipeline Layered Viewer Workspace
-// ---------------------------------------------------------------------------
+const studio = createStudioController({
+  openTileById: async (itemId, opts = {}) => {
+    const idx = state.items.findIndex((it) => it.item_id === itemId);
+    state.currentIndex = idx;
+    await openInspectorById(itemId, idx >= 0 ? state.items[idx] : null, opts);
+    if (opts.forceRefreshLayers) {
+      loadLiveLayersForTile(itemId, { refresh: true });
+    }
+  },
+  openUploadInInspector: (jobId) => openUploadInspector(jobId),
+  getCurrentInspectorContext: () => {
+    const activeLayersList = Object.entries(state.layers)
+      .filter(([, on]) => on)
+      .map(([k]) => k);
+    const activeLayer =
+      state.inspectorMode === "diff"
+        ? "diff"
+        : activeLayersList.join("+") || "scan";
 
-function ensureLayeredViewer() {
-  if (layeredViewer) return layeredViewer;
-  layeredViewer = createLayeredConversionViewer({
-    mode: "render",
-    containerEl: $("inspectorLayeredWorkspace"),
-    defaultView:
-      state.activeWorkspace === "layers"
-        ? state.lastLayeredView || "schematic"
-        : "labeled_data",
-    detailsLayout: "right",
-    showSummaryBar: true,
-    showPartsDrawer: false,
-    scrollToStageOnFocus: false,
-    customLayer: {
-      viewId: "labeled_data",
-      label: "Labels",
-      position: "start",
-      title: "Ground-truth labels (YOLO-Pose, Gemini, External Ports, OCR)",
-      panelEl: $("inspectorSplit"),
-      zoom: {
-        zoomIn: () => stage.zoomIn(),
-        zoomOut: () => stage.zoomOut(),
-        resetZoom: () => stage.reset100(),
-        fit: () => stage.fit(),
-        getZoomPercent: () => Math.round((stage.zoom || 1) * 100),
-        onResize: () => {
-          if (stage.width > 0 && stage.height > 0 && stage.isFit) {
-            stage.fit();
-          }
+    if (activeUploadJob) {
+      const jid = activeUploadJob.job_id;
+      const rawUrl = `/api/training-data/uploads/${encodeURIComponent(jid)}/image/original`;
+      const layerUrl =
+        (state.layers.liveWires && activeUploadJob.preview_urls?.layer_lines) ||
+        (state.layers.liveOutlines && activeUploadJob.preview_urls?.layer_background) ||
+        (state.layers.liveParts && activeUploadJob.preview_urls?.layer_components) ||
+        activeUploadJob.preview_urls?.detections ||
+        rawUrl;
+      return {
+        itemId: `upload:${jid}`,
+        tileId: activeUploadJob.filename || jid,
+        dataset: "storefront_uploads",
+        jobId: jid,
+        activeLayer,
+        rawImageUrl: rawUrl,
+        layerImageUrl: layerUrl,
+        extraContext: {
+          erc_summary: activeUploadJob.erc
+            ? `${activeUploadJob.erc.error_count} err / ${activeUploadJob.erc.warning_count} warn`
+            : "",
+          nearby_components: (activeUploadJob.schematic?.components || [])
+            .slice(0, 12)
+            .map((c) => `${c.refdes || c.id}(${c.type})`),
         },
+      };
+    }
+
+    const detail = state.currentDetail;
+    const itemId = state.activeItemId || detail?.item_id;
+    if (!itemId) return null;
+    const rawUrl =
+      detail?.overlay_urls?.raw ||
+      detail?.image_url ||
+      `/api/training-data/items/${encodeURIComponent(itemId)}/image?variant=raw`;
+    const live = state.liveData;
+    const layerUrl =
+      (state.layers.liveWires && live?.preview_urls?.layer_lines) ||
+      (state.layers.liveOutlines && live?.preview_urls?.layer_background) ||
+      (state.layers.liveParts && live?.preview_urls?.layer_components) ||
+      live?.preview_urls?.detections ||
+      rawUrl;
+    return {
+      itemId,
+      tileId: detail?.tile_id || itemId,
+      dataset: detail?.dataset || "",
+      sheetId: detail?.dataset === "ingested_sheets" ? detail?.schematic_id || null : null,
+      activeLayer,
+      rawImageUrl: rawUrl,
+      layerImageUrl: layerUrl,
+      extraContext: {
+        erc_summary: live?.erc
+          ? `${live.erc.error_count} err / ${live.erc.warning_count} warn`
+          : "",
+        nearby_components: (live?.schematic?.components || [])
+          .slice(0, 12)
+          .map((c) => `${c.refdes || c.id}(${c.type})`),
       },
-    },
-    onViewChange: (mode) => {
-      if (mode === "labeled_data") {
-        state.activeWorkspace = "labels";
-        writeFiltersToUrl();
-        requestAnimationFrame(() => {
-          if (stage.width > 0 && stage.height > 0 && stage.isFit) {
-            stage.fit();
-          }
-          layeredViewer?.setCustomZoomPercent(Math.round((stage.zoom || 1) * 100));
-        });
-        return;
-      }
-      state.lastLayeredView = mode;
-      state.activeWorkspace = "layers";
-      writeFiltersToUrl();
-      ensureSymbolLibrary();
-      const targetId = state.activeItemId || state.currentDetail?.item_id;
-      const curJobId = layeredViewer?.getState()?.jobId;
-      if (targetId && curJobId !== `training:${targetId}` && !state.layersAbort) {
-        loadLayersForTile(targetId, { refresh: false });
-      } else {
-        requestAnimationFrame(() => layeredViewer?.resize());
-      }
-    },
-    onRerun: () => {
-      const targetId = state.activeItemId || state.currentDetail?.item_id;
-      if (!targetId) return;
-      if (state.activeWorkspace !== "layers") {
-        state.activeWorkspace = "layers";
-        syncWorkspaceUI();
-        writeFiltersToUrl();
-      }
-      loadLayersForTile(targetId, { refresh: true });
-    },
-  });
-  if (state.symbolLib) {
-    layeredViewer.setLibrary(state.symbolLib);
-  }
-  return layeredViewer;
-}
+    };
+  },
+  onCatalogUpdated: async () => {
+    await Promise.all([gallery.loadSummary(), gallery.loadItems()]);
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Symbol Library & Lazy Live Recognition Loader
+// ---------------------------------------------------------------------------
 
 async function ensureSymbolLibrary() {
   if (state.symbolLib) return state.symbolLib;
@@ -153,7 +163,6 @@ async function ensureSymbolLibrary() {
       .library()
       .then((data) => {
         state.symbolLib = data?.symbols || {};
-        if (layeredViewer) layeredViewer.setLibrary(state.symbolLib);
         return state.symbolLib;
       })
       .catch((err) => {
@@ -165,67 +174,33 @@ async function ensureSymbolLibrary() {
   return state.symbolLibPromise;
 }
 
-function syncWorkspaceUI() {
-  const viewer = ensureLayeredViewer();
-  $("inspectorLayeredWorkspace").hidden = false;
-  const targetView =
-    state.activeWorkspace === "layers"
-      ? state.lastLayeredView || "schematic"
-      : "labeled_data";
-  viewer.setViewMode(targetView, { silent: true });
+function anyLiveLayerEnabled() {
+  return Boolean(
+    state.layers.liveSchematic ||
+      state.layers.liveParts ||
+      state.layers.liveOcr ||
+      state.layers.liveOutlines ||
+      state.layers.liveWires ||
+      state.inspectorMode === "diff"
+  );
 }
 
-function setInspectorWorkspace(nextWorkspace, { skipFetch = false } = {}) {
-  const normalized = nextWorkspace === "layers" ? "layers" : "labels";
-  state.activeWorkspace = normalized;
-  syncWorkspaceUI();
-  writeFiltersToUrl();
-
-  if (normalized === "labels") {
-    requestAnimationFrame(() => {
-      if (stage.width > 0 && stage.height > 0 && stage.isFit) {
-        stage.fit();
-      }
-    });
-    return;
-  }
-
-  ensureLayeredViewer();
-  ensureSymbolLibrary();
-  const targetId = state.activeItemId || state.currentDetail?.item_id;
-  if (!skipFetch && targetId) {
-    loadLayersForTile(targetId, { refresh: false });
-  } else {
-    requestAnimationFrame(() => layeredViewer?.resize());
-  }
-}
-
-async function loadLayersForTile(itemId, { refresh = false } = {}) {
-  if (!itemId) return;
-  const viewer = ensureLayeredViewer();
+async function loadLiveLayersForTile(itemId, { refresh = false } = {}) {
+  if (!itemId || activeUploadJob) return;
 
   if (state.layersAbort) {
     state.layersAbort.abort();
     state.layersAbort = null;
   }
 
-  const gtFromDetail =
-    state.currentDetail?.item_id === itemId
-      ? buildGtSummaryFromDetail(state.currentDetail)
-      : null;
-
   if (!refresh && state.layersCache.has(itemId)) {
-    const cached = state.layersCache.get(itemId);
-    if (gtFromDetail) {
-      cached.ground_truth_summary = gtFromDetail;
-    }
     await ensureSymbolLibrary();
-    if (state.activeItemId !== itemId || state.activeWorkspace !== "layers") return;
-    viewer.loadJob(cached, {
-      initialView: state.lastLayeredView || "schematic",
-      groundTruthSummary: gtFromDetail || cached.ground_truth_summary,
-    });
-    requestAnimationFrame(() => viewer.resize());
+    if (state.activeItemId !== itemId) return;
+    state.liveData = state.layersCache.get(itemId);
+    state.liveLoading = false;
+    state.liveError = null;
+    syncInspectorControlsUI();
+    stageView.renderAll();
     return;
   }
 
@@ -235,12 +210,9 @@ async function loadLayersForTile(itemId, { refresh = false } = {}) {
 
   const controller = new AbortController();
   state.layersAbort = controller;
-  viewer.setLoading(
-    true,
-    refresh
-      ? "Re-running live YOLOv11n-pose + OCR + step-by-step wire tracer…"
-      : "Running live YOLOv11n-pose + OCR + step-by-step wire tracer…"
-  );
+  state.liveLoading = true;
+  state.liveError = null;
+  syncInspectorControlsUI();
 
   try {
     const [data] = await Promise.all([
@@ -249,33 +221,23 @@ async function loadLayersForTile(itemId, { refresh = false } = {}) {
     ]);
     if (controller.signal.aborted || state.activeItemId !== itemId) return;
 
-    // Cache cleanly with bounded client-side LRU cap
     if (state.layersCache.size >= 24) {
       const oldestKey = state.layersCache.keys().next().value;
       state.layersCache.delete(oldestKey);
     }
     state.layersCache.set(itemId, data);
-
-    const latestGt =
-      state.currentDetail?.item_id === itemId
-        ? buildGtSummaryFromDetail(state.currentDetail)
-        : null;
-
-    if (state.activeWorkspace === "layers") {
-      viewer.loadJob(data, {
-        initialView: state.lastLayeredView || "schematic",
-        groundTruthSummary: latestGt || data.ground_truth_summary,
-        forceReload: refresh,
-        cacheBust: refresh ? Date.now() : null,
-      });
-      requestAnimationFrame(() => viewer.resize());
-    }
+    state.liveData = data;
+    state.liveLoading = false;
+    state.liveError = null;
+    syncInspectorControlsUI();
+    stageView.renderAll();
   } catch (err) {
     if (err && err.name === "AbortError") return;
     if (state.activeItemId !== itemId) return;
-    viewer.setError(`Could not compute pipeline layers: ${err.message || err}`, () => {
-      loadLayersForTile(itemId, { refresh });
-    });
+    state.liveLoading = false;
+    state.liveError = err.message || String(err);
+    syncInspectorControlsUI();
+    showToast(`Live recognition error: ${state.liveError}`, 4000, true);
   } finally {
     if (state.layersAbort === controller) {
       state.layersAbort = null;
@@ -284,7 +246,189 @@ async function loadLayersForTile(itemId, { refresh = false } = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Interactive Label Inspector Dialog Lifecycle
+// Unified Mode Switch & Layer Toggle Controls
+// ---------------------------------------------------------------------------
+
+function setEditSubLayer(nextSubLayer) {
+  if (!state.currentDetail || state.activeMode === nextSubLayer) return;
+  if (state.editor.active) {
+    const editableLayers = getEditableLayers(state.currentDetail);
+    if (!editableLayers.includes(nextSubLayer)) {
+      showToast("This layer is read-only.", 2400);
+      return;
+    }
+    labelEditor.setEditorTool("select");
+  }
+  state.activeMode = nextSubLayer;
+  state.hoveredIdx = null;
+  state.selectedIdx = null;
+  state.tableClass = "";
+  $("tableFilterClass").value = "";
+  $("stageHudHover").textContent = getIdleHudText();
+
+  syncInspectorControlsUI();
+  if (state.editor.active) {
+    labelEditor.syncEditorToolbarUI();
+    labelEditor.renderSelectedEditorPanel();
+  }
+  stageView.updateSidebarForMode();
+  stageView.renderSvgOverlay();
+}
+
+function setUnifiedMode(nextMode) {
+  state.showOriginalScan = false;
+  if (nextMode === "edit") {
+    if (activeUploadJob) return;
+    if (!state.editor.active) {
+      labelEditor.enterEditMode();
+    }
+    state.inspectorMode = "edit";
+    syncInspectorControlsUI();
+    return;
+  }
+
+  if (state.editor.active) {
+    if (!labelEditor.confirmDiscardUnsavedChanges(`switch to ${nextMode} mode`)) return;
+    labelEditor.exitEditMode(true);
+  }
+
+  state.inspectorMode = nextMode === "diff" ? "diff" : "inspect";
+  state.selectedUKey = null;
+  state.hoveredUKey = null;
+  state.tableClass = "";
+  $("tableFilterClass").value = "";
+  syncInspectorControlsUI();
+
+  if (state.inspectorMode === "diff" && !state.liveData && !activeUploadJob) {
+    const targetId = state.activeItemId || state.currentDetail?.item_id;
+    if (targetId) loadLiveLayersForTile(targetId, { refresh: false });
+  }
+  stageView.renderAll();
+}
+
+function toggleOriginalScan() {
+  state.showOriginalScan = !state.showOriginalScan;
+  syncInspectorControlsUI();
+  stageView.renderAll();
+}
+
+function toggleLayer(layerKey) {
+  if (!(layerKey in state.layers)) return;
+
+  // Clicking any layer toggle exits Original Scan view cleanly
+  if (state.showOriginalScan) {
+    state.showOriginalScan = false;
+  }
+
+  // If user clicks a layer toggle while in Diff mode, switch cleanly to Inspect mode
+  if (state.inspectorMode === "diff") {
+    state.inspectorMode = "inspect";
+  }
+
+  const nextVal = !state.layers[layerKey];
+  state.layers[layerKey] = nextVal;
+
+  syncInspectorControlsUI();
+
+  if (nextVal && layerKey.startsWith("live") && !state.liveData && !activeUploadJob) {
+    const targetId = state.activeItemId || state.currentDetail?.item_id;
+    if (targetId) {
+      loadLiveLayersForTile(targetId, { refresh: false });
+      return;
+    }
+  }
+
+  stageView.renderAll();
+}
+
+function syncInspectorControlsUI() {
+  const isUpload = Boolean(activeUploadJob);
+  const detail = state.currentDetail;
+
+  // If Edit GT was exited via Cancel/Done inside labelEditor, restore inspectorMode cleanly
+  if (!state.editor.active && state.inspectorMode === "edit") {
+    state.inspectorMode = "inspect";
+  }
+
+  // Mode switch sync
+  const effMode = state.editor.active ? "edit" : state.inspectorMode;
+  $("btnModeInspect").classList.toggle("active", effMode === "inspect");
+  $("btnModeInspect").setAttribute("aria-selected", effMode === "inspect" ? "true" : "false");
+
+  const diffBtn = $("btnModeDiff");
+  diffBtn.hidden = isUpload;
+  diffBtn.classList.toggle("active", effMode === "diff");
+  diffBtn.setAttribute("aria-selected", effMode === "diff" ? "true" : "false");
+
+  const editBtn = $("btnToggleEditMode");
+  const editableLayers = !isUpload && detail ? getEditableLayers(detail) : [];
+  editBtn.hidden = isUpload || editableLayers.length === 0;
+  editBtn.disabled = isUpload || editableLayers.length === 0;
+  editBtn.classList.toggle("active", effMode === "edit");
+  editBtn.setAttribute("aria-selected", effMode === "edit" ? "true" : "false");
+
+  // GT group visibility & counts
+  $("ulbGtGroup").hidden = isUpload;
+  $("ulbSep").hidden = isUpload;
+  if ($("rawYoloDrawer")) $("rawYoloDrawer").hidden = isUpload;
+
+  if (!isUpload && detail) {
+    updateTabCountsUI();
+    const portN = (detail.external_ports || []).length;
+    const ocrN = (detail.ocr_tokens || []).length;
+    const portChip = $("ulbGtGroup").querySelector('[data-layer="gtPorts"]');
+    const ocrChip = $("ulbGtGroup").querySelector('[data-layer="gtOcr"]');
+    if (portChip) portChip.hidden = portN === 0 && detail.dataset !== "external_port_examples";
+    if (ocrChip) ocrChip.classList.toggle("is-empty", ocrN === 0);
+  }
+
+  // Live group counts & loading indicator
+  const livePartsN = state.liveData?.schematic?.components?.length;
+  const liveOcrN = state.liveData?.ocr_tokens?.length;
+  $("cntLiveParts").textContent = livePartsN != null ? String(livePartsN) : "—";
+  $("cntLiveOcr").textContent = liveOcrN != null ? String(liveOcrN) : "—";
+
+  const statusPill = $("liveStatusPill");
+  if (state.liveLoading) {
+    statusPill.hidden = false;
+    statusPill.textContent = "Identifying…";
+    statusPill.className = "ulb-live-status mono is-loading";
+  } else if (state.liveError) {
+    statusPill.hidden = false;
+    statusPill.textContent = "Error";
+    statusPill.className = "ulb-live-status mono is-error";
+  } else {
+    statusPill.hidden = true;
+  }
+
+  const rerunBtn = $("btnRerunLive");
+  rerunBtn.hidden = isUpload;
+  rerunBtn.disabled = state.liveLoading;
+  rerunBtn.textContent = state.liveLoading
+    ? "Identifying…"
+    : state.liveData
+      ? "↻ Re-run"
+      : "▶ Identify";
+
+  // Original Scan button state
+  const origBtn = $("btnOriginalScan");
+  if (origBtn) {
+    origBtn.classList.toggle("active", Boolean(state.showOriginalScan));
+    origBtn.setAttribute("aria-pressed", state.showOriginalScan ? "true" : "false");
+  }
+
+  // Toggle chip states (appear visually off while Original Scan is active)
+  for (const chip of $("unifiedLayerBar").querySelectorAll(".layer-chip[data-layer]")) {
+    const key = chip.dataset.layer;
+    const on = !state.showOriginalScan && Boolean(state.layers[key]) && effMode !== "diff";
+    chip.classList.toggle("active", on);
+    chip.setAttribute("aria-pressed", on ? "true" : "false");
+    chip.classList.toggle("is-loading", Boolean(state.liveLoading && key.startsWith("live") && state.layers[key]));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Inspector Dialog Lifecycle (Catalog Tiles & Storefront Uploads)
 // ---------------------------------------------------------------------------
 
 async function openInspectorAtIndex(index, opts = {}) {
@@ -296,37 +440,97 @@ async function openInspectorAtIndex(index, opts = {}) {
   await openInspectorById(item.item_id, item, opts);
 }
 
+async function openUploadInspector(jobId) {
+  const dialog = $("inspectorDialog");
+  if (!dialog.open) dialog.showModal();
+  if (state.detailAbort) state.detailAbort.abort();
+  if (state.layersAbort) state.layersAbort.abort();
+  if (state.editor.active) labelEditor.exitEditMode(true);
+
+  activeUploadJob = null;
+  state.activeItemId = `upload:${jobId}`;
+  state.currentDetail = null;
+  state.liveData = null;
+  state.liveLoading = true;
+  state.liveError = null;
+  state.currentIndex = -1;
+  state.inspectorMode = "inspect";
+  state.selectedUKey = null;
+  state.hoveredUKey = null;
+
+  // For Storefront uploads, preserve user's Labels toggle preferences for catalog tiles (Labels are simply
+  // ignored while currentDetail === null) and ensure Identified Schematic is visible immediately
+  state.showOriginalScan = false;
+  state.layers.liveSchematic = true;
+  $("scanOpacitySlider").value = String(state.scanOpacity);
+
+  updateStepperUI();
+  syncInspectorControlsUI();
+
+  $("inspectorTitle").textContent = `Storefront Upload #${jobId}`;
+  $("inspectorBadges").innerHTML = '<span class="badge badge-split-val">Storefront Upload</span>';
+  $("btnRevertOriginal").hidden = true;
+  $("unsavedBadge").hidden = true;
+  $("btnOpenRawImg").href = `/api/training-data/uploads/${encodeURIComponent(jobId)}/image/original`;
+  studio.updateInspectorIssueCount(`upload:${jobId}`);
+
+  $("stageLoading").hidden = false;
+  try {
+    const [job] = await Promise.all([api.training.getUpload(jobId), ensureSymbolLibrary()]);
+    activeUploadJob = job;
+    state.liveData = job;
+    state.liveLoading = false;
+
+    $("inspectorTitle").textContent = job.title || job.filename || `Upload #${jobId}`;
+    const badges = $("inspectorBadges");
+    badges.innerHTML = `<span class="badge badge-split-val">Storefront #${jobId}</span>`;
+    if (job.has_edited_schematic) {
+      badges.innerHTML += '<span class="badge badge-split-train">User Edited</span>';
+    }
+    if (job.meta?.orig_width && job.meta?.orig_height) {
+      badges.innerHTML += `<span class="badge badge-res tabular-nums">${job.meta.orig_width}×${job.meta.orig_height} px</span>`;
+    }
+
+    syncInspectorControlsUI();
+    stageView.loadStageImageForMode(
+      true,
+      `/api/training-data/uploads/${encodeURIComponent(jobId)}/image/original`,
+      [job.meta?.orig_width || 0, job.meta?.orig_height || 0]
+    );
+    stageView.updateSidebarForMode();
+  } catch (err) {
+    state.liveLoading = false;
+    state.liveError = err.message || String(err);
+    $("stageLoading").hidden = true;
+    syncInspectorControlsUI();
+    showToast(`Could not load upload #${jobId}: ${state.liveError}`, 4000, true);
+  }
+}
+
 async function openInspectorById(itemId, summaryItem = null, opts = {}) {
+  activeUploadJob = null;
   const dialog = $("inspectorDialog");
   if (!dialog.open) {
     dialog.showModal();
   }
 
-  if (state.detailAbort) {
-    state.detailAbort.abort();
-  }
+  if (state.detailAbort) state.detailAbort.abort();
   if (state.layersAbort) {
     state.layersAbort.abort();
     state.layersAbort = null;
   }
+
   const controller = new AbortController();
   state.detailAbort = controller;
   state.activeItemId = itemId;
-
-  if (opts.initialWorkspace === "layers" || opts.initialWorkspace === "labels") {
-    state.activeWorkspace = opts.initialWorkspace;
-  }
-  const viewer = ensureLayeredViewer();
-  if (viewer.getState().jobId !== `training:${itemId}`) {
-    viewer.reset();
-  }
-  if (summaryItem) {
-    viewer.setGroundTruthSummary(buildGtSummaryFromDetail(summaryItem));
-  }
-  syncWorkspaceUI();
-
+  state.liveData = state.layersCache.get(itemId) || null;
+  state.liveLoading = false;
+  state.liveError = null;
+  state.showOriginalScan = false;
   state.hoveredIdx = null;
   state.selectedIdx = null;
+  state.selectedUKey = null;
+  state.hoveredUKey = null;
   state.hiddenClasses.clear();
   state.tableSearch = "";
   state.tableClass = "";
@@ -337,11 +541,20 @@ async function openInspectorById(itemId, summaryItem = null, opts = {}) {
   $("stageHudCoords").textContent = "";
   $("stageLoading").hidden = false;
   $("inspectorTitle").textContent = summaryItem?.tile_id || itemId;
+  studio.updateInspectorIssueCount(itemId);
   updateStepperUI();
 
-  // Start lazy/cached 5-stage layers fetch immediately in parallel when already in layers workspace
-  if (state.activeWorkspace === "layers") {
-    loadLayersForTile(itemId, { refresh: false });
+  // If opened from Sheet Tile Map or Issues Queue with initialWorkspace === "layers", enable Identified Schematic
+  if (opts.initialWorkspace === "layers") {
+    state.layers.liveSchematic = true;
+  }
+  $("scanOpacitySlider").value = String(state.scanOpacity);
+
+  syncInspectorControlsUI();
+
+  // Fetch cached/live layers immediately in parallel if any Live layer or Diff mode is active
+  if (anyLiveLayerEnabled()) {
+    loadLiveLayersForTile(itemId, { refresh: Boolean(opts.forceRefreshLayers) });
   }
 
   try {
@@ -418,112 +631,60 @@ function applyInspectorDetail(detail) {
 
   const rawUrl = detail.overlay_urls?.raw || detail.image_url || "";
   $("btnOpenRawImg").href = rawUrl || "#";
-  layeredViewer?.setGroundTruthSummary(buildGtSummaryFromDetail(detail));
-
-  // Edit & Revert header buttons
-  const editableLayers = getEditableLayers(detail);
-  const toggleBtn = $("btnToggleEditMode");
-  toggleBtn.hidden = editableLayers.length === 0;
-  toggleBtn.disabled = editableLayers.length === 0;
   $("btnRevertOriginal").hidden = !detail.has_backup;
   $("unsavedBadge").hidden = true;
 
-  updateTabCountsUI();
-
-  const pass1Tab = $("layerModeTabs").querySelector('[data-mode="pass1"]');
-  const pass2Tab = $("layerModeTabs").querySelector('[data-mode="pass2"]');
-  pass1Tab.hidden = !detail.overlay_urls?.pass1;
-  pass2Tab.hidden = !detail.overlay_urls?.pass2;
-  if (pass2Tab) {
-    pass2Tab.textContent = detail.overlay_urls?.pass1 ? "Pass 2 PNG" : "Audit PNG";
+  // Update Audit PNG availability in Display Options GT Source selector
+  const gtSel = $("gtVariantSelect");
+  const optP1 = gtSel?.querySelector('option[value="pass1"]');
+  const optP2 = gtSel?.querySelector('option[value="pass2"]');
+  if (optP1) optP1.hidden = !detail.overlay_urls?.pass1;
+  if (optP2) {
+    optP2.hidden = !detail.overlay_urls?.pass2;
+    optP2.textContent = detail.overlay_urls?.pass1 ? "Pass 2 Audit PNG" : "Audit PNG";
   }
+  if (
+    (state.gtVariant === "pass1" && !detail.overlay_urls?.pass1) ||
+    (state.gtVariant === "pass2" && !detail.overlay_urls?.pass2)
+  ) {
+    state.gtVariant = "merged";
+    if (gtSel) gtSel.value = "merged";
+  }
+
+  // Ensure sensible GT layer defaults for OCR-only or Port-only datasets
+  const yoloN = (detail.yolo_labels || []).length;
+  const gemN = (detail.gemini_objects || []).length;
+  const ocrN = (detail.ocr_tokens || []).length;
+  const portN = (detail.external_ports || []).length;
+  if (detail.dataset === "external_port_examples" && portN > 0 && yoloN === 0) {
+    state.layers.gtParts = false;
+    state.layers.gtPorts = true;
+  } else if (ocrN > 0 && yoloN === 0 && gemN === 0 && !state.layers.gtOcr && !anyLiveLayerEnabled()) {
+    state.layers.gtParts = false;
+    state.layers.gtOcr = true;
+  } else if (yoloN + gemN > 0 && !state.layers.gtParts && !state.layers.gtOcr && !state.layers.gtPorts && !anyLiveLayerEnabled()) {
+    state.layers.gtParts = true;
+  }
+
+  state.activeMode = chooseDefaultMode(detail);
 
   renderSidebarMetadata(detail);
   labelEditor.updateRawYoloPreview();
-
-  state.activeMode = chooseDefaultMode(detail);
-  syncModeTabsUI();
+  syncInspectorControlsUI();
   stageView.updateSidebarForMode();
   $("labelsTableWrap").scrollTop = 0;
-  $("stageHudHover").textContent = DEFAULT_STAGE_HUD_TEXT;
 
   stageView.loadStageImageForMode(true);
 }
 
 function renderSidebarMetadata(detail) {
   stageView.renderSidebarMetadata(detail, {
-    onPartClick: (_pn, d) => {
-      if ((d.gemini_objects || []).length > 0 && state.activeMode !== "gemini") {
-        setInspectorMode("gemini");
-      }
-    },
+    onPartClick: () => {},
   });
-}
-
-function syncModeTabsUI() {
-  const editableLayers = state.editor.active ? getEditableLayers(state.currentDetail) : null;
-  for (const tab of $("layerModeTabs").querySelectorAll(".seg-tab")) {
-    const mode = tab.dataset.mode;
-    const active = mode === state.activeMode;
-    tab.classList.toggle("active", active);
-    tab.setAttribute("aria-selected", active ? "true" : "false");
-    tab.disabled = Boolean(editableLayers && !editableLayers.includes(mode));
-  }
-
-  const isBakedPng = state.activeMode === "pass1" || state.activeMode === "pass2";
-  $("overlayControlsBar").hidden = isBakedPng;
-
-  $("toggleKeypoints").hidden = state.activeMode === "ports" || state.activeMode === "ocr";
-  const geminiHasJC = (getActiveDataSource()?.gemini_objects || []).some(
-    (o) => o.cls === "junction" || o.cls === "crossing"
-  );
-  $("toggleJunctions").hidden = !(
-    state.activeMode === "yolo" || (state.activeMode === "gemini" && geminiHasJC)
-  );
-}
-
-function setInspectorMode(nextMode) {
-  if (!state.currentDetail || state.activeMode === nextMode) return;
-  if (state.editor.active) {
-    const editableLayers = getEditableLayers(state.currentDetail);
-    if (!editableLayers.includes(nextMode)) {
-      showToast("Switch out of Edit Mode to inspect baked Pass 1/2 overlays or non-editable layers.", 2600);
-      return;
-    }
-    labelEditor.setEditorTool("select");
-  }
-  const prevWasBaked = state.activeMode === "pass1" || state.activeMode === "pass2";
-  const nextIsBaked = nextMode === "pass1" || nextMode === "pass2";
-
-  state.activeMode = nextMode;
-  state.hoveredIdx = null;
-  state.selectedIdx = null;
-  state.hiddenClasses.clear();
-  state.tableClass = "";
-  $("tableFilterClass").value = "";
-  $("stageHudHover").textContent = getIdleHudText();
-
-  syncModeTabsUI();
-  if (state.editor.active) {
-    labelEditor.syncEditorToolbarUI();
-    labelEditor.renderSelectedEditorPanel();
-  }
-  stageView.updateSidebarForMode();
-  $("labelsTableWrap").scrollTop = 0;
-
-  if (prevWasBaked || nextIsBaked) {
-    stageView.loadStageImageForMode(false);
-  } else {
-    stageView.renderSvgOverlay();
-  }
 }
 
 function syncSavedDetailIntoGallery(updatedDetail) {
   state.detailCache.set(updatedDetail.item_id, updatedDetail);
-  if (state.layersCache.has(updatedDetail.item_id)) {
-    const cachedLayers = state.layersCache.get(updatedDetail.item_id);
-    cachedLayers.ground_truth_summary = buildGtSummaryFromDetail(updatedDetail);
-  }
   const idx = state.items.findIndex((it) => it.item_id === updatedDetail.item_id);
   if (idx >= 0) {
     state.items[idx] = {
@@ -552,8 +713,8 @@ function wireEvents() {
   gallery.wireGalleryEvents();
   stageView.wireStageEvents();
   labelEditor.wireEditorControls();
+  studio.wireEvents();
 
-  // Inspector dialog controls
   const dialog = $("inspectorDialog");
 
   const tryCloseInspector = () => {
@@ -564,9 +725,11 @@ function wireEvents() {
 
   $("btnCloseInspector").addEventListener("click", tryCloseInspector);
   dialog.addEventListener("click", (e) => {
-    // Backdrop click fallback for browsers without native closedby="any"
-    if (e.target === dialog) {
-      tryCloseInspector();
+    if (e.target === dialog) tryCloseInspector();
+    // Dismiss Display Options popover when clicking outside it
+    const optsMenu = $("displayOptionsMenu");
+    if (optsMenu?.open && !e.target.closest("#displayOptionsMenu")) {
+      optsMenu.open = false;
     }
   });
   dialog.addEventListener("cancel", (e) => {
@@ -592,6 +755,7 @@ function wireEvents() {
       labelEditor.exitEditMode(true);
     }
     state.activeItemId = null;
+    activeUploadJob = null;
     writeFiltersToUrl("");
     if (state.lastOpenerEl && document.contains(state.lastOpenerEl)) {
       state.lastOpenerEl.focus({ preventScroll: true });
@@ -607,26 +771,58 @@ function wireEvents() {
     }
   });
 
-  // Layer mode tabs + Arrow key tab navigation
-  const tabsWrap = $("layerModeTabs");
-  tabsWrap.addEventListener("click", (e) => {
-    const tab = e.target.closest(".seg-tab");
-    if (!tab || tab.hidden || tab.disabled) return;
-    setInspectorMode(tab.dataset.mode);
+  // 3-Way Mode Switch (Inspect | Diff; Edit GT is handled via btnToggleEditMode in labelEditor)
+  $("btnModeInspect").addEventListener("click", () => setUnifiedMode("inspect"));
+  $("btnModeDiff").addEventListener("click", () => setUnifiedMode("diff"));
+
+  // Unified Layer Toggle Bar switches + Original Scan button
+  $("unifiedLayerBar").addEventListener("click", (e) => {
+    const chip = e.target.closest(".layer-chip[data-layer]");
+    if (!chip || chip.disabled) return;
+    toggleLayer(chip.dataset.layer);
   });
-  tabsWrap.addEventListener("keydown", (e) => {
-    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-    const visibleTabs = [...tabsWrap.querySelectorAll(".seg-tab")].filter((t) => !t.hidden && !t.disabled);
-    const i = visibleTabs.indexOf(document.activeElement);
-    if (i < 0) return;
-    e.preventDefault();
-    e.stopPropagation();
-    const next = visibleTabs[(i + (e.key === "ArrowRight" ? 1 : -1) + visibleTabs.length) % visibleTabs.length];
-    next.focus();
-    setInspectorMode(next.dataset.mode);
+  $("btnOriginalScan")?.addEventListener("click", () => toggleOriginalScan());
+
+  // Run / Re-run Identification button
+  $("btnRerunLive").addEventListener("click", () => {
+    const targetId = state.activeItemId || state.currentDetail?.item_id;
+    if (!targetId || activeUploadJob) return;
+    state.showOriginalScan = false;
+    const isForceRefresh = Boolean(state.liveData);
+    if (!anyLiveLayerEnabled()) {
+      state.layers.liveSchematic = true;
+    }
+    loadLiveLayersForTile(targetId, { refresh: isForceRefresh });
   });
 
-  // Inspector Keyboard Shortcuts (editor shortcuts delegated to labelEditor; tile stepper & zoom here)
+  // Scan opacity, Zoom, Paper theme & GT Source options
+  $("scanOpacitySlider").addEventListener("input", (e) => {
+    state.scanOpacity = parseInt(e.target.value, 10) || 0;
+    stageView.renderRasterLayers();
+  });
+
+  $("btnStageZoomOut").addEventListener("click", () => stage.zoomOut());
+  $("btnStageZoomReset").addEventListener("click", () => stage.reset100());
+  $("btnStageZoomIn").addEventListener("click", () => stage.zoomIn());
+  $("btnStageZoomFit").addEventListener("click", () => stage.fit());
+
+  $("chkStagePaperTheme").addEventListener("change", (e) => {
+    state.paperTheme = Boolean(e.target.checked);
+    stageView.renderRasterLayers();
+    stageView.renderSchematicLayer();
+  });
+
+  $("gtVariantSelect").addEventListener("change", (e) => {
+    state.gtVariant = e.target.value || "merged";
+    if (state.gtVariant === "pass1" || state.gtVariant === "pass2") {
+      stageView.loadStageImageForMode(false);
+    } else {
+      stageView.loadStageImageForMode(false);
+      stageView.renderAll();
+    }
+  });
+
+  // Keyboard shortcuts
   document.addEventListener("keydown", (e) => {
     if (!dialog.open) return;
 
@@ -636,7 +832,6 @@ function wireEvents() {
     if (labelEditor.handleEditorKeydown(e, { inInput })) return;
     if (e.metaKey || e.ctrlKey || e.altKey || inInput) return;
 
-    const zoomTarget = state.activeWorkspace === "layers" ? layeredViewer : stage;
     if (e.key === "ArrowLeft") {
       e.preventDefault();
       if (state.currentIndex > 0) openInspectorAtIndex(state.currentIndex - 1);
@@ -647,17 +842,16 @@ function wireEvents() {
       }
     } else if (e.key === "+" || e.key === "=") {
       e.preventDefault();
-      zoomTarget?.zoomIn();
+      stage.zoomIn();
     } else if (e.key === "-" || e.key === "_") {
       e.preventDefault();
-      zoomTarget?.zoomOut();
+      stage.zoomOut();
     } else if (e.key === "0") {
       e.preventDefault();
-      if (state.activeWorkspace === "layers") layeredViewer?.resetZoom();
-      else stage.reset100();
+      stage.reset100();
     } else if (e.key === "f" || e.key === "F") {
       e.preventDefault();
-      zoomTarget?.fit();
+      stage.fit();
     }
   });
 }
@@ -671,7 +865,7 @@ async function init() {
   wireEvents();
   gallery.syncFilterControls();
 
-  await Promise.all([gallery.loadSummary(), gallery.loadItems()]);
+  await Promise.all([gallery.loadSummary(), gallery.loadItems(), studio.refreshStudioBadges()]);
 
   if (initialRoute.itemId) {
     const idx = state.items.findIndex((it) => it.item_id === initialRoute.itemId);

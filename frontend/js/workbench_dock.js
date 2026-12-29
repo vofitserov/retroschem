@@ -227,8 +227,10 @@ export function createWorkbenchDockController({
 
   function renderOcrTokens(tokens) {
     state.ocrTokens = tokens || [];
-    $("ocrCountSpan").textContent = String(state.ocrTokens.length);
+    const cntEl = $("ocrCountSpan");
     const el = $("ocrTokenList");
+    if (cntEl) cntEl.textContent = String(state.ocrTokens.length);
+    if (!el) return;
     el.innerHTML = "";
     if (!state.ocrTokens.length) {
       el.innerHTML = '<span class="muted">No OCR tokens extracted yet.</span>';
@@ -315,12 +317,15 @@ export function createWorkbenchDockController({
   }
 
   function renderCodePreview() {
-    $("codePreview").textContent = state.activeCodeTab === "asc" ? state.ascText : state.cirText;
+    const el = $("codePreview");
+    if (el) el.textContent = state.activeCodeTab === "asc" ? state.ascText : state.cirText;
   }
 
   function renderInspector(sel) {
-    $("schTitleInput").value = editor.schematic.title || "";
+    const titleInp = $("schTitleInput");
+    if (titleInp) titleInp.value = editor.schematic.title || "";
     const box = $("selectedInspector");
+    if (!box) return;
     if (!sel) {
       box.innerHTML = `<p class="muted">Click any component, net flag, or wire on the canvas to inspect/edit its LTspice properties, vintage model, or waveform source.</p>`;
       return;
@@ -622,18 +627,18 @@ export function createWorkbenchDockController({
         state.activeDockLayer = target;
         state.layerSubFilter = target === "layer_components" ? "components" : "all";
         if (target !== "all_layers") {
-          onShowCVLayer(target, { syncDock: false });
+          onShowCVLayer?.(target, { syncDock: false });
         }
         renderWorkbenchLayersPane();
       });
     });
 
-    $("wbLayerSearchInput").addEventListener("input", (e) => {
+    $("wbLayerSearchInput")?.addEventListener("input", (e) => {
       state.layerSearchQuery = e.target.value || "";
       renderWorkbenchLayersPane();
     });
 
-    $("schTitleInput").addEventListener("change", (e) => {
+    $("schTitleInput")?.addEventListener("change", (e) => {
       editor.schematic.title = e.target.value.trim() || "Untitled Vintage Circuit";
       scheduleValidate();
     });
@@ -646,13 +651,13 @@ export function createWorkbenchDockController({
       });
     });
 
-    $("btnCopyCode").addEventListener("click", async () => {
+    $("btnCopyCode")?.addEventListener("click", async () => {
       const txt = state.activeCodeTab === "asc" ? state.ascText : state.cirText;
       await navigator.clipboard.writeText(txt);
       showToast(`Copied ${state.activeCodeTab.toUpperCase()} to clipboard.`);
     });
 
-    $("btnDownloadCode").addEventListener("click", () => {
+    $("btnDownloadCode")?.addEventListener("click", () => {
       const ext = state.activeCodeTab;
       const txt = ext === "asc" ? state.ascText : state.cirText;
       downloadTextFile(`${safeSlug(editor.schematic.title)}.${ext}`, txt);

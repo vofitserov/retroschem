@@ -358,17 +358,39 @@ export const state = {
   detailAbort: null,
   detailCache: new Map(),
 
-  // Inspector state
+  // Inspector state (unified single-canvas multi-layer architecture)
   currentIndex: -1,
   activeItemId: null,
   currentDetail: null,
-  activeWorkspace: "labels", // "labels" | "layers"
-  lastLayeredView: "schematic", // Remembered view tab across Prev/Next stepping
+  activeWorkspace: "labels", // kept for backward compat with label_editor.js
+  inspectorMode: "inspect", // "inspect" | "diff" | "edit"
+  layers: {
+    gtParts: false,
+    gtOcr: false,
+    gtPorts: false,
+    liveSchematic: true,
+    liveParts: false,
+    liveOcr: false,
+    liveOutlines: false,
+    liveWires: false,
+  },
+  showOriginalScan: false,
+  gtVariant: "merged", // "merged" | "yolo" | "gemini" | "pass1" | "pass2"
+  scanOpacity: 22,
+  paperTheme: false,
+  liveData: null,
+  liveLoading: false,
+  liveError: null,
+  diffFilter: "all", // "all" | "missed" | "mismatched" | "extra" | "matched"
+  listSourceFilter: "all", // "all" | "gt" | "live"
+  selectedUKey: null,
+  hoveredUKey: null,
+  lastLayeredView: "schematic",
   layersCache: new Map(), // item_id -> GET .../layers payload
   layersAbort: null,
   symbolLib: null,
   symbolLibPromise: null,
-  activeMode: "yolo", // "yolo" | "gemini" | "ports" | "ocr" | "pass1" | "pass2"
+  activeMode: "yolo", // Active GT edit target: "yolo" | "gemini" | "ports" | "ocr" | "pass1" | "pass2"
   overlays: {
     boxes: true,
     keypoints: true,
@@ -642,13 +664,23 @@ export function getIdleHudText() {
 
 export function updateTabCountsUI() {
   const src = getActiveDataSource();
-  $("tabCountYolo").textContent = String((src?.yolo_labels || []).length);
-  $("tabCountGemini").textContent = String((src?.gemini_objects || []).length);
-  $("tabCountPorts").textContent = String((src?.external_ports || []).length);
-  const ocrBadge = $("tabCountOcr");
-  if (ocrBadge) {
-    ocrBadge.textContent = String((state.currentDetail?.ocr_tokens || []).length);
-  }
+  const yoloN = (src?.yolo_labels || []).length;
+  const gemN = (src?.gemini_objects || []).length;
+  const portN = (src?.external_ports || []).length;
+  const ocrN = (state.currentDetail?.ocr_tokens || []).length;
+
+  const gtPartsEl = $("cntGtParts");
+  if (gtPartsEl) gtPartsEl.textContent = String(Math.max(yoloN, gemN));
+  const gtOcrEl = $("cntGtOcr");
+  if (gtOcrEl) gtOcrEl.textContent = String(ocrN);
+  const gtPortsEl = $("cntGtPorts");
+  if (gtPortsEl) gtPortsEl.textContent = String(portN);
+
+  // Legacy IDs (guarded if absent)
+  if ($("tabCountYolo")) $("tabCountYolo").textContent = String(yoloN);
+  if ($("tabCountGemini")) $("tabCountGemini").textContent = String(gemN);
+  if ($("tabCountPorts")) $("tabCountPorts").textContent = String(portN);
+  if ($("tabCountOcr")) $("tabCountOcr").textContent = String(ocrN);
 }
 
 export function buildGtSummaryFromDetail(detail) {

@@ -11,7 +11,7 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.responses import Response
 
-from ...models import CVOptions
+from ...models import CVOptions, SchematicModel
 from ..schemas import CheckoutConfirmRequest, CheckoutCreateRequest
 from ..service import build_underlay_data_url, convert_image
 from ..state import (
@@ -85,16 +85,24 @@ def _run_and_store_job(
 
 
 @router.get("/api/store/stats")
-def get_store_stats_endpoint(limit: int = Query(20, ge=1, le=100)) -> Dict[str, Any]:
-    """Return Storefront archive statistics paired with available demo tile metadata.
+def get_store_stats_endpoint() -> Dict[str, Any]:
+    """Return public Storefront configuration (billing mode and available demo tiles).
+
+    Training archive counts and uploaded job listings are intentionally excluded from
+    the public Storefront and exposed only on the separate R&D Studio server.
 
     Algorithm stage: Web API Layer / Storefront & Workbench (storefront jobs and checkout router).
-    Inputs: `limit` query integer (`1..100`, default `20`) bounding recent archive entries.
-    Outputs: JSON response dictionary combining `list_training_archive(limit)` with `"demo_tiles"`.
+    Inputs: None.
+    Outputs: JSON response dictionary with `payment_mode`, `price_display`, and `demo_tiles`.
     """
-    archive = get_schematic_store().list_training_archive(limit=limit)
-    archive["demo_tiles"] = list_available_demo_tiles()
-    return archive
+    store = get_schematic_store()
+    is_free = store.payment_mode == "free"
+    return {
+        "payment_mode": store.payment_mode,
+        "price_cents": 0 if is_free else 100,
+        "price_display": "Free" if is_free else "$1.00",
+        "demo_tiles": list_available_demo_tiles(),
+    }
 
 
 @router.get("/api/demo-tiles")
@@ -108,43 +116,20 @@ def list_demo_tiles_endpoint() -> Dict[str, Any]:
     return {"demo_tiles": list_available_demo_tiles()}
 
 
-@router.get("/api/jobs")
-def list_jobs_endpoint(limit: int = Query(20, ge=1, le=100)) -> Dict[str, Any]:
-    """Return recent Storefront conversion jobs and aggregate counts.
-
-    Algorithm stage: Web API Layer / Storefront & Workbench (storefront jobs and checkout router).
-    Inputs: `limit` query integer (`1..100`, default `20`) capping returned jobs.
-    Outputs: JSON dictionary returned by `SchematicStore.list_training_archive(limit)`.
-    """
-    return get_schematic_store().list_training_archive(limit=limit)
-
-
-@router.get("/api/training/archive")
-def list_training_archive_endpoint(limit: int = Query(50, ge=1, le=100)) -> Dict[str, Any]:
-    """Return archived conversion jobs opted in for training data collection.
-
-    Algorithm stage: Web API Layer / Storefront & Workbench (storefront jobs and checkout router).
-    Inputs: `limit` query integer (`1..100`, default `50`) capping archived job rows.
-    Outputs: JSON dictionary returned by `SchematicStore.list_training_archive(limit)`.
-    """
-    return get_schematic_store().list_training_archive(limit=limit)
-
-
 @router.post("/api/jobs/upload")
 async def upload_and_convert_job_endpoint(
     file: UploadFile = File(...),
-    store_for_training: bool = Form(True),
     crop_x: Optional[float] = Form(None),
     crop_y: Optional[float] = Form(None),
     crop_w: Optional[float] = Form(None),
     crop_h: Optional[float] = Form(None),
 ) -> Dict[str, Any]:
-    """Accept an uploaded schematic image, validate size limits, and run a Storefront job.
+    """Accept an uploaded schematic image, persist it for R&D Studio, and convert it.
 
     Algorithm stage: Web API Layer / Storefront & Workbench (storefront jobs and checkout router).
-    Inputs: Multipart `file` (`UploadFile`), `store_for_training` form boolean, and optional
-        crop bounds (`crop_x`, `crop_y`, `crop_w`, `crop_h`).
-    Outputs: Persisted job status JSON payload from `_run_and_store_job`; raises
+    Inputs: Multipart `file` (`UploadFile`) and optional crop bounds (`crop_x`, `crop_y`,
+        `crop_w`, `crop_h`).
+    Outputs: Persisted public job response payload from `_run_and_store_job`; raises
         `HTTPException(400)` for empty uploads or `HTTPException(413)` above `MAX_UPLOAD_BYTES`.
     """
     raw = await file.read()
@@ -157,7 +142,7 @@ async def upload_and_convert_job_endpoint(
         raw,
         file.filename or "uploaded_schematic.png",
         content_type=file.content_type,
-        store_for_training=store_for_training,
+        store_for_training=True,
         crop_x=crop_x,
         crop_y=crop_y,
         crop_w=crop_w,
@@ -166,12 +151,12 @@ async def upload_and_convert_job_endpoint(
 
 
 @router.post("/api/jobs/demo/{tile_id}")
-def convert_demo_tile_job_endpoint(tile_id: str, store_for_training: bool = Query(True)) -> Dict[str, Any]:
+def convert_demo_tile_job_endpoint(tile_id: str) -> Dict[str, Any]:
     """Load a registered demo schematic tile from disk and run a Storefront conversion job.
 
     Algorithm stage: Web API Layer / Storefront & Workbench (storefront jobs and checkout router).
-    Inputs: Path parameter `tile_id` matching `DEMO_TILES` and query flag `store_for_training`.
-    Outputs: Persisted job status JSON payload; raises `HTTPException(404)` when `tile_id`
+    Inputs: Path parameter `tile_id` matching `DEMO_TILES`.
+    Outputs: Persisted public job response payload; raises `HTTPException(404)` when `tile_id`
         is unknown or its image file is absent on disk.
     """
     info = DEMO_TILES.get(tile_id)
@@ -184,7 +169,7 @@ def convert_demo_tile_job_endpoint(tile_id: str, store_for_training: bool = Quer
         path.read_bytes(),
         info["file"],
         content_type="image/png",
-        store_for_training=store_for_training,
+        store_for_training=True,
     )
 
 
@@ -332,6 +317,43 @@ def download_paid_schematic_endpoint(
     """
     try:
         content, media_type, dl_name = get_schematic_store().get_paid_download(job_id, fmt, token)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except PermissionError as exc:
+        raise HTTPException(status_code=402, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    return Response(
+        content=content,
+        media_type=media_type,
+        headers={"Content-Disposition": f'attachment; filename="{dl_name}"'},
+    )
+
+
+@router.post("/api/jobs/{job_id}/export/{fmt}")
+def export_edited_job_schematic_endpoint(
+    job_id: str,
+    fmt: str,
+    schematic: SchematicModel,
+    token: Optional[str] = Query(None),
+) -> Response:
+    """Export an edited Storefront schematic directly into `.asc`, `.cir`, `.json`, `.svg`, or `.zip`.
+
+    Persists `edited_schematic.json` alongside the original job so R&D Studio can inspect user
+    corrections, while honoring `RETROSCHEM_BILLING_MODE` (`free` vs gated payment).
+
+    Algorithm stage: Web API Layer / Storefront & Workbench (storefront jobs and checkout router).
+    Inputs: Path `job_id`, format `fmt`, edited `schematic` (`SchematicModel`), optional `token`.
+    Outputs: Binary attachment `Response` regenerated from the edited schematic.
+    """
+    try:
+        content, media_type, dl_name = get_schematic_store().get_paid_download(
+            job_id,
+            fmt,
+            token,
+            override_schematic=schematic,
+        )
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except PermissionError as exc:

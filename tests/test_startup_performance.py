@@ -217,8 +217,6 @@ routes = [
     "/api/samples",
     "/api/store/stats",
     "/api/demo-tiles",
-    "/api/jobs",
-    "/api/training/archive",
 ]
 statuses = {{}}
 has_base64_in_metadata = {{}}

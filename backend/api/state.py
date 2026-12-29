@@ -89,49 +89,63 @@ def _main_module() -> Any:
     return sys.modules.get("backend.main")
 
 
+def _studio_module() -> Any:
+    """Look up the already-imported `backend.studio_main` module without triggering an import."""
+    return sys.modules.get("backend.studio_main")
+
+
 def get_schematic_store() -> SchematicStore:
-    """Return the active `SchematicStore` singleton, honoring `backend.main` patches.
+    """Return the active `SchematicStore` singleton, honoring `backend.main` / `studio_main` patches.
 
     Algorithm stage: Web API Layer / Storefront & Workbench (runtime state and demo tile registry).
     Inputs: None.
-    Outputs: `SchematicStore` instance from `backend.main.schematic_store` if present,
+    Outputs: `SchematicStore` instance from `backend.main` or `backend.studio_main` if present,
         otherwise a lazily initialized module-level fallback store.
     """
     global _FALLBACK_STORE
     main_mod = _main_module()
     if main_mod is not None and "schematic_store" in vars(main_mod):
         return main_mod.schematic_store
+    studio_mod = _studio_module()
+    if studio_mod is not None and "schematic_store" in vars(studio_mod):
+        return studio_mod.schematic_store
     if _FALLBACK_STORE is None:
         _FALLBACK_STORE = SchematicStore()
     return _FALLBACK_STORE
 
 
 def get_asset_cache() -> FullResAssetCache:
-    """Return the active `FullResAssetCache` singleton, honoring `backend.main` patches.
+    """Return the active `FullResAssetCache` singleton, honoring `backend.main` / `studio_main` patches.
 
     Algorithm stage: Web API Layer / Storefront & Workbench (runtime state and demo tile registry).
     Inputs: None.
-    Outputs: `FullResAssetCache` instance from `backend.main.asset_cache` if present,
+    Outputs: `FullResAssetCache` instance from `backend.main` or `backend.studio_main` if present,
         otherwise a lazily initialized module-level fallback cache.
     """
     global _FALLBACK_ASSETS
     main_mod = _main_module()
     if main_mod is not None and "asset_cache" in vars(main_mod):
         return main_mod.asset_cache
+    studio_mod = _studio_module()
+    if studio_mod is not None and "asset_cache" in vars(studio_mod):
+        return studio_mod.asset_cache
     if _FALLBACK_ASSETS is None:
         _FALLBACK_ASSETS = FullResAssetCache()
     return _FALLBACK_ASSETS
 
 
 def get_training_catalog() -> TrainingDataCatalog:
-    """Return the active `TrainingDataCatalog` singleton, honoring `backend.main` patches.
+    """Return the active `TrainingDataCatalog` singleton, honoring `studio_main` / `backend.main` patches.
 
     Algorithm stage: Web API Layer / Storefront & Workbench (runtime state and demo tile registry).
     Inputs: None.
-    Outputs: `TrainingDataCatalog` instance from `backend.main.training_catalog` if present,
+    Outputs: `TrainingDataCatalog` instance from `backend.studio_main` or `backend.main` if present,
         otherwise a lazily initialized module-level fallback catalog.
     """
     global _FALLBACK_CATALOG
+    studio_mod = _studio_module()
+    if studio_mod is not None and "training_catalog" in vars(studio_mod):
+        return studio_mod.training_catalog
     main_mod = _main_module()
     if main_mod is not None and "training_catalog" in vars(main_mod):
         return main_mod.training_catalog

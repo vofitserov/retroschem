@@ -33,6 +33,7 @@ def isolated_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(main_mod, "asset_cache", test_assets)
     monkeypatch.delenv("STRIPE_SECRET_KEY", raising=False)
     monkeypatch.delenv("STRIPE_WEBHOOK_SECRET", raising=False)
+    monkeypatch.delenv("RETROSCHEM_BILLING_MODE", raising=False)
     return TestClient(main_mod.app), test_store
 
 
@@ -40,38 +41,86 @@ def test_storefront_homepage_and_workbench_routes(isolated_client):
     client, _ = isolated_client
     r_home = client.get("/")
     assert r_home.status_code == 200
-    assert "$1" in r_home.text
     assert "storefront.js" in r_home.text
+    assert "Free Export" in r_home.text
+    assert "/training.html" not in r_home.text
+    assert "Training Archive" not in r_home.text
 
     r_wb = client.get("/workbench.html")
     assert r_wb.status_code == 200
     assert "js/app.js" in r_wb.text
 
 
-def test_upload_stores_training_data_and_enforces_1_dollar_payment_gate(isolated_client):
+def test_default_free_storefront_exports_edited_schematic_and_persists(isolated_client):
     client, store = isolated_client
     assert _TILE01.exists(), "Expected Pioneer SX-550 hi-res tile fixture"
 
-    # 1. Upload schematic image with store_for_training=true
     with _TILE01.open("rb") as fh:
         r_up = client.post(
             "/api/jobs/upload",
             files={"file": ("tile_01_mic_preamp.png", fh, "image/png")},
-            data={"store_for_training": "true"},
         )
     assert r_up.status_code == 200, r_up.text
     job = r_up.json()
     job_id = job["job_id"]
 
-    # Rendered representation is returned immediately, but downloads are locked ($1.00)
+    # Free mode unlocks immediately without leaking internal training archive metadata
+    assert job["payment_mode"] == "free"
+    assert job["price_display"] == "Free"
+    assert job["paid"] is True
+    assert "training_archive" not in job
+    assert len(job["schematic"]["components"]) >= 12
+
+    # Public stats expose only public billing config & demo tiles
+    r_stats = client.get("/api/store/stats")
+    assert r_stats.status_code == 200
+    stats = r_stats.json()
+    assert stats["payment_mode"] == "free"
+    assert "total_uploads" not in stats
+
+    # Direct free download works without payment gate
+    r_asc = client.get(f"/api/jobs/{job_id}/download/asc")
+    assert r_asc.status_code == 200
+    assert r_asc.text.startswith("Version 4\n")
+
+    # Edited-schematic export reflects user edits AND saves edited_schematic.json for Studio
+    edited_sch = json.loads(json.dumps(job["schematic"]))
+    edited_sch["title"] = "User Tuned Mic Preamp"
+    edited_sch["components"][0]["value"] = "47k_USER_EDIT"
+    r_exp = client.post(f"/api/jobs/{job_id}/export/asc", json=edited_sch)
+    assert r_exp.status_code == 200, r_exp.text
+    assert "47k_USER_EDIT" in r_exp.text
+    assert (store.training_dir / job_id / "edited_schematic.json").is_file()
+
+    # Original upload was silently persisted for R&D Studio
+    archive = store.list_training_archive()
+    assert archive["total_uploads"] == 1
+    assert archive["training_samples"] == 1
+
+
+def test_upload_stores_training_data_and_enforces_1_dollar_payment_gate(isolated_client, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("RETROSCHEM_BILLING_MODE", "demo")
+    client, store = isolated_client
+    assert _TILE01.exists(), "Expected Pioneer SX-550 hi-res tile fixture"
+
+    # 1. Upload schematic image
+    with _TILE01.open("rb") as fh:
+        r_up = client.post(
+            "/api/jobs/upload",
+            files={"file": ("tile_01_mic_preamp.png", fh, "image/png")},
+        )
+    assert r_up.status_code == 200, r_up.text
+    job = r_up.json()
+    job_id = job["job_id"]
+
+    # Rendered representation is returned immediately, but downloads are locked ($1.00) in demo mode
     assert job["paid"] is False
     assert job["price_cents"] == PRICE_CENTS == 100
     assert job["download_token"] is None
     assert "asc" not in job
     assert "cir" not in job
+    assert "training_archive" not in job
     assert len(job["schematic"]["components"]) >= 12
-    assert job["training_archive"]["stored"] is True
-    assert job["training_archive"]["yolo_label_count"] >= 12
 
     # 2. Verify raw upload + training crop + YOLO pose labels + metadata were persisted on disk
     job_dir = store.training_dir / job_id
@@ -139,17 +188,21 @@ def test_upload_stores_training_data_and_enforces_1_dollar_payment_gate(isolated
         assert any(n.endswith("_schematic.json") for n in names)
         assert any(n.endswith(".svg") for n in names)
 
-    # 6. Training archive stats reflect stored upload and paid unlock
+    # 6. Internal archive store reflects stored upload and paid unlock, while public stats stay minimal
     r_stats = client.get("/api/store/stats")
     assert r_stats.status_code == 200
-    stats = r_stats.json()
-    assert stats["total_uploads"] == 1
-    assert stats["training_samples"] == 1
-    assert stats["paid_downloads"] == 1
-    assert stats["total_labeled_symbols"] >= 12
+    assert r_stats.json()["payment_mode"] == "demo"
+    assert "total_uploads" not in r_stats.json()
+
+    archive = store.list_training_archive()
+    assert archive["total_uploads"] == 1
+    assert archive["training_samples"] == 1
+    assert archive["paid_downloads"] == 1
+    assert archive["total_labeled_symbols"] >= 12
 
 
 def test_stripe_webhook_hmac_verification_unlocks_job(isolated_client, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setenv("RETROSCHEM_BILLING_MODE", "demo")
     client, store = isolated_client
     r_demo = client.post("/api/jobs/demo/tile_01_mic_preamp")
     assert r_demo.status_code == 200

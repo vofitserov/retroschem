@@ -792,6 +792,23 @@ def _scan_synth_pose_circuits(training_root: Path) -> List[Dict[str, Any]]:
     return out
 
 
+def _scan_ingested_sheets(training_root: Path) -> List[Dict[str, Any]]:
+    from backend.training_browser.ingester import sheet_manifest_to_catalog_entries
+
+    ing_dir = (training_root / "sources" / "ingested").resolve()
+    if not ing_dir.is_dir():
+        return []
+    out: List[Dict[str, Any]] = []
+    for manifest_p in sorted(ing_dir.glob("*/sheet_manifest.json")):
+        try:
+            manifest = json.loads(manifest_p.read_text(encoding="utf-8"))
+            if isinstance(manifest, dict) and manifest.get("sheet_id"):
+                out.extend(sheet_manifest_to_catalog_entries(manifest, training_root))
+        except (OSError, ValueError):
+            continue
+    return out
+
+
 def _scan_synth_text_tiles(training_root: Path) -> List[Dict[str, Any]]:
     ds = "synth_text_tiles"
     ds_dir = (training_root / "dataset_text").resolve()
@@ -854,6 +871,7 @@ def build_unified_catalog(
     items.extend(_scan_gemini_ocr_dataset(troot))
     items.extend(_scan_external_port_examples(troot))
     items.extend(_scan_self_improve_staging(troot))
+    items.extend(_scan_ingested_sheets(troot))
     # 2. Synthetically generated datasets (strictly tagged origin="synthetic")
     if include_synthetic:
         items.extend(_scan_gemini_ic_tiles(troot))

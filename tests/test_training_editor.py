@@ -287,12 +287,12 @@ def _build_fixture_training_root(tmp_path: Path) -> Path:
 @pytest.fixture
 def isolated_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Tuple[TestClient, TrainingDataCatalog, Path]:
     """Provide a FastAPI TestClient wired to an isolated tmp_path TrainingDataCatalog."""
-    import backend.main as main_mod
+    import backend.studio_main as studio_mod
 
     train_root = _build_fixture_training_root(tmp_path)
     cat = TrainingDataCatalog(training_root=train_root)
-    monkeypatch.setattr(main_mod, "training_catalog", cat)
-    client = TestClient(main_mod.app)
+    monkeypatch.setattr(studio_mod, "training_catalog", cat)
+    client = TestClient(studio_mod.app)
     return client, cat, train_root
 
 

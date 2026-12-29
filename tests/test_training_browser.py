@@ -55,9 +55,9 @@ def _make_minimal_png(width: int, height: int) -> bytes:
 
 @pytest.fixture(scope="module")
 def client() -> TestClient:
-    import backend.main as main_mod
+    import backend.studio_main as studio_mod
 
-    return TestClient(main_mod.app)
+    return TestClient(studio_mod.app)
 
 
 # ---------------------------------------------------------------------------
@@ -65,7 +65,7 @@ def client() -> TestClient:
 # ---------------------------------------------------------------------------
 
 def test_lazy_init_zero_startup_io_and_fast_first_load():
-    """Importing backend.main must not load the training catalog or touch training/, and first load < 300ms."""
+    """Importing backend.studio_main must not load the training catalog or touch training/, and first load < 300ms."""
     snippet = """
 import builtins, json, sys, time
 
@@ -78,15 +78,15 @@ def _tracking_open(file, *args, **kwargs):
     return _orig_open(file, *args, **kwargs)
 
 builtins.open = _tracking_open
-import backend.main as main_mod
-loaded_on_import = main_mod.training_catalog.is_loaded
+import backend.studio_main as studio_mod
+loaded_on_import = studio_mod.training_catalog.is_loaded
 heavy_on_import = [m for m in ("cv2", "numpy", "PIL", "backend.vision_model") if m in sys.modules]
 builtins.open = _orig_open
 
 t0 = time.perf_counter()
-summary = main_mod.training_catalog.get_summary()
+summary = studio_mod.training_catalog.get_summary()
 first_load_ms = (time.perf_counter() - t0) * 1000.0
-loaded_after_summary = main_mod.training_catalog.is_loaded
+loaded_after_summary = studio_mod.training_catalog.is_loaded
 cv2_after_summary = "cv2" in sys.modules
 
 print(json.dumps({

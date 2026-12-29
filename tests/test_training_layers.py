@@ -169,7 +169,7 @@ def _build_mini_training_root(tmp_path: Path, tile_names: List[str]) -> Path:
 # ---------------------------------------------------------------------------
 
 def test_training_browser_and_main_cold_import_zero_heavy_imports_and_zero_io():
-    """Importing backend.training_browser and backend.main must stay 100% lazy with zero heavy imports or disk I/O."""
+    """Importing backend.training_browser and backend.studio_main must stay 100% lazy with zero heavy imports or disk I/O."""
     snippet = """
 import builtins, json, sys
 
@@ -183,7 +183,7 @@ def _tracking_open(file, *args, **kwargs):
 
 builtins.open = _tracking_open
 import backend.training_browser as tb
-import backend.main as main_mod
+import backend.studio_main as studio_mod
 builtins.open = _orig_open
 
 heavy_tb = [
@@ -197,8 +197,8 @@ heavy_tb = [
 print(json.dumps({
     "opened_paths": opened_paths,
     "heavy_loaded": heavy_tb,
-    "catalog_loaded": main_mod.training_catalog.is_loaded,
-    "layer_cache_len": len(main_mod.training_catalog._layer_cache),
+    "catalog_loaded": studio_mod.training_catalog.is_loaded,
+    "layer_cache_len": len(studio_mod.training_catalog._layer_cache),
     "supported_layers": list(tb.SUPPORTED_FULLRES_LAYERS),
 }))
 """
@@ -248,12 +248,12 @@ print(json.dumps({"loaded": loaded, "has_invalid_layer_err": issubclass(tb.Inval
 
 @pytest.fixture(scope="module")
 def real_client() -> TestClient:
-    import backend.main as main_mod
+    import backend.studio_main as studio_mod
 
     # Ensure clean layer cache for deterministic cached=False -> cached=True assertions
-    with main_mod.training_catalog._layer_cache_lock:
-        main_mod.training_catalog._layer_cache.clear()
-    return TestClient(main_mod.app)
+    with studio_mod.training_catalog._layer_cache_lock:
+        studio_mod.training_catalog._layer_cache.clear()
+    return TestClient(studio_mod.app)
 
 
 def test_real_tile_layers_endpoint_payload_caching_refresh_and_png_images(real_client: TestClient):

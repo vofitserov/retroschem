@@ -7,11 +7,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Dict
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from .api.routers import storefront_router, training_router, workbench_router
+from .api.routers import storefront_router, workbench_router
 from .api.schemas import (
     CheckoutConfirmRequest,
     CheckoutCreateRequest,
@@ -48,8 +48,8 @@ def __getattr__(name: str) -> Any:
 
 
 app = FastAPI(
-    title="RetroSchem — Vintage Circuit Schematic Converter & $1 Download Store",
-    version="2.0.0",
+    title="RetroSchem — Vintage Circuit Schematic Converter",
+    version="2.1.0",
 )
 
 schematic_store = SchematicStore()
@@ -66,13 +66,14 @@ app.add_middleware(
 
 @app.get("/api/health")
 def health() -> Dict[str, Any]:
-    """Return service health metadata and active payment mode for readiness checks.
+    """Return service health metadata and active billing mode for readiness checks.
 
     Algorithm stage: Web API Layer / Storefront & Workbench (FastAPI App & Entrypoint).
     Inputs: None.
-    Outputs: JSON dict containing 'status', 'engine', and 'payment_mode'."""
+    Outputs: JSON dict containing 'status', 'app', 'engine', and 'payment_mode'."""
     return {
         "status": "ok",
+        "app": "storefront",
         "engine": "Local Offline YOLOv11n-Pose ONNX + Deterministic Graph Tracer + ONNX OCR + MNA SPICE",
         "payment_mode": schematic_store.payment_mode,
     }
@@ -88,29 +89,36 @@ def get_library() -> Dict[str, Any]:
     return get_symbol_library()
 
 
+# Storefront ONLY mounts customer conversion, edit/simulate, and export endpoints —
+# training catalog, training archive, and R&D Studio routes live exclusively on backend.studio_main.
 app.include_router(workbench_router)
 app.include_router(storefront_router)
-app.include_router(training_router)
 
 
-class _RevalidatingStaticFiles(StaticFiles):
-    """StaticFiles forcing ETag revalidation (`Cache-Control: no-cache`). Algorithm stage: Web API Layer / Storefront & Workbench (FastAPI App & Entrypoint)."""
+_STOREFRONT_BLOCKED_PREFIXES = (
+    "training.html",
+    "js/training.js",
+    "js/training/",
+    "css/training.css",
+)
+
+
+class _StorefrontStaticFiles(StaticFiles):
+    """StaticFiles enforcing ETag revalidation while hiding R&D Studio assets from the public Storefront."""
 
     async def get_response(self, path: str, scope):  # type: ignore[override]
-        """Serve a static frontend file with ETag revalidation headers enforced.
-
-        Algorithm stage: Web API Layer / Storefront & Workbench (FastAPI App & Entrypoint).
-        Inputs: path (str) relative asset path; scope (ASGI scope mapping) for the request.
-        Outputs: Starlette Response with 'Cache-Control: no-cache' set if absent."""
+        norm = path.lstrip("/")
+        if any(norm == p or norm.startswith(p) for p in _STOREFRONT_BLOCKED_PREFIXES):
+            raise HTTPException(status_code=404, detail="Not found")
         resp = await super().get_response(path, scope)
         resp.headers.setdefault("Cache-Control", "no-cache")
         return resp
 
 
-# Serve static frontend SPA
+# Serve static Storefront frontend
 _FRONTEND_DIR = Path(__file__).resolve().parent.parent / "frontend"
 if _FRONTEND_DIR.exists():
-    app.mount("/", _RevalidatingStaticFiles(directory=str(_FRONTEND_DIR), html=True), name="frontend")
+    app.mount("/", _StorefrontStaticFiles(directory=str(_FRONTEND_DIR), html=True), name="frontend")
 
 
 __all__ = [

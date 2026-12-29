@@ -36,6 +36,13 @@ from .errors import (
     TrainingItemNotFoundError,
 )
 from .images import SUPPORTED_FULLRES_LAYERS
+from .ingester import (
+    get_ingested_sheet,
+    get_ingested_sheet_image,
+    ingest_schematic_sheet,
+    list_ingested_sheets,
+)
+from .issues import IssueStore, VALID_ISSUE_CATEGORIES, VALID_ISSUE_STATUSES
 
 __all__ = [
     "BackupNotFoundError",
@@ -43,8 +50,15 @@ __all__ = [
     "InvalidLabelDataError",
     "InvalidLayerError",
     "InvalidVariantError",
+    "IssueStore",
     "OverlayNotFoundError",
     "SUPPORTED_FULLRES_LAYERS",
     "TrainingDataCatalog",
     "TrainingItemNotFoundError",
+    "VALID_ISSUE_CATEGORIES",
+    "VALID_ISSUE_STATUSES",
+    "get_ingested_sheet",
+    "get_ingested_sheet_image",
+    "ingest_schematic_sheet",
+    "list_ingested_sheets",
 ]

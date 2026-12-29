@@ -3,17 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>RetroSchem — Upload Schematic Image, Render &amp; Download ($1)</title>
+  <title>RetroSchem — Convert, Edit, Simulate &amp; Export Vintage Schematics</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='7' fill='%23111822' stroke='%23f5a623' stroke-width='1.5'/%3E%3Cpath d='M4 14h5l2-5 3 10 3-10 2 5h5' fill='none' stroke='%23f5a623' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="/css/tokens.css" />
-  <link rel="stylesheet" href="/css/layered_viewer.css" />
   <link rel="stylesheet" href="/css/storefront.css" />
 </head>
-<body>
-  <!-- Sticky Top Navigation -->
-  <header class="nav">
-    <div class="nav-inner">
-      <a class="brand" href="/">
+<body class="mode-landing">
+  <!-- Top Navigation -->
+  <header class="sf-header">
+    <div class="sf-header-inner">
+      <a class="brand" href="/" id="brandHomeLink">
         <span class="brand-mark" aria-hidden="true">
           <svg viewBox="0 0 28 28" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="14" cy="14" r="11" stroke-opacity="0.45" />
@@ -22,40 +21,73 @@
         </span>
         <span class="brand-text">
           <strong>RetroSchem</strong>
-          <small>AI Schematic Converter &middot; YOLOv11n-Pose + Graph Tracer</small>
+          <small>Vintage Schematic Converter &amp; SPICE Simulator</small>
         </span>
       </a>
 
-      <nav class="nav-actions" aria-label="Primary navigation">
-        <span id="archiveCounterPill" class="pill-stat" title="Schematics stored for future AI training">
-          <span class="dot-live" aria-hidden="true"></span>
-          <span id="statTrainingCount">0</span> stored for training
-        </span>
-        <span id="paymentModePill" class="pill-mode">Loading…</span>
-        <a class="btn btn-ghost btn-sm" href="#archiveSection">Training Archive</a>
-        <a class="btn btn-ghost btn-sm" href="/training.html">Training Data</a>
-        <a class="btn btn-secondary btn-sm" href="/workbench.html">Open Simulator Workbench</a>
+      <!-- Workspace Header Meta (visible once a schematic is open) -->
+      <div id="wsHeaderMeta" class="ws-header-meta" hidden>
+        <strong id="wsTitleLabel" class="ws-title">Converted Schematic</strong>
+        <span id="wsMetaPill" class="ws-meta-pill mono"></span>
+        <span id="wsEditedBadge" class="status-badge badge-teal" hidden>Edited</span>
+      </div>
+
+      <!-- Header Actions -->
+      <nav class="nav-actions" aria-label="Primary actions">
+        <span id="billingPill" class="pill-mode free">Free Export</span>
+
+        <div id="wsHeaderActions" class="ws-header-actions" hidden>
+          <button id="btnCropActive" type="button" class="btn btn-secondary btn-sm" hidden title="Crop a smaller subcircuit from the uploaded image">
+            &#9986; Crop Region
+          </button>
+          <button id="btnNewSchematic" type="button" class="btn btn-ghost btn-sm">
+            Upload New
+          </button>
+          <div class="divider-v" aria-hidden="true"></div>
+          <button id="btnValidate" type="button" class="btn btn-secondary btn-sm" title="Run Electrical Rule Checks (ERC)">
+            ERC <span id="ercBadge" class="badge badge-neutral">--</span>
+          </button>
+          <button id="btnSimulate" type="button" class="btn btn-accent btn-sm" title="Run DC Bias, AC Bode &amp; Transient Simulation">
+            &#9654; Simulate
+          </button>
+          <button id="btnHeaderDownload" type="button" class="btn btn-success btn-sm" title="Download schematic files">
+            Download
+          </button>
+        </div>
+
+        <button id="btnBackToWorkspace" type="button" class="btn btn-secondary btn-sm" hidden>
+          &larr; Return to Editor
+        </button>
       </nav>
     </div>
   </header>
 
-  <main class="page">
-    <!-- Hero + Upload Section -->
+  <!-- STATE 1: CLEAN LANDING & UPLOAD VIEW -->
+  <main id="landingView" class="landing-page">
     <section class="hero" aria-labelledby="heroHeading">
       <div class="hero-copy">
-        <div class="eyebrow">5.5 MB Offline YOLOv11n-Pose ONNX &middot; Crossing-Aware Wire Graph</div>
-        <h1 id="heroHeading">Upload any circuit diagram.<br />Inspect live, download for <span class="price-accent">$1</span>.</h1>
+        <div class="eyebrow">Instant Schematic Conversion &middot; Live Editor &amp; SPICE Simulator</div>
+        <h1 id="heroHeading">
+          Turn any vintage schematic scan into an editable, simulatable circuit.
+        </h1>
         <p class="hero-sub">
-          Drop a vintage or hand-scanned schematic image. We detect every analog symbol, pin keypoint, junction, and insulated wire crossing, archive your scan for future model training, render the converted schematic interactively, and let you unlock all export formats for a flat <strong>$1.00</strong>.
+          Upload a scanned circuit diagram or service manual stage. Inspect the vectorized schematic over the original scan, make quick tweaks to parts or wires, verify ERC, run DC/AC/Transient simulations, and download authentic LTspice <code>.asc</code>, SPICE <code>.cir</code>, SVG, and JSON files.
         </p>
 
-        <div class="demo-strip" aria-label="Try a built-in Pioneer SX-550 schematic tile">
-          <span class="demo-label">Instant demo:</span>
+        <div class="feature-pills" aria-label="Included capabilities">
+          <span class="feat-pill">Interactive Schematic Editor</span>
+          <span class="feat-pill">DC / AC Bode / Transient Simulator</span>
+          <span class="feat-pill">LTspice .asc + .asy Export</span>
+          <span id="heroPricePill" class="feat-pill feat-pill-free">Free Download</span>
+        </div>
+
+        <div class="demo-strip" aria-label="Try an example vintage schematic">
+          <span class="demo-label">Try an example:</span>
           <div id="demoButtons" class="demo-buttons">
             <button type="button" class="chip-btn" data-demo="tile_01_mic_preamp">Mic Preamp (2SC1312)</button>
             <button type="button" class="chip-btn" data-demo="tile_08_af_muting">AF Muting (AWM-101)</button>
             <button type="button" class="chip-btn" data-demo="tile_09_phono_eq_rch">Phono EQ (TA7136P)</button>
-            <button type="button" class="chip-btn chip-btn-featured" data-demo="full_sx550_hires">Full Pioneer SX-550 (9527&times;6806)</button>
+            <button type="button" class="chip-btn chip-btn-featured" data-demo="full_sx550_hires">Full Pioneer SX-550</button>
           </div>
         </div>
       </div>
@@ -63,7 +95,7 @@
       <!-- Upload Card -->
       <div class="upload-card">
         <div id="uploadDropZone" class="upload-dropzone" tabindex="0" role="button" aria-label="Drop a schematic image here or click to choose a file">
-          <input id="schematicFileInput" type="file" accept="image/png,image/jpeg,image/gif,image/bmp,image/webp,.png,.jpg,.jpeg,.gif,.bmp" hidden />
+          <input id="schematicFileInput" type="file" accept="image/png,image/jpeg,image/gif,image/bmp,image/webp,.png,.jpg,.jpeg,.gif,.bmp,.webp" hidden />
           <div id="uploadIdle" class="upload-idle">
             <div class="upload-glyph" aria-hidden="true">
               <svg viewBox="0 0 40 40" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -83,308 +115,267 @@
               <strong id="uploadFileName">schematic.png</strong>
               <span id="uploadFileInfo" class="muted">Ready to convert</span>
               <div class="upload-file-actions">
-                <button id="btnOpenCrop" type="button" class="btn btn-ghost btn-xs">Crop Region</button>
+                <button id="btnOpenCrop" type="button" class="btn btn-secondary btn-xs">&#9986; Crop Subcircuit</button>
                 <button id="btnChangeFile" type="button" class="btn btn-ghost btn-xs">Change Image</button>
               </div>
             </div>
           </div>
         </div>
 
-        <label class="consent-row">
-          <input id="chkStoreTraining" type="checkbox" checked />
-          <span>
-            <strong>Store image &amp; converted labels for future training</strong>
-            <small>Archives your upload, auto-generated YOLOv11n-pose keypoints, and schematic graph in the training dataset to improve future recognition accuracy.</small>
-          </span>
-        </label>
-
-        <button id="btnConvertNow" type="button" class="btn btn-accent btn-lg btn-full" disabled>
-          Convert &amp; Render Schematic
+        <button id="btnConvertNow" type="button" class="btn btn-accent-teal btn-lg btn-full" disabled>
+          Convert &amp; Open Editor
         </button>
 
         <div id="convertProgress" class="progress-bar-wrap" hidden role="status" aria-live="polite">
           <div class="progress-spinner" aria-hidden="true"></div>
-          <span id="convertProgressText">Running YOLOv11n-pose ONNX + deterministic wire tracer…</span>
-        </div>
-      </div>
-    </section>
-
-    <!-- Converted Schematic Viewer + $1 Download Paywall Stage -->
-    <section id="resultStage" class="result-stage" hidden aria-labelledby="resultTitle">
-      <div class="result-header">
-        <div>
-          <div class="result-badges">
-            <span id="badgeTrainingStored" class="status-badge badge-teal">Stored for Future Training</span>
-            <span id="badgePaymentState" class="status-badge badge-amber">Preview Mode &middot; $1.00 to Download</span>
-            <span id="badgeErcState" class="status-badge badge-neutral">ERC --</span>
-            <span id="badgeTilingSummary" class="status-badge badge-purple" hidden></span>
-          </div>
-          <h2 id="resultTitle">Converted Schematic</h2>
-          <p id="resultSubline" class="muted"></p>
+          <span id="convertProgressText">Converting schematic image…</span>
         </div>
 
-        <div class="result-header-actions">
-          <button id="btnCropActive" type="button" class="btn btn-secondary btn-sm">Crop Subcircuit</button>
-          <button id="btnNewUpload" type="button" class="btn btn-ghost btn-sm">Upload Another</button>
-        </div>
-      </div>
-
-      <!-- KPI Metrics Strip -->
-      <div class="metrics-strip">
-        <div class="metric-tile">
-          <span class="metric-label">Components</span>
-          <strong id="mComps">0</strong>
-        </div>
-        <div class="metric-tile">
-          <span class="metric-label">Electrical Nets</span>
-          <strong id="mNets">0</strong>
-        </div>
-        <div class="metric-tile">
-          <span class="metric-label">Junctions</span>
-          <strong id="mJunctions">0</strong>
-        </div>
-        <div class="metric-tile">
-          <span class="metric-label">Insulated Crossings</span>
-          <strong id="mCrossings">0</strong>
-        </div>
-        <div class="metric-tile">
-          <span class="metric-label">Training Archive ID</span>
-          <strong id="mArchiveId" class="mono">—</strong>
-        </div>
-      </div>
-
-      <div class="result-grid">
-        <!-- LEFT: Interactive Rendered Schematic & Vision Inspection Viewer -->
-        <div id="storefrontViewerPanel" class="viewer-panel card lv-root" data-lv="root">
-          <div class="viewer-toolbar" data-lv="toolbar">
-            <div class="seg-tabs viewer-layer-tabs" id="viewModeTabs" data-lv="viewModeTabs" role="tablist" aria-label="Views and pipeline steps">
-              <button type="button" class="seg-tab active" data-view="schematic" role="tab" aria-selected="true" tabindex="0">Schematic</button>
-              <span class="tab-sep" aria-hidden="true"></span>
-              <button type="button" class="seg-tab" data-view="original" role="tab" aria-selected="false" tabindex="-1" title="Step 1: Original uploaded scan (no dotted lines or text removed)"><span class="step-num" aria-hidden="true">1</span>Scan</button>
-              <button type="button" class="seg-tab" data-view="layer_text" role="tab" aria-selected="false" tabindex="-1" title="Step 2: Multi-orientation OCR on original scan + wire-safe text mask"><span class="step-num" aria-hidden="true">2</span>OCR</button>
-              <button type="button" class="seg-tab" data-view="layer_components" role="tab" aria-selected="false" tabindex="-1" title="Step 3: YOLOv11n-pose on text-masked grayscale (dotted lines intact) + IC pins &amp; ports"><span class="step-num" aria-hidden="true">3</span>Components</button>
-              <button type="button" class="seg-tab" data-view="layer_background" role="tab" aria-selected="false" tabindex="-1" title="Step 4: Post-YOLO 6-ch wire_field.onnx non-wire outline segmentation (soft-blocked, never erased before OCR/YOLO)"><span class="step-num" aria-hidden="true">4</span>Outlines</button>
-              <button type="button" class="seg-tab" data-view="layer_lines" role="tab" aria-selected="false" tabindex="-1" title="Step 5: Crossing-aware wire tracing fusing cached 6-ch wire_field + text-masked binary"><span class="step-num" aria-hidden="true">5</span>Wires</button>
-              <button type="button" class="seg-tab" data-view="detections" role="tab" aria-selected="false" tabindex="-1" title="Step 6: Final RefDes, nominal value, part # &amp; net association"><span class="step-num" aria-hidden="true">6</span>Values</button>
-            </div>
-
-            <div class="viewer-toolbar-right">
-              <div id="canvasControls" data-lv="canvasControls" class="canvas-controls">
-                <label class="slider-mini" title="Blend original scan behind the rendered schematic">
-                  <span>Ghost</span>
-                  <input id="ghostSlider" data-lv="ghostSlider" type="range" min="0" max="80" value="18" />
-                </label>
-                <label class="check-mini">
-                  <input id="chkPaperTheme" data-lv="chkPaperTheme" type="checkbox" />
-                  <span>Paper</span>
-                </label>
-              </div>
-
-              <div id="viewerZoomToolbar" data-lv="zoomToolbar" class="zoom-group" role="group" aria-label="Schematic zoom controls">
-                <button id="btnViewerZoomOut" data-lv="btnZoomOut" type="button" class="zoom-btn" title="Zoom Out (-)" aria-label="Zoom out">&minus;</button>
-                <button id="btnViewerZoomReset" data-lv="btnZoomReset" type="button" class="zoom-readout" title="Reset Zoom to 100% (0)" aria-label="Reset zoom to 100%">100%</button>
-                <button id="btnViewerZoomIn" data-lv="btnZoomIn" type="button" class="zoom-btn" title="Zoom In (+)" aria-label="Zoom in">+</button>
-                <button id="btnFitCanvas" data-lv="btnZoomFit" type="button" class="zoom-btn zoom-fit" title="Fit to View" aria-label="Fit view">Fit</button>
-              </div>
-            </div>
-          </div>
-
-          <div id="stepBanner" class="lv-step-banner" data-lv="stepBanner" hidden></div>
-
-          <div id="viewerStage" data-lv="viewerStage" class="viewer-stage">
-            <!-- Interactive LTspice-grid Schematic Canvas -->
-            <div id="schematicCanvasWrap" data-lv="schematicCanvasWrap" class="canvas-wrap">
-              <canvas id="renderCanvas" data-lv="renderCanvas"></canvas>
-              <div class="viewer-hud">
-                <span id="hudHoverInfo" data-lv="hudHoverInfo">Scroll to zoom &middot; Drag canvas to pan &middot; Click any component to inspect</span>
-                <span class="viewer-hud-right">
-                  <span id="hudGhostRes" data-lv="hudGhostRes" class="hud-res-pill mono" hidden></span>
-                  <span id="hudGridCoords" data-lv="hudGridCoords" class="mono"></span>
-                </span>
-              </div>
-            </div>
-
-            <!-- Raster CV/Vision Overlay Image View -->
-            <div id="imageLayerWrap" data-lv="imageLayerWrap" class="image-layer-wrap" hidden>
-              <img id="layerPreviewImg" data-lv="layerPreviewImg" alt="Vision layer preview" loading="lazy" decoding="async" />
-              <div class="layer-zoom-hint">Scroll / pinch to zoom &middot; Drag to pan &middot; Double-click 2.5&times; / Fit</div>
-              <div id="layerResolutionBadge" data-lv="layerResolutionBadge" class="layer-res-badge mono" hidden></div>
-              <div id="layerLegend" data-lv="layerLegend" class="layer-legend">
-                <span class="leg-item"><i class="sw sw-blue"></i>Component</span>
-                <span class="leg-item"><i class="sw sw-yellow"></i>Pin Keypoint</span>
-                <span class="leg-item"><i class="sw sw-green"></i>Junction</span>
-                <span class="leg-item"><i class="sw sw-red"></i>Insulated Crossing</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Detection Layer Contents Explorer -->
-          <section id="layerContentsPanel" data-lv="layerContentsPanel" class="layer-contents-panel" aria-labelledby="layerContentsTitle">
-            <div class="layer-contents-head">
-              <div class="layer-contents-title-row">
-                <span id="layerContentsStagePill" data-lv="layerContentsStagePill" class="stage-pill">STEPS 2–6</span>
-                <div>
-                  <h3 id="layerContentsTitle" data-lv="layerContentsTitle">Pipeline Step Contents</h3>
-                  <p id="layerContentsSubtitle" data-lv="layerContentsSubtitle" class="muted">Inspect what each execution step produced to isolate where a failure starts.</p>
-                </div>
-              </div>
-              <div class="layer-contents-controls">
-                <div id="layerQuickJump" data-lv="layerQuickJump" class="layer-quick-jump" role="group" aria-label="Jump to pipeline step">
-                  <button type="button" class="lq-btn active" data-jump="all">All</button>
-                  <button type="button" class="lq-btn" data-jump="layer_text">OCR</button>
-                  <button type="button" class="lq-btn" data-jump="layer_components">Components</button>
-                  <button type="button" class="lq-btn" data-jump="layer_background">Outlines</button>
-                  <button type="button" class="lq-btn" data-jump="layer_lines">Wires</button>
-                  <button type="button" class="lq-btn" data-jump="detections">Values</button>
-                </div>
-                <search class="layer-search-wrap">
-                  <label for="layerSearchInput" class="sr-only">Filter detected items</label>
-                  <input id="layerSearchInput" data-lv="layerSearchInput" type="search" class="layer-search-input" placeholder="Search RefDes, OCR text, type, net…" autocomplete="off" />
-                </search>
-              </div>
-            </div>
-
-            <div id="layerMetricsStrip" data-lv="layerMetricsStrip" class="layer-metrics-strip"></div>
-            <div id="layerSubFilters" data-lv="layerSubFilters" class="layer-subfilters" hidden></div>
-            <div id="layerContentsBody" data-lv="layerContentsBody" class="layer-contents-body"></div>
-          </section>
-
-          <!-- Extracted Components Inventory Table -->
-          <details class="parts-drawer" data-lv="partsDrawer">
-            <summary>Recognized Analog Components (<span id="partsCountSpan" data-lv="partsCountSpan">0</span>)</summary>
-            <div class="table-wrap">
-              <table class="parts-table">
-                <thead>
-                  <tr>
-                    <th>Diagram RefDes</th>
-                    <th>Type</th>
-                    <th>Value / Part # / Polarity</th>
-                    <th>Rotation</th>
-                    <th>Confidence</th>
-                  </tr>
-                </thead>
-                <tbody id="partsTableBody" data-lv="partsTableBody"></tbody>
-              </table>
-            </div>
-          </details>
-        </div>
-
-        <!-- RIGHT: $1.00 Download & Training Confirmation Column -->
-        <aside class="checkout-rail">
-          <!-- Payment & Download Card -->
-          <div class="card pay-card">
-            <div class="pay-card-head">
-              <div>
-                <span class="eyebrow-sm">Full Schematic Export</span>
-                <h3>Download Schematic Files</h3>
-              </div>
-              <div class="price-tag">
-                <span class="price-amt">$1</span>
-                <span class="price-meta">one-time</span>
-              </div>
-            </div>
-
-            <p id="payCardDesc" class="muted">
-              Your schematic is converted and rendered live on the left. Pay <strong>$1.00 USD</strong> once to unlock instant downloads in all 5 engineering formats for this schematic.
-            </p>
-
-            <!-- Locked Call-To-Action -->
-            <div id="lockedCtaBlock" class="cta-block">
-              <button id="btnStartCheckout" type="button" class="btn btn-pay btn-lg btn-full">
-                Unlock &amp; Download All Formats — $1.00
-              </button>
-              <p id="checkoutModeHint" class="micro-note">
-                Instant unlock after payment &middot; Server-verified download token
-              </p>
-            </div>
-
-            <!-- Unlocked Banner -->
-            <div id="unlockedBanner" class="unlocked-banner" hidden>
-              <strong>Unlocked &mdash; Paid $1.00</strong>
-              <span id="unlockedSubtext">All 5 schematic formats are ready to download below.</span>
-            </div>
-
-            <!-- Format List (Locked or Active Download Links) -->
-            <ul id="downloadFormatList" class="format-list" aria-label="Available schematic download formats"></ul>
-
-            <div class="pay-card-footer">
-              <a id="linkOpenWorkbench" class="btn btn-ghost btn-sm btn-full" href="/workbench.html">
-                Open Full Interactive Simulator Workbench &rarr;
-              </a>
-            </div>
-          </div>
-
-          <!-- Training Archive Confirmation Card -->
-          <div class="card training-card">
-            <div class="training-head">
-              <span class="dot-live" aria-hidden="true"></span>
-              <h4>Saved for Future AI Training</h4>
-            </div>
-            <p class="muted small">
-              Original upload, normalized training crop, and auto-labeled YOLOv11n-pose keypoints have been archived on the server for future model training iterations.
-            </p>
-            <dl class="meta-dl">
-              <div>
-                <dt>Archive ID</dt>
-                <dd id="trArchiveId" class="mono">—</dd>
-              </div>
-              <div>
-                <dt>Dataset Path</dt>
-                <dd id="trPath" class="mono">—</dd>
-              </div>
-              <div>
-                <dt>Pose Labels</dt>
-                <dd id="trLabels">0 symbols</dd>
-              </div>
-              <div>
-                <dt>SHA-256</dt>
-                <dd id="trHash" class="mono">—</dd>
-              </div>
-            </dl>
-          </div>
-        </aside>
-      </div>
-    </section>
-
-    <!-- Persistent Training Archive & Recent Conversions Table -->
-    <section id="archiveSection" class="archive-section card" aria-labelledby="archiveHeading">
-      <div class="archive-header">
-        <div>
-          <h2 id="archiveHeading">Stored Schematics &amp; Training Archive</h2>
-          <p class="muted">Every uploaded schematic image and its converted representation is persisted locally in SQLite + filesystem storage for future YOLOv11n-pose training.</p>
-          <div style="margin-top: 10px;">
-            <a class="btn btn-secondary btn-sm" href="/training.html">Browse Labeled Real-Schematic Training Data &rarr;</a>
-          </div>
-        </div>
-        <div class="archive-totals">
-          <div><strong id="totUploads">0</strong><span>Uploads</span></div>
-          <div><strong id="totTraining">0</strong><span>Training Samples</span></div>
-          <div><strong id="totSymbols">0</strong><span>Labeled Symbols</span></div>
-          <div><strong id="totPaid">0</strong><span>$1 Unlocks</span></div>
-        </div>
-      </div>
-
-      <div class="table-wrap">
-        <table class="archive-table">
-          <thead>
-            <tr>
-              <th>Schematic</th>
-              <th>Dimensions</th>
-              <th>Detected</th>
-              <th>Training Archive</th>
-              <th>Download Status</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody id="archiveTableBody">
-            <tr><td colspan="6" class="empty-cell">No schematics uploaded yet. Drop an image above or try a Pioneer SX-550 demo tile.</td></tr>
-          </tbody>
-        </table>
+        <p class="upload-footnote muted">
+          Tip: For full-page service manual sheets, use <strong>Crop Subcircuit</strong> to isolate a single stage for faster editing and simulation.
+        </p>
       </div>
     </section>
   </main>
 
-  <!-- Native $1.00 Checkout Dialog (Local Test Mode when STRIPE_SECRET_KEY is not set) -->
+  <!-- STATE 2: SINGLE-WINDOW SCHEMATIC EDITOR, SIMULATOR & DOWNLOAD WORKSPACE -->
+  <section id="workspaceView" class="sf-workspace" hidden aria-label="Schematic Editor and Simulator Workspace">
+    <!-- LEFT COLLAPSIBLE COMPONENT PALETTE -->
+    <aside id="leftPaletteDock" class="ws-panel ws-left-dock">
+      <div class="ws-panel-head">
+        <h2>Components</h2>
+        <button id="btnTogglePalette" type="button" class="icon-mini" title="Collapse component palette" aria-label="Collapse component palette">&laquo;</button>
+      </div>
+      <div class="ws-palette-hint muted">Click to place &middot; R rotate &middot; Esc cancel</div>
+      <div id="componentPalette" class="palette-grid"></div>
+    </aside>
+
+    <!-- CENTER INTERACTIVE SCHEMATIC CANVAS -->
+    <section class="ws-center-stage">
+      <div class="canvas-toolbar">
+        <div class="tool-group" role="toolbar" aria-label="Schematic editing tools">
+          <button id="btnExpandPalette" type="button" class="tool-btn" hidden title="Show component palette">
+            &#9776; Parts
+          </button>
+          <button type="button" class="tool-btn active" data-tool="select" title="Select / Move (V)">
+            <span class="kbd">V</span> Select
+          </button>
+          <button type="button" class="tool-btn" data-tool="wire" title="Draw Orthogonal Wire (W)">
+            <span class="kbd">W</span> Wire
+          </button>
+          <button type="button" class="tool-btn" data-tool="junction" title="Toggle 4-Way Junction Dot (J)">
+            <span class="kbd">J</span> Junction
+          </button>
+          <button type="button" class="tool-btn" data-tool="gnd" title="Place Ground 0 Flag (G)">
+            <span class="kbd">G</span> GND
+          </button>
+          <button type="button" class="tool-btn" data-tool="label" title="Place Named Net Label (L)">
+            <span class="kbd">L</span> Net
+          </button>
+          <button type="button" class="tool-btn" data-tool="probe" title="Toggle Oscilloscope Voltage Probe (P)">
+            <span class="kbd">P</span> Probe
+          </button>
+        </div>
+
+        <div class="tool-group">
+          <button id="btnRotate" type="button" class="tool-btn" title="Rotate Selected Component 90° (R)">&#8635; R</button>
+          <button id="btnMirror" type="button" class="tool-btn" title="Mirror Selected Component (M)">&#8644; M</button>
+          <button id="btnDelete" type="button" class="tool-btn" title="Delete Selected (Del)">&#10005; Del</button>
+          <button id="btnUndo" type="button" class="tool-btn" title="Undo (Ctrl/Cmd+Z)">&#8617;</button>
+          <button id="btnRedo" type="button" class="tool-btn" title="Redo (Ctrl/Cmd+Shift+Z)">&#8618;</button>
+        </div>
+
+        <div class="tool-group overlay-controls">
+          <label class="slider-inline" title="Blend original scan directly behind the editable schematic">
+            <span>Scan</span>
+            <input id="ghostOpacity" type="range" min="0" max="85" value="22" />
+            <output id="outGhost">22%</output>
+          </label>
+          <label class="check-inline" title="Display DC operating point voltages on schematic nets">
+            <input id="toggleDcOverlay" type="checkbox" checked /> DC Bias
+          </label>
+          <label class="check-inline" title="Switch schematic canvas to white paper mode">
+            <input id="toggleLightCanvas" type="checkbox" /> Paper
+          </label>
+          <div id="canvasZoomToolbar" class="zoom-group" role="group" aria-label="Schematic zoom controls">
+            <button id="btnCanvasZoomOut" type="button" class="zoom-btn" title="Zoom Out (-)" aria-label="Zoom out">&minus;</button>
+            <button id="btnCanvasZoomReset" type="button" class="zoom-readout" title="Reset Zoom to 100% (0)" aria-label="Reset zoom to 100%">100%</button>
+            <button id="btnCanvasZoomIn" type="button" class="zoom-btn" title="Zoom In (+)" aria-label="Zoom in">+</button>
+            <button id="btnFitView" type="button" class="zoom-btn zoom-fit" title="Fit Schematic to Viewport" aria-label="Fit schematic">Fit</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="canvas-viewport" id="canvasViewport">
+        <canvas id="schematicCanvas"></canvas>
+        <div class="canvas-hud">
+          <span id="hudToolStatus">Mode: Select</span>
+          <span id="hudCoords">Grid: (0, 0)</span>
+          <span id="hudNetHover"></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT DOCK: DOWNLOAD, INSPECTOR, ERC & SIMULATOR -->
+    <aside class="ws-panel ws-right-dock">
+      <nav class="dock-tabs" role="tablist" aria-label="Workspace panels">
+        <button type="button" class="dock-tab active" data-pane="paneExport" role="tab" aria-selected="true">Download</button>
+        <button type="button" class="dock-tab" data-pane="paneProps" role="tab" aria-selected="false">Inspector</button>
+        <button type="button" class="dock-tab" data-pane="paneErc" role="tab" aria-selected="false">ERC <span id="ercTabCount" class="pill">0</span></button>
+        <button type="button" class="dock-tab" data-pane="paneSim" role="tab" aria-selected="false">Simulate</button>
+      </nav>
+
+      <!-- PANE 1: DOWNLOAD & EXPORT -->
+      <div class="dock-pane active" id="paneExport">
+        <div class="export-summary-card">
+          <div class="export-card-head">
+            <div>
+              <span class="eyebrow-sm">Schematic Export</span>
+              <h3>Download All Formats</h3>
+            </div>
+            <div id="priceTagBox" class="price-tag price-tag-free">
+              <span id="priceTagAmt" class="price-amt">Free</span>
+              <span id="priceTagMeta" class="price-meta">instant</span>
+            </div>
+          </div>
+
+          <p id="exportCardDesc" class="muted small-note">
+            Every download reflects your latest edits on the canvas, including component values, refdes updates, and wiring changes.
+          </p>
+
+          <!-- Shown only when RETROSCHEM_BILLING_MODE != free and job is unpaid -->
+          <div id="lockedCtaBlock" class="cta-block" hidden>
+            <button id="btnStartCheckout" type="button" class="btn btn-pay btn-full">
+              Unlock &amp; Download All Formats — $1.00
+            </button>
+            <p id="checkoutModeHint" class="micro-note">
+              Instant unlock after payment &middot; Server-verified download token
+            </p>
+          </div>
+
+          <div id="unlockedBanner" class="unlocked-banner" hidden>
+            <strong id="unlockedTitle">Ready to Download</strong>
+            <span id="unlockedSubtext">All 5 schematic formats are available below.</span>
+          </div>
+
+          <ul id="downloadFormatList" class="format-list" aria-label="Download formats"></ul>
+        </div>
+
+        <!-- Compact KPI Strip -->
+        <div class="mini-kpi-grid">
+          <div class="mini-kpi"><span class="muted">Parts</span><strong id="kpiComps">0</strong></div>
+          <div class="mini-kpi"><span class="muted">Nets</span><strong id="kpiNets">0</strong></div>
+          <div class="mini-kpi"><span class="muted">Wires</span><strong id="kpiWires">0</strong></div>
+        </div>
+
+        <!-- Live Netlist / LTspice Code Preview -->
+        <details class="code-preview-details">
+          <summary>Preview Live LTspice .asc / SPICE .cir</summary>
+          <div class="pane-actions" style="margin: 8px 0 6px;">
+            <div class="seg-tabs" id="codeTabs">
+              <button type="button" class="seg-tab active" data-code="asc">.asc</button>
+              <button type="button" class="seg-tab" data-code="cir">.cir</button>
+            </div>
+            <div class="code-btns">
+              <button id="btnCopyCode" type="button" class="btn btn-secondary btn-xs">Copy</button>
+              <button id="btnDownloadCode" type="button" class="btn btn-success btn-xs">Save</button>
+            </div>
+          </div>
+          <pre id="codePreview" class="code-box code-box-compact"></pre>
+        </details>
+      </div>
+
+      <!-- PANE 2: COMPONENT & SCHEMATIC INSPECTOR -->
+      <div class="dock-pane" id="paneProps">
+        <div class="prop-section">
+          <label class="field">
+            <span>Schematic Title</span>
+            <input id="schTitleInput" type="text" placeholder="Vintage Circuit Title" />
+          </label>
+        </div>
+        <div id="selectedInspector" class="prop-section">
+          <p class="muted">Click any component, net label, or wire on the canvas to edit its RefDes, value, SPICE model, or orientation.</p>
+        </div>
+      </div>
+
+      <!-- PANE 3: ERC VALIDATION -->
+      <div class="dock-pane" id="paneErc">
+        <div class="pane-actions">
+          <button id="btnRunErcPane" type="button" class="btn btn-secondary btn-sm">Re-Validate</button>
+          <button id="btnAutoFix" type="button" class="btn btn-primary btn-sm">Auto-Fix Safe Issues</button>
+        </div>
+        <div id="ercSummaryBanner" class="erc-banner neutral">No validation run yet.</div>
+        <div id="ercIssueList" class="issue-list"></div>
+        <details class="nets-details">
+          <summary>Extracted Electrical Nets (<span id="netCountSpan">0</span>)</summary>
+          <div id="netListContainer" class="net-list"></div>
+        </details>
+      </div>
+
+      <!-- PANE 4: ANALOG SIMULATOR (DC / AC Bode / Transient Scope) -->
+      <div class="dock-pane" id="paneSim">
+        <div class="sim-header">
+          <div class="seg-tabs" id="simSubTabs">
+            <button type="button" class="seg-tab active" data-simtab="simTran">Transient Scope</button>
+            <button type="button" class="seg-tab" data-simtab="simAc">AC Bode</button>
+            <button type="button" class="seg-tab" data-simtab="simDc">DC Bias (.op)</button>
+          </div>
+        </div>
+
+        <div class="probe-bar">
+          <span class="probe-title">Probes:</span>
+          <div id="probeChips" class="probe-chips"></div>
+        </div>
+
+        <!-- Transient Scope -->
+        <div class="sim-view active" id="simTran">
+          <div class="sim-controls-row">
+            <label>Stop (ms) <input id="simTranStop" type="number" min="0.1" max="500" step="0.5" value="4" /></label>
+            <label>Steps <input id="simTranSteps" type="number" min="80" max="800" step="40" value="360" /></label>
+            <button id="btnRunTran" type="button" class="btn btn-accent btn-sm">Run</button>
+          </div>
+          <div class="plot-box">
+            <canvas id="tranCanvas"></canvas>
+            <div class="plot-readout" id="tranReadout">Click Simulate or select nets with Probe (P) to view waveforms.</div>
+          </div>
+          <div id="tranStatsTable" class="mini-stats"></div>
+        </div>
+
+        <!-- AC Bode Plot -->
+        <div class="sim-view" id="simAc">
+          <div class="sim-controls-row">
+            <label>Start Hz <input id="simAcStart" type="number" min="1" max="10000" value="10" /></label>
+            <label>Stop Hz <input id="simAcStop" type="number" min="100" max="10000000" value="1000000" /></label>
+            <button id="btnRunAc" type="button" class="btn btn-accent btn-sm">Sweep</button>
+          </div>
+          <div class="plot-box plot-bode">
+            <canvas id="bodeCanvas"></canvas>
+            <div class="plot-readout" id="bodeReadout">AC Small-Signal Magnitude (dB) &amp; Phase (&deg;)</div>
+          </div>
+          <div id="acMetricsTable" class="mini-stats"></div>
+        </div>
+
+        <!-- DC Operating Point -->
+        <div class="sim-view" id="simDc">
+          <div class="dc-summary" id="dcSummary">Click Simulate to compute DC node voltages, currents, and transistor operating regions.</div>
+          <div class="table-scroll">
+            <table class="data-table" id="dcNodesTable">
+              <thead><tr><th>Net</th><th>DC Voltage</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table" id="dcDevicesTable">
+              <thead><tr><th>Part</th><th>Model / Val</th><th>I (mA)</th><th>P (mW)</th><th>Status</th></tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </section>
+
+  <!-- Checkout Modal (Dormant when billing mode is free; ready for Stripe/Demo toggle later) -->
   <dialog id="checkoutDialog" class="modal-dialog" aria-labelledby="checkoutTitle">
     <form id="checkoutForm" class="modal-card" novalidate>
       <div class="modal-head">
@@ -404,7 +395,7 @@
       </div>
 
       <div id="demoModeNotice" class="mode-notice">
-        <strong>Test Checkout Mode</strong> &mdash; No real card will be charged. Set <code>STRIPE_SECRET_KEY</code> in the server environment to switch automatically to live Stripe Checkout ($1.00 USD).
+        <strong>Test Checkout Mode</strong> &mdash; No real card will be charged.
       </div>
 
       <div class="form-fields">
@@ -462,7 +453,7 @@
       <div class="modal-foot">
         <span id="cropDimsLabel" class="muted mono" style="margin-right:auto;font-size:12px;">Drag on image to select region</span>
         <button id="btnCancelCrop" type="button" class="btn btn-ghost">Cancel</button>
-        <button id="btnApplyCrop" type="button" class="btn btn-accent" disabled>Convert Cropped Region</button>
+        <button id="btnApplyCrop" type="button" class="btn btn-accent-teal" disabled>Convert Cropped Region</button>
       </div>
     </div>
   </dialog>

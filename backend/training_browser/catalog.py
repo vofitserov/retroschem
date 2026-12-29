@@ -299,6 +299,11 @@ class TrainingDataCatalog:
         """
         return self._loaded
 
+    @property
+    def training_root(self) -> Path:
+        """Return the resolved training root directory without triggering catalog load."""
+        return self._training_root if self._training_root is not None else self._training_root_raw.resolve()
+
     def reset(self) -> None:
         """Clear in-memory catalog records, summary caches, and image/layer LRU caches.
 
@@ -592,6 +597,68 @@ class TrainingDataCatalog:
             source = "live_scan"
 
         self._populate_from_payload_unlocked(payload, source)
+        self._overlay_ingested_sheets_unlocked()
+
+    def _overlay_ingested_sheets_unlocked(self) -> None:
+        """Merge any `sources/ingested/*/sheet_manifest.json` tiles missing from catalog.json."""
+        assert self._training_root is not None
+        from .ingester import sheet_manifest_to_catalog_entries
+
+        ing_dir = self._training_root / "sources" / "ingested"
+        if not ing_dir.is_dir():
+            return
+        added = False
+        for manifest_p in sorted(ing_dir.glob("*/sheet_manifest.json")):
+            try:
+                manifest = json.loads(manifest_p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(manifest, dict) or not manifest.get("sheet_id"):
+                continue
+            for entry in sheet_manifest_to_catalog_entries(manifest, self._training_root):
+                item_id = entry.get("item_id")
+                if not item_id or item_id in self._items_by_id:
+                    continue
+                rec = self._record_from_catalog_entry(entry)
+                if rec is not None:
+                    self._items.append(rec)
+                    self._items_by_id[rec.item_id] = rec
+                    added = True
+        if added:
+            self._summary_caches = {}
+
+    def register_ingested_sheet(self, manifest: Dict[str, Any]) -> int:
+        """Incrementally add tiles from a newly ingested sheet into the in-memory catalog."""
+        self._ensure_loaded()
+        from .ingester import sheet_manifest_to_catalog_entries
+
+        with self._load_lock:
+            assert self._training_root is not None
+            count = 0
+            for entry in sheet_manifest_to_catalog_entries(manifest, self._training_root):
+                rec = self._record_from_catalog_entry(entry)
+                if rec is None:
+                    continue
+                if rec.item_id in self._items_by_id:
+                    self._items = [r for r in self._items if r.item_id != rec.item_id]
+                self._items.append(rec)
+                self._items_by_id[rec.item_id] = rec
+                count += 1
+            if count:
+                self._summary_caches = {}
+            return count
+
+    def resolve_item_image_path(self, item_id: str) -> Optional[Path]:
+        """Resolve the raw image file path on disk for a catalog item (for issue cropping)."""
+        self._ensure_loaded()
+        self._validate_item_id(item_id)
+        rec = self._items_by_id.get(item_id)
+        if rec is None:
+            return None
+        resolved = rec.raw_image_path.resolve()
+        if self._training_root is not None and resolved.is_relative_to(self._training_root) and resolved.is_file():
+            return resolved
+        return None
 
     def refresh_catalog(self) -> Dict[str, Any]:
         """Rebuild `training/catalog.json` from disk, reload the in-memory index, and return the summary.

@@ -165,10 +165,9 @@ export const api = Object.freeze({
       return requestJson("/api/demo-tiles", { signal });
     },
 
-    uploadJob(file, { storeForTraining = true, crop = null, signal } = {}) {
+    uploadJob(file, { crop = null, signal } = {}) {
       const fd = new FormData();
       fd.append("file", file);
-      fd.append("store_for_training", storeForTraining ? "true" : "false");
       if (crop) {
         fd.append("crop_x", String(crop.x));
         fd.append("crop_y", String(crop.y));
@@ -178,12 +177,39 @@ export const api = Object.freeze({
       return requestJson("/api/jobs/upload", { method: "POST", body: fd, signal });
     },
 
-    runDemoTile(tileId, { storeForTraining = true, signal } = {}) {
-      const qs = buildQuery({ store_for_training: storeForTraining ? "true" : "false" });
-      return requestJson(`/api/jobs/demo/${encodeURIComponent(tileId)}${qs}`, {
+    runDemoTile(tileId, { signal } = {}) {
+      return requestJson(`/api/jobs/demo/${encodeURIComponent(tileId)}`, {
         method: "POST",
         signal,
       });
+    },
+
+    async exportEdited(jobId, fmt, schematic, { token = null, signal } = {}) {
+      const qs = buildQuery({ token });
+      const res = await fetch(
+        `/api/jobs/${encodeURIComponent(jobId)}/export/${encodeURIComponent(fmt)}${qs}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(schematic),
+          signal,
+        }
+      );
+      if (!res.ok) {
+        let msg = `HTTP ${res.status}`;
+        try {
+          const data = await res.json();
+          if (data?.detail) msg = String(data.detail);
+        } catch {
+          // keep HTTP status
+        }
+        throw new ApiError(res.status, msg);
+      }
+      const disp = res.headers.get("content-disposition") || "";
+      const match = disp.match(/filename="?([^";]+)"?/i);
+      const filename = match ? match[1] : `schematic.${fmt}`;
+      const blob = await res.blob();
+      return { blob, filename };
     },
 
     getJob(jobId, { sessionId = null, token = null, includePreviews = false, signal } = {}) {
@@ -243,6 +269,74 @@ export const api = Object.freeze({
     revertLabels(itemId, { signal } = {}) {
       return requestJson(`/api/training-data/items/${encodeURIComponent(itemId)}/revert`, {
         method: "POST",
+        signal,
+      });
+    },
+
+    // --- R&D Studio: Storefront Uploads Inbox ---
+    listUploads({ limit = 100, signal } = {}) {
+      return requestJson(`/api/training-data/uploads${buildQuery({ limit })}`, { signal });
+    },
+
+    getUpload(jobId, { signal } = {}) {
+      return requestJson(`/api/training-data/uploads/${encodeURIComponent(jobId)}`, { signal });
+    },
+
+    sliceUpload(jobId, { brand = "", model = "", sheetName = "", signal } = {}) {
+      return jsonPost(
+        `/api/training-data/uploads/${encodeURIComponent(jobId)}/slice`,
+        { brand, model, sheet_name: sheetName },
+        { signal }
+      );
+    },
+
+    // --- R&D Studio: Full Schematic Sheet Ingestion & Auto-Tiling ---
+    listSheets({ signal } = {}) {
+      return requestJson("/api/training-data/sheets", { signal });
+    },
+
+    uploadSheet(file, { brand = "", model = "", sheetName = "", signal } = {}) {
+      const fd = new FormData();
+      fd.append("file", file);
+      if (brand) fd.append("brand", brand);
+      if (model) fd.append("model", model);
+      if (sheetName) fd.append("sheet_name", sheetName);
+      return requestJson("/api/training-data/sheets/upload", { method: "POST", body: fd, signal });
+    },
+
+    sheetImageUrl(sheetId) {
+      return `/api/training-data/sheets/${encodeURIComponent(sheetId)}/image`;
+    },
+
+    // --- R&D Studio: Recognition Issue Flagger & Queue ---
+    listIssues(filters = {}, { signal } = {}) {
+      return requestJson(`/api/training-data/issues${buildQuery(filters)}`, { signal });
+    },
+
+    createIssue(payload, { signal } = {}) {
+      return jsonPost("/api/training-data/issues", payload, { signal });
+    },
+
+    updateIssue(issueId, payload, { signal } = {}) {
+      return jsonPost(`/api/training-data/issues/${encodeURIComponent(issueId)}`, payload, {
+        method: "PATCH",
+        signal,
+      });
+    },
+
+    deleteIssue(issueId, { signal } = {}) {
+      return requestJson(`/api/training-data/issues/${encodeURIComponent(issueId)}`, {
+        method: "DELETE",
+        signal,
+      });
+    },
+
+    issueCropUrl(issueId) {
+      return `/api/training-data/issues/${encodeURIComponent(issueId)}/crop`;
+    },
+
+    getIssueBrief(issueId, { signal } = {}) {
+      return requestJson(`/api/training-data/issues/${encodeURIComponent(issueId)}/brief`, {
         signal,
       });
     },

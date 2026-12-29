@@ -498,6 +498,7 @@ def test_export_asy_endpoint_and_paid_zip_includes_asy_files(
     monkeypatch.setattr(main_mod, "asset_cache", test_assets)
     monkeypatch.delenv("STRIPE_SECRET_KEY", raising=False)
     monkeypatch.delenv("STRIPE_WEBHOOK_SECRET", raising=False)
+    monkeypatch.setenv("RETROSCHEM_BILLING_MODE", "demo")
     client = TestClient(main_mod.app)
 
     # 1. Unpaid upload stores .asy internally but does NOT leak asy_files before payment
