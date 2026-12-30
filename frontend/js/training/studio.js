@@ -12,6 +12,7 @@
 
 import { api } from "../api.js";
 import { escapeHtml } from "../layered_catalog.js";
+import { CropZoomController } from "../zoom_viewer.js";
 import { $, showToast, state } from "./state.js";
 
 const ISSUE_CATEGORY_LABELS = {
@@ -46,18 +47,15 @@ export function createStudioController({
     issueFilterCategory: "all",
     activeSheetMap: null,
     selectedSheetFile: null,
-    // Flag issue modal drawing state
+    // Flag issue modal drawing state (backed by zoomable/pannable CropZoomController)
     flagCtx: null,
-    flagImg: null,
     flagLayerSrc: "",
     flagRawSrc: "",
     flagUseLayerImg: false,
     flagSelection: null, // { x, y, w, h } in natural image px
-    flagDragStart: null,
-    flagScale: 1,
-    flagOffX: 0,
-    flagOffY: 0,
+    flagPendingPrefillBbox: null,
   };
+  let flagCropCtrl = null;
 
   // -------------------------------------------------------------------------
   // Top-Level Studio View Switcher
@@ -397,75 +395,69 @@ export function createStudioController({
   }
 
   // -------------------------------------------------------------------------
-  // Flag Issue Box-Draw Modal (callable from ANY inspector view!)
+  // Flag Issue Zoomable & Pannable Box-Draw Modal (callable from ANY inspector view!)
   // -------------------------------------------------------------------------
 
-  function drawFlagCanvas() {
-    const canvas = $("flagIssueCanvas");
-    const img = studioState.flagImg;
-    if (!canvas || !img || !img.naturalWidth) return;
-
-    const wrap = canvas.parentElement;
-    const dpr = window.devicePixelRatio || 1;
-    const cw = Math.max(300, wrap.clientWidth);
-    const ch = Math.max(260, wrap.clientHeight);
-    canvas.width = Math.round(cw * dpr);
-    canvas.height = Math.round(ch * dpr);
-
-    const ctx = canvas.getContext("2d");
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.fillStyle = "#080c12";
-    ctx.fillRect(0, 0, cw, ch);
-
-    const pad = 12;
-    const scale = Math.min((cw - pad * 2) / img.naturalWidth, (ch - pad * 2) / img.naturalHeight);
-    const dw = img.naturalWidth * scale;
-    const dh = img.naturalHeight * scale;
-    const ox = (cw - dw) * 0.5;
-    const oy = (ch - dh) * 0.5;
-    studioState.flagScale = scale;
-    studioState.flagOffX = ox;
-    studioState.flagOffY = oy;
-
-    ctx.drawImage(img, ox, oy, dw, dh);
-
+  function syncFlagSaveState() {
     const sel = studioState.flagSelection;
-    if (sel && sel.w >= 2 && sel.h >= 2) {
-      const sx = ox + sel.x * scale;
-      const sy = oy + sel.y * scale;
-      const sw = sel.w * scale;
-      const sh = sel.h * scale;
-      ctx.fillStyle = "rgba(248, 113, 113, 0.16)";
-      ctx.fillRect(sx, sy, sw, sh);
-      ctx.strokeStyle = "#f87171";
-      ctx.lineWidth = 2;
-      ctx.strokeRect(sx, sy, sw, sh);
-      $("flagBboxReadout").textContent = `Box: x=${sel.x}, y=${sel.y}, w=${sel.w}, h=${sel.h} px`;
-      $("btnSaveFlagIssue").disabled = !$("flagIssueNote").value.trim();
-    } else {
-      $("flagBboxReadout").textContent = `Image ${img.naturalWidth}×${img.naturalHeight} px — drag a box over the recognition issue`;
-      $("btnSaveFlagIssue").disabled = true;
-    }
+    const hasNote = Boolean($("flagIssueNote")?.value?.trim());
+    $("btnSaveFlagIssue").disabled = !(sel && sel.w >= 4 && sel.h >= 4 && hasNote);
   }
 
-  function clientToFlagImgCoords(e) {
+  function ensureFlagCropController() {
+    if (flagCropCtrl) return flagCropCtrl;
     const canvas = $("flagIssueCanvas");
-    const rect = canvas.getBoundingClientRect();
-    const cx = e.clientX - rect.left;
-    const cy = e.clientY - rect.top;
-    const img = studioState.flagImg;
-    if (!img || !studioState.flagScale) return { x: 0, y: 0 };
-    const ix = Math.max(0, Math.min(img.naturalWidth, Math.round((cx - studioState.flagOffX) / studioState.flagScale)));
-    const iy = Math.max(0, Math.min(img.naturalHeight, Math.round((cy - studioState.flagOffY) / studioState.flagScale)));
-    return { x: ix, y: iy };
+    if (!canvas) return null;
+    flagCropCtrl = new CropZoomController(canvas, {
+      strokeColor: "#f87171",
+      minPixelSpan: 6,
+      onZoomChange: (pct) => {
+        if ($("btnFlagZoomReset")) $("btnFlagZoomReset").textContent = `${pct}%`;
+      },
+      onModeChange: (isPan) => {
+        const panBtn = $("btnFlagPanMode");
+        if (!panBtn) return;
+        panBtn.classList.toggle("active", isPan);
+        panBtn.setAttribute("aria-pressed", isPan ? "true" : "false");
+        panBtn.textContent = isPan ? "Panning (Click to Box)" : "Pan Mode (Space)";
+      },
+      onSelectionChange: (normRect, img) => {
+        if (normRect && img && img.naturalWidth > 0) {
+          const nw = img.naturalWidth;
+          const nh = img.naturalHeight;
+          const x = Math.round(normRect.x * nw);
+          const y = Math.round(normRect.y * nh);
+          const w = Math.max(4, Math.round(normRect.w * nw));
+          const h = Math.max(4, Math.round(normRect.h * nh));
+          studioState.flagSelection = { x, y, w, h };
+          $("flagBboxReadout").textContent = `Box: x=${x}, y=${y}, w=${w}, h=${h} px (of ${nw}×${nh} px)`;
+        } else {
+          studioState.flagSelection = null;
+          const dims = img?.naturalWidth ? `${img.naturalWidth}×${img.naturalHeight} px — ` : "";
+          $("flagBboxReadout").textContent = `${dims}scroll to zoom in on details, left-drag to box the issue`;
+        }
+        syncFlagSaveState();
+      },
+    });
+    return flagCropCtrl;
   }
 
-  function loadFlagPreviewImage(src) {
+  function loadFlagPreviewImage(src, { preserveView = false } = {}) {
     if (!src) return;
+    const ctrl = ensureFlagCropController();
+    if (!ctrl) return;
     const img = new Image();
     img.onload = () => {
-      studioState.flagImg = img;
-      drawFlagCanvas();
+      if (preserveView) {
+        ctrl.swapImagePreservingView(img);
+        return;
+      }
+      ctrl.setImage(img);
+      const pre = studioState.flagPendingPrefillBbox;
+      studioState.flagPendingPrefillBbox = null;
+      if (pre && pre.length === 4) {
+        ctrl.setSelectionPx(pre[0], pre[1], pre[2], pre[3], { frame: true });
+      }
     };
     img.src = src;
   }
@@ -477,14 +469,10 @@ export function createStudioController({
       return;
     }
     studioState.flagCtx = ctx;
-    studioState.flagSelection =
+    studioState.flagSelection = null;
+    studioState.flagPendingPrefillBbox =
       prefill && Array.isArray(prefill.bbox) && prefill.bbox.length === 4
-        ? {
-            x: Math.round(prefill.bbox[0]),
-            y: Math.round(prefill.bbox[1]),
-            w: Math.round(prefill.bbox[2]),
-            h: Math.round(prefill.bbox[3]),
-          }
+        ? prefill.bbox.map((v) => Math.round(Number(v) || 0))
         : null;
     studioState.flagRawSrc = ctx.rawImageUrl || "";
     studioState.flagLayerSrc = ctx.layerImageUrl || "";
@@ -493,7 +481,7 @@ export function createStudioController({
     $("flagIssueTarget").textContent = `${ctx.itemId} · Layer: ${ctx.activeLayer}`;
     $("flagIssueCategory").value = prefill?.category || "wiring";
     $("flagIssueNote").value = prefill?.note || "";
-    $("btnSaveFlagIssue").disabled = !(studioState.flagSelection && $("flagIssueNote").value.trim());
+    $("btnSaveFlagIssue").disabled = true;
 
     const toggleBtn = $("btnFlagToggleBackdrop");
     toggleBtn.hidden = !studioState.flagLayerSrc || studioState.flagLayerSrc === studioState.flagRawSrc;
@@ -759,7 +747,7 @@ export function createStudioController({
       switchStudioSection("issues");
     });
 
-    // Flag Issue modal controls & canvas box-drawing
+    // Flag Issue modal controls (zoom/pan handled by CropZoomController)
     $("btnCloseFlagIssue")?.addEventListener("click", () => $("flagIssueDialog").close());
     $("btnCancelFlagIssue")?.addEventListener("click", () => $("flagIssueDialog").close());
     $("flagIssueDialog")?.addEventListener("click", (e) => {
@@ -771,49 +759,17 @@ export function createStudioController({
         ? "Show Original Scan"
         : "Show Layer Overlay";
       loadFlagPreviewImage(
-        studioState.flagUseLayerImg ? studioState.flagLayerSrc : studioState.flagRawSrc
+        studioState.flagUseLayerImg ? studioState.flagLayerSrc : studioState.flagRawSrc,
+        { preserveView: true }
       );
     });
-    $("flagIssueNote")?.addEventListener("input", () => {
-      const sel = studioState.flagSelection;
-      $("btnSaveFlagIssue").disabled = !(sel && sel.w >= 2 && sel.h >= 2 && $("flagIssueNote").value.trim());
-    });
+    $("btnFlagPanMode")?.addEventListener("click", () => ensureFlagCropController()?.togglePanMode());
+    $("btnFlagZoomOut")?.addEventListener("click", () => ensureFlagCropController()?.zoomOut());
+    $("btnFlagZoomReset")?.addEventListener("click", () => ensureFlagCropController()?.reset100());
+    $("btnFlagZoomIn")?.addEventListener("click", () => ensureFlagCropController()?.zoomIn());
+    $("btnFlagZoomFit")?.addEventListener("click", () => ensureFlagCropController()?.fit());
+    $("flagIssueNote")?.addEventListener("input", () => syncFlagSaveState());
     $("flagIssueForm")?.addEventListener("submit", submitFlagIssue);
-
-    const flagCanvas = $("flagIssueCanvas");
-    flagCanvas?.addEventListener("pointerdown", (e) => {
-      if (e.button !== 0 || !studioState.flagImg) return;
-      flagCanvas.setPointerCapture(e.pointerId);
-      const pt = clientToFlagImgCoords(e);
-      studioState.flagDragStart = pt;
-      studioState.flagSelection = { x: pt.x, y: pt.y, w: 0, h: 0 };
-      drawFlagCanvas();
-    });
-    flagCanvas?.addEventListener("pointermove", (e) => {
-      if (!studioState.flagDragStart) return;
-      const pt = clientToFlagImgCoords(e);
-      const s = studioState.flagDragStart;
-      studioState.flagSelection = {
-        x: Math.min(s.x, pt.x),
-        y: Math.min(s.y, pt.y),
-        w: Math.abs(pt.x - s.x),
-        h: Math.abs(pt.y - s.y),
-      };
-      drawFlagCanvas();
-    });
-    flagCanvas?.addEventListener("pointerup", (e) => {
-      if (!studioState.flagDragStart) return;
-      try {
-        flagCanvas.releasePointerCapture(e.pointerId);
-      } catch {
-        // ignore
-      }
-      studioState.flagDragStart = null;
-      drawFlagCanvas();
-    });
-    window.addEventListener("resize", () => {
-      if ($("flagIssueDialog")?.open) drawFlagCanvas();
-    });
   }
 
   return {

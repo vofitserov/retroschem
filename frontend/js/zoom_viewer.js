@@ -382,6 +382,67 @@ export class CropZoomController {
     this.opts.onSelectionChange?.(null, this.img);
   }
 
+  /**
+   * Swap backing image (e.g. toggling between scan and layer overlay) while
+   * keeping the current zoom, pan offset, and drawn selection rectangle intact.
+   */
+  swapImagePreservingView(img) {
+    if (!img) return;
+    if (!this.img) {
+      this.setImage(img);
+      return;
+    }
+    this.img = img;
+    this.render();
+  }
+
+  /**
+   * Pre-populate a selection rectangle from native image pixel coordinates and
+   * optionally zoom/pan to frame it cleanly with surrounding context.
+   */
+  setSelectionPx(x, y, w, h, { frame = false } = {}) {
+    if (!this.img) return;
+    const nw = Math.max(1, this.img.naturalWidth || this.img.width || 1);
+    const nh = Math.max(1, this.img.naturalHeight || this.img.height || 1);
+    const cx0 = Math.max(0, Math.min(nw - 1, Number(x) || 0));
+    const cy0 = Math.max(0, Math.min(nh - 1, Number(y) || 0));
+    const cwPx = Math.max(2, Math.min(nw - cx0, Number(w) || 2));
+    const chPx = Math.max(2, Math.min(nh - cy0, Number(h) || 2));
+    const norm = {
+      x: cx0 / nw,
+      y: cy0 / nh,
+      w: cwPx / nw,
+      h: chPx / nh,
+      valid: cwPx >= this.minPixelSpan && chPx >= this.minPixelSpan,
+    };
+    this.cropRect = norm;
+    if (frame) {
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      const vw = this.canvas.width / dpr;
+      const vh = this.canvas.height / dpr;
+      if (vw > 0 && vh > 0) {
+        const padFactor = 3.2;
+        const targetZ = Math.min(
+          4.0,
+          Math.max(this._fitZoom, Math.min(vw / (cwPx * padFactor), vh / (chPx * padFactor)))
+        );
+        const cx = cx0 + cwPx * 0.5;
+        const cy = cy0 + chPx * 0.5;
+        this.zoom = Math.max(this.minZoom, Math.min(this.maxZoom, targetZ));
+        this.tx = vw / 2 - cx * this.zoom;
+        this.ty = vh / 2 - cy * this.zoom;
+        this._isFit = false;
+        this.opts.onZoomChange?.(this.getZoomPercent());
+      }
+    }
+    this.opts.onSelectionChange?.(
+      norm.valid ? { x: norm.x, y: norm.y, w: norm.w, h: norm.h } : null,
+      this.img,
+      norm
+    );
+    this.render();
+  }
+
   setPanMode(enabled) {
     this.panMode = Boolean(enabled);
     this._updateCursor();

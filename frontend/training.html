@@ -707,12 +707,26 @@
         <button id="btnCloseFlagIssue" type="button" class="icon-close" aria-label="Close">&times;</button>
       </div>
       <div class="flag-toolbar">
-        <span id="flagBboxReadout" class="muted mono small">Drag a box over the broken region</span>
-        <button id="btnFlagToggleBackdrop" type="button" class="btn btn-secondary btn-xs" hidden>Show Original Scan</button>
+        <div class="flag-toolbar-left">
+          <button id="btnFlagPanMode" type="button" class="btn btn-secondary btn-xs btn-pan-toggle" aria-pressed="false" title="Toggle pan mode (or hold Space / middle-drag to pan while cropping)">
+            Pan Mode (Space)
+          </button>
+          <span class="crop-hint muted">Left-drag boxes &middot; Scroll zooms &middot; Space/Mid-drag pans</span>
+        </div>
+        <div class="flag-toolbar-right">
+          <button id="btnFlagToggleBackdrop" type="button" class="btn btn-secondary btn-xs" hidden>Show Original Scan</button>
+          <div id="flagZoomToolbar" class="zoom-group" role="group" aria-label="Flag issue zoom controls">
+            <button id="btnFlagZoomOut" type="button" class="zoom-btn" title="Zoom Out (-)" aria-label="Zoom out">&minus;</button>
+            <button id="btnFlagZoomReset" type="button" class="zoom-readout" title="Reset Zoom to 100% (0)" aria-label="Reset zoom to 100%">100%</button>
+            <button id="btnFlagZoomIn" type="button" class="zoom-btn" title="Zoom In (+)" aria-label="Zoom in">+</button>
+            <button id="btnFlagZoomFit" type="button" class="zoom-btn zoom-fit" title="Fit Image" aria-label="Fit image">Fit</button>
+          </div>
+        </div>
       </div>
       <div class="flag-canvas-wrap">
         <canvas id="flagIssueCanvas"></canvas>
       </div>
+      <div id="flagBboxReadout" class="muted mono small">Drag a box over the broken region (scroll to zoom in on details)</div>
       <div class="studio-form-grid">
         <label class="field">
           <span>Category</span>

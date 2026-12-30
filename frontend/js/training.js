@@ -825,6 +825,7 @@ function wireEvents() {
   // Keyboard shortcuts
   document.addEventListener("keydown", (e) => {
     if (!dialog.open) return;
+    if ($("flagIssueDialog")?.open || $("uploadSheetDialog")?.open || $("sheetMapDialog")?.open) return;
 
     const tag = document.activeElement?.tagName;
     const inInput = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";

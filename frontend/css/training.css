@@ -3143,11 +3143,21 @@ html {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  flex-wrap: wrap;
+}
+
+.flag-toolbar-left,
+.flag-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .flag-canvas-wrap {
   width: 100%;
-  height: 440px;
+  height: min(54vh, 520px);
+  min-height: 320px;
   background: #080c12;
   border: 1px solid var(--border-hi);
   border-radius: 8px;
